@@ -77,6 +77,7 @@ fn check() {
             "--site-ladders",
             "--judge-rounds",
             "10",
+            "--quiet",
         ])
         .arg("--db")
         .arg(root.join("compile_commands.json"))
@@ -101,11 +102,23 @@ fn check() {
     assert!(stderr.starts_with("slip: migrate run: internal error: 1 reported movers, 0 moved by image, 2 stayers, 3 owned"), "{stderr}");
     // WP-509 records each attempted judgment before the census gate.
     // It may leave that evidence, but no completed round or final image.
+    // WP-1009: beside it are the log of the run, which has the error, and its times.
     let rounds = root.join("rounds");
     let first = 1_u64 << 63;
     let path = rounds.join(format!("site-ladders-{first}.json"));
-    let files: Vec<_> = fs::read_dir(rounds).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(files, std::slice::from_ref(&path));
+    let mut files: Vec<_> =
+        fs::read_dir(&rounds).unwrap().map(|entry| entry.unwrap().path()).collect();
+    files.sort();
+    let (log, times) = (rounds.join("run.log"), rounds.join("run-times.json"));
+    assert_eq!(files, [times.clone(), log.clone(), path.clone()]);
+    let log = fs::read_to_string(log).unwrap();
+    let times = slip_model::json::parse(&fs::read(times).unwrap()).unwrap();
+    let step = times.get("last_step").unwrap().as_str().unwrap();
+    assert_eq!(times.get("end").unwrap().as_str(), Some("failure"));
+    let error = "failed: migrate run: internal error: 1 reported movers, 0 moved by image";
+    assert!(log.contains(&format!("slip: [{step}] {error}")), "{log}");
+    let end = log.lines().rev().nth(1).unwrap();
+    assert!(end[9..].starts_with(&format!("slip: [{step}] failed: ")), "{log}");
     let attempt = slip_model::json::parse(&fs::read(path).unwrap()).unwrap();
     assert_eq!(attempt.get("map_round").unwrap().as_u64(), Some(1));
     assert_eq!(attempt.get("verify_round").unwrap().as_u64(), Some(first));

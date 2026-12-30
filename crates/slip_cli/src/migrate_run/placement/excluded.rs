@@ -7,6 +7,7 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use slip_exec::progress;
 use slip_exec::store::Store;
 use slip_model::hash::content_digest;
 use slip_model::json::Value;
@@ -270,6 +271,7 @@ pub(crate) fn survey(
     if readers.is_empty() {
         return Ok((answers, WorkerPeaks::default()));
     }
+    progress::begin("excluded commands", readers.len(), "commands");
     let dir = store
         .scratch_dir()
         .map_err(|e| commands::store_failure(store.root(), &e))?

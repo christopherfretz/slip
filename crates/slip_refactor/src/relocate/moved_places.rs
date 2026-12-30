@@ -6,14 +6,18 @@
 //! another one searches a place that Kiln did not, Kiln names the place. What that
 //! compiler finds is then what Kiln recorded and the declarations of the name in the
 //! places named. A move changes the second only in a place it touches: one that loses
-//! or gets a declaration, or whose declarations it renames.
+//! or gets a declaration, or whose declarations it renames. And also there only if the
+//! place holds a function of the name, before the move or after it (WP-1006). Another
+//! build can declare one that this unit does not show, so that is asked in a closed
+//! world alone.
 
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
 use slip_kiln::kiln::ast::written_refs::{AdlSet, AdlSetId, WrittenRefs};
 use slip_kiln::whole_sets::{Incomplete, Whole, WholeSets as _};
 use slip_model::migrate::MigrateRule;
@@ -25,7 +29,10 @@ use super::NsCache;
 pub(super) struct MovedPlaces<'u, 'c> {
     ast: &'u Ast,
     rule: &'c MigrateRule,
+    /// The compile database holds every build that exists.
+    closed_world: bool,
     touched: OnceCell<Touched>,
+    functions: OnceCell<Functions>,
 }
 
 #[derive(Default)]
@@ -54,11 +61,7 @@ impl Touched {
                 // `acme` holds already.
                 DeclKind::UsingShadow => {
                     let target = ast.strip_shadow(d);
-                    let function = matches!(
-                        ast.decls.get(target).kind(),
-                        DeclKind::Function | DeclKind::FunctionTemplate
-                    );
-                    if function
+                    if is_function(ast, target)
                         && moves(target)
                         && let Some(ns) = namespace_of_member(ast, d)
                     {
@@ -70,6 +73,110 @@ impl Touched {
         }
         out
     }
+}
+
+/// The names of the functions of each namespace, before the move and after it together: a
+/// namespace, its inline ones, and those of the same path under the other root are one
+/// group. What a mover is called and what the destination has already are both in it.
+#[derive(Default)]
+struct Functions {
+    /// The next namespace of the same group; a group's last one is not in it.
+    group: HashMap<DeclId, DeclId>,
+    /// By the last namespace of the group.
+    names: HashMap<DeclId, HashSet<DeclName>>,
+}
+
+impl Functions {
+    fn of(ast: &Ast, rule: &MigrateRule) -> Functions {
+        let mut cache = NsCache::new(rule);
+        let mut out = Functions::default();
+        let mut by_path: HashMap<Vec<Vec<u8>>, DeclId> = HashMap::new();
+        let mut movers = Vec::new();
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::Namespace || ast.primary_context(d) != d {
+                continue;
+            }
+            out.join(d, ast.outermost_of_inline(d));
+            let info = cache.info_of_ns(ast, d);
+            if info.under_from {
+                let rest = &info.path_with_anon[rule.from.len()..];
+                movers.push((d, [&rule.to, rest].concat()));
+            }
+            // Unnamed namespaces of one parent have one path: they are one here too.
+            let path = info.path_with_anon.clone();
+            let same = *by_path.entry(path).or_insert(d);
+            out.join(d, same);
+        }
+        for (d, path) in movers {
+            if let Some(&image) = by_path.get(&path) {
+                out.join(d, image);
+            }
+        }
+        for d in ast.decls.ids() {
+            let target = ast.strip_shadow(d);
+            if is_function(ast, target)
+                && let Some(ns) = namespace_of_member(ast, d)
+            {
+                let group = out.group_of(ns);
+                out.names.entry(group).or_default().insert(ast.decls.get(target).name());
+            }
+        }
+        out
+    }
+
+    fn group_of(&self, mut ns: DeclId) -> DeclId {
+        while let Some(&next) = self.group.get(&ns) {
+            ns = next;
+        }
+        ns
+    }
+
+    fn join(&mut self, a: DeclId, b: DeclId) {
+        let (a, b) = (self.group_of(a), self.group_of(b));
+        if a != b {
+            self.group.insert(a, b);
+        }
+    }
+
+    fn holds(&self, ns: DeclId, names: &[DeclName]) -> bool {
+        let held = self.names.get(&self.group_of(ns));
+        held.is_some_and(|held| names.iter().any(|name| held.contains(name)))
+    }
+}
+
+fn is_function(ast: &Ast, d: DeclId) -> bool {
+    matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+}
+
+/// Whether `class` befriends a function of one of `names`. A friend goes with its class
+/// and keeps its name.
+fn befriends(ast: &Ast, class: DeclId, names: &[DeclName]) -> bool {
+    let definition = ast.definition(class).unwrap_or(class);
+    let friends = ast.decls.cold.friends.get(definition);
+    friends.is_some_and(|&list| {
+        ast.lists
+            .iter::<DeclId>(list)
+            .any(|friend| is_function(ast, friend) && names.contains(&ast.decls.get(friend).name()))
+    })
+}
+
+/// The names that the lookup which selected `entity` looked for. A comparison can be
+/// written with another operator than the selected one (C++20 rewrites `a != b` to
+/// `!(a == b)`), and then each of them was looked up.
+fn looked_up(ast: &Ast, entity: DeclId) -> Vec<DeclName> {
+    use OverloadedOperator as O;
+    let name = ast.decls.get(entity).name();
+    let comparisons = [
+        O::EqualEqual,
+        O::ExclaimEqual,
+        O::Less,
+        O::LessEqual,
+        O::Greater,
+        O::GreaterEqual,
+        O::Spaceship,
+    ]
+    .map(DeclName::operator);
+    if comparisons.contains(&name) { comparisons.to_vec() } else { vec![name] }
 }
 
 /// The namespace (or translation unit) `d` is a member of; `None` for a member of a
@@ -84,8 +191,18 @@ fn namespace_of_member(ast: &Ast, d: DeclId) -> Option<DeclId> {
 }
 
 impl<'u, 'c> MovedPlaces<'u, 'c> {
-    pub(super) fn new(ast: &'u Ast, rule: &'c MigrateRule) -> MovedPlaces<'u, 'c> {
-        MovedPlaces { ast, rule, touched: OnceCell::new() }
+    pub(super) fn new(
+        ast: &'u Ast,
+        rule: &'c MigrateRule,
+        closed_world: bool,
+    ) -> MovedPlaces<'u, 'c> {
+        MovedPlaces {
+            ast,
+            rule,
+            closed_world,
+            touched: OnceCell::new(),
+            functions: OnceCell::new(),
+        }
     }
 
     /// Whether the move can change what `place`, a namespace or a class that a lookup
@@ -103,19 +220,42 @@ impl<'u, 'c> MovedPlaces<'u, 'c> {
         }
     }
 
-    /// The associated set `id`, if it is whole or lacks only what is in places that the
-    /// move does not touch; else why not.
+    /// Whether `place`, before the move or after it, can hold a function that the lookup
+    /// which selected `entity` looked for. True if nothing says which name that was.
+    fn holds_the_name(&self, place: DeclId, entity: Option<DeclId>) -> bool {
+        let Some(entity) = entity else { return true };
+        if !self.closed_world || self.ast.decls.get(entity).name().is_empty() {
+            return true;
+        }
+        let names = looked_up(self.ast, entity);
+        match self.ast.decls.get(place).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => {
+                let functions = self.functions.get_or_init(|| Functions::of(self.ast, self.rule));
+                functions.holds(self.ast.primary_context(place), &names)
+            }
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => befriends(self.ast, place, &names),
+            _ => true,
+        }
+    }
+
+    /// The associated set `id` of a lookup that selected `entity`, if it is whole or lacks
+    /// only what is in places that the move does not touch or that hold no function of the
+    /// name; else why not.
     pub(super) fn whole_for_move<'r>(
         &self,
         refs: &'r WrittenRefs,
         id: AdlSetId,
+        entity: Option<DeclId>,
     ) -> Whole<&'r AdlSet> {
         let whole = refs.whole_adl(id);
         if whole != Err(Incomplete::Unsearched) {
             return whole;
         }
+        let changes = |&place: &DeclId| self.touches(place) && self.holds_the_name(place, entity);
         match refs.adl_with_places(id) {
-            Some((set, places)) if !places.iter().any(|&place| self.touches(place)) => Ok(set),
+            Some((set, places)) if !places.iter().any(changes) => Ok(set),
             _ => whole,
         }
     }
@@ -140,7 +280,7 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let (ast, rule) = (p.ast, MigrateRule::parse(from, to).unwrap());
-                let moved = MovedPlaces::new(ast, &rule);
+                let moved = MovedPlaces::new(ast, &rule, true);
                 let mut out = Vec::new();
                 for d in ast.decls.ids() {
                     let place = match ast.decls.get(d).kind() {
@@ -246,7 +386,7 @@ mod tests {
             |_| {},
             |p| {
                 let rule = MigrateRule::parse("legacy", "acme").unwrap();
-                let moved = MovedPlaces::new(p.ast, &rule);
+                let moved = MovedPlaces::new(p.ast, &rule, true);
                 let of = |kind| p.ast.decls.ids().find(|&d| p.ast.decls.get(d).kind() == kind);
                 for kind in [DeclKind::Function, DeclKind::Enum] {
                     assert!(moved.touches(of(kind).unwrap()), "{kind:?}");

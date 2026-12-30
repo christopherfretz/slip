@@ -98,6 +98,10 @@ pub(crate) fn reduce_round_with_claims(
     claims: Option<&JudgeClaims<'_>>,
     withheld: Option<&BTreeSet<Digest>>,
 ) -> Result<Reduced, CommandError> {
+    if !request.1.batch.is_empty() {
+        let sets = line_sets(store, plan_id, plan, round, selected, request, threads)?;
+        return publish_batch(store, &sets, request.1);
+    }
     let shards = StoreShards::new(store, plan_id, plan, round, selected)
         .with_alternatives(
             claims.map(|claims| claims.alternatives),
@@ -105,6 +109,67 @@ pub(crate) fn reduce_round_with_claims(
             claims.and_then(|claims| claims.ladders),
         )
         .withholding(withheld);
+    let reduced = reduce_shards(store, (plan_id, plan), round, &shards, request, threads, residue)?;
+    if claims.is_some() {
+        let id = slip_model::formats::content_id(&reduced.edits.to_bytes())
+            .map_err(|e| CommandError::Input(e.to_string()))?;
+        return Ok((id, reduced.edits, None));
+    }
+    let set_id = store
+        .publish_object(Object::EditSet, &reduced.edits.to_bytes())
+        .map_err(|e| store_error(store, &e))?;
+    let declared = match reduced.declared {
+        Some(d) => {
+            let id = store.publish_declared(&d.to_bytes()).map_err(|e| store_error(store, &e))?;
+            Some((id, d))
+        }
+        None => None,
+    };
+    Ok((set_id, reduced.edits, declared))
+}
+
+/// The edit set of each rename of a batch (`spec/landed/edits/WP-1005.md`
+/// §3), from its own edits in every shard, as [`reduce_round`] makes a single
+/// rename's. None is published.
+pub(crate) fn line_sets(
+    store: &Store,
+    plan_id: Digest,
+    plan: &Plan,
+    round: u64,
+    selected: &[usize],
+    request: (Digest, &Transform),
+    threads: usize,
+) -> Result<Vec<EditSet>, CommandError> {
+    let of_line = |(line, r): (usize, &Transform)| {
+        let shards = StoreShards::new(store, plan_id, plan, round, selected).of_line(line);
+        let request = (request.0, r);
+        reduce_shards(store, (plan_id, plan), round, &shards, request, threads, None)
+            .map(|reduced| reduced.edits)
+    };
+    request.1.lines().iter().enumerate().map(of_line).collect()
+}
+
+/// Joins the sets of the renames of a batch and publishes the one set, with
+/// its declared changes.
+pub(crate) fn publish_batch(
+    store: &Store,
+    sets: &[EditSet],
+    request: &Transform,
+) -> Result<Reduced, CommandError> {
+    let set = slip_reduce::batch::merge(sets).map_err(CommandError::Input)?;
+    super::unjudged::publish(store, set, request)
+}
+
+/// Reduces `shards` for `request`; publishes nothing.
+fn reduce_shards(
+    store: &Store,
+    (plan_id, plan): (Digest, &Plan),
+    round: u64,
+    shards: &StoreShards<'_>,
+    request: (Digest, &Transform),
+    threads: usize,
+    residue: Option<&ResidueOptions<'_>>,
+) -> Result<slip_reduce::Reduced, CommandError> {
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
     // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
@@ -115,7 +180,7 @@ pub(crate) fn reduce_round_with_claims(
         request.0,
         plan_id,
         round,
-        &shards,
+        shards,
         &options,
         g1.as_ref(),
         residue,
@@ -157,22 +222,7 @@ pub(crate) fn reduce_round_with_claims(
         };
         CommandError::Input(format!("plan {plan_id} round {round}: the edit set: {why}"))
     })?;
-    if claims.is_some() {
-        let id = slip_model::formats::content_id(&reduced.edits.to_bytes())
-            .map_err(|e| CommandError::Input(e.to_string()))?;
-        return Ok((id, reduced.edits, None));
-    }
-    let set_id = store
-        .publish_object(Object::EditSet, &reduced.edits.to_bytes())
-        .map_err(|e| store_error(store, &e))?;
-    let declared = match reduced.declared {
-        Some(d) => {
-            let id = store.publish_declared(&d.to_bytes()).map_err(|e| store_error(store, &e))?;
-            Some((id, d))
-        }
-        None => None,
-    };
-    Ok((set_id, reduced.edits, declared))
+    Ok(reduced)
 }
 
 /// `slip reduce` (§10.2): status 0 for an accepted set, 1 for a refused

@@ -14,7 +14,7 @@ use slip_model::json::Value;
 use slip_model::migrate::{
     AliasMoves, AliasesFact, BASIS_EXT_ALIASES, DestDecl, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
     FACT_KIND_NAMES, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, NamesFact,
-    RootEntitiesFact, RootEntityEntry,
+    NamespaceOpening, RootEntitiesFact, RootEntityEntry,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -168,6 +168,25 @@ impl Survey {
                 depth: super::renames::destination_depth(&blob).map_err(malformed)?,
                 file: blob.file,
             });
+        }
+        Ok(())
+    }
+
+    /// Give `each` the openings that the survey found, a file at a time. The facts are
+    /// read again: only the list of a run with a namespace in a collision asks (WP-997).
+    pub fn each_opening(
+        &self,
+        store: &Store,
+        mut each: impl FnMut(&[u8], NamespaceOpening),
+    ) -> Result<()> {
+        let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
+        for &id in &self.seen {
+            let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
+            let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            let Some(row) = blob.row(FACT_KIND_MEMBERS) else { continue };
+            for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                each(&blob.file, opening);
+            }
         }
         Ok(())
     }

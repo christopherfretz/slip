@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aliases;
+pub mod batch;
 mod declared;
 pub mod directives;
 pub mod existing;

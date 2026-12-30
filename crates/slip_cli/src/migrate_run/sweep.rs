@@ -1508,7 +1508,7 @@ impl Projection {
                     .collect();
                 let live = movers.difference(applied).copied().collect();
                 let rechecked =
-                    offers.recheck_definitions(basis, context.rule, &live, &affected)?;
+                    offers.recheck_definitions(basis, context.rule, &live, &affected, err)?;
                 let round = gate.as_ref().map(|v| v.verify_round);
                 if let Some(failure) = rechecked.failure()
                     && self.repair_recheck(failure, context.table, &live, round)
@@ -2123,6 +2123,7 @@ pub(super) fn record_sides(
     }
     census::check(&fold.mover_units, applied, &fold.stayer_units, &owned).map_err(|problem| {
         let _ = writeln!(err, "slip: {problem}");
+        slip_exec::progress::failed(|| problem);
         crate::status::INTERNAL
     })?;
     Ok(fold)

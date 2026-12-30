@@ -46,11 +46,11 @@ use slip_model::{
 use crate::admission::{self, Admission, Decision, JobKey, Pick};
 use crate::jobserver::{self, Token};
 use crate::process::{self, Child, Io, Killed, Limits, Sampler};
-use crate::signals;
 use crate::store::{Store, StoreError};
 use crate::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
 };
+use crate::{progress, signals};
 
 /// `--observer-timeout` by default (§5.4).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
@@ -352,6 +352,8 @@ struct Attempt {
     log: PathBuf,
     /// How it ends, once the coordinator knows and waits for the process.
     ending: Option<Ending>,
+    /// What the run says of it (`crate::progress`).
+    said: progress::Job,
 }
 
 #[derive(Debug, Clone)]
@@ -418,6 +420,11 @@ struct Coordinator<'a> {
     request: Option<jobserver::Request>,
     running: usize,
     cancelled: bool,
+    /// What the command's run is told, if there is one.
+    progress: progress::Jobs,
+    /// Since when no pending job fits in the memory budget beside those that
+    /// run, and how many do.
+    no_room: Option<(Instant, usize)>,
 
     t0: Instant,
     started_unix_ns: u64,
@@ -539,6 +546,8 @@ pub fn run_with(
         request: None,
         running: 0,
         cancelled: false,
+        progress: progress::jobs(),
+        no_room: None,
         t0,
         started_unix_ns,
         records: Vec::new(),
@@ -575,6 +584,13 @@ fn ns(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
+fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Map => "map",
+        Phase::Verify => "verify",
+    }
+}
+
 impl Coordinator<'_> {
     fn is_cancelled(&self) -> bool {
         self.cancelled || signals::interrupted().is_some()
@@ -588,6 +604,7 @@ impl Coordinator<'_> {
             }
             self.close_idle_workers();
             self.maybe_request();
+            self.note_wait();
             if self.admission.pending_len() == 0 && self.running == 0 && self.workers.is_empty() {
                 return Ok(());
             }
@@ -666,6 +683,26 @@ impl Coordinator<'_> {
         }));
     }
 
+    /// Says how long the pool waited for memory. [`Self::maybe_request`] has just
+    /// asked for a token if any job could start.
+    fn note_wait(&mut self) {
+        let waits = self.request.is_none()
+            && self.running < self.jobs
+            && self.admission.pending_len() != 0
+            && !self.is_cancelled();
+        match self.no_room {
+            None if waits => self.no_room = Some((Instant::now(), self.running)),
+            Some((since, running)) if !waits => {
+                self.no_room = None;
+                self.progress.note(|| {
+                    let took = since.elapsed().as_secs_f64();
+                    format!("waited {took:.1} s for the memory budget, {running} running")
+                });
+            }
+            _ => {}
+        }
+    }
+
     /// Starts `pick` on an idle worker, or a new one, holding `token`.
     fn start(&mut self, pick: Pick, token: Token) -> Result<(), PoolError> {
         let key = pick.job;
@@ -697,6 +734,7 @@ impl Coordinator<'_> {
             first: true,
             log,
             ending: None,
+            said: self.progress.begin(phase_name(self.phase), &observer.main.path),
         };
         self.running += 1;
         self.workers_max = self.workers_max.max(self.running as u64);
@@ -938,13 +976,7 @@ impl Coordinator<'_> {
             Ok(None) => return Err(format!("Done names shard {id}, which is not in the store")),
             Err(e) => return Err(format!("Done names shard {id}, which cannot be read: {e}")),
         };
-        match content_id(&bytes) {
-            Ok(got) if got == *id => {}
-            Ok(got) => return Err(format!("Done names shard {id}, but the store holds {got}")),
-            Err(e) => return Err(format!("Done names shard {id}, which is not valid: {e}")),
-        }
-        let shard =
-            Shard::from_bytes(&bytes).map_err(|e| format!("shard {id} is not valid: {e}"))?;
+        let shard = named_shard(&bytes, id)?;
         if shard.observer != *observer || shard.phase != self.phase || shard.round != self.round {
             return Err(format!("shard {id} is not for this observer, phase and round"));
         }
@@ -1149,6 +1181,19 @@ impl Coordinator<'_> {
             record.shard = Some(self.write_failed(key, &message)?);
             self.state[key].status = Some((Status::Failed, first_line(clip_message(&message))));
         }
+        let state = &self.state[key];
+        a.said.end(state.status.is_some(), || {
+            let end = match &state.status {
+                Some((status, _)) if record.end == End::Completed => status.name().to_owned(),
+                Some((status, _)) => format!("{}, {}", record.end.name(), status.name()),
+                None => format!("{}, runs again", record.end.name()),
+            };
+            format!(
+                "cpu {:.1} s, peak {} MiB, {end}",
+                Duration::from_nanos(record.cpu_ns).as_secs_f64(),
+                record.peak_rss >> 20
+            )
+        });
         self.records.push(record);
         self.admission.finished(key, retry);
         drop(a.token);
@@ -1219,6 +1264,8 @@ impl Coordinator<'_> {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         };
         Ok(self.store.publish_shard(
@@ -1411,4 +1458,105 @@ fn read_tail(path: &Path, n: u64) -> String {
     let mut buf = Vec::new();
     let _ = f.take(n).read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// The shard in `bytes`, if they are a valid `SHRD` with the content id `id`, from one
+/// decode (WP-1013).
+fn named_shard(bytes: &[u8], id: &Digest) -> Result<Shard, String> {
+    let other = |got| format!("Done names shard {id}, but the store holds {got}");
+    match Shard::from_bytes_with_id(bytes) {
+        Ok((shard, got)) if got == *id => Ok(shard),
+        Ok((_, got)) => Err(other(got)),
+        // A valid file of another kind has an id too.
+        Err(e) => Err(match content_id(bytes) {
+            Ok(got) if got == *id => format!("shard {id} is not valid: {e}"),
+            Ok(got) => other(got),
+            Err(e) => format!("Done names shard {id}, which is not valid: {e}"),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::declared::Declared;
+
+    use super::*;
+
+    fn shard() -> Shard {
+        Shard {
+            observer: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 0,
+            outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
+            inputs: None,
+            counters: vec![],
+            digests: None,
+            verdict: None,
+            edits: None,
+            binding: None,
+            rule_use: None,
+            spellings: None,
+            names: None,
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: None,
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            spelling_answers: None,
+            symbols: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
+            token_homes: None,
+            by_outcome: None,
+            causes: None,
+            blame: None,
+            one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
+            base_image: None,
+        }
+    }
+
+    /// WP-1013: the shard and every error are those of the two decodes that §5.2 had
+    /// before: the content id of any kind of file first, then the shard.
+    #[test]
+    fn s5_2_one_decode_checks_a_named_shard_as_two_did() {
+        let two = |bytes: &[u8], id: &Digest| {
+            match content_id(bytes) {
+                Ok(got) if got == *id => {}
+                Ok(got) => return Err(format!("Done names shard {id}, but the store holds {got}")),
+                Err(e) => return Err(format!("Done names shard {id}, which is not valid: {e}")),
+            }
+            Shard::from_bytes(bytes).map_err(|e| format!("shard {id} is not valid: {e}"))
+        };
+        let shard = shard().to_bytes();
+        let other = Declared::new(vec![], vec![], vec![], vec![]).unwrap().to_bytes();
+        let (shard_id, other_id) = (content_id(&shard).unwrap(), content_id(&other).unwrap());
+        for (bytes, id, words) in [
+            (&shard[..], shard_id, None),
+            (&shard, other_id, Some("but the store holds")),
+            (&other, other_id, Some("is not valid")),
+            (&other, shard_id, Some("but the store holds")),
+            (&shard[..shard.len() - 1], shard_id, Some("which is not valid")),
+            (b"", shard_id, Some("which is not valid")),
+        ] {
+            let now = named_shard(bytes, &id);
+            assert_eq!(now, two(bytes, &id));
+            assert_eq!(now.as_ref().err().is_some(), words.is_some());
+            assert!(now.err().is_none_or(|e| e.contains(words.unwrap())));
+        }
+    }
 }

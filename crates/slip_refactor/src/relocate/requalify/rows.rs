@@ -44,8 +44,8 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
-    QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
-    RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
+    QualStep, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
+    RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -694,6 +694,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         fallback: HashSet<DeclId>,
         bringer_holders: HashSet<DeclId>,
         aliases: MovedAliases,
+        closed_world: bool,
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
@@ -713,7 +714,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             fallback,
             bringer_holders,
             aliases,
-            moved: MovedPlaces::new(ast, rule),
+            moved: MovedPlaces::new(ast, rule, closed_world),
             holders: std::cell::RefCell::new(holder::HolderCache::default()),
         }
     }
@@ -721,7 +722,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// The associated set of the entry `id`, or why it is not whole for the move.
     fn adl_for_move(&self, id: WrittenRefId) -> Option<Whole<&'u AdlSet>> {
         let wr = &self.ast.written_refs;
-        wr.adl_set_id(id).map(|set| self.moved.whole_for_move(wr, set))
+        let r = wr.get(id);
+        let entity = if r.flags & REF_BUILTIN != 0 { None } else { r.entity };
+        wr.adl_set_id(id).map(|set| self.moved.whole_for_move(wr, set, entity))
     }
 
     /// The entities that bring an argument-dependent route's namespace to the call
@@ -3901,7 +3904,7 @@ mod tests {
 
     /// What the classifier reads for the names spelled `name` in `src`, by whether each is
     /// known; `mark` is set by hand on every lookup set.
-    fn reads(src: &str, name: &str, mark: u8) -> Vec<Option<Cause>> {
+    fn reads(src: &str, name: &str, mark: u8, closed_world: bool) -> Vec<Option<Cause>> {
         use std::collections::{HashMap, HashSet};
 
         use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
@@ -3924,6 +3927,7 @@ mod tests {
                 HashSet::new(),
                 HashSet::new(),
                 HashMap::new(),
+                closed_world,
             );
             let at = |loc| p.sm.offset_of(loc).expect("a place in a file").1 as usize;
             let rows = p.ast.written_refs.iter().filter(|(_, r)| {
@@ -3956,7 +3960,28 @@ mod tests {
                 "int touch(...); namespace {place} {{ int touch(const int &, ...); }} \
                  struct F {{ {friend} }}; int a = touch(F{{}});"
             );
-            assert_eq!(reads(&src, "touch(F", 0), [want], "{place}: {friend}");
+            assert_eq!(reads(&src, "touch(F", 0, false), [want], "{place}: {friend}");
+        }
+    }
+
+    /// In a closed world a touched place makes the routes unknown only if it holds a function
+    /// of the name (`spec/migrate.md` §2.2, kind 7, item (8); WP-1006).
+    #[test]
+    fn a_touched_place_makes_the_routes_unknown_by_name() {
+        let unknown = Some(Cause::RouteIncomplete);
+        for (closed_world, other, want) in [
+            (false, "", unknown),
+            (true, "", None),
+            (true, "struct check {};", None),
+            (true, "int check(int);", unknown),
+        ] {
+            let src = format!(
+                "template <class T> int check(void (T::*)()); \
+                 namespace legacy {{ struct Node {{ void f(); void f() const; }}; {other} }} \
+                 int a = check(&legacy::Node::f);"
+            );
+            let read = reads(&src, "check(&", 0, closed_world);
+            assert_eq!(read, [want], "{closed_world}: {other}");
         }
     }
 
@@ -3967,7 +3992,7 @@ mod tests {
         let src = "namespace legacy { struct S {}; int fn(S); \
                    template <class T> int g(T t) { return fn(t); } }";
         for (mark, want) in [(0, None), (FOUND_INCOMPLETE_UNMAPPED, Some(Cause::RouteIncomplete))] {
-            assert_eq!(reads(src, "fn(t", mark), [want], "mark {mark}");
+            assert_eq!(reads(src, "fn(t", mark, false), [want], "mark {mark}");
         }
     }
 

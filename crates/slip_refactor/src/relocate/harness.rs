@@ -133,7 +133,7 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
         subject_path,
         judge_sites,
         false,
-        (false, false),
+        (false, false, false),
     )
 }
 
@@ -155,7 +155,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     judge_sites: bool,
     census: bool,
-    (site_ladders, judged): (bool, bool),
+    (site_ladders, judged, closed_world): (bool, bool, bool),
 ) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
@@ -170,6 +170,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     let mut builder = MigrateClaimBuilder::new();
     builder.site_ladders = judge_sites && site_ladders;
     builder.judged = builder.site_ladders && judged;
+    builder.closed_world = closed_world;
     if census {
         builder.enable_chains();
     }
@@ -228,7 +229,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
 
 /// Runs only the product claim writers (`plan_blocks` and
 /// `write_requalify_claims`) needed for round >= 1 placement discovery
-/// (WP-482): skips `requalify::survey`, `s2_linkage::find_culprits`, chain
+/// (WP-482): skips `requalify::survey`, `s2_linkage::check`, chain
 /// capture, judge-site capture, and `finish_unit_plan`, constructing neither
 /// [`MigratePlan`] nor [`Survey`].
 ///

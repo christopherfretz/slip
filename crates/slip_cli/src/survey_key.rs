@@ -30,6 +30,7 @@ use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 
 use crate::commands::{Failure, Result as CommandResult};
+use crate::declare::cover_records::Covers;
 
 static IMAGE: OnceLock<Option<Digest>> = OnceLock::new();
 static IMAGE_HASH_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -211,6 +212,8 @@ pub(crate) struct Key {
     pub files: Digest,
     pub tool: Digest,
     pub cover_records: bool,
+    /// What the plan declares, so `plan` keys it.
+    pub closed_world: bool,
 }
 
 /// The first condition of R a stored shard failed (§1.3).
@@ -441,6 +444,7 @@ pub(crate) struct KeyedShards<'a> {
     expected: Vec<Option<Digest>>,
     dir: Option<std::path::PathBuf>,
     round: u64,
+    covers: OnceLock<Covers>,
 }
 
 impl<'a> KeyedShards<'a> {
@@ -464,21 +468,47 @@ impl<'a> KeyedShards<'a> {
             .iter()
             .map(|&i| String::from_utf8_lossy(&plan.observers[i].main.path).into_owned())
             .collect();
-        KeyedShards { store, plan: plan_id, observers, files, expected, dir: None, round: 0 }
+        KeyedShards {
+            store,
+            plan: plan_id,
+            observers,
+            files,
+            expected,
+            dir: None,
+            round: 0,
+            covers: OnceLock::new(),
+        }
     }
 
     pub(crate) fn with_observations(mut self, dir: std::path::PathBuf) -> Self {
         self.dir = Some(dir);
+        self.covers = OnceLock::new();
         self
     }
     pub(crate) fn with_round(mut self, round: u64) -> Self {
         self.round = round;
+        self.covers = OnceLock::new();
         self
     }
 
     /// Whether the survey adopted bytes at this address.
     pub(crate) fn expects(&self, index: usize) -> bool {
         self.expected[index].is_some()
+    }
+
+    pub(crate) fn store(&self) -> &'a Store {
+        self.store
+    }
+
+    /// The covers of the units that these shards bind. They are read once for this set
+    /// (WP-1013): its shards are addressed by content id, so a second read could only give
+    /// the same. A read that fails keeps nothing.
+    pub(crate) fn covers(&self) -> CommandResult<&Covers> {
+        if let Some(covers) = self.covers.get() {
+            return Ok(covers);
+        }
+        let covers = Covers::read(self)?;
+        Ok(self.covers.get_or_init(|| covers))
     }
 }
 
@@ -523,7 +553,7 @@ impl fmt::Debug for KeyedShards<'_> {
 use crate::case_scratch;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     use slip_exec::store::Access;
     use slip_model::migrate::Facts;
@@ -531,13 +561,13 @@ mod tests {
 
     use super::*;
 
-    struct TestStore {
-        store: Store,
+    pub(crate) struct TestStore {
+        pub(crate) store: Store,
         _scratch: case_scratch::Scratch,
     }
 
     impl TestStore {
-        fn new(tag: &str) -> TestStore {
+        pub(crate) fn new(tag: &str) -> TestStore {
             let scratch =
                 case_scratch::Scratch::in_test_root_or_temp(&format!("wp254-survey-key-{tag}"))
                     .unwrap();
@@ -546,7 +576,7 @@ mod tests {
         }
     }
 
-    fn observer(n: u8) -> Observer {
+    pub(crate) fn observer(n: u8) -> Observer {
         Observer {
             id: Digest([n; 32]),
             command: Command { directory: b"/".to_vec(), argv: Vec::new(), env: Vec::new() },
@@ -572,11 +602,12 @@ mod tests {
             files: Digest([0xf1; 32]),
             tool,
             cover_records: false,
+            closed_world: false,
         }
     }
 
     /// A round-0 `ok` map shard with facts, stamped `made_by`.
-    fn map_shard(observer: Digest, made_by: Option<MadeBy>, blob: u8) -> Shard {
+    pub(crate) fn map_shard(observer: Digest, made_by: Option<MadeBy>, blob: u8) -> Shard {
         Shard {
             observer,
             phase: Phase::Map,
@@ -620,6 +651,8 @@ mod tests {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         }
     }
@@ -656,7 +689,7 @@ mod tests {
         RunRecord { run, jobs }
     }
 
-    fn plan_of(observers: Vec<Observer>) -> Plan {
+    pub(crate) fn plan_of(observers: Vec<Observer>) -> Plan {
         Plan {
             closed_world: false,
             tool_slip: String::new(),
