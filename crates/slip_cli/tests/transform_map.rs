@@ -761,6 +761,7 @@ impl TaskTree {
             },
             indivisible: false,
             rename: None,
+            batch: Vec::new(),
             script: Some(Script {
                 id,
                 file: os_bytes(file),

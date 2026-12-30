@@ -114,6 +114,7 @@ impl MiniTree {
                 dependent: slip_model::transform::Dependent::default(),
                 free_in: Vec::new(),
             }),
+            batch: Vec::new(),
             script: None,
         };
         let id = self.store.publish_object(Object::Transform, &t.to_bytes()).unwrap();

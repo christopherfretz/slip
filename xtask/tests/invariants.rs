@@ -155,6 +155,8 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         outcome_digest: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

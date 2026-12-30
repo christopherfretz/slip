@@ -32,6 +32,9 @@ pub struct StoreShards<'a> {
     /// Observers read as unparsed whatever their shard holds (WP-250: a
     /// reader the publication gate froze).
     withheld: Option<&'a BTreeSet<Digest>>,
+    /// The rename of a batch whose edits each shard gives (WP-1005); 0 is
+    /// the first, or the one rename.
+    line: usize,
 }
 
 impl<'a> StoreShards<'a> {
@@ -61,7 +64,15 @@ impl<'a> StoreShards<'a> {
             judge_preview: false,
             ladders: None,
             withheld: None,
+            line: 0,
         }
+    }
+
+    /// Each shard as a request for rename `line` of its batch alone would
+    /// have made it.
+    pub(crate) fn of_line(mut self, line: usize) -> Self {
+        self.line = line;
+        self
     }
 
     /// Read the shards of `withheld` observers as unparsed.
@@ -93,9 +104,14 @@ impl slip_reduce::Shards for StoreShards<'_> {
         if self.withheld.is_some_and(|w| w.contains(&self.observers[index])) {
             return Ok(None);
         }
-        self.store
+        let bytes = self
+            .store
             .read_shard(&self.plan, Phase::Map, self.round, &self.observers[index])
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        match bytes {
+            Some(bytes) if self.line > 0 => shard_of_line(&bytes, self.line).map(Some),
+            bytes => Ok(bytes),
+        }
     }
 
     fn len(&self) -> usize {
@@ -123,6 +139,24 @@ impl slip_reduce::Shards for StoreShards<'_> {
             .and_then(|alternatives| alternatives.get(&self.observers[index]))
             .map_or(&[], Vec::as_slice)
     }
+}
+
+/// The map shard with the edits of rename `line` of its batch in the place
+/// of the first one's (`spec/landed/edits/WP-1005.md` §3). One that is not
+/// `ok` has none.
+fn shard_of_line(bytes: &[u8], line: usize) -> Result<Vec<u8>, String> {
+    let mut shard = Shard::from_bytes(bytes).map_err(|e| e.to_string())?;
+    if shard.edits.is_none() {
+        return Ok(bytes.to_vec());
+    }
+    let mut lines = shard.line_edits.take().unwrap_or_default();
+    if line > lines.len() {
+        return Err(format!("no edits of rename {} of the batch", line + 1));
+    }
+    let own = lines.swap_remove(line - 1);
+    shard.edits = Some(own.edits);
+    shard.uncovered = Some(own.uncovered).filter(|u| !u.is_empty());
+    Ok(shard.to_bytes())
 }
 
 /// Blobs in the store's `blobs/` (`spec/edits.md` §10.4).

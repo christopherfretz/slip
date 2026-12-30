@@ -167,6 +167,8 @@ fn sample_shard() -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -220,6 +222,8 @@ fn failed_shard() -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -560,6 +564,8 @@ fn small_shard() -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -977,9 +983,9 @@ fn unknown_ignorable_section() {
         (*b"PLAN", raw_plan_sections(&sample_plan()), sample_plan().to_bytes(), 64u64),
         // Sections 64 (`read_only_cuts`), 65 (`made_by`), 66 (`causes`), 67
         // (`blame`), 68 (`one_sided_derived`), 69 (`attempt_blame`), 70
-        // (`uncovered`) and 71 (`fresh_name`) are known. 72 is the first
+        // (`uncovered`), 71 (`fresh_name`) and 72 (`fresh_names`) are known. 73 is the first
         // unknown ignorable id.
-        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 72u64),
+        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 73u64),
     ] {
         sections.push((unknown_id, b"\x00\xffhello".to_vec()));
         sections.push((1000, Vec::new()));
@@ -1032,7 +1038,7 @@ fn golden_plan() {
 #[test]
 fn golden_shard() {
     let mut sections = raw_shard_sections(&sample_shard());
-    sections.push((72, vec![1, 2, 3]));
+    sections.push((73, vec![1, 2, 3]));
     let bytes = sealed(*b"SHRD", &sections);
     let text = dump(&bytes).unwrap();
     golden("shard.json", &text);
@@ -1586,10 +1592,10 @@ fn json_member_order() {
     let mut v = sample_shard().to_json();
     let m = members(&mut v, &["sections"]);
     m.push(("#80".to_owned(), parse(r#"{"hex": ""}"#)));
-    m.push(("#72".to_owned(), parse(r#"{"hex": ""}"#)));
-    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.#72");
+    m.push(("#73".to_owned(), parse(r#"{"hex": ""}"#)));
+    assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.#73");
     let mut v = sample_shard().to_json();
-    members(&mut v, &["sections"]).insert(0, ("#72".to_owned(), parse(r#"{"hex": ""}"#)));
+    members(&mut v, &["sections"]).insert(0, ("#73".to_owned(), parse(r#"{"hex": ""}"#)));
     assert_eq!(Shard::from_json(&v).unwrap_err().path, "sections.header");
 }
 

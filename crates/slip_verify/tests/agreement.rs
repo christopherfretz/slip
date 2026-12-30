@@ -1306,6 +1306,8 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

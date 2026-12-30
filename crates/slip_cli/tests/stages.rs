@@ -296,6 +296,7 @@ impl Fx {
                 dependent: slip_model::transform::Dependent::Offer,
                 free_in: Vec::new(),
             }),
+            batch: Vec::new(),
             script: None,
         }
     }
@@ -307,6 +308,7 @@ impl Fx {
             ownership: self.owned(),
             indivisible: false,
             rename: None,
+            batch: Vec::new(),
             script: Some(Script {
                 id: Digest([0x5c; 32]),
                 file: self.root.join("t.cc").as_os_str().as_bytes().to_vec(),
@@ -520,6 +522,8 @@ impl Fx {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         }
     }
