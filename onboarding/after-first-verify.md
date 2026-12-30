@@ -113,7 +113,40 @@ done | sort -n | tail -3
 Send the three lines (the largest three processes; the last is normally the run itself). If the binary has
 another name, use that name.
 
-## 7. If the run ended by itself
+## 7. Each finished step: its time, its width, and how often a unit was started again
+
+A step's record is written when the step ends. Workers are admitted by memory (`--memory` is a budget for all
+workers together): a worker killed because the workers together passed the budget is started again, and a unit
+that was killed three times, or passed the per-unit cap, runs **alone** while every other unit waits. That is
+why a step is sometimes wide and sometimes one process. This step counts it.
+
+```bash
+cat > "$W/runs.py" <<'PY'
+import collections, json, sys
+s = json.load(sys.stdin).get("sections", {})
+run, jobs = s.get("run", {}), s.get("jobs", [])
+ends = collections.Counter(str(j.get("end")) for j in jobs)
+tries = collections.Counter()
+for j in jobs:
+    tries[j.get("observer")] += 1
+again = sum(1 for n in tries.values() if n > 1)
+lost = sum(int(j.get("wall_ns", 0)) for j in jobs if not str(j.get("end")).lower().startswith("complet"))
+peaks = sorted((int(j.get("peak_rss", 0)) for j in jobs), reverse=True)
+gib = lambda n: round(int(n) / 2**30, 1)
+print(run.get("phase"), run.get("round"), "minutes", round(int(run.get("wall_ns", 0)) / 6e10),
+      "cores", run.get("cores"), "workers_max", run.get("workers_max"),
+      "budget_gib", gib(run.get("memory_budget", 0)), "peak_sum_gib", gib(run.get("peak_rss_sum", 0)),
+      "units", len(tries), "starts", len(jobs), "units_started_again", again,
+      "most_starts", max(tries.values() or [0]), "worker_minutes_not_completed", round(lost / 6e10),
+      "largest_gib", [gib(n) for n in peaks[:5]], "ends", dict(ends))
+PY
+for r in "$OUT"/store/runs/*/*.run; do SLIP_HARNESS=1 "$S" dump "$r" | python3 "$W/runs.py"; done
+```
+
+One line for each finished step: send them all. Every word is a field or a value of the tool's own record.
+The budget counts the workers only, not the run's own process (step 6 has that one's size).
+
+## 8. If the run ended by itself
 
 Then it wrote its list. Send what `up-front.md` asks for under "What to send back": the output of
 `counts.py` on the summary, the list and the run's times.
@@ -123,5 +156,5 @@ Then it wrote its list. Send what `up-front.md` asks for under "What to send bac
 After its first judgment a run may judge again (it tries other spellings for refused places, and may plan
 again). The number of further judgments is bounded by `--judge-rounds` (40 if not given), and each is a
 whole verify with the steps before it. If step 1 shows that a second verify began, and a newer revision of
-the tool is out or due, take the numbers of steps 1 to 6 and stop the run: the first judgment holds nearly
+the tool is out or due, take the numbers of steps 1 to 7 and stop the run: the first judgment holds nearly
 all of what such a run tells.
