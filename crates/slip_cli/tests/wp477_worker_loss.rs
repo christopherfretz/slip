@@ -242,25 +242,25 @@ fn no_line_accepts(
 }
 
 /// `spec/landed/migrate/WP-945.md`: a reader without a verdict is never dropped.
-fn check_list(code: Option<i32>, root: &std::path::Path, lost: &[&str]) -> (String, String) {
-    let list = conflicts(code, root, lost.len() as u64);
+fn check_list(code: Option<i32>, root: &std::path::Path, silent: &[&str]) -> (String, String) {
+    let list = conflicts(code, root, silent.len() as u64);
     let text = |of: &Value, key: &str| of.get(key).unwrap().as_str().unwrap().to_owned();
     let [item] = list.get("items").unwrap().as_array().unwrap() else { panic!("{list:?}") };
     let said = ["class", "kind", "label"].map(|key| text(item, key));
     assert_eq!(said, ["unattributed", "no_verdict", "gap"]);
     assert_eq!(item.get("place"), Some(&Value::Null));
     let witness = text(item.get("readers").unwrap(), "witness");
-    assert!(lost.iter().any(|file| witness.ends_with(file)), "{list:?}");
+    assert!(silent.iter().any(|file| witness.ends_with(file)), "{list:?}");
     (text(item, "id"), text(item, "evidence"))
 }
 
-/// The list of a run that publishes nothing. `lost` of its three readers have no verdict,
+/// The list of a run that publishes nothing. `silent` of its three readers have no verdict,
 /// and it accepts the others.
-fn conflicts(code: Option<i32>, root: &std::path::Path, lost: u64) -> Value {
+fn conflicts(code: Option<i32>, root: &std::path::Path, silent: u64) -> Value {
     assert_eq!((code, root.join("patch").exists()), (Some(1), false));
     let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
     let count = |key| list.get("readers").unwrap().get(key).unwrap().as_u64().unwrap();
-    assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 3 - lost, lost], "{list:?}");
+    assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 3 - silent, silent], "{list:?}");
     list
 }
 
