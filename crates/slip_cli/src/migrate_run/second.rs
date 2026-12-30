@@ -1420,6 +1420,7 @@ impl Images {
             said.texts.remove(&reader);
             if let Some(over) = &mut said.over_records {
                 over.accepted.remove(&reader);
+                over.for_texts.remove(&reader);
                 over.refused.remove(&reader);
             }
         }

@@ -9,6 +9,7 @@ use crate::migrate_run::waive;
 /// Why the digest does not speak for a reader of which it reads the same.
 const LOST: &str = "it has no verdict";
 const MORE: &str = "verify has more against it than rows";
+const FINDS: &str = "a name of it finds another entity";
 const UNLISTED: &str = "not every row of it is recorded";
 const IMAGE: &str = "the image is refused for more than its readers";
 
@@ -40,6 +41,12 @@ impl Judged<'_> {
         let refused = verdict.over.contains_key(&reader);
         if split || refused && !m.by_rows.contains(&reader) {
             return Ok(Err(MORE.into()));
+        }
+        // An equal digest does not accept such a reader where verify does not refuse it.
+        let finds = m.found.iter().any(|found| found.reader == reader)
+            || m.rows.of(reader).any(|(_, reason, ..)| reason == "binding");
+        if !refused && finds {
+            return Ok(Err(FINDS.into()));
         }
         let (refusing, whole) = self.refusing(reader)?;
         if refused && (!whole || refusing.is_empty()) {
@@ -108,6 +115,7 @@ impl Judged<'_> {
         if !left && !but_for.is_some_and(|readers| readers.iter().all(is)) {
             // The list of the digests that are equal has no reader of the rule.
             let all = std::mem::take(&mut out.accepted).into_iter();
+            let of_texts = std::mem::take(&mut out.for_texts);
             let all = all.filter(|(id, _)| !of_texts.contains(id));
             out.refused.extend(all.map(|(id, (main, _))| (id, (main, IMAGE.to_owned()))));
             by_rule = waive::Accepted::default();
@@ -124,8 +132,12 @@ impl Judged<'_> {
         accepted: &BTreeSet<Digest>,
         rows: BTreeMap<Digest, BTreeSet<Refusing>>,
     ) {
-        let rows = rows.into_iter().filter(|(id, rows)| accepted.contains(id) && !rows.is_empty());
-        out.accepted.extend(rows.map(|(id, rows)| (id, (self.main(&id), rows))));
+        for (id, rows) in rows {
+            if accepted.contains(&id) && !rows.is_empty() {
+                out.accepted.insert(id, (self.main(&id), rows));
+                out.for_texts.insert(id);
+            }
+        }
     }
 
     /// The same of those that the line `waive-class name-text` accepts for their texts.

@@ -876,6 +876,7 @@ struct Refused {
     /// What else is measured.
     more_of: fn(&mut Measured),
     table: Physical,
+    movers: BTreeSet<Digest>,
 }
 
 const JUDGE: &str = "a judge";
@@ -912,6 +913,7 @@ fn with_refused<R>(
         over: None,
         more_of: |_| (),
         table: Physical::default(),
+        movers: BTreeSet::new(),
     };
     change(&mut of);
     let rows = judged_rows(&of.findings);
@@ -945,7 +947,7 @@ fn with_refused<R>(
         let judged = Judged {
             m: &m,
             refused: BTreeSet::from([READER]),
-            image: (&overlay, &none),
+            image: (&overlay, &of.movers),
             proposed: &none,
             plan: &fold_with_movers(&[]),
             owned: &none,
@@ -1131,7 +1133,9 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         };
         with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
             Applied::Accepted(waived, over) => {
-                assert!(over.accepted.is_empty() && waived.by_item() == 0);
+                // And its row is told (WP-990).
+                let told: Vec<_> = over.accepted.iter().map(|(id, of)| (*id, of.1.len())).collect();
+                assert_eq!((told, waived.by_item()), (vec![(READER, 1)], 0));
                 assert_eq!(waived.readers(), BTreeSet::from([READER]));
                 true
             }
@@ -1232,6 +1236,7 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
         let change = |of: &mut Refused| {
             of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
             of.table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
+            of.movers.insert(MOVER);
             of.more_of = more_of;
             let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
             of.over = Some(Over { texts: [row.clone()].into(), ..over });
