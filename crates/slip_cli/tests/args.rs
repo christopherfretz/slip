@@ -1246,7 +1246,7 @@ fn census_takes_a_database_and_a_directory() {
     }
 }
 
-/// The judged control implies the site ladders and has a budget of its own.
+/// The judged control has a budget of its own.
 #[test]
 fn wp584_the_judged_control_has_its_own_judge_budget() {
     let args = |options: &str| {
@@ -1254,12 +1254,35 @@ fn wp584_the_judged_control_has_its_own_judge_budget() {
         let line = format!("{base} {options}");
         let words: Vec<_> = line.split_whitespace().collect();
         let Invocation::MigrateRun(args) = parse(&words).unwrap() else { panic!("{options}") };
-        (args.judged_control, args.site_ladders, args.judge_rounds)
+        (args.judged_control, args.judge_rounds)
     };
-    assert_eq!(args("--judged-control"), (true, true, 40));
-    assert_eq!(args("--judged-control --judge-rounds 7"), (true, true, 7));
-    assert_eq!(args("--site-ladders"), (false, true, 3));
-    assert_eq!(args("--site-ladders --judged-control"), (true, true, 40));
+    assert_eq!(args("--judged-control"), (true, 40));
+    assert_eq!(args("--judged-control --judge-rounds 7"), (true, 7));
+    assert_eq!(args("--site-ladders"), (false, 3));
+    assert_eq!(args("--site-ladders --judged-control"), (true, 40));
+}
+
+/// `spec/landed/migrate/WP-1018.md` §1: a run names the search it makes, and the
+/// options of the loop that is gone are unknown.
+#[test]
+fn wp1018_a_migrate_run_names_its_search() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>()).map(|_| ()).map_err(|e| e.to_string())
+    };
+    for options in ["", "--records-only", "--passes 2", "--judge-rounds 0"] {
+        let error = run(options).unwrap_err();
+        assert!(error.contains("needs `--judged-control` or `--site-ladders`"), "{error}");
+    }
+    for search in ["--judged-control", "--site-ladders"] {
+        assert_eq!(run(search), Ok(()));
+        for gone in ["--max-pins", "--residue-budget"] {
+            let error = run(&format!("{search} {gone} 0")).unwrap_err();
+            assert!(error.contains(gone), "{error}");
+            assert!(!error.contains("requires"), "{error}");
+        }
+        assert!(run(&format!("{search} --judge-rounds 0")).is_err(), "a search asks once");
+    }
 }
 
 /// The control plans again only if asked to, and no usage text names the option.
@@ -1277,10 +1300,8 @@ fn wp942_back_out_belongs_to_the_judged_control() {
     };
     assert_eq!(args("--judged-control"), Ok(false));
     assert_eq!(args("--judged-control --back-out"), Ok(true));
-    for options in ["--back-out", "--site-ladders --back-out"] {
-        let error = args(options).unwrap_err();
-        assert!(error.contains("`--back-out` requires `--judged-control`"), "{error}");
-    }
+    let error = args("--site-ladders --back-out").unwrap_err();
+    assert!(error.contains("`--back-out` requires `--judged-control`"), "{error}");
 }
 
 /// The outcome digest is for a run with the compiled comparison behind it, and
@@ -1299,7 +1320,7 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
     };
     for (options, want) in [
         ("--judged-control", (DigestUse::Off, false)),
-        ("--outcome-digest off", (DigestUse::Off, false)),
+        ("--site-ladders --outcome-digest off", (DigestUse::Off, false)),
         ("--judged-control --outcome-digest first", (DigestUse::First, false)),
         ("--judged-control --outcome-digest only", (DigestUse::Only, false)),
         (
@@ -1311,7 +1332,6 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
     }
     for (options, why) in [
         ("--judged-control --outcome-digest all", "takes `off`, `first` or `only`"),
-        ("--outcome-digest first", "requires `--judged-control`"),
         ("--site-ladders --outcome-digest first", "requires `--judged-control`"),
         ("--judged-control --records-only --outcome-digest only", "excludes `--records-only`"),
         ("--judged-control --cross-check-compiled", "requires `--outcome-digest first`"),
@@ -1343,9 +1363,8 @@ fn wp827_only_the_judged_control_takes_the_trial_switch() {
     let base = "--db c.json --owned /s --from legacy --to acme";
     assert!(given(&format!("migrate run {base} --judged-control")));
     for line in [
-        "migrate run",
         "migrate run --site-ladders",
-        "migrate run --judge-rounds 7",
+        "migrate run --site-ladders --judge-rounds 7",
         "migrate survey",
     ] {
         assert!(!given(&format!("{line} {base}")), "{line}");
@@ -1370,8 +1389,6 @@ fn wp794_records_only_is_for_a_run_that_would_compare() {
         // The names of the symbols are for the comparison alone.
         assert_eq!(args.run.symbols.is_none(), records_only, "{options}");
     }
-    let alone = run("--records-only").unwrap_err().to_string();
-    assert!(alone.contains("requires `--judged-control` or `--site-ladders`"), "{alone}");
     for more in [
         "--compiler /a=/b",
         "--allow-not-compiled /a",
@@ -1399,16 +1416,14 @@ fn wp799_hold_unseen_rows_is_for_a_run_that_compares() {
         let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
         assert_eq!(args.hold_unseen_rows, hold, "{options}");
     }
-    for options in ["--hold-unseen-rows", "--judged-control --records-only --hold-unseen-rows"] {
-        let error = run(options).unwrap_err().to_string();
-        assert!(error.contains("`--hold-unseen-rows` requires"), "{options}: {error}");
-    }
+    let error = run("--judged-control --records-only --hold-unseen-rows").unwrap_err().to_string();
+    assert!(error.contains("`--hold-unseen-rows` excludes `--records-only`"), "{error}");
 }
 
 /// `spec/landed/migrate/WP-952.md` §1: `--steps` is a second name of `--policy`.
 #[test]
 fn wp952_steps_is_a_second_name_of_the_policy() {
-    for command in ["migrate survey", "migrate run"] {
+    for command in ["migrate survey", "migrate run --judged-control"] {
         let run = |options: &str| {
             let base = "--db c.json --owned /s --from legacy --to acme";
             let line = format!("{command} {base} {options}");

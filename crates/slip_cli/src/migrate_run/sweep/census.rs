@@ -426,12 +426,9 @@ mod tests {
             refutations: vec![],
             held: BTreeMap::new(),
             winner: Some(Winner {
-                carried: None,
                 set_id: slip_model::hash::content_digest(&set.to_bytes()),
                 set,
                 final_image: None,
-                sites: BTreeSet::new(),
-                rejected: None,
             }),
             stop: "refusal_free".into(),
             pins: BTreeSet::new(),

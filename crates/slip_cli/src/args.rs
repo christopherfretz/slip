@@ -116,7 +116,6 @@ pub const DEFAULT_LOCATE: u64 = 16;
 
 /// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
 pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
-pub const DEFAULT_MIGRATE_JUDGE_ROUNDS: u64 = 4;
 /// `--look-past` (WP-950).
 const DEFAULT_LOOK_PAST: u64 = 2;
 
@@ -611,15 +610,9 @@ pub struct MigrateRunArgs {
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub max_rounds: u64,
-    /// `--max-pins`: stop with `max_pins` before the pins in force pass it (design
-    /// 09 §11.3; WP-295). Absent, the harness measures past the budget.
-    pub max_pins: Option<u64>,
-    /// An explicit budget, including zero, bounds residue before any reader withdrawal.
-    pub residue_budget: Option<u64>,
-    /// Total post-image judge pass limit. Zero uses C-plan only.
     pub passes: u64,
+    /// Total post-image judge pass limit.
     pub judge_rounds: u64,
-    pub site_ladders: bool,
     pub judged_control: bool,
     /// `--back-out`: after a rejected search units stay and the run plans again.
     /// Without it one plan is searched and a rejection ends the run (WP-942).
@@ -1774,7 +1767,7 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     // The bare opt-in selects two passes. Preserve the existing argument
-    // checks for duplicates, zero, malformed counts and non-ladder runs.
+    // checks for duplicates, zero, malformed counts and a run that names no search.
     let mut expanded = Vec::new();
     for (i, arg) in args.iter().enumerate() {
         expanded.push(arg.clone());
@@ -1808,8 +1801,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--policy",
         "--steps",
         "--max-rounds",
-        "--max-pins",
-        "--residue-budget",
         "--passes",
         "--judge-rounds",
         "--look-past",
@@ -1875,10 +1866,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = steps_file(&values)?;
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
-    let max_pins = values.number("--max-pins", 0)?;
-    let residue_budget = values.number("--residue-budget", 0)?;
     let judged_control = values.flag("--judged-control");
-    let site_ladders = judged_control || values.flag("--site-ladders");
+    if !judged_control && !values.flag("--site-ladders") {
+        return usage("`migrate run` needs `--judged-control` or `--site-ladders`");
+    }
     let back_out = values.flag("--back-out");
     if back_out && !judged_control {
         return usage("`--back-out` requires `--judged-control`");
@@ -1892,24 +1883,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     let look_past = look_past.unwrap_or(DEFAULT_LOOK_PAST);
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
-    if no_old_spelling_aliases && !site_ladders {
-        return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
-    }
     let compilers = parse_compilers(&values)?;
     let unconfirmed: Vec<_> =
         values.all("--publish-unconfirmed").map(|v| v.as_encoded_bytes().to_vec()).collect();
-    if !unconfirmed.is_empty() && !site_ladders {
-        return usage("`--publish-unconfirmed` requires `--site-ladders`");
-    }
-    if compilers != Compilers::default() && !site_ladders {
-        return usage(
-            "`--compiler`, `--allow-not-compiled` and `--allow-not-asked` require `--site-ladders`",
-        );
-    }
     let records_only = values.flag("--records-only");
-    if records_only && !site_ladders {
-        return usage("`--records-only` requires `--judged-control` or `--site-ladders`");
-    }
     if records_only && (compilers != Compilers::default() || !unconfirmed.is_empty()) {
         return usage(
             "`--records-only` compares nothing: it excludes `--compiler`, \
@@ -1917,27 +1894,15 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         );
     }
     let hold_unseen_rows = values.flag("--hold-unseen-rows");
-    if hold_unseen_rows && (!site_ladders || records_only) {
-        return usage(
-            "`--hold-unseen-rows` requires `--judged-control` or `--site-ladders`, \
-             and excludes `--records-only`",
-        );
+    if hold_unseen_rows && records_only {
+        return usage("`--hold-unseen-rows` excludes `--records-only`");
     }
     let (outcome_digest, cross_check_compiled) =
         parse_digest_use(&values, judged_control && !records_only)?;
     let spelling_query = parse_spelling_query(&values, judged_control)?;
     let passes = values.number("--passes", 1)?;
-    if passes.is_some() && !site_ladders {
-        return usage("`--passes` requires `--site-ladders`");
-    }
-    let judge_rounds = values.number("--judge-rounds", u64::from(site_ladders))?.unwrap_or(match (
-        judged_control,
-        site_ladders,
-    ) {
-        (true, _) => 40,
-        (_, true) => 3,
-        _ => DEFAULT_MIGRATE_JUDGE_ROUNDS,
-    });
+    let judge_rounds =
+        values.number("--judge-rounds", 1)?.unwrap_or(if judged_control { 40 } else { 3 });
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1951,10 +1916,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let mut run = values.run()?;
     // The second judge pairs symbols by the front end's names of them. With
     // `--records-only` there is none, and nothing says whose names they are.
-    if site_ladders
-        && !records_only
-        && let (Some(from), Some(to)) = (from.to_str(), to.to_str())
-    {
+    if !records_only && let (Some(from), Some(to)) = (from.to_str(), to.to_str()) {
         run.symbols = Some((from.to_owned(), to.to_owned()));
     }
     Ok(Invocation::MigrateRun(MigrateRunArgs {
@@ -1971,11 +1933,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         unlisted_readonly,
         policy,
         max_rounds,
-        max_pins,
-        residue_budget,
         passes: passes.unwrap_or(1),
         judge_rounds,
-        site_ladders,
         judged_control,
         back_out,
         look_past,
