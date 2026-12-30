@@ -121,6 +121,23 @@ int main() {{ return 1 + ask<legacy::Node>() + ask<legacy::Leaf>(); }}
     stops("template-new", &main, [101, 7]);
 }
 
+/// The argument `X` brings the `touch` that the call takes, and `in`, which the front end
+/// does not search, has none.
+#[test]
+fn a_call_of_a_mover_with_a_place_in_a_nested_namespace_moves() {
+    let program = |nested: &str| {
+        format!(
+            "namespace legacy {{ struct X {{}};
+template <class T> int touch(X, void (T::*)()) {{ return 7; }}
+namespace in {{ struct Node {{ void f() {{}} void f() const {{}} }}; {nested} }} }}
+int main() {{ return touch(legacy::X{{}}, &legacy::in::Node::f); }}
+"
+        )
+    };
+    moves("nested", &program(""));
+    stops("nested-same", &program("inline int touch(int) { return 50; }"), [7, 7]);
+}
+
 /// An operator is a name like another. The `operator<<` of `acme` is better than the one
 /// outside, and g++ finds it for the image (50).
 #[test]
