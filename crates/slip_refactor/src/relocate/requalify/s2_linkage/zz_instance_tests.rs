@@ -1,11 +1,11 @@
-//! Review probe: which declared-only instances of a function template have a
-//! row in the front end's record.
+//! Review probe: a declared-only instance with no name has no row in the front
+//! end's record, and the facade has to say so, not "none".
 use super::*;
 use crate::case_scratch::Scratch;
 use slip_kiln::{ParseOptions, tree::Tree};
 
 #[test]
-fn zz_a_declared_only_instance_has_a_row() {
+fn zz_an_instance_without_a_name_is_not_answered() {
     let source = "namespace legacy {
         struct Arg {};
         template <class T> T dv();
@@ -36,7 +36,15 @@ fn zz_a_declared_only_instance_has_a_row() {
                 }
             }
             eprintln!("zz rows: {said:#?}");
-            assert!(said.iter().all(|s| s.ends_with("Ok(1)")), "{said:#?}");
+            said.sort();
+            said.dedup();
+            assert_eq!(
+                said,
+                [
+                    "legacy::dv<legacy::Arg>(): Err(NoRow)",
+                    "legacy::vis<legacy::Arg>(legacy::Arg): Ok(1)",
+                ]
+            );
         })
         .unwrap();
     ran.unwrap()
