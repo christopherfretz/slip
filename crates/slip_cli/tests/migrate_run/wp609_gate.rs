@@ -271,13 +271,16 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
         for (mode, options) in MODES {
             let main = format!("{SPLIT}{ARRAY}");
             let end = migrate(&format!("cleared-{mode}"), standard, options, STAYS, &main);
-            assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
+            // A reader that the comparison accepts is not for the gate.
+            let for_the_gate = u64::from(options.is_empty());
+            assert_eq!(get_u64(&end.gate, "nomination_only"), Some(for_the_gate), "{:?}", end.gate);
             if !options.is_empty() {
                 // The compiler finds the code equal; the records alone hold it.
                 assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.out);
                 let records = [options, &["--records-only"]].concat();
                 let end =
                     migrate(&format!("cleared-{mode}-records"), standard, &records, STAYS, &main);
+                assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
                 assert_eq!(end.exits, (7, None), "{mode} {standard}");
                 end.is_held(&format!("{mode} {standard}: {}", end.out));
                 continue;

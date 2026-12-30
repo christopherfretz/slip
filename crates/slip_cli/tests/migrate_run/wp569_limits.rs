@@ -137,8 +137,16 @@ fn withheld(
         names.push(main.file_name().unwrap().to_str().unwrap());
         assert_eq!(get_str(reader, "state"), Some("mismatch"), "{tag}: {reader:?}");
         let reason = get_field(reader, "reason").unwrap();
-        assert_eq!(get_str(reason, "reason"), Some("undecided"), "{tag}: {reader:?}");
+        // On the records alone the row itself is the reason.
+        let (why, kind) = match detail {
+            Some(_) => ("undecided", None),
+            None => ("finding", Some("derived_indeterminate")),
+        };
+        assert_eq!(get_str(reason, "reason"), Some(why), "{tag}: {reader:?}");
         assert_eq!(get_str(reason, "detail"), detail, "{tag}: {reader:?}");
+        if kind.is_some() {
+            assert_eq!(get_str(reason, "kind"), kind, "{tag}: {reader:?}");
+        }
     }
     assert_eq!(names, unaccepted, "{tag}");
 }
