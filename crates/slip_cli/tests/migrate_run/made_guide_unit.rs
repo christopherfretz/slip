@@ -199,6 +199,33 @@ fn a_template_of_a_read_only_header_stays() {
     assert_eq!(image, expected);
 }
 
+/// The guide of a read-only alias template, formed from a guide that owned code writes.
+/// The written one is text and stays with its class template; the formed one stays with
+/// the alias. Published before WP-993 with the same bytes.
+#[test]
+fn a_guide_formed_for_a_read_only_alias_stays() {
+    let guide = "template <Sink S> Writer(S&) -> Writer<S>;";
+    let class = unconstrained().replace("S& s)", "S& s, int = 0)");
+    let header = format!("#pragma once\n{}", moving(&format!("{class}{ALIAS}")));
+    let main = format!(
+        "#include \"dep/w.h\"\n{COUNTER}namespace legacy::proj {{\n{guide}\n\
+         inline int one() {{ return 1; }}\n}}\n\
+         int main() {{ Counter c; legacy::proj::W w(c); w.write(legacy::proj::one()); \
+         return c.n == 1 ? 0 : 1; }}\n"
+    );
+    let ran = run("read-only-alias", "", &[("m.cpp", &main), ("dep/w.h", &header)]);
+    assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{}", ran.said);
+    assert_eq!(value_of(&ran.root, "src", &["m.cpp"], STANDARD), 0);
+    apply(&ran.root);
+    assert_eq!(value_of(&ran.root, "src", &["m.cpp"], STANDARD), 0);
+    let kept = format!("}} namespace legacy::proj {{ {guide} }} namespace acme::proj {{");
+    let expected = main
+        .replace("namespace legacy::proj {", "namespace acme::proj {")
+        .replace(guide, &kept)
+        .replace("legacy::proj::one", "acme::proj::one");
+    assert_eq!(fs::read_to_string(ran.root.join("src/m.cpp")).unwrap(), expected);
+}
+
 /// A template that a steps file keeps: the guide stays with it. The run ends as it does
 /// for the same program without deduction, for a row that nothing decides.
 #[test]

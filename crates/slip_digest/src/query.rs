@@ -34,7 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
@@ -1089,9 +1089,9 @@ fn guide_of(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> Option<DeclId> {
 /// Whether `d` is a deduction guide that Kiln marks `IMPLICIT`, the function
 /// template of one, or a specialisation of either: one made from a
 /// constructor, for an aggregate or as the copy deduction candidate, or
-/// formed from such a guide. What the digest writes for a guide goes by this
-/// mark (`operands::ledger`, `bodies`). Which guides have no text is
-/// [`is_made_guide`].
+/// formed from such a guide. What the digest itself decides about a guide goes
+/// by this mark (`owned`, `operands::ledger`, `bodies`). Which guides have no
+/// text is [`is_made_guide`].
 pub(crate) fn is_marked_guide(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> bool {
     guide_of(ast, d).is_some_and(|guide| ast.decls.get(guide).has(DeclFlags::IMPLICIT))
 }
@@ -1104,23 +1104,17 @@ pub(crate) fn is_marked_guide(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> boo
 /// another guide, for an alias template or for a class that inherits
 /// constructors, has the mark of that other guide, so one formed from a
 /// written guide has none. Its link to the guide it was formed from tells it
-/// apart (`Ast::instantiated_from`). A written guide that is instantiated
-/// with the class around it has such a link too, but as a member of a
-/// specialisation: that one is text.
+/// apart. A written guide that is instantiated with the class around it has
+/// a link of another kind, as a member of a specialisation: that one is text.
 #[must_use]
 pub fn is_made_guide(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> bool {
-    let Some(guide) = guide_of(ast, d) else { return false };
-    let member = |x: DeclId| {
-        matches!(ast.templ_link(x).get(), Some((TemplLinkKind::MemberOfSpecialization, _)))
-    };
-    let template = ast.spec_info(d).map_or(d, |(_, spec)| spec.template);
-    is_marked_guide(ast, guide)
-        || (!member(guide)
-            && !member(template)
-            && ast
+    guide_of(ast, d).is_some_and(|guide| {
+        is_marked_guide(ast, guide)
+            || ast
                 .templates
                 .instantiated_from_map(guide)
-                .is_some_and(|from| ast.decls.get(from).kind() == DeclKind::CXXDeductionGuide))
+                .is_some_and(|from| ast.decls.get(from).kind() == DeclKind::CXXDeductionGuide)
+    })
 }
 
 /// Whether declarations of `kind` have no ownership row of their own:
