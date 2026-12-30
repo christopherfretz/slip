@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::Digest;
 
 use super::super::{Value, json_obj, json_u64};
-use super::{Answer, Covered, Digested, NameText};
+use super::{Answer, Covered, Digested, TextRows};
 
 /// What the digest says of one reader that verify refuses. It accepts nobody by
 /// itself: the list of the image knows what refuses the reader, and decides.
@@ -22,16 +22,16 @@ pub struct Over {
     /// Why the cross-check does not confirm the reader, where its answer is no refusal;
     /// `None`: it does, or there is none ([`super::not_confirmed`]).
     pub unconfirmed: Option<String>,
-    /// The rows that the line `waive-class name-text` can accept.
-    pub name_text: NameText,
+    /// The rows for whose texts the reader can be accepted ([`super::by_texts`]).
+    pub texts: TextRows,
 }
 
 impl Over {
     /// Whether the compiled comparison is asked: as of any reader that the digest
     /// accepts, or does not. What it says matters for no other than these.
     pub fn asks_compiler(&self, uses: super::Use) -> bool {
-        let named = !self.digest.name_text.is_empty() && self.said.is_err();
-        self.said.is_ok() && uses.asks_compiler(true) || named && uses.asks_compiler(false)
+        let texts = !self.digest.texts.is_empty() && self.said.is_err();
+        self.said.is_ok() && uses.asks_compiler(true) || texts && uses.asks_compiler(false)
     }
 
     /// Why the reader stays refused though its digest is equal; `Ok`: the digest

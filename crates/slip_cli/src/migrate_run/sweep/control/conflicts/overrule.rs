@@ -3,7 +3,8 @@
 //! of a reader decides whether the digest may speak for it, so this is asked here.
 
 use super::*;
-use crate::migrate_run::second::{Overruled, Refusing};
+use crate::migrate_run::second::{Digested, Overruled, Refusing, TextRows};
+use crate::migrate_run::waive;
 
 /// Why the digest does not speak for a reader of which it reads the same.
 const LOST: &str = "it has no verdict";
@@ -33,20 +34,33 @@ impl Judged<'_> {
         Ok(())
     }
 
-    /// What the digest says of `reader`, if verify refuses it for rows of the class
-    /// `proof` alone and the line `waive-class name-text` can accept it.
-    pub(super) fn over_name_text(&self, reader: Digest, index: &Index<'_>) -> Option<&Over> {
-        let over = self.m.verdict.over.get(&reader).filter(|over| !over.name_text.is_empty())?;
+    /// The rows of `reader` that differ by the texts of strings, and its digest, if a judge
+    /// can accept it for them (WP-963, WP-982) and nothing speaks against it but these,
+    /// whatever verify left undecided there. Verify can refuse it too, for rows of the
+    /// class `proof` alone (WP-979).
+    pub(super) fn changed_texts(
+        &self,
+        reader: Digest,
+        index: &Index<'_>,
+    ) -> Option<(&TextRows, &Digested)> {
+        if let Some(refusal) = self.m.verdict.emitted.get(&reader) {
+            let alone = !refusal.texts.is_empty()
+                && self.m.rows.of(reader).all(|(_, reason, ..)| reason == "unverified")
+                && !index.found.contains_key(&reader);
+            return Some((&refusal.texts, refusal.digest.as_ref().filter(|_| alone)?));
+        }
+        let over = self.m.verdict.over.get(&reader).filter(|over| !over.texts.is_empty())?;
         self.by_proof(reader, &self.own_rows(reader, index, None)).ok()?;
-        Some(over)
+        Some((&over.texts, &over.digest))
     }
 
     /// The readers that the digest accepts over the records, and those that stay
-    /// refused though it is equal. `agree`: the search has one answer for each reader.
-    pub(super) fn overruled(&self, agree: bool) -> Result<Overruled> {
+    /// refused though it is equal. With them those that are accepted without a line for the
+    /// texts that differ in them (WP-982). `agree`: the search has one answer for each reader.
+    pub(super) fn overruled(&self, agree: bool) -> Result<(Overruled, waive::Accepted)> {
         let mut out = Overruled::default();
         if self.accepted {
-            return Ok(out);
+            return Ok((out, waive::Accepted::default()));
         }
         let refused = self.refused();
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
@@ -65,14 +79,22 @@ impl Judged<'_> {
                 Err(why) => drop(out.refused.insert(reader, (main, why))),
             }
         }
+        let texts = refused.iter().map(|&reader| {
+            let alone = self.changed_texts(reader, &index).is_some();
+            (reader, self.main(&reader), self.said_of(reader, false), alone)
+        });
+        let mut by_rule = waive::by_rule(texts);
         // With nobody else against it the image has to be one that could be published.
-        let left = refused.iter().any(|reader| !out.is(*reader));
+        let of_texts = by_rule.readers();
+        let is = |reader: &Digest| out.is(*reader) || of_texts.contains(reader);
+        let left = !refused.iter().all(is);
         let but_for = self.m.but_for.as_ref().filter(|_| agree);
-        if !left && !but_for.is_some_and(|readers| readers.iter().all(|id| out.is(*id))) {
+        if !left && !but_for.is_some_and(|readers| readers.iter().all(is)) {
             let all = std::mem::take(&mut out.accepted).into_iter();
             out.refused.extend(all.map(|(id, (main, _))| (id, (main, IMAGE.to_owned()))));
+            by_rule = waive::Accepted::default();
         }
-        Ok(out)
+        Ok((out, by_rule))
     }
 
     /// Every row for which verify refuses `reader`: the ones that it left undecided do

@@ -280,9 +280,10 @@ fn refused_as_without(tag: &str, main: &str, digest: &str, component: &[&str]) -
     with
 }
 
-/// A string of the tokens as they are written, which the edits change.
+/// Beside a string of the tokens as they are written, which the edits change, the line is
+/// needed for the name's text, and accepts the reader (`spec/landed/migrate/WP-982.md` §1).
 #[test]
-fn wp963_a_written_name_in_a_string_is_refused() {
+fn wp982_a_written_name_in_a_string_needs_the_line_beside_a_name() {
     let main = JOB.replace(
         "int main()",
         "#define CHECK(x) ((x) ? 0 : (fail(#x), 1))\n\
@@ -290,8 +291,17 @@ fn wp963_a_written_name_in_a_string_is_refused() {
          int checked() { return CHECK(legacy::g() == 7); }\nint main()",
     );
     for digest in MODES {
-        let items = refused_as_without("spelled", &main, digest, &["spelled_text"]);
-        assert_eq!(what(&items[0])[0], "proof");
+        let root = root("spelled", "c++17", digest);
+        let program = program(&root, "c++17", digest, &main);
+        let items = program.refused("");
+        assert_eq!(items.iter().map(what).collect::<Vec<_>>(), [CLASS]);
+        let rows = components(&items[0]);
+        assert!(rows.contains(&vec!["spelled_text".to_owned()]), "{rows:?}");
+        let (out, summary) = program.published(LINE);
+        assert_eq!(waived(&summary).0, [1, 1], "{out}");
+        let told = get_field(&summary, "accepted_spelled_text").unwrap();
+        assert_eq!(get_u64(told, "rows"), Some(1), "{out}");
+        assert_eq!(text(&super::rows(told, "items")[0], "name"), "checked()");
     }
 }
 
