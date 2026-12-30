@@ -253,7 +253,7 @@ const SAME_LIST: &str = r#"@@ -1,8 +1,16 @@
 +int main() { return acme::proj::reg::registered == 3 ? 0 : 1; }
 "#;
 
-const SAME_SOURCE: &str = r#"@@ -1,7 +1,7 @@
+const SAME_SOURCE: &str = r"@@ -1,7 +1,7 @@
 -namespace legacy { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
 +namespace acme { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
  namespace {
@@ -263,4 +263,4 @@ const SAME_SOURCE: &str = r#"@@ -1,7 +1,7 @@
  } }
 -int main() { return legacy::proj::reg::registered == 1 ? 0 : 1; }
 +int main() { return acme::proj::reg::registered == 1 ? 0 : 1; }
-"#;
+";

@@ -3040,8 +3040,8 @@ mod tests {
         let scopes: Vec<_> = list.iter().map(|u| u.scope.as_deref()).collect();
         assert_eq!(scopes, [None, Some(&b"/t/p.h"[..]), Some(b"/t/q.h"), None]);
         let ids: Vec<_> = list.iter().map(|u| u.unit_id(b"/t/a.cpp")).collect();
-        let scoped = |file: &[u8]| local_unit_key(&key, file);
-        assert_eq!(ids, [scoped(b"/t/a.cpp"), scoped(b"/t/p.h"), scoped(b"/t/q.h"), key]);
+        let id_in = |file: &[u8]| local_unit_key(&key, file);
+        assert_eq!(ids, [id_in(b"/t/a.cpp"), id_in(b"/t/p.h"), id_in(b"/t/q.h"), key]);
     }
 
     /// Design 232r §3.1: one unit read with two sets of flags fails the extract closed;
