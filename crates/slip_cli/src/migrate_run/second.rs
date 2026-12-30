@@ -385,11 +385,11 @@ impl Covered {
     }
 }
 
-/// Why the answer of the cross-check does not confirm a reader that verify cannot
-/// decide and only the digest accepted, where it is no refusal of its own; `None`:
-/// it does. The reader ends as without a digest, so the answer has to be
-/// [`Covered`], and nothing in `found` against it ([`found_in`]). A command that was
-/// not compiled confirms nobody.
+/// Why the answer of the cross-check does not confirm a reader that only the digest
+/// accepted, where it is no refusal of its own; `None`: it does. Verify cannot decide
+/// the reader, or refuses it (WP-979). It ends as without a digest, so the answer has
+/// to be [`Covered`], and nothing in `found` against it ([`found_in`]). A command that
+/// was not compiled confirms nobody.
 fn not_confirmed(
     reader: Digest,
     answer: Option<&Answer>,
@@ -934,8 +934,16 @@ impl Second {
         // They are no answers of the image until something accepts the reader.
         for (reader, over) in &mut over {
             over.answer = answers.remove(reader);
-            over.name_text =
-                by_name_text(&over.digest, how, Some(Left::Refused), over.answer.as_ref());
+            // Of a reader that it refuses verify lists no undecided row, and it does not
+            // write that nothing found differs. What was found is in the equal digest.
+            let rows = (&OpenRows::default(), self.hold);
+            let unconfirmed = || not_confirmed(*reader, over.answer.as_ref(), rows, |_| None);
+            over.unconfirmed = self.digests.cross_check.then(unconfirmed).flatten();
+            // No line accepts a reader that the cross-check does not confirm.
+            if over.unconfirmed.is_none() {
+                over.name_text =
+                    by_name_text(&over.digest, how, Some(Left::Refused), over.answer.as_ref());
+            }
         }
         verdict.over = over;
         images.forget(id, basis.selected.iter().map(|o| o.id));
@@ -1276,7 +1284,8 @@ fn over_records(
             let why = || Some("the front end reads no file that the image changes".to_owned());
             if unread { Err(why()) } else { Ok(covered) }
         });
-        Some((id, Over { digest, said, answer: None, name_text: NameText::default() }))
+        let name_text = NameText::default();
+        Some((id, Over { digest, said, answer: None, unconfirmed: None, name_text }))
     };
     readers.iter().filter_map(ask).collect()
 }

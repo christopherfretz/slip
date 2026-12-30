@@ -19,6 +19,9 @@ pub struct Over {
     pub said: Result<Covered, Option<String>>,
     /// What the compiled comparison says, if it was asked.
     pub answer: Option<Answer>,
+    /// Why the cross-check does not confirm the reader, where its answer is no refusal;
+    /// `None`: it does, or there is none ([`super::not_confirmed`]).
+    pub unconfirmed: Option<String>,
     /// The rows that the line `waive-class name-text` can accept.
     pub name_text: NameText,
 }
@@ -40,7 +43,13 @@ impl Over {
                 let kind = super::DigestKind::of_check(*differs, *failed);
                 Some(Err(kind.check_words("the outcome digest is equal", why)))
             }
-            (Ok(covered), _) => Some(Ok(covered)),
+            (Ok(covered), _) => {
+                Some(match &self.unconfirmed {
+                    None => Ok(covered),
+                    Some(why) => Err(super::DigestKind::Unanswered
+                        .check_words("the outcome digest is equal", why)),
+                })
+            }
         }
     }
 }

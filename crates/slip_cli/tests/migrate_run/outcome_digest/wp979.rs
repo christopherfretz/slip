@@ -42,6 +42,15 @@ const MESSAGE_ROWS: [&str; 3] = [
     "Removed legacy::Ctx::<static_assert>",
 ];
 
+/// The same, with a string made from a name.
+const NAMED: &str = "#include \"dep/dep.h\"
+void fail(const char *) {}
+namespace legacy {
+struct Ctx { METHOD(bool, blocked, (const vend::Handle &)) };
+int check(int x) { if (x) fail(__PRETTY_FUNCTION__); return x; }
+}
+int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) ? 1 : legacy::check(0); }\n";
+
 /// A run of one program, whose commands have the standard `standard`.
 struct Run<'a> {
     tag: &'a str,
@@ -235,17 +244,10 @@ fn wp979_the_cross_check_can_refuse() {
 /// decide.
 #[test]
 fn wp979_a_name_in_a_string_needs_the_line() {
-    let main = "#include \"dep/dep.h\"
-void fail(const char *) {}
-namespace legacy {
-struct Ctx { METHOD(bool, blocked, (const vend::Handle &)) };
-int check(int x) { if (x) fail(__PRETTY_FUNCTION__); return x; }
-}
-int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) ? 1 : legacy::check(0); }\n";
     let dep = format!("void fail(const char *);\n{TEXT}{METHOD}{STAYS}");
     for standard in STANDARDS {
         for mode in MODES {
-            let mut run = Run::new("name", standard, &dep, main);
+            let mut run = Run::new("name", standard, &dep, NAMED);
             let ended = run.by(of_clang, &mode);
             assert_eq!(ended.table("refused", "equal_in_core"), 1, "{}", ended.out);
             assert_eq!(items(&ended), [["change/name_text", "name_text"]], "{}", ended.out);
@@ -575,4 +577,49 @@ fn wp979_a_use_that_emits_nothing_leaves_the_digest_equal() {
             assert_eq!(ended.table("refused", "unknown"), 1, "{}", ended.out);
         }
     }
+}
+
+/// Under the cross-check a command that is not compiled confirms nobody, so a reader that
+/// verify refuses stays refused (WP-953 §3). `--allow-not-compiled` does not release it.
+/// Without the cross-check the digest decides alone, and the image is published.
+#[test]
+fn wp979_a_command_that_is_not_compiled_confirms_nobody() {
+    for (n, (run, expected)) in Run::equal("absent", STANDARD).into_iter().enumerate() {
+        let files = [("m.cpp", run.main), ("dep/dep.h", &*run.dep)];
+        let case = Case::new(&format!("wp979-absent-{n}"), &files);
+        for mode in MODES {
+            let ended = not_compiled("over", &case, &[&mode[..], &[CROSS]].concat());
+            assert_eq!(listed_kinds(&ended), kinds(expected), "{}", ended.out);
+            let words = format!(
+                "the outcome digest is equal, and the cross-check has no answer: {ABSENT} is not \
+                 on this machine"
+            );
+            assert_eq!(but_refused(&ended), [words], "{}", ended.out);
+            assert!(overruled(&ended).is_empty(), "{}", ended.out);
+            for key in ["decided_by_digest_over_records", "front_end_reading_only"] {
+                assert_eq!(ended.count(key), Some(0), "{key}: {}", ended.out);
+            }
+            let alone = not_compiled("over-alone", &case, &mode);
+            run.published(&alone);
+            for key in ["decided_by_digest_over_records", "front_end_reading_only"] {
+                assert_eq!(alone.count(key), Some(1), "{key}: {}", alone.out);
+            }
+            let named = expected.iter().map(|row| (*row).to_owned()).collect();
+            assert_eq!(overruled(&alone), [("m.cpp", named)], "{}", alone.out);
+        }
+    }
+}
+
+/// Nor does the line `waive-class name-text` accept such a reader under the cross-check.
+#[test]
+fn wp979_no_line_accepts_what_the_cross_check_does_not_confirm() {
+    let dep = format!("#pragma once\nvoid fail(const char *);\n{TEXT}{METHOD}{STAYS}");
+    let line = "waive-class name-text \"names in the log only\"\n";
+    let case = Case::with_policy("wp979-line", line, &[("m.cpp", NAMED), ("dep/dep.h", &dep)]);
+    for mode in MODES {
+        let ended = not_compiled("line", &case, &[&mode[..], &[CROSS]].concat());
+        assert_eq!(listed_kinds(&ended), kinds(&MESSAGE_ROWS), "{}", ended.out);
+    }
+    let alone = not_compiled("line-alone", &case, &ONLY);
+    assert_eq!((alone.code, &alone.conflicts), (0, &None), "{}", alone.out);
 }
