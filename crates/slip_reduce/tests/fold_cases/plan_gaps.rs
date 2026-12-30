@@ -102,7 +102,7 @@ fn wp992_an_unplaced_unit_that_a_lookup_finds_is_listed() {
 /// A reader whose extract refused it, or that failed with `said`.
 fn failed(observer: Digest, said: &str) -> Vec<u8> {
     let mut shard = shard_value(observer, Phase::Map, None, None);
-    shard.inputs = None;
+    (shard.round, shard.inputs) = (0, None);
     shard.outcome.status = Status::Failed;
     shard.outcome.message = said.to_owned();
     shard.to_bytes()
@@ -148,7 +148,8 @@ fn wp992_a_plan_is_made_without_a_reader_whose_extract_refused_it() {
             &mut options(list),
         )
     };
-    assert!(matches!(check(true), Ok(BasisCheckOutcome::Fresh(_))));
+    let fresh = check(true);
+    assert!(matches!(fresh, Ok(BasisCheckOutcome::Fresh(_))), "{fresh:?}");
     assert!(check(false).is_err());
     for (said, list) in [(SAID, false), ("the worker crashed", true), ("a unit_unknown: b", true)] {
         let end = fold(&with(said), &store, &NoFiles, &mut options(list)).unwrap_err();
