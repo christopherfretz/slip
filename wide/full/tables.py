@@ -7,7 +7,8 @@
    while at least nine tenths of the most workers ran), workers at once, the largest worker and
    the largest sum (samples.tsv), the top process's memory at its end and its
    CPU, how the jobs ended. A phase that was cut has no record: its units are
-   counted from its shards, its CPU per unit is not known.
+   counted from its shards, its CPU per unit is not known. Units and CPU are those
+   of the completed jobs only.
 2. Every stretch in which no worker phase runs: between which phases, wall and
    CPU of the top process, its memory at the end and its highest within.
 """
@@ -69,8 +70,9 @@ for f in glob.glob(out + '/store/runs/*/*.run'):
     d = json.loads(subprocess.run([slip, 'dump', f], check=True, capture_output=True).stdout)['sections']
     jobs, begun = d.get('jobs', []), int(begun) / 1e9
     seen.add((phase, r))
-    phases.append((begun, begun + int(d['run']['wall_ns']) / 1e9, name(phase, int(r)), len(jobs),
-                   sum(int(j['cpu_ns']) for j in jobs) / 1e9,
+    whole = [j for j in jobs if j['end'] == 'completed']
+    phases.append((begun, begun + int(d['run']['wall_ns']) / 1e9, name(phase, int(r)), len(whole),
+                   sum(int(j['cpu_ns']) for j in whole) / 1e9,
                    dict(collections.Counter(str(j['end']) for j in jobs))))
 phases.sort()
 last = max([p[1] for p in phases] or [start])

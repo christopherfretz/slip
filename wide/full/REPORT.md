@@ -1,8 +1,8 @@
-@@LINE1@@
+top process, one pass over clang, 3b622cbc1620 + unreviewed bf2e8ad08a52, dc7f00c5fbfb, 937351a1f66f, 1b58166e137c: units 1,224 of 1,243; closed over clang y; cut at phase plan step 1 (205 of 1,224 units planned) after 158 min (first plan round ended n, expected so from minute 32 by the units per minute; a judgment ended n); top process memory GiB at the end of each phase: survey 0.03; survey placements discover 0.7, check 0.8, rediscover 4.1; qualified survey 4.1; plan 1 placements discover 8.4, check 8.9, rediscover 9.2; plan step (cut) 9.2, peak 9.2 (MiB per unit 7.7); alone, s by stretch: start 1.6; after survey 32.6; after its discover 0.5, check 3.0, rediscover 20.5; after qualified survey 112.3; after plan discover 0.7, check 0.4, rediscover 3.8; all 175.3; against 150 / 192 units: the step that grew most: after the qualified survey (reads the waived findings twice, folds), 125 x for 6.4 x the units of 192 (another section, empty destination; no seconds exist for 150, there memory 14 x for 8.2 x the units); function carrying it: slip_cli::migrate_run::placement::Report::validate_plan 46 %; workers at once 64, largest worker GiB 1.5, machine peak GiB 67.1; CPU s per unit by phase: survey 32.2, its placements 17.6, qualified survey 107.8, plan placements 94.9, plan step 135.6 (first 205 units); at 7,600 units by these points: memory about 57 to 74 GiB, alone about 0.3 to 0.4 hours, both without plan reading and judgments; real time used: 2:58 of 3:15
 
-**The first plan round did not end, and this run could not have reached it.** @@CUT@@ Not the top process held it up but a few slow units: see "What held the run up". So everything below is about the pass up to the plan step. The plan step itself, the reading of the plans, the images and the judgments are not measured here; `wide/top` of `probes/wide-top` has them for up to 384 units of another section.
+**The first plan round did not end, and this run could not have reached it.** It was stopped as planned, at minute 158 inside plan step 1, when 205 of the 1,224 units had their plan. By the units per minute this was to be expected from minute 32 on; the run went on without a restart. Not the top process held it up but a few slow units: see "What held the run up". So everything below is about the pass up to the plan step. The end of the plan step, the reading of the plans, the images and the judgments are not measured here; `wide/top` of `probes/wide-top` has them for up to 384 units of another section.
 
-**The top process is no problem of time up to here, but one of memory.** It was alone for @@ALONE@@ of @@WALL@@ minutes. Its memory made two jumps, both within seconds and both from one table over all units: 3.2 GiB when it read back the answers of the survey's placement check, and 4 GiB when it copied the table of waived findings.
+**The top process costs little time up to here; its memory is the problem.** It was alone for 2.9 of 158 minutes. Its memory made two jumps, both within seconds, each from a table over all units: 3.2 GiB when it read back the answers of the survey's placement check, and 4 GiB when it copied the table of waived findings.
 
 ## Labels of every figure
 
@@ -22,18 +22,26 @@ The older figures beside these have other labels, and that matters for each comp
 - **1,224 units of the 1,243 entries.** The front end refuses 18 units, and one such unit ends a run (see (d)). They were found by `slip parse` over all 1,243 before the run and left out: 8 of `clang/tools/libclang`, 4 of `clang/lib/Interpreter`, 1 of `clang/tools/clang-repl`, 2 of `clang/unittests/Interpreter`, 2 of `clang/tools/clang-fuzzer`, `clang/lib/AST/ParentMapContext.cpp`.
   That leaves 1,225 entries. `DummyClangFuzzer.cpp` has two of them that are the same to the tool, so the phases have **1,224 units**.
 - **Closed over clang: yes.** `g++-13 -M` over all 3,945 units of the stand-in: none of the 2,702 units outside the four sections has an owned file among its inputs. 13 headers of clang are read inside and owned by no section, all of them `clang/include/clang-c/*.h`; the run treats them as read-only.
-- **Workers.** Slip chose 64 at once. The largest had 1.5 GiB (`CodeGenAction.cpp` in the survey, `SourceCodeTest.cpp` in the qualified survey), all together 51 GiB at most, the container 55.4 GiB at most.
+- **Workers.** Slip chose 64 at once. The largest had 1.5 GiB (`CodeGenAction.cpp` in the survey, `SourceCodeTest.cpp` in the qualified survey, and one in the plan step), all together 56 GiB at most, the container 67.1 GiB at most (both in the plan step).
 
 | Worker phase | Units | From minute | Wall, s | CPU s a unit | the same at 150 | Units a minute | Largest worker, MiB | All workers, GiB |
 |---|---|---|---|---|---|---|---|---|
-@@PHASES@@
+| survey | 1,224 | 0.0 | 644 | 32.2 | 29.1 | 114 | 1,465 | 43.8 |
+| survey placements: discover | 1,224 | 11.3 | 168 | 8.4 | 16.0, all three | 436 | 709 | 16.7 |
+| survey placements: check | 1,224 | 14.1 | 164 | 8.2 | | 448 | 472 | 15.1 |
+| survey placements: rediscover | 174 | 16.9 | 26 | 7.1 | | 399 | 458 | 11.5 |
+| qualified survey | 1,224 | 17.7 | 2,407 | **107.8** | 30.6 | 31 | 1,532 | 51.0 |
+| plan 1 placements: discover | 1,224 | 59.7 | 3,034 | **78.5** | 49.5 | 24 (48 in the first 25 minutes) | 1,053 | 42.3 |
+| plan 1 placements: check | 1,224 | 110.2 | 162 | 8.1 | 8.1, both | 453 | 807 | 16.4 |
+| plan 1 placements: rediscover | 283 | 112.9 | 1,920 | 35.7 | | 9 | 790 | 21.5 |
+| plan step 1, **cut** | 205 of 1,224 | 145.0 | 783 | 135.6 (the 205) | 179.2 | 16 | 1,492 | 56.3 |
 
-"CPU s a unit" is over the units of the phase. `slip parse` over the same units took 16.6 s a unit on this machine, and the survey of the 150 took 16.9 s, so CPU seconds of the two can be compared.
+"CPU s a unit" is over the finished units of the phase. The 205 units of the plan step are light ones: in the qualified survey they took 48.1 s each, where all units took 107.8 s. In that proportion the plan step needs about 300 s a unit, which is about 1.6 hours for all of them here, and the first plan round would have ended after about four hours. `slip parse` over the same units took 16.6 s a unit on this machine, and the survey of the 150 took 16.9 s, so CPU seconds of the two can be compared.
 
 ### What held the run up
 
 - **Few units, long.** After 25 minutes plan discover had 1,208 of 1,224 units. The last 16 took 25 minutes more, with 16 to 1 of 64 workers busy. The slowest: `clang/tools/libclang/CIndexHigh.cpp` 2,532 s of CPU, `InterpreterTest.cpp`, `CodeCompletionTest.cpp` and `IncrementalProcessingTest.cpp` of `clang/unittests/Interpreter` about 2,000 s each, `InterpreterExtensionsTest.cpp` 1,773 s. The mean is 78.5 s.
-- **Then the same again.** Plan rediscover runs discover from the beginning for the units whose names did not all close: 283 here. 264 of them were done after one minute. `CIndexHigh.cpp` is one of the others, and with it @@REDISC@@.
+- **Then the same again.** Plan rediscover runs discover from the beginning for the units whose names did not all close: 283 here. 264 of them were done after one minute. `CIndexHigh.cpp` is one of the others: 1,909 s the second time. For the last 24 of the 32 minutes of this phase it was the only unit, and 63 of 64 workers had nothing to do.
 - Which function these units spend their time in was not measured. In `wide/profile` it was the linkage search (`s2_linkage::find_culprits`) for the units that were as slow.
 
 ## (a) The top process by phase
@@ -49,11 +57,12 @@ Memory is the resident size at the end of the phase. "Alone" is the stretch **af
 | survey placements: rediscover | after it: `close_observed`, every cut against every unit | **20.5** | 4,162 -> 4,170 | 164 | not listed | - |
 | qualified survey | after it: `validate_plan` and `write_plan_hazards` (each reads all waived findings), the fold, the basis | **112.3** | 4,168 -> **8,585** | 164 | 0.2 / 0.4 / 0.9; 48 / 67 / 126 | 1.0 / 2.0 |
 | plan 1 placements: discover | after it: as above | 0.7 | 8,571 -> 8,757 | 608 | not listed | - |
-| plan 1 placements: check | after it: as above | 2.5 | 9,159 -> 9,405 | 608 | not listed | - |
-@@LASTROWS@@
-| all | | @@ALONES@@ | peak @@PEAK@@ | peak 1,733 | 65.8 at 192 with all judgments; 2,369 | |
+| plan 1 placements: check | after it: as above | 0.4 | 9,159 -> 9,359 | 608 | not listed | - |
+| plan 1 placements: rediscover | after it: `close_observed` for plan 1, 1,286 cuts | 3.8 | 9,400 -> 9,430 | 608 | not listed | - |
+| plan step 1 (cut) | while it runs: reads and checks each unit's shard | not reached | 9,431 | 608, then 1,641 after it | 1.1 / 2.1 / 5.1; 248 / 362 / 727 | 1.3 / - |
+| all | | 175.3 | peak 9,444 | peak 1,733 | 65.8 at 192 with all judgments; 2,369 | |
 
-While the workers run, the top process uses 2 to 5 % of one core. It is not what the workers wait for.
+**While the workers run**, the top process uses 0.3 to 5 % of one core up to the plan step, and it is not what the workers wait for. In the plan step it is 10 %: 80 s of CPU for 205 finished units. Two thirds of that is `slip_exec::pool::Coordinator::check_shard`, about 0.26 s for each shard. A plan shard has 4.0 MiB on average (0.19 MiB in the surveys), and the function decodes it twice. `slip_exec::process::Child::sample`, which reads the memory of 64 workers again and again, is 30 %. After the plan step the top process has to read all these shards once more, alone, about 5 GiB for 1,224 units, and then runs `validate_plan` again: the 199 units that had written waived findings by then had left 3.0 GB of them.
 
 What grew against the smaller runs:
 
@@ -61,28 +70,28 @@ What grew against the smaller runs:
 - **The survey's shards**: 32.6 s against 2.0 s at 48 units of clang, 16 times for 25.5 times. In proportion or less. The 27 times against the 192 of `llvm-support` come from bigger units.
 - **Memory** before plan discover: 8.4 GiB against 608 MiB at 150, 14 times for 8.2 times the units.
 
-**At 7,600 units**, from these points and only up to the plan step: memory about 58 GiB in proportion to the units. By the growth of the check's answers (n^1.72, see (c)) that one table alone is about 74 GiB. The time alone is about 0.3 hours in proportion, 0.4 hours with `close_observed` growing like that table. The judgments come on top; `wide/top` puts them at 1.1 to 6.6 hours.
+**At 7,600 units**, from these points and only up to the plan step: memory about 57 GiB in proportion to the units. By the growth of the check's answers (n^1.72, see (c)) that one table alone is about 74 GiB. The time alone is about 0.3 hours in proportion, 0.4 hours with `close_observed` growing like that table. The judgments come on top; `wide/top` puts them at 1.1 to 6.6 hours.
 
 ## (b) The functions while it works alone
 
-@@NSAMPLES@@ samples, 20 a second, all stretches alone together. Inclusive; `main`, its closure and the library's own functions are left out.
+3,503 samples, 20 a second, all stretches alone together. Inclusive; `main`, its closure, the library's own functions, and functions that only pass on to one in the list are left out.
 
 | % | Function | In which stretch |
 |---|---|---|
-| 30.4 | `slip_cli::migrate_run::placement::Report::validate_plan` | after the qualified survey |
-| 22.9 | `slip_cli::migrate_run::placement::read_hazards` | the same, called by the first and the fourth |
-| 17.3 | `slip_reduce::fold::fold` | the same |
-| 16.2 | `slip_cli::migrate_run::placement::Report::write_plan_hazards` | after the qualified survey |
-| 15.0 | `slip_model::hash::Hasher::update` | all; every blob read is hashed again |
-| 14.7 | `slip_cli::migrate_run::placement::Report::prepare` | between the placement phases |
-| 11.3 | `slip_cli::migrate_run::placement::Report::close_observed` | after rediscover, called by the line above |
-| 10.8 | `slip_exec::store::Store::read_blob` | after the survey |
-| 9.4 | `slip_cli::migrate_run::blame::Survey::observe` | after the survey |
-| 9.0 | `slip_model::migrate::FactBlob::from_bytes` | after the survey, and in the fold |
+| 29.7 | `slip_cli::migrate_run::placement::Report::validate_plan` | after the qualified survey |
+| 22.4 | `slip_cli::migrate_run::placement::read_hazards` | the same, called by the first and the fifth |
+| 17.0 | `slip_reduce::fold::fold` | the same |
+| 16.4 | `slip_cli::migrate_run::placement::Report::prepare` | between the placement phases |
+| 15.8 | `slip_cli::migrate_run::placement::Report::write_plan_hazards` | after the qualified survey |
+| 14.7 | `slip_model::hash::Hasher::update` | all; every blob read is hashed again |
+| 12.2 | `slip_cli::migrate_run::placement::Report::close_observed` | after rediscover, called by `prepare` |
+| 10.6 | `slip_exec::store::Store::read_blob` | after the survey, and in the fold |
+| 9.2 | `slip_cli::migrate_run::blame::Survey::observe` | after the survey |
+| 8.8 | `slip_model::migrate::FactBlob::from_bytes` | after the survey, and in the fold |
 
-By their own time: `BTreeMap::insert` 32 %, hashing 14 %, the kernel (reading files) 9 %, the search in a `BTreeMap` 8 % (nearly all of it in `close_observed`), `malloc` and `free` 13 %.
+By their own time: `BTreeMap::insert` 31 %, hashing 14 %, the kernel (reading files) 9 %, the search in a `BTreeMap` 9 % (nearly all of it in `close_observed`), `malloc` and `free` 13 %.
 
-Within the 112 s, with the memory at the end of each part (`within.py`):
+In the 112 s alone, the first of these is 46 %, `write_plan_hazards` 25 % and the fold 27 %. In order, with the memory at the end of each part (`within.py`):
 
 | Seconds | What | Read | Memory, MiB |
 |---|---|---|---|
@@ -117,16 +126,16 @@ I changed nothing and measured neither change.
 
 ## (d) Defects of the tool that the run met
 
-- Survey, `clang/lib/Interpreter/Interpreter.cpp` (a first try with 64 units): `diagnosed: ... unique_ptr.h:97:16: invalid application of 'sizeof' to an incomplete type 'llvm::orc::LLJITBuilder'`; the run ended with `fold_error`, and the placement assumptions went off (`1 failed`). GCC accepts the file. With PR 619 in the tool a unit that the front end refuses still ends the run in this way.
-- The same refusal, by `slip parse`, in 15 more units: `sizeof` of an incomplete type behind `std::unique_ptr` (`llvm::orc::LLJITBuilder`, `clang::CXDiagnosticImpl`, `clang::ParentMapContext::ParentMap`).
-- `slip parse`, `ClangFuzzer.cpp` and `ClangObjectiveCFuzzer.cpp` of `clang/tools/clang-fuzzer`: `unknown type name 'uint8_t'`.
+- Survey, `clang/lib/Interpreter/Interpreter.cpp` (a first try with 64 units): `diagnosed: ... unique_ptr.h:97:16: invalid application of 'sizeof' to an incomplete type 'llvm::orc::LLJITBuilder'`; the run ended with `fold_error`, and the placement assumptions went off (`1 failed`). GCC 13 accepts the file (`-fsyntax-only`). With PR 619 in the tool a unit that the front end refuses still ends the run in this way.
+- The same refusal, by `slip parse`, in 15 more units: `sizeof` of an incomplete type behind `std::unique_ptr` (`llvm::orc::LLJITBuilder`, `clang::CXDiagnosticImpl`, `clang::ParentMapContext::ParentMap`). GCC 13 accepts all of them.
+- Not a defect of the tool: `ClangFuzzer.cpp` and `ClangObjectiveCFuzzer.cpp` of `clang/tools/clang-fuzzer` are refused with `unknown type name 'uint8_t'`, and GCC 13 refuses them for the same reason.
 - Plan discover, `CIndexHigh.cpp` and four units of `clang/unittests/Interpreter`: 1,773 to 2,532 s of CPU each, 23 to 32 times the mean; no message. Plan rediscover does `CIndexHigh.cpp` again from the beginning.
-- Qualified survey: 11 GB of temporary files with waived findings, and `placement-hazards.0` of 2.2 GB stays in the store; no message.
-@@DLAST@@
+- Qualified survey: 11.3 GB of temporary files with waived findings, and `placement-hazards.0` of 2.2 GB stays in the store; no message.
+- No crash, no hang and no worker killed for memory in the run. At the stop (SIGINT) the tool ended its 64 workers itself, exit 130, and nothing was left running.
 
 ## (e) Not done
 
-- The end of the first plan round, and with it the plan step's cost, the reading of the plans, the images, the judgments and a second plan round.
+- The end of the first plan round, and with it the reading of the plans, the images, the judgments and a second plan round.
 - A second run at another size with all of clang owned. Only that would separate the number of units from the size of the owned part.
 - The memory was not looked at with a heap profiler. Which table it belongs to is from its value each second beside the function that ran.
 - The slow units were not profiled: the recording of the top process used up the locked memory that `perf` may have here.
