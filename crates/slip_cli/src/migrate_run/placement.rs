@@ -2023,6 +2023,196 @@ mod tests {
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("cut_not_closed"));
     }
 
+    /// The commands of [`close_all`] and what the check asks them about.
+    /// `/src/a.h` has two cuts of one edit, `/src/b.h` one cut, and
+    /// `/src/own.h` one that only its proposer reads.
+    fn four_cuts() -> [Cut; 4] {
+        let at = |path: &str, offset| Cut {
+            path: path.as_bytes().to_vec(),
+            content: Digest([1; 32]),
+            offset,
+        };
+        [at("/src/a.h", 40), at("/src/a.h", 80), at("/src/b.h", 40), at("/src/own.h", 40)]
+    }
+
+    /// What a command's check says in [`close_all`].
+    enum Said {
+        /// It answers every cut that it is asked about; not listed: not read.
+        All(Vec<(Cut, Liveness)>),
+        /// The same, but this cut has no answer in its file.
+        Without(Cut, Vec<(Cut, Liveness)>),
+        /// Its job failed: it leaves no file.
+        Failed,
+    }
+
+    /// The evidence of one check job of a command that says `said`.
+    fn check_job(asked: &BTreeSet<Cut>, said: &Said) -> Option<Evidence> {
+        let (gap, said) = match said {
+            Said::All(said) => (None, said),
+            Said::Without(gap, said) => (Some(gap), said),
+            Said::Failed => return None,
+        };
+        let mut proof = Evidence::default();
+        for cut in asked.iter().filter(|cut| gap != Some(*cut)) {
+            let live = said.iter().find(|(of, _)| of == cut).map(|(_, live)| live.clone());
+            proof.liveness.insert(cut.clone(), live.unwrap_or(Liveness::Unread));
+        }
+        Some(proof)
+    }
+
+    /// Runs `prepare` over three commands whose files are written and read as
+    /// in a run. The first proposes every cut but `late` on an A8 answer,
+    /// and `late` when it is asked again; the second admits `admits`.
+    /// The text has all that `prepare` leaves: what closed, what was refused
+    /// and by whom, and the content of the request that the plan gets.
+    fn close_all(late: Option<&Cut>, admits: &[Cut], said: [Said; 3]) -> String {
+        use std::fmt::Write as _;
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp1026-check").unwrap();
+        let observers = [dummy_observer(1), dummy_observer(2), dummy_observer(3)];
+        let cuts = four_cuts();
+        let propose = |again: bool| {
+            let mut proof = Evidence::default();
+            for at in cuts.iter().filter(|at| again || late != Some(*at)) {
+                let check = Check {
+                    cut: Some(at.clone()),
+                    witnesses: BTreeSet::from([witness(&["legacy"])]),
+                    ..Check::default()
+                };
+                proof.checks.insert(at.key(), check);
+            }
+            proof.groups.insert(Group::from([cuts[0].key(), cuts[1].key()]));
+            proof.groups.insert(Group::from([cuts[0].key(), cuts[2].key()]));
+            proof.unknown = u64::from(late.is_some() && !again);
+            proof
+        };
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
+        let prepared = report.prepare(0, &dir, &observers, |_, dir, readers| {
+            for reader in readers {
+                let n = observers.iter().position(|ob| ob.id == reader.id).unwrap();
+                let proof = match (Pass::read(dir).unwrap().unwrap(), n) {
+                    (Pass::Check(_, _, asked), _) => check_job(&asked, &said[n]),
+                    (pass, 0) => Some(propose(matches!(pass, Pass::Rediscover(_)))),
+                    (_, 1) => {
+                        let mut proof = propose(true);
+                        proof.checks.retain(|key, _| admits.iter().any(|at| at.key() == *key));
+                        proof.groups.clear();
+                        Some(proof)
+                    }
+                    _ => Some(Evidence::default()),
+                };
+                if let Some(proof) = proof {
+                    proof.publish(dir, &reader.id).unwrap();
+                }
+            }
+            Ok(())
+        });
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(Failure::Input(why)) => return why,
+            Err(_) => panic!("another failure"),
+        };
+        let name = |key: &Digest| cuts.iter().position(|at| at.key() == *key).unwrap();
+        let mut text = String::new();
+        for (key, w) in &prepared.closed.observed {
+            writeln!(text, "closed {} {}", name(key), w.offset).unwrap();
+        }
+        for (at, (by, why)) in &report.observed_refused {
+            let by = by.map(|id| id.0[0]);
+            writeln!(text, "refused {} {by:?} {why}", name(&at.key())).unwrap();
+        }
+        let of = |group: &Group| group.iter().map(name).collect::<BTreeSet<_>>();
+        for group in &prepared.closed.groups {
+            writeln!(text, "group {:?}", of(group)).unwrap();
+        }
+        for (group, why) in &report.groups_refused {
+            writeln!(text, "group refused {:?} {why}", of(group)).unwrap();
+        }
+        writeln!(text, "inputs {}", prepared.inputs.len()).unwrap();
+        let request = fs::read(dir.join("placement-request"));
+        writeln!(
+            text,
+            "request {}",
+            request.map_or("none".into(), |b| content_digest(&b).to_string())
+        )
+        .unwrap();
+        text
+    }
+
+    /// The expectations are what the code gave that held every answer, "not
+    /// read" too, and asked every command about every cut.
+    #[test]
+    fn wp1026_closes_as_when_every_answer_was_held() {
+        let [a, b, c, own] = four_cuts();
+        let first = || Said::All(four_cuts().map(|at| (at, read(1))).to_vec());
+        let none = || Said::All(Vec::new());
+        let says = |live: [u32; 2], third: Liveness| {
+            let [one, two] = live.map(read);
+            Said::All(vec![(a.clone(), one), (b.clone(), two), (c.clone(), third)])
+        };
+        let gap = || Liveness::Unknown("record_gap".to_owned());
+        let half_live = "closed 3 40\nclosed 2 40\nclosed 0 40\nclosed 1 40\n\
+             group refused {0, 2} half_live\ngroup refused {0, 1} half_live\ninputs 3\n\
+             request d81d1b5b4783ef790a4b1c0e0d530ad7fe3a8177c171b3e39d51779a6ac17a24\n";
+        let refused = |why: &str| {
+            format!(
+                "closed 3 40\nclosed 0 40\nrefused 1 Some(2) refused_live\nrefused 2 Some(2) {why}\n\
+                 group refused {{0, 2}} cut_not_closed\ngroup refused {{0, 1}} cut_not_closed\n\
+                 inputs 3\n\
+                 request 9e9d2bf5ebcdd27ad3aee1b2f1f22564173aa00282d21801f25e1d79d4a938a2\n"
+            )
+        };
+        let whole = "closed 3 40\nclosed 2 40\nclosed 0 40\nclosed 1 40\n\
+             group {0, 1}\ngroup refused {0, 2} half_live\ninputs 3\n\
+             request 798534e130d25e040e14bc7c9c31c434610cf026930bcfcef3f47b68c93243c0\n";
+        let unread = "closed 3 40\nclosed 2 40\nclosed 1 40\nrefused 0 Some(2) admitted_not_live\n\
+             group refused {0, 2} cut_not_closed\ngroup refused {0, 1} cut_not_closed\ninputs 3\n\
+             request eca2bf9b46f767095bd71df46f8dac4a9d1c4ef90923c89f4be1f89e5ac34772\n";
+        let one = [a.clone()];
+        let both = [a.clone(), b.clone()];
+        // The third command reads none of the files, and only the first reads
+        // that of `own`.
+        for (name, late, admits, second, expected) in [
+            ("dead in the second", None, &one[..], says([1, 0], read(0)), half_live.to_owned()),
+            ("live in the second", None, &one[..], says([1, 1], read(1)), refused("refused_live")),
+            ("unknown", None, &one[..], says([1, 1], gap()), refused("no_answer:record_gap")),
+            // `own` is asked about in a second check only.
+            ("late", Some(&own), &one[..], says([1, 0], read(0)), half_live.to_owned()),
+            ("whole group", None, &both[..], says([1, 1], read(0)), whole.to_owned()),
+            ("admitted, not read", None, &one[..], none(), unread.to_owned()),
+        ] {
+            assert_eq!(close_all(late, admits, [first(), second, none()]), expected, "{name}");
+        }
+    }
+
+    /// A command without a file, or with a file that answers too few cuts,
+    /// has no answer about a cut that its file does not name (rule C2).
+    #[test]
+    fn wp1026_a_missing_answer_is_not_unread() {
+        let [a, b, c, own] = four_cuts();
+        let first = || Said::All(four_cuts().map(|at| (at, read(1))).to_vec());
+        let second = || vec![(a.clone(), read(1)), (b.clone(), read(0)), (c.clone(), read(0))];
+        let one = [a.clone()];
+        let failed = close_all(None, &one, [first(), Said::All(second()), Said::Failed]);
+        assert_eq!(
+            failed,
+            "refused 0 Some(3) no_answer\nrefused 1 Some(3) no_answer\n\
+             refused 2 Some(3) no_answer\nrefused 3 Some(3) no_answer\n\
+             group refused {0, 2} cut_not_closed\ngroup refused {0, 1} cut_not_closed\n\
+             inputs 0\nrequest none\n"
+        );
+        let late = close_all(Some(&own), &one, [first(), Said::All(second()), Said::Failed]);
+        assert!(late.contains("missing or changed placement evidence"), "{late}");
+        // One answer of the third command is lost; it reads none of the files.
+        let lost = Said::Without(own.clone(), Vec::new());
+        let lost = close_all(None, &one, [first(), Said::All(second()), lost]);
+        assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
+        // One answer of the second is lost, about a file that it reads.
+        let lost = Said::Without(b.clone(), second());
+        let lost = close_all(None, &one, [first(), lost, Said::All(Vec::new())]);
+        assert!(lost.contains("refused 1 Some(2) no_answer\n"), "{lost}");
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
