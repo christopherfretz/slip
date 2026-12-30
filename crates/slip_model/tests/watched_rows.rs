@@ -72,6 +72,8 @@ fn shard_with(phase: Phase, status: Status, watched_rows: Option<WatchedRows>) -
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

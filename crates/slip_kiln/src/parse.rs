@@ -1322,6 +1322,8 @@ fn new_shard(
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

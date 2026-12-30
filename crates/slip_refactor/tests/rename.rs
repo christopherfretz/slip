@@ -192,6 +192,7 @@ fn transform(case: &Case, root: &str) -> Transform {
             free_in: Vec::new(),
         }),
         script: None,
+        batch: Vec::new(),
     }
 }
 
@@ -4378,6 +4379,7 @@ fn rename_of_a_dependency(
                 dependent: Dependent::default(),
                 free_in: Vec::new(),
             }),
+            batch: Vec::new(),
             script: None,
         }
     };
@@ -4452,6 +4454,7 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
             dependent: Dependent::default(),
             free_in: Vec::new(),
         }),
+        batch: Vec::new(),
         script: None,
     };
     let name = "one-spelling-two";

@@ -85,6 +85,8 @@ fn map_shard(observer: Digest) -> Shard {
         outcome_digest: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

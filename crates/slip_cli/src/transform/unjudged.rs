@@ -63,7 +63,8 @@ pub struct Places {
 }
 
 impl Places {
-    /// Reads the round's map shards, one at a time.
+    /// Reads the round's map shards, one at a time: the places of rename
+    /// `line` of a batch, 0 for the one rename.
     pub(crate) fn read(
         store: &Store,
         plan_id: &Digest,
@@ -71,6 +72,7 @@ impl Places {
         round: u64,
         selected: &[usize],
         transform: &Transform,
+        line: usize,
     ) -> Result<Places, CommandError> {
         let mut out = Places { files: BTreeMap::new(), whole: true };
         for &i in selected {
@@ -97,7 +99,7 @@ impl Places {
                     e.seen = None;
                 }
             }
-            for u in shard.uncovered.as_deref().unwrap_or(&[]) {
+            for u in shard.line(line).map_or(&[][..], |(_, uncovered)| uncovered) {
                 // The format checks that `input` is one of `inputs`; the
                 // worker writes places of owned files alone.
                 let path = usize::try_from(u.input).ok().and_then(|k| inputs.get(k));

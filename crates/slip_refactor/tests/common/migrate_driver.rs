@@ -899,6 +899,7 @@ fn run_pipeline_in(
         ownership: ownership.clone(),
         indivisible: true,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: fold_out.root_digest,
             file: format!("{root_str}/__migrate__.cc").into_bytes(),
@@ -1623,6 +1624,7 @@ pub fn engine_image(
         ownership: ownership.clone(),
         indivisible: true,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: content_digest(tag.as_bytes()),
             file: format!("{root}/__migrate__.cc").into_bytes(),

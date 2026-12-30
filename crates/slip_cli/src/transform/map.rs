@@ -10,7 +10,10 @@ use slip_exec::jobserver::Pool;
 use slip_exec::pool::{self, JobExtra, Options, PoolError, WorkerCommand};
 use slip_exec::process::ProcSampler;
 use slip_exec::store::{Access, Object, Store};
-use slip_model::transform::{Ownership, Rename, Script, TargetKind, Transform, TransformKind};
+use slip_model::migrate::RenameKind;
+use slip_model::transform::{
+    BatchClash, Ownership, Rename, Script, TargetKind, Transform, TransformKind,
+};
 use slip_model::transform_run::{Step, StepName};
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 
@@ -158,6 +161,7 @@ pub fn rename_request(
             dependent: options.dependent.unwrap_or_default(),
             free_in: Vec::new(),
         }),
+        batch: Vec::new(),
         script: None,
     };
     if let Err(e) = request.validate() {
@@ -244,6 +248,7 @@ fn script_request(
         ownership,
         indivisible,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id,
             file: args::os_bytes(file.as_os_str()).into_owned(),
@@ -355,6 +360,89 @@ pub(crate) fn request_of(
     commands::entries_on_disk(&request.ownership)
         .map_err(|e| Failure::Input(format!("the request: {e}")))?;
     Ok(request)
+}
+
+/// The request of `slip rename`, and the line of each rename of a file with
+/// more than one (`spec/landed/edits/WP-1005.md` §1, §2). A file with one is
+/// the request of `--from` and `--to`.
+pub(crate) fn request_of_input(
+    input: &args::RenameInput,
+    options: &TransformOptions,
+) -> commands::Result<(Transform, Vec<usize>)> {
+    let (file, free_in) = match input {
+        args::RenameInput::One(target) => return Ok((request_of(target, options)?, Vec::new())),
+        args::RenameInput::File { file, free_in } => (file, free_in),
+    };
+    let shown = file.display();
+    let usage = |line: usize, why: &str| Failure::Usage(format!("{shown}: line {line}: {why}"));
+    let text = std::fs::read(file).map_err(|e| Failure::Input(format!("{shown}: {e}")))?;
+    let text = std::str::from_utf8(&text).map_err(|e| {
+        let line = text[..e.valid_up_to()].split(|&b| b == b'\n').count();
+        usage(line, "not UTF-8")
+    })?;
+    let steps = slip_model::migrate::rename_lines(text).map_err(|(line, why)| usage(line, &why))?;
+    let mut requests = Vec::with_capacity(steps.len());
+    for s in &steps {
+        let kind = match s.kind {
+            None => None,
+            Some(RenameKind::Class) => Some(TargetKind::Class),
+            Some(RenameKind::Function) => Some(TargetKind::Function),
+            Some(RenameKind::Variable) => Some(TargetKind::Variable),
+            Some(RenameKind::Namespace) => {
+                let why = "`rename` of a `namespace`: the kind is `class`, `function` or \
+                           `variable` here; rename a namespace with `--kind namespace`";
+                return Err(usage(s.line, why));
+            }
+        };
+        let target = args::RenameTarget {
+            from: s.from.clone().into(),
+            to: s.to.clone().into(),
+            kind,
+            free_in: free_in.clone(),
+        };
+        let request = request_of(&target, options).map_err(|e| match e {
+            Failure::Usage(why) => usage(s.line, &why),
+            e => e,
+        })?;
+        requests.push(request);
+    }
+    let Some(first) = requests.first() else {
+        return Err(Failure::Usage(format!("{shown}: no `rename` line")));
+    };
+    if requests.len() == 1 {
+        return Ok((first.clone(), Vec::new()));
+    }
+    let batch: Vec<Rename> = requests.iter().filter_map(|r| r.rename.clone()).collect();
+    if let Some(clash) = slip_model::transform::batch_clash(&batch) {
+        let at = |i: usize| (steps[i].line, &steps[i]);
+        let why = match clash {
+            BatchClash::Target(i, j) => {
+                let ((first, _), (line, s)) = (at(i), at(j));
+                (line, format!("a second rename of `{}`, which line {first} renames", s.from))
+            }
+            BatchClash::NewName(i, j) => {
+                let ((first, _), (line, s)) = (at(i), at(j));
+                let why = "two entities would have one new name";
+                (line, format!("the new name `{}` is that of line {first} too: {why}", s.to))
+            }
+            BatchClash::Chain(i, j) => {
+                let ((first, old), (line, s)) = (at(i), at(j));
+                let why = "one run neither chains nor swaps names";
+                (
+                    line,
+                    format!(
+                        "the new name `{}` is the last part of `{}`, which line {first} renames: \
+                         {why}",
+                        s.to, old.from
+                    ),
+                )
+            }
+        };
+        return Err(usage(why.0, &why.1));
+    }
+    let request = Transform { rename: None, batch, ..first.clone() };
+    request.validate().map_err(|e| Failure::Input(format!("the request: {e}")))?;
+    Ok((request, steps.iter().map(|s| s.line).collect()))
 }
 
 /// The plan, the request published and a new round: what `map` and

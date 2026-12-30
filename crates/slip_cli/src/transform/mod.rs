@@ -11,6 +11,7 @@
 //! checks is the request's, found through the result.
 
 pub mod apply;
+pub(crate) mod batch;
 pub mod check;
 pub mod guard;
 pub mod lines;
