@@ -965,10 +965,9 @@ mod tests {
             "{hidden}namespace legacy {{\nint a;\n#ifndef MISSING\nint b;\n#ifdef MORE\n\
              namespace more {{\n#endif\nint c;\n#endif\nint d;\n}}\n"
         );
-        let twice = format!(
-            "#include \"t.h\"\nnamespace legacy {{\nint a;\n}}\n#include \"t.h\"\n\
-             namespace legacy {{\nint b;\nint c;\n}}\n"
-        );
+        let twice = "#include \"t.h\"\nnamespace legacy {\nint a;\n}\n#include \"t.h\"\n\
+             namespace legacy {\nint b;\nint c;\n}\n"
+            .to_owned();
         let refused = format!("{hidden}namespace legacy {{\nint a;\nint b;\n}}\n");
         // The program, its cuts that Kiln admits, and those that it refuses.
         let programs = [
@@ -1127,15 +1126,22 @@ mod tests {
     /// meet, nest, repeat or leave a gap.
     #[test]
     fn a_row_has_the_keys_of_the_ranges_that_hold_it() {
-        let ranges: [&[Range<usize>]; 7] =
-            [&[4..9], &[0..3], &[2..6, 12..13], &[4..9], &[3..4, 3..5], &[9..12], &[0..14]];
+        let ranges: [&[(usize, usize)]; 7] = [
+            &[(4, 9)],
+            &[(0, 3)],
+            &[(2, 6), (12, 13)],
+            &[(4, 9)],
+            &[(3, 4), (3, 5)],
+            &[(9, 12)],
+            &[(0, 14)],
+        ];
         // Rows 5 and 10 are one record with two instances.
         let record_of = |row: usize| format!("record {}", if row == 10 { 5 } else { row });
         let mut rows = HazardRows::default();
         let (mut written, mut naive) = (Vec::new(), Hazards::new());
         for (n, cut) in (0_u8..).zip(ranges) {
             let key = Digest([n; 32]);
-            for range in cut {
+            for range in cut.iter().map(|&(start, end)| start..end) {
                 for row in rows.unknown(range.clone()).into_iter().flatten() {
                     written.push(row);
                     let (record, instance) = (record_of(row), row.to_string());

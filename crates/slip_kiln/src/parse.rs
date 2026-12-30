@@ -177,7 +177,9 @@ thread_local! {
 /// Kiln's admitted A8 answers at direct cuts, by the options and the cut that
 /// were asked. A command's options are one or two sets.
 #[derive(Debug, Default)]
-struct Answers(Vec<(PlacementOptions, FxHashMap<(FileId, u32), kiln_driver::PlacementEvidence>)>);
+struct Answers(Vec<(PlacementOptions, AnswersByCut)>);
+
+type AnswersByCut = FxHashMap<(FileId, u32), kiln_driver::PlacementEvidence>;
 
 impl Answers {
     fn of(
@@ -197,7 +199,7 @@ impl Answers {
         answer: &kiln_driver::PlacementEvidence,
     ) {
         let at = self.0.iter().position(|(asked, _)| asked == options).unwrap_or_else(|| {
-            self.0.push((options.clone(), FxHashMap::default()));
+            self.0.push((options.clone(), AnswersByCut::default()));
             self.0.len() - 1
         });
         self.0[at].1.entry((file, offset)).or_insert_with(|| answer.clone());
