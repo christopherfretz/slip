@@ -497,6 +497,7 @@ pub struct Ladders {
 
 impl Ladders {
     /// All but [`Ladders::sites`], for who keeps those in another form.
+    #[must_use]
     pub fn without_sites(&self) -> Self {
         let Self { bodies, nominations, repairs, sites: _, units, unwritable, dropped } = self;
         Self {
