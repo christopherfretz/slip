@@ -1184,23 +1184,13 @@ pub(super) mod tests {
         check(&offers, next);
         let [a, b] = [readers[0].id, readers[1].id];
         assert_eq!(seen, [a, b, a, b]);
-        let missing = offers
-            .recheck_readers(
-                &readers,
-                &ids,
-                each(|_: &_, _: &_| Ok((vec![site.file.clone()], Ok(BTreeMap::new())))),
-            )
-            .unwrap();
+        let none = each(|_: &_, _: &_| Ok((vec![site.file.clone()], Ok(BTreeMap::new()))));
+        let missing = offers.recheck_readers(&readers, &ids, none).unwrap();
         assert_eq!(missing.failure(), Some(RecheckFailure::Unavailable));
-        let missing = offers
-            .recheck_readers(
-                &readers,
-                &ids,
-                each(|_: &_, sites: &BTreeSet<_>| {
-                    Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
-                }),
-            )
-            .unwrap();
+        let no_file = each(|_: &_, sites: &BTreeSet<_>| {
+            Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
+        });
+        let missing = offers.recheck_readers(&readers, &ids, no_file).unwrap();
         assert_eq!(missing.failure(), Some(RecheckFailure::Unavailable));
         check(&offers, next);
     }

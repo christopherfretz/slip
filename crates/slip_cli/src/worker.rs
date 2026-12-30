@@ -383,6 +383,16 @@ fn publish_owned_lists<S: BuildHasher>(
     Ok((OwnedLists { files: files_id, lists: ids }, counters))
 }
 
+impl MapTask {
+    /// The answer of a worker that was started for something else than a map.
+    fn other_job(&mut self, job: &Job) -> Option<Result<Shard, String>> {
+        if let Some(dir) = &self.start_up_census {
+            return Some(crate::census::job(dir, &job.observer, job.round));
+        }
+        self.reread.as_mut().map(|reread| reread.job(&job.observer, job.round))
+    }
+}
+
 impl Task for MapTask {
     fn coordinator_image(&mut self, image: ImageIdentity) {
         let _ = crate::survey_key::accept_coordinator_image(image);
@@ -408,11 +418,8 @@ impl Task for MapTask {
             self.kept_files = None;
             self.kept_base_image = None;
         }
-        if let Some(dir) = &self.start_up_census {
-            return crate::census::job(dir, &job.observer, job.round);
-        }
-        if let Some(reread) = &mut self.reread {
-            return reread.job(&job.observer, job.round);
+        if let Some(shard) = self.other_job(job) {
+            return shard;
         }
         let store = open_store(&mut self.store, job)?;
         let base_img = match job.base_image {
