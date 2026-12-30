@@ -210,6 +210,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
+            spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
             front_end: None,
@@ -474,7 +475,8 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
         of(&nothing(), &Physical::default(), |judged| {
             let main = format!("{root}/{main}");
             let root = Root(Some(root.as_bytes().to_vec()));
-            let judged = Judged { root, refused: BTreeSet::new(), ..*judged };
+            let judged =
+                Judged { root, refused: BTreeSet::new(), spaces: OnceCell::new(), ..*judged };
             judged.compiled(&mut row, &refusal, Some(main.as_bytes()));
         });
         row
@@ -860,6 +862,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 front_end: None,
                 accepted: false,
                 for_texts: &[],
+                spaces: OnceCell::new(),
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
             let for_waivers = judged.for_waivers(&causes);
@@ -991,6 +994,7 @@ fn with_refused<R>(
             front_end: None,
             accepted: false,
             for_texts: &[],
+            spaces: OnceCell::new(),
         };
         test(&judged, of.stop)
     })
@@ -1076,7 +1080,14 @@ fn wp980_an_opening_without_a_line_says_so() {
         plan.pin_names = names;
         let rows = with(&nothing(), &Physical::default(), &p, |judged| {
             let root = Root(judged.root.0.clone());
-            Judged { plan: &plan, refused: BTreeSet::new(), root, ..*judged }.openings()
+            Judged {
+                plan: &plan,
+                refused: BTreeSet::new(),
+                root,
+                spaces: OnceCell::new(),
+                ..*judged
+            }
+            .openings()
         });
         let [row] = &rows[..] else { panic!("{rows:?}") };
         assert_eq!((&*row.kind, &row.subjects), (NOT_WRITTEN, &subjects));
@@ -1338,7 +1349,13 @@ fn wp984_an_accepted_class_in_each_row_of_the_table() {
                     let refusing = for_texts.iter().any(|(.., rows)| !rows.is_empty());
                     assert_eq!(refusing, row == "proof rows", "{at}");
                     let (refused, root) = (judged.refused.clone(), Root::default());
-                    let judged = &Judged { refused, root, for_texts: &for_texts, ..*judged };
+                    let judged = &Judged {
+                        refused,
+                        root,
+                        for_texts: &for_texts,
+                        spaces: OnceCell::new(),
+                        ..*judged
+                    };
                     if let Applied::Refused(_, over, _) = judged.apply((&[], None), stop).unwrap() {
                         let told = BTreeSet::from_iter(refusing.then_some(READER));
                         assert_eq!(over.for_texts, told, "{at}");
@@ -1445,4 +1462,67 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     };
     assert_eq!(offered(|_| ()), (false, true));
     assert_eq!(offered(|m| m.found.push(found(FOUND))), (true, false));
+}
+
+const THERE: Digest = Digest([0x13; 32]);
+
+/// A declaration at `at` of the image. `source` is its unit before the edits, and the key
+/// that the rule gives it.
+fn declared(kind: KeyKind, name: &str, at: u64, key: Digest, source: [Digest; 2]) -> Declared {
+    let place = (b"/s/a".to_vec(), at);
+    let source = Some(slip_kiln::diagnostics::Ruled { unit: source[0], key: source[1] });
+    Declared { written: place.clone(), expanded: place, key, kind, name: name.into(), source }
+}
+
+/// The movers, and the names that they meet, if an error at the first of `twice` shows a
+/// namespace beside another entity. `MOVER` is a namespace of the moving root.
+fn beside(twice: Vec<Declared>) -> Option<(BTreeSet<Digest>, Vec<String>)> {
+    let image = Some(twice[0].written.clone());
+    let about = About { image, twice, ..About::default() };
+    of(&nothing(), &Physical::default(), |judged| {
+        let openings = BTreeSet::from([(b"/s/a".to_vec(), 7)]);
+        let space = spaces::Space { name: "legacy::format".into(), openings, ..Default::default() };
+        assert!(judged.spaces.set(BTreeMap::from([(MOVER, space)])).is_ok());
+        let two = judged.beside_namespace(&about)?;
+        Some((two.movers, two.met.into_values().map(|met| met.name).collect()))
+    })
+}
+
+/// `spec/landed/migrate/WP-997.md` §1: the rule gives the mover the key that its
+/// declaration has in the image, and the other keeps its own.
+#[test]
+fn wp997_a_declaration_with_another_key_than_the_rule_gives_shows_no_collision() {
+    let opening = |ruled| declared(KeyKind::Namespace, "acme::format", 7, FOUND, [MOVER, ruled]);
+    let other = |ruled| declared(KeyKind::Function, "acme::format(int)", 3, THERE, [THERE, ruled]);
+    let both = beside(vec![opening(FOUND), other(THERE)]);
+    assert_eq!(both, Some((BTreeSet::from([MOVER]), vec!["acme::format(int)".into()])));
+    assert_eq!(beside(vec![opening(OTHER), other(THERE)]), None);
+    assert_eq!(beside(vec![opening(FOUND), other(OTHER)]), None);
+}
+
+/// §1: the two have one name. One that only starts with that of the namespace is another.
+#[test]
+fn wp997_a_name_that_starts_with_that_of_the_namespace_is_another_name() {
+    let opening = declared(KeyKind::Namespace, "acme::format", 7, FOUND, [MOVER, FOUND]);
+    let other = |kind, name| declared(kind, name, 3, THERE, [THERE; 2]);
+    for (kind, longer, same) in [
+        (KeyKind::Function, "acme::formatter(int)", "acme::format(int)"),
+        (KeyKind::Class, "acme::formatter", "acme::format"),
+    ] {
+        let longer = other(kind, longer);
+        assert_eq!(beside(vec![opening.clone(), longer.clone()]), None, "{}", longer.name);
+        // It is not taken for the one that is there too.
+        let found = beside(vec![opening.clone(), longer, other(kind, same)]);
+        assert_eq!(found, Some((BTreeSet::from([MOVER]), vec![same.to_owned()])));
+    }
+}
+
+/// §1: one of the two moves. The other entity is the mover only if the image moves it.
+#[test]
+fn wp997_an_entity_that_does_not_move_is_no_mover_beside_a_namespace() {
+    let opening = declared(KeyKind::Namespace, "acme::format", 7, THERE, [THERE; 2]);
+    let other = |unit| declared(KeyKind::Class, "acme::format", 3, FOUND, [unit, FOUND]);
+    let moves = beside(vec![opening.clone(), other(OTHER)]);
+    assert_eq!(moves, Some((BTreeSet::from([OTHER]), vec!["acme::format".into()])));
+    assert_eq!(beside(vec![opening, other(FOUND)]), None);
 }
