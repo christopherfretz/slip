@@ -64,6 +64,20 @@ fn wp992_a_mover_in_no_members_fact_stays_and_the_others_move() {
     assert!(!out.stay_set.kept.contains(&GHOST));
 }
 
+/// A line of the policy keeps such a unit, and then the words are those of a unit that stays.
+#[test]
+fn wp992_a_unit_that_a_policy_keeps_has_the_words_of_a_stayer() {
+    let rows = || vec![owns(&[(KNOWN, "legacy::K"), (GHOST, "legacy::Y")]), members_row(&[KNOWN])];
+    let [mut without, mut with] = [false, true].map(options);
+    for opts in [&mut without, &mut with] {
+        opts.policy = Policy::parse("stay legacy::Y").unwrap();
+    }
+    let error = fold_rows(rows(), &mut without).unwrap_err();
+    assert_eq!(error, FoldError::UnitUnknown { key: GHOST, name: Some("legacy::Y".into()) });
+    let out = fold_rows(rows(), &mut with).unwrap();
+    assert_eq!(out.plan_gaps, [gap(PlanGapKind::Stayer, Some("legacy::Y"), &error)]);
+}
+
 /// What is tied to such a mover stays with it, as with every unit that stays.
 #[test]
 fn wp992_what_is_tied_to_an_unplaced_mover_stays_with_it() {

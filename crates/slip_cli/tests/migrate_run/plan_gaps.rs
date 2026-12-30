@@ -167,6 +167,7 @@ fn wp992_a_file_that_two_commands_compile_is_an_item_for_each() {
             let ran = run_after(&format!("twice-{name}"), standard, "", &files, &[], |db| {
                 let commands = fs::read_to_string(db).unwrap();
                 let one = commands.lines().find(|line| line.contains("a.cpp")).unwrap();
+                let one = one.trim_end_matches(',');
                 let again = one.replace("\"-c\"", &format!("{more}, \"-c\""));
                 fs::write(db, commands.replace(one, &format!("{one},\n{again}"))).unwrap();
             });
