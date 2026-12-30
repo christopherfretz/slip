@@ -141,6 +141,7 @@ impl Tree {
             declared,
             declared_id,
             moved: None,
+            rename_request: false,
             outcome_digest: false,
             spelling_query: slip_cli::args::SpellingQuery::Off,
             image: self.image(),

@@ -126,6 +126,7 @@ fn classify(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> Class {
                 | KeyKind::VariableTemplate
         ),
         TargetKind::Class => key.kind == KeyKind::Class,
+        TargetKind::Namespace => key.kind == KeyKind::Namespace,
         TargetKind::AnyWithClass => matches!(
             key.kind,
             KeyKind::Function
@@ -137,6 +138,11 @@ fn classify(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> Class {
     };
     let mut flags = if allowed { 0 } else { subject_flags::UNSUPPORTED };
     if key.parent == Parent::Root && key.kind == KeyKind::Function && ctx.old == b"main" {
+        flags |= subject_flags::UNSUPPORTED;
+    }
+    // The root namespace is what a migration moves (WP-998), and whether its
+    // new name is taken is asked of no scope a request can name.
+    if key.parent == Parent::Root && key.kind == KeyKind::Namespace {
         flags |= subject_flags::UNSUPPORTED;
     }
     Class::Seed(flags)

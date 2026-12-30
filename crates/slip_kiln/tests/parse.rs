@@ -275,7 +275,7 @@ fn wp948_records(name: &str, argv: &[&str], main: &str) -> String {
     opts.pp_record = true;
     let o = fx.observer(".", argv);
     let (shard, why) = parse_observer_with(&o, Phase::Verify, 1, opts, |unit| {
-        let rename = Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+        let rename = Rename { was: "one", now: "uno", namespace: false, wrote: &|_, _, _| false };
         facts(unit, &rename).records.why
     })
     .unwrap();
@@ -297,8 +297,12 @@ fn wp948_records_a_unit_without_a_preprocessing_record() {
     let mut opts = ParseOptions::default();
     opts.written = true;
     let (_, why) = parse_observer_with(&o, Phase::Verify, 1, opts, |unit| {
-        let rename =
-            slip_kiln::fresh_name::Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+        let rename = slip_kiln::fresh_name::Rename {
+            was: "one",
+            now: "uno",
+            namespace: false,
+            wrote: &|_, _, _| false,
+        };
         slip_kiln::fresh_name::facts(unit, &rename).records.why
     })
     .unwrap();
@@ -1653,7 +1657,8 @@ fn wp267_module_image_without_keys_is_recorded() {
                 })
                 .collect();
             // WP-948: such a unit is not one that the records decide.
-            let rename = Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+            let rename =
+                Rename { was: "one", now: "uno", namespace: false, wrote: &|_, _, _| false };
             let records = facts(unit, &rename).records;
             let gap = records.why == "a part of the unit has no recorded names";
             assert_eq!(gap, !gaps.is_empty(), "{records:?}");

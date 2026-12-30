@@ -81,6 +81,8 @@ pub struct MigratePlanWorker {
     pub judge_sites: bool,
     pub physical: bool,
     pub judged: bool,
+    /// The plan declares a closed world that holds.
+    closed_world: bool,
     pre: bool,
     /// The refusal-chain census (`spec/harness.md` §6.6).
     pub census: bool,
@@ -116,6 +118,8 @@ pub struct MapTask {
     /// the front end's symbols, and whose symbols these are (`crate::symbols`).
     symbols: Option<(RuleTable, Arc<Compilers>)>,
     survey_cover_records: bool,
+    /// The plan declares a closed world that holds.
+    closed_world: bool,
     survey_placement: Option<(std::path::PathBuf, placement::Pass)>,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
@@ -466,7 +470,7 @@ impl Task for MapTask {
             return map_shard_survey(
                 &job.observer,
                 job.round,
-                self.survey_cover_records,
+                (self.survey_cover_records, self.closed_world),
                 rule,
                 (*files_id, ownership),
                 self.survey_placement.as_ref().map(|(dir, pass)| (dir.as_path(), pass)),
@@ -1008,7 +1012,7 @@ fn map_survey_discover(
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
-    cover_records: bool,
+    asked: (bool, bool),
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
     placement: Option<(&std::path::Path, &placement::Pass)>,
@@ -1034,8 +1038,7 @@ fn map_shard_survey(
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
         });
-        let walked =
-            (unit.errors() == 0).then(|| survey_walk(unit, rule, ownership, cover_records));
+        let walked = (unit.errors() == 0).then(|| survey_walk(unit, rule, ownership, asked));
         let evidence = placement.map(|(_, pass)| pass.evidence(unit));
         (walked, places, evidence)
     })?;
@@ -1060,7 +1063,7 @@ fn survey_walk(
     unit: &slip_kiln::Unit<'_>,
     rule: &MigrateRule,
     ownership: &Ownership,
-    cover_records: bool,
+    (cover_records, closed_world): (bool, bool),
 ) -> Result<SurveyWalk, String> {
     let identity = |path: &[u8]| path.to_vec();
     with_input(unit, &identity, |input| {
@@ -1079,12 +1082,14 @@ fn survey_walk(
         let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
         let options = slip_refactor::relocate::digest_options(&rules, &ro);
         let digest_out = slip_digest::digest(input, &options);
-        let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+        let obs_facts = slip_refactor::relocate::extract_with_declarations(
             unit,
             &digest_out,
             rule,
             ownership,
             &classify_path,
+            None,
+            closed_world,
         )?;
         let records = if cover_records {
             let records = slip_digest::records::cover_records(input)?;
@@ -1167,12 +1172,13 @@ fn finish_survey(
 pub(crate) struct Observation<'a> {
     pub rule: &'a MigrateRule,
     pub dir: &'a std::path::Path,
+    pub closed_world: bool,
     pub walked: Option<Result<SurveyWalk, String>>,
 }
 
 impl Observation<'_> {
     pub fn observe(&mut self, unit: &slip_kiln::Unit<'_>, ownership: &Ownership) {
-        self.walked = Some(survey_walk(unit, self.rule, ownership, true));
+        self.walked = Some(survey_walk(unit, self.rule, ownership, (true, self.closed_world)));
     }
 
     pub fn publish(
@@ -1562,6 +1568,7 @@ fn map_shard_migrate_plan(
                     ownership,
                     &classify_path,
                     written.as_mut(),
+                    mp.closed_world,
                 )?;
                 if mp.physical && mp.judge_sites {
                     pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
@@ -1576,7 +1583,7 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     mp.judge_sites,
                     mp.census,
-                    (mp.physical, mp.judged),
+                    (mp.physical, mp.judged, mp.closed_world),
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
             })?
@@ -1756,6 +1763,8 @@ pub struct VerifyTask {
     observe: Option<(MigrateRule, std::path::PathBuf)>,
     /// The rule of the migration whose images the jobs judge (`Params::moved`).
     moved: Option<MigrateRule>,
+    /// `Params::rename_request`.
+    rename_request: bool,
     /// `Params::outcome_digest`.
     outcome_digest: bool,
     /// `Params::spelling_query`.
@@ -1782,6 +1791,7 @@ impl VerifyTask {
             ladders: false,
             observe: None,
             moved: None,
+            rename_request: false,
             outcome_digest: false,
             spelling_query: SpellingQuery::Off,
             kept: None,
@@ -1797,6 +1807,7 @@ impl VerifyTask {
     /// The file of the compilers cannot be read.
     pub fn configure_diagnostics(&mut self, args: &WorkerArgs) -> Result<(), String> {
         self.ladders = args.verify_ladders;
+        self.rename_request = args.rename_request;
         self.outcome_digest = args.outcome_digest;
         self.spelling_query = args.spelling_query;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
@@ -1861,6 +1872,7 @@ pub(crate) fn make_params(
         declared_id: id,
         image,
         moved: None,
+        rename_request: false,
         outcome_digest: false,
         spelling_query: SpellingQuery::Off,
         limit,
@@ -1911,6 +1923,7 @@ impl Task for VerifyTask {
             self.kept.take(),
         )?;
         params.moved.clone_from(&self.moved);
+        params.rename_request = self.rename_request;
         params.outcome_digest = self.outcome_digest;
         params.spelling_query = self.spelling_query;
         let mut capture = if self.ladders {
@@ -1926,7 +1939,12 @@ impl Task for VerifyTask {
             &sites,
             &mut self.published,
             capture.as_mut(),
-            self.observe.as_ref().map(|(rule, dir)| Observation { rule, dir, walked: None }),
+            self.observe.as_ref().map(|(rule, dir)| Observation {
+                rule,
+                dir,
+                closed_world: self.declared_world,
+                walked: None,
+            }),
             self.ladders.then_some(&mut placement),
         );
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
@@ -2051,6 +2069,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 judge_sites: args.migrate_judge_sites,
                 physical: args.migrate_physical,
                 judged: args.migrate_judged,
+                closed_world: args.closed_world_declared,
                 pre: args.migrate_pre,
                 census: args.migrate_census,
                 placement,
@@ -2062,6 +2081,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     };
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
+    task.map.closed_world = args.closed_world_declared;
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.map.start_up_census.clone_from(&args.start_up_census);
@@ -2757,14 +2777,20 @@ int use() { return hdr_a() + hdr_b(); }
         };
         let loaded_plain = super::post::Loaded::new(&empty_overlay, Digest([1; 32]));
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&empty, &loaded_plain, &[])
+            crate::verify_job::overlay_walk_parse_options(&empty, false, &loaded_plain, &[])
                 .effective_recording(),
             rec(true, true, false, false, false, false, true)
         );
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[])
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, false, &loaded_plain, &[])
                 .effective_recording(),
             rec(true, true, false, true, true, false, true)
+        );
+        // The same rule in a rename request (WP-998).
+        assert_eq!(
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, true, &loaded_plain, &[])
+                .effective_recording(),
+            rec(true, true, true, true, true, false, true)
         );
         let obligated_overlay = Overlay {
             edits: Digest([0; 32]),
@@ -2786,13 +2812,13 @@ int use() { return hdr_a() + hdr_b(); }
         };
         let renamed = Declared::new(vec![renamed], vec![], vec![], vec![]).unwrap();
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&renamed, &loaded_plain, &[])
+            crate::verify_job::overlay_walk_parse_options(&renamed, false, &loaded_plain, &[])
                 .effective_recording(),
             rec(true, true, true, true, true, false, true)
         );
         let loaded_ob = super::post::Loaded::new(&obligated_overlay, Digest([3; 32]));
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&empty, &loaded_ob, &[])
+            crate::verify_job::overlay_walk_parse_options(&empty, false, &loaded_ob, &[])
                 .effective_recording(),
             rec(true, true, true, true, false, false, true)
         );
@@ -2872,7 +2898,7 @@ int use() { return hdr_a() + hdr_b(); }
             let shard = super::map_shard_survey(
                 &observer,
                 1 << 62,
-                true,
+                (true, false),
                 &rule,
                 (Digest([5; 32]), &ownership),
                 Some((sites.as_path(), &pass)),
@@ -3027,7 +3053,7 @@ int use() { return hdr_a() + hdr_b(); }
                 let shard = super::map_shard_survey(
                     &observer,
                     1 << 62,
-                    false,
+                    (false, false),
                     &rule,
                     (Digest([5; 32]), &ownership),
                     Some((discover_sites.as_path(), &pass)),

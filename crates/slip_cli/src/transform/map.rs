@@ -188,6 +188,16 @@ pub fn rename_request(
         }
         names.push(name);
     }
+    // Two namespaces of one name in one scope are one namespace, also when no
+    // reader sees both: the new name must be free in the scope for every
+    // reader, not only for those that see the target (WP-998).
+    if let Some(r) = &request.rename
+        && r.kind == TargetKind::Namespace
+        && let [scope @ .., _] = r.target.as_slice()
+        && !scope.is_empty()
+    {
+        names.push(scope.to_vec());
+    }
     names.sort_unstable();
     names.dedup();
     if let Some(r) = &mut request.rename {
