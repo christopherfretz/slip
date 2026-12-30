@@ -273,6 +273,7 @@ mod tests {
                 image: Image::identity(),
                 moved: None,
                 outcome_digest: false,
+                spelling_query: false,
                 symbols: None,
                 limit: 64,
                 locate: 16,
