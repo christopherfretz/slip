@@ -86,3 +86,15 @@ int main() { return check(&legacy::Node::f, 0); }
 ";
     refused("zz-declared-first", &[("m.cpp", main)], &[]);
 }
+
+/// A second pass surveys the accepted image. That survey is told of the closed world: asked
+/// as in an open one, the run ends `conflicts`.
+#[test]
+fn zz_a_second_pass_surveys_the_image_in_the_closed_world() {
+    let main = "template <class T> int check(void (T::*)(), long) { return 7; }
+namespace legacy { struct Node { void f() {} void f() const {} };
+inline int user() { return check(&Node::f, 0); } }
+int main() { return legacy::user(); }
+";
+    published("zz-two-passes", &[("m.cpp", main)], &["--site-ladders", "--passes", "2"]);
+}
