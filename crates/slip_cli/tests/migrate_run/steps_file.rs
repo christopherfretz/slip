@@ -189,10 +189,11 @@ const DIFFERS: &str = "not waivable: a row of the item differs, or is not shown 
 const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
                              entity; this tool has none yet; nothing is published";
 
-/// §3: the compiled comparison finds the reader equal and does not accept it, because the
-/// compiler is not that of the command. That is what `waive` is for.
+/// §3: the compiler of the command finds the reader equal, which accepts it, and a line
+/// about it is stale. If another version of the compiler finds it equal the reader is
+/// refused, and no line accepts it.
 #[test]
-fn wp952_a_row_that_is_only_not_certified_is_waived() {
+fn wp952_a_row_that_is_only_not_certified_needs_no_line() {
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-equal-{standard}"));
         let mut program = equal(&root, standard, "other");
@@ -201,17 +202,12 @@ fn wp952_a_row_that_is_only_not_certified_is_waived() {
         let items = program.refused("");
         assert_eq!(items.len(), 3, "{items:?}");
         program.fails(&all("accept-change", &items), NOT_AVAILABLE);
-        // 6: a reader with one more open row stays refused.
-        let some = program.refused(&all("waive", &items[..2]));
-        assert_eq!(states(&some), ["waived", "waived", "open"]);
-        let (out, summary) = program.published(&all("waive", &items));
-        assert!(out.starts_with("moved 2/2, declared stays 0, waived 1\n"), "{out}");
-        assert!(out.contains("\nwaived_uncertified 1 reader(s), 3 item(s)\n"), "{out}");
-        let line = out.lines().find(|line| line.contains("src/m.cpp:8:5: ")).unwrap();
-        assert!(line.starts_with("waive "), "{line}");
-        let end = "1 reader(s), equal by the compiled comparison: \"equal code, reviewed\"";
-        assert!(line.ends_with(end), "{line}");
-        assert_eq!(counts(&summary), [1, 3]);
+        program.fails(&all("waive", &items), NOT_COMPARED);
+        program.another = false;
+        program.fails(&all("waive", &items), "stale");
+        let (out, summary) = program.published("");
+        assert!(out.starts_with("moved 2/2, declared stays 0, waived 0\n"), "{out}");
+        assert_eq!(counts(&summary), [0, 0]);
         assert_eq!(program.values(), [7, 7]);
     }
 }
@@ -223,12 +219,12 @@ fn wp952_a_stale_line_publishes_nothing() {
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-stale-{standard}"));
         let mut program = equal(&root, standard, "other");
-        program.options.clear();
-        program.another = true;
         let lines = all("waive", &program.refused(""));
-        program.published(&lines);
+        program.options.clear();
+        program.published("");
+        program.options.push("--records-only");
         program.fails(
-            &format!("{lines}waive 0123456789abcdef 01234567 \"no such item\"\n"),
+            "waive 0123456789abcdef 01234567 \"no such item\"\n",
             "stale: the list has no such item",
         );
         // Another constant in the function that the row is about, at the same place.
@@ -508,15 +504,9 @@ fn wp952_the_plan_id_is_that_of_the_policy_alone() {
     assert_eq!(plan(), without);
     assert!(out.contains("\nchecked: rename legacy::f g function\n"), "{out}");
     assert_eq!(strs(&summary, "renames_checked"), ["rename legacy::f g function"]);
-    // With another compiler the image is another one. Its reader is refused, and lines accept it.
-    program.another = true;
-    let lines = all("waive", &program.refused(""));
-    let without = plan();
-    program.published(&format!("{rename}{lines}"));
-    assert_eq!(plan(), without);
-    let (code, out) = program.run(&format!("{rename}{lines}stay legacy::g\n"));
+    let (code, out) = program.run(&format!("{rename}stay legacy::g\n"));
     assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with("moved 1/2, declared stays 1, waived 1\n"), "{out}");
+    assert!(out.starts_with("moved 1/2, declared stays 1, waived 0\n"), "{out}");
     let [basis, image] = plan();
     assert!(basis != without[0] && image != without[1]);
 }
