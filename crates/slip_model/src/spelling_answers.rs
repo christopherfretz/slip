@@ -187,6 +187,11 @@ pub enum Answer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpellingList {
     pub site: SiteFacts,
+    /// The range in the image from the start of the whole written name to the
+    /// start of its last component, which a candidate's text replaces (WP-987).
+    /// Empty for a name with nothing in front. `None` if the run did not ask for
+    /// it, or if the front end records no such range in the obligation's file.
+    pub written: Option<(u64, u64)>,
     /// Not empty.
     pub candidates: Vec<Candidate>,
 }

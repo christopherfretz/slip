@@ -444,6 +444,9 @@ pub struct Refuted {
 /// not run: there a key can be that of two entities, and a name found is the
 /// front end's of it. So its first two results say nothing that a verdict may
 /// use.
+///
+/// With `ranges` a list has the range that its texts replace (WP-987).
+#[allow(clippy::too_many_arguments, reason = "those of the check, and one switch")]
 pub fn check_and_ask(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -451,6 +454,7 @@ pub fn check_and_ask(
     obligations: &[Obligation],
     heads: &[HeadObligation],
     requirements: &[Option<Requirement>],
+    ranges: bool,
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>, Vec<Refuted>) {
     let mut check = Check::new(unit, input, walk);
     if unit.errors() != 0 {
@@ -466,6 +470,9 @@ pub fn check_and_ask(
         _ => None,
     });
     let refutations: Vec<_> = refutations.collect();
+    let files = obligations.iter().map(|ob| ob.file.as_slice());
+    let files = files.chain(heads.iter().flat_map(|h| h.members.iter().map(|_| h.file.as_slice())));
+    let files: Vec<&[u8]> = files.collect();
     let set = |at| matches!(requirements.get(at), Some(Some(Requirement::DefinitionCandidates)));
     let check = &mut checked.check;
     let mut broken = String::new();
@@ -479,7 +486,16 @@ pub fn check_and_ask(
         };
         // A panic can leave the keys half made, so it ends the questions.
         if broken.is_empty() {
-            match catch_unwind(AssertUnwindSafe(|| check.ask(query, row, key))) {
+            let ask = || {
+                let mut answer = check.ask(query, row, key);
+                if let Answer::Listed(list) = &mut answer
+                    && ranges
+                {
+                    list.written = check.in_front(row, files[at]);
+                }
+                answer
+            };
+            match catch_unwind(AssertUnwindSafe(ask)) {
                 Ok(answer) => return answer,
                 Err(payload) => broken = panicked(&*payload),
             }
@@ -1701,6 +1717,20 @@ impl Check<'_, '_> {
             }
             Some(wanted) => query.ask(row.name, row.role, wanted),
         }
+    }
+
+    /// The range in `file` from the start of the whole written name to the start of
+    /// `row`'s name. Its start is the front end's record, as that of
+    /// [`whole_written_range`], also for a name without a referent.
+    fn in_front(&self, row: Row, file: &[u8]) -> Option<(u64, u64)> {
+        let refs = &self.input.ast.written_refs;
+        let (id, _) = refs.iter().find(|(_, r)| r.range == row.name && r.role == row.role)?;
+        let start = written::written_start_of(self.unit, id)?;
+        let place = |span| ranges::file_range_or_why_in(&self.unit.tokens(), span).ok();
+        let name = place(row.name)?;
+        let whole = place(Span::new(start, row.name.hi))?;
+        let one_file = whole.file == name.file && (self.input.subject_path)(name.file) == file;
+        (one_file && whole.lo <= name.lo).then_some((whole.lo.into(), name.lo.into()))
     }
 
     /// The name that `row` writes: the identifier that the front end has for the

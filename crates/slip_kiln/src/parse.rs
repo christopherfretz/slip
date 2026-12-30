@@ -1525,7 +1525,7 @@ fn parse_observer_hooked<R: Send>(
 }
 
 fn spelling_query_of<'u>(fe: &'u FrontEnd<'_, '_>) -> SpellingQuery<'u> {
-    SpellingQuery::of(SpellingSession::new(fe), fe.ast.symbols())
+    SpellingQuery::of(|| SpellingSession::new(fe), fe.ast.symbols())
 }
 
 fn finish_parse<R>(

@@ -29,7 +29,7 @@ fn listed(calibration: Calibration, candidates: Vec<Candidate>) -> Answer {
         selection_at_instantiation: false,
         unit_has_errors: false,
     };
-    Answer::Listed(SpellingList { site, candidates })
+    Answer::Listed(SpellingList { site, written: None, candidates })
 }
 
 fn refused(word: RefusalWord) -> Answer {

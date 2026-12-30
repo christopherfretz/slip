@@ -270,7 +270,7 @@ mod tests {
                 image: Image::identity(),
                 moved: None,
                 outcome_digest: false,
-                spelling_query: false,
+                spelling_query: crate::args::SpellingQuery::Off,
                 symbols: None,
                 limit: 64,
                 locate: 16,

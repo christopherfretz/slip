@@ -737,7 +737,7 @@ impl Basis<'_> {
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
-        if self.args.spelling_query {
+        if self.args.spelling_query.asks() {
             driver.spelling_query.add_round(self.store, &self.plan_id, round, self.selected);
         }
         let Some((_, overlay)) = image.overlay_of() else {

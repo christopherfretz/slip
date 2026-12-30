@@ -84,7 +84,7 @@ impl Mapped {
             image: Image::identity(),
             moved: Some(rule),
             outcome_digest: true,
-            spelling_query: false,
+            spelling_query: crate::args::SpellingQuery::Off,
             symbols: None,
             limit: 64,
             locate: 16,
