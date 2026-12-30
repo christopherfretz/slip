@@ -605,8 +605,8 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
                   -> decltype(conv<Nano, Micro>(T{})) { return 1; }\n\
                   int main() { return (int)legacy::proj::use(); }\n";
     let compiler = clang();
-    let check = |tag: &str, body: &str, standard: &str| {
-        let ended = run(&format!("redeclared-{tag}"), LIB, body, (&compiler, standard), &[]);
+    let check = |tag: &str, body: &str, standard: &str, options: &[&str]| {
+        let ended = run(&format!("redeclared-{tag}"), LIB, body, (&compiler, standard), options);
         assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
         assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
         ended.writes("conv<::legacy::Nano, ::legacy::Micro>(T{})", 3);
