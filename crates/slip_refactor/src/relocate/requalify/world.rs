@@ -47,29 +47,30 @@ use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
 /// Namespace members that Kiln can select independently under a partial move.
-/// The parameters of a template or a declarator can have the namespace as their
-/// parent and are no members of it. Kiln refuses a selection that has one, and the
-/// reader would be without a movement (WP-986).
 pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
-    placed_declarations(ast).filter(|&decl| {
-        let kind = ast.decls.get(decl).kind();
-        !(ast.in_anonymous_namespace(decl)
-            || is_template_parm_kind(kind)
-            || matches!(kind, DeclKind::ParmVar | DeclKind::ImplicitParam))
-    })
+    placed_declarations(ast).filter(|&decl| !ast.in_anonymous_namespace(decl))
 }
 
 /// The same with the members of unnamed namespaces, which have a place and
 /// which Kiln cannot select.
+///
+/// The parameters of a template or a declarator can have the namespace as their
+/// parent and are no members of it. Their place is that of what they belong to,
+/// wherever their own name is spelled: in the text of a macro, say, whose
+/// expansion writes a template of the namespace (WP-996). Kiln refuses a
+/// selection that has one, and the reader would be without a movement (WP-986).
 pub(super) fn placed_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
     ast.decls.ids().filter(|&decl| {
+        let kind = ast.decls.get(decl).kind();
         !(is_synthetic_or_invalid(ast, decl)
+            || is_template_parm_kind(kind)
+            || matches!(kind, DeclKind::ParmVar | DeclKind::ImplicitParam)
             || ast.decl_extents.get(decl).is_none()
             || !ast
                 .semantic_parent(decl)
                 .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
             || matches!(
-                ast.decls.get(decl).kind(),
+                kind,
                 DeclKind::Namespace
                     | DeclKind::UsingDirective
                     | DeclKind::StaticAssert
