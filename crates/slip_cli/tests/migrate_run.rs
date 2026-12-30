@@ -3836,6 +3836,8 @@ mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
 
+#[path = "migrate_run/c_linkage_in_unnamed_namespace.rs"]
+mod c_linkage_in_unnamed_namespace;
 #[path = "migrate_run/conflict_list.rs"]
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]

@@ -11,10 +11,9 @@
 //!
 //! - is not a namespace, not of a `units::repeatable` kind, not a part
 //!   (`resolved`, `default_argument`),
-//! - is not of internal linkage (`Ast::linkage`, as `enclosing.rs` reads
-//!   it) and not in or under an unnamed namespace
-//!   (`Ast::in_anonymous_namespace`); every other answer (none, module,
-//!   external) is contributed, aliases included (ruling 4),
+//! - is not local to its translation unit (`query::is_tu_local`): not of
+//!   internal linkage, and not without linkage in or under an unnamed
+//!   namespace; every other one is contributed, aliases included (ruling 4),
 //! - is not a deduction guide of a dependency template
 //!
 //! is in **made** if its key was formed as an owned entity's (under the

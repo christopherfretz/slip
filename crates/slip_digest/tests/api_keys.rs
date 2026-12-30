@@ -224,6 +224,83 @@ fn wp434_first_pattern_friend_preserves_the_linkage_of_the_named_chain() {
     );
 }
 
+/// WP-991: which entities of an unnamed namespace are local to the translation
+/// unit (`spec/model.md` §3.1). The linkage that Kiln gives decides, and the
+/// unnamed namespace decides only for what has none.
+#[test]
+fn only_external_linkage_makes_an_entity_of_an_unnamed_namespace_shared() {
+    use slip_kiln::kiln::ast::linkage::Linkage;
+    let source = r#"
+        namespace dep { int shown(); }
+        extern "C" int first_outside(int);
+        namespace {
+            extern "C" { int c_declared(); extern int c_variable; static int c_static(); }
+            extern "C" int c_defined() { return 0; }
+            extern "C" int first_outside(int);
+            extern "C" { struct CClass { int member; }; }
+            int ordinary();
+            int object;
+            static int internal();
+            struct Class {};
+            enum Enum { one };
+            typedef int Typedef;
+            using Alias = int;
+            using dep::shown;
+            template <class T> int pattern(T);
+            namespace inner { extern "C" int c_inner(); int inner_ordinary(); }
+        }
+        namespace named { static int named_static(); int named_ordinary(); typedef int NamedType; }
+    "#;
+    let (function, variable) = (DeclKind::Function, DeclKind::Var);
+    let (external, internal, none) = (Linkage::External, Linkage::Internal, Linkage::None);
+    // The name, its kind, its linkage, and whether it is local.
+    let cases = [
+        // [dcl.link]: declarations with C linkage and one name are one entity, whatever
+        // namespace each is in. A definition here is found from every other file too.
+        ("c_declared", function, external, false),
+        ("c_variable", variable, external, false),
+        ("c_defined", function, external, false),
+        ("c_inner", function, external, false),
+        ("first_outside", function, external, false),
+        // `static` gives internal linkage inside the block too.
+        ("c_static", function, internal, true),
+        // A class has no language linkage.
+        ("CClass", DeclKind::CXXRecord, internal, true),
+        // [basic.link]: all else in an unnamed namespace has internal linkage.
+        ("ordinary", function, internal, true),
+        ("object", variable, internal, true),
+        ("internal", function, internal, true),
+        ("inner_ordinary", function, internal, true),
+        ("pattern", DeclKind::FunctionTemplate, internal, true),
+        ("Class", DeclKind::CXXRecord, internal, true),
+        ("Enum", DeclKind::Enum, internal, true),
+        // These have no linkage. Where they are written decides, as it did.
+        ("Typedef", DeclKind::Typedef, none, true),
+        ("Alias", DeclKind::TypeAlias, none, true),
+        ("shown", DeclKind::Using, none, true),
+        ("NamedType", DeclKind::Typedef, none, false),
+        // Outside an unnamed namespace nothing changes.
+        ("named_static", function, internal, true),
+        ("named_ordinary", function, external, false),
+    ];
+    snippet(source, |input| {
+        let ast = input.ast;
+        let mut keys = Keys::new(input);
+        for (name, kind, linkage, local) in cases {
+            let found = decls(ast, name, kind);
+            assert!(!found.is_empty(), "{name}");
+            for d in found {
+                let entity = keys.entity(d);
+                assert_eq!(ast.linkage(entity), linkage, "{name}");
+                assert_eq!(slip_digest::query::is_tu_local(ast, entity), local, "{name}");
+                // The ownership lists and the verifier's lists of names divide them alike.
+                let key_kind = keys.key(entity).unwrap().kind;
+                assert_eq!(keys.is_program_wide(entity, key_kind), !local, "{name}");
+            }
+        }
+    });
+}
+
 #[test]
 fn wp434_pattern_friend_shares_a_chain_written_after_instantiation() {
     snippet(

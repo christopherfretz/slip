@@ -35,7 +35,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use slip_kiln::inclusions::{InclusionOutcome, SkippedTarget};
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
-use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::source::{FileId, FileOrigin, Loc, SourceManager};
 use slip_model::Digest;
@@ -585,8 +584,7 @@ impl Walk<'_> {
     /// (WP-144 amendment 1, shared with `own_lists.rs` `candidate` less
     /// its deduction-guide clause): not a namespace, not repeatable, not a
     /// part (`resolved`/`default_argument`) or an operand unit (WP-156),
-    /// not internal linkage, not in
-    /// or under an unnamed namespace.
+    /// not local to its translation unit ([`crate::query::is_tu_local`]).
     pub(crate) fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
         if kind == KeyKind::Namespace
             || crate::units::repeatable(kind)
@@ -603,7 +601,7 @@ impl Walk<'_> {
             return false;
         }
         let rep = self.representative(e);
-        self.ast.linkage(rep) != Linkage::Internal && !self.ast.in_anonymous_namespace(rep)
+        !crate::query::is_tu_local(self.ast, rep)
     }
 
     /// The `KeyKind` entity `e` has, structurally without forming its key.

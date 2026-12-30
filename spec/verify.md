@@ -1281,10 +1281,11 @@ moves a key away from the pre-image's (a finding):
   take it (`own_lists.rs` `is_program_wide`, shared with `candidate` less
   its deduction-guide clause): not of a repeatable kind (`using`-declaration,
   using-shadow, namespace alias, using-directive, `static_assert`,
-  friend), not of internal linkage by `Ast::linkage`, and not in or under
-  an unnamed namespace (a linkage the walk cannot read is program-wide;
-  typedefs and aliases are program-wide, as in WP-146 ruling 4). Every
-  other owned non-namespace entity whose parent is a namespace is
+  friend), and not TU-local by the one predicate of `model.md` §3.1
+  (`query::is_tu_local`: internal linkage by `Ast::linkage`, or no linkage of
+  its own in or under an unnamed namespace; a linkage the walk cannot read is
+  program-wide; typedefs and aliases outside unnamed namespaces are
+  program-wide, as in WP-146 ruling 4). Every other owned non-namespace entity whose parent is a namespace is
   **local** (`static` helpers, unnamed-namespace members, namespace-scope
   `const`, `using`-declarations, etc.).
 - **Two lists, one meaning each.** A program-wide entity is matched
@@ -1612,8 +1613,9 @@ unlisted <entity>
   them, through `slip_model::unit_ref::resolve`. A record's unit id is
   `Record::unit_id`, from the function the fold's unit keys take theirs
   from (`slip_digest::query::unit_id_of`): a program-wide record's is its
-  `KeyId`; a TU-local record's (internal linkage or in an unnamed
-  namespace, a using-declaration in one included; a local record of
+  `KeyId`; a TU-local record's (`model.md` §3.1: internal linkage, or no
+  linkage of its own in an unnamed namespace, as a using-declaration in one; a
+  local record of
   WP-144 that is neither, such as a using-declaration elsewhere, is named
   by its `KeyId`) is `local_unit_key(KeyId, f)`, `f` the file of its first
   declaration in its translation unit; and the line then binds the record
