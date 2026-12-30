@@ -2494,8 +2494,9 @@ fn add_unnamed(
 }
 
 /// An opening's `unnamed` list from its set: one entry per `(lo, hi, key, scope)`, and one
-/// set of flags per `(lo, hi, key)`. Two readings that give it two (a using-directive and not, TU-local and not)
-/// cannot both be the unit, so the extract fails closed (design 232r §3.1).
+/// set of flags per `(lo, hi, key)`. Two readings that give it two (a using-directive and
+/// not, TU-local and not) cannot both be the unit, so the extract fails closed (design
+/// 232r §3.1).
 fn unnamed_list(set: BTreeSet<UnnamedUnit>, path: &[u8]) -> Result<Vec<UnnamedUnit>, String> {
     let mut out: Vec<UnnamedUnit> = Vec::with_capacity(set.len());
     for u in set {
