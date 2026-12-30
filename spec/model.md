@@ -704,7 +704,7 @@ the same bytes.
 | 58 | relaxed | no | `list<Accepted>` (§8.11; WP-187): the pairs that step 2r accepted; phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty. Critical: a reader that predates it refuses the shard |
 | 59 | outcome_digest | no | `OutcomeDigest` (§8.16; WP-953): what the front end's outcome digests of the source and of the image say of the reader; phase `verify`, any status but `failed`. Critical: a reader that predates it refuses the shard |
 | 60 | free_in | no | `FreeIn` (`edits.md` §9.5; WP-943): `{ declared: list<uv> (strictly ascending indices in the request's `free_in`), taken: bool }`: which namespaces of a rename's `free_in` this observer declares, and whether the new name is taken there or by a macro; phase `map`, only with `edits` (32) of a run that did not fail, present exactly when the request has the list. Critical: a reader that predates it refuses the shard |
-| 61 | spelling_answers | no | `SpellingAnswers` (§8.17; WP-985): for each name that the image refutes, which spellings the front end says reach the wanted declaration there; phase `verify`, status `ok` or `diagnosed`, only in a migration that asks. Critical: a reader that predates it refuses the shard |
+| 61 | spelling_answers | no | `SpellingAnswers` (§8.17; WP-985): for each name that the image refutes, which spellings the front end says reach the wanted declaration there; phase `verify`, status `ok` or `diagnosed`, only in a migration that asks. With the range that they replace if it uses them (WP-987). Critical: a reader that predates it refuses the shard |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
@@ -2014,7 +2014,7 @@ Section **61, `spelling_answers`** (WP-985): at each name that an image refutes,
 front end is asked which spellings reach the wanted declaration there. This is what
 it says, as given: Slip leaves nothing out, keeps the order, and decides nothing from
 it. Written by the verify job of a migration that is asked for it
-(`spec/landed/migrate/WP-985.md`), in a shard of phase `verify` whose status is `ok`
+(`spec/landed/migrate/WP-985.md`, `spec/landed/migrate/WP-987.md`), in a shard of phase `verify` whose status is `ok`
 or `diagnosed`. A shard without the section was not asked.
 
 ```
@@ -2030,6 +2030,7 @@ Answer          := 0, NotAsked           why the front end was not asked
                  | 1, SpellingList
                  | 2, Refusal
                  | 3, str                the query ended in no answer: why
+                 | 4, lo: uv, hi: uv, SpellingList     with the range that its texts replace
 SpellingList    := role: SiteRole, class: SiteClass, calibration: Calibration,
                    written_rooted: bool, written_components: u8, in_macro_argument: bool,
                    selection_at_instantiation: bool, unit_has_errors: bool,
@@ -2065,6 +2066,11 @@ Refusal         := word: RefusalWord, disproofs: list<(Text, Disproof)>
   - `Disproof`: `FoundAnotherEntity`, `FoundNothing`, `Ambiguous`, `WrongKind`.
 - **A text** replaces the `replaced` innermost of the components written in front of the
   name, and writes `::` if it is `rooted` and then its components, each with `::` behind it.
+- **The range** (answer 4, WP-987) is in bytes of the image's file of the obligation: `lo` is where the name begins
+  as written, with a `::` and the components in front of it, and `hi` is where the name itself begins. Both are
+  the front end's. A text that replaces all written components replaces exactly these bytes. `lo` = `hi` if
+  nothing is in front. Only a migration that uses the lists stores it, and a list is answer 1 where the
+  front end recorded no start or one in another file.
 - **What is not stored.** An id of a declaration or of a name is local to one parse. So
   `via` does not say which using-declaration it is, and `NotLeader` not which name leads.
 - **Invariants** (checked after those of `outcome_digest`, `Malformed` at the offset
@@ -2072,12 +2078,12 @@ Refusal         := word: RefusalWord, disproofs: list<(Text, Disproof)>
   or `diagnosed`; every text of `failed`, `name` and answer 3 at most 4096 bytes; no
   `names` beside a `failed`; `unanswered` is 0 if the status is `ok`; `names` strictly
   ascending by `index`; `diagnosed` exactly if the status is; `candidates` not empty;
-  `disproofs` empty but for `NoCandidate`; the text of answer 3 not empty.
+  `disproofs` empty but for `NoCandidate`; the text of answer 3 not empty; `lo` at most `hi`.
 - `names` of an `ok` shard need not be the names of `spellings`. What only the comparison
   of a macro's expansions refutes is found after the parse, and is not asked.
 - The section is part of no digest.
 - JSON form: the fields in this order. `answer` has one member: `"not_asked": <word>`,
-  `"listed": <SpellingList>`, `"refused": { "word", "disproofs": [ { "text", "why" }, … ] }`
+  `"listed": <SpellingList>`, `"listed_at": { "lo", "hi", "list": <SpellingList> }`, `"refused": { "word", "disproofs": [ { "text", "why" }, … ] }`
   or `"failed": <s>`.
 
 ## 9. The run record

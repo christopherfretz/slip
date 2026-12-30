@@ -38,7 +38,7 @@ use slip_model::{
 };
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
-use crate::args::WorkerArgs;
+use crate::args::{SpellingQuery, WorkerArgs};
 use crate::image::Image;
 use crate::migrate_run::placement;
 use crate::skipped_includes::SkippedIncludes;
@@ -1757,7 +1757,7 @@ pub struct VerifyTask {
     /// `Params::outcome_digest`.
     outcome_digest: bool,
     /// `Params::spelling_query`.
-    spelling_query: bool,
+    spelling_query: SpellingQuery,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -1781,7 +1781,7 @@ impl VerifyTask {
             observe: None,
             moved: None,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: SpellingQuery::Off,
             kept: None,
             published: HashSet::new(),
         }
@@ -1860,7 +1860,7 @@ pub(crate) fn make_params(
         image,
         moved: None,
         outcome_digest: false,
-        spelling_query: false,
+        spelling_query: SpellingQuery::Off,
         limit,
         locate,
         closed_world,

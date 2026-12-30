@@ -1,7 +1,7 @@
 //! WP-896. The other spellings of the names that keep their text, for the names
 //! that a judgment refuses. The names with one offer are a group and step
 //! together, so that the uses of a name cost no more judgments than one use.
-use super::proposals::{Step, fit, step};
+use super::proposals::{Fit, Step, fit, step};
 use super::*;
 use slip_reduce::ladder::Piece;
 use std::collections::VecDeque;
@@ -32,6 +32,8 @@ pub(super) struct Late {
     /// What the last trial wrote, and the image that it had.
     pub trial: Vec<Choice>,
     pub image: Option<protocol::ImageId>,
+    /// It wrote texts of the front end too (`front_end`).
+    pub beside: bool,
     /// The places that each image failed at: by the name itself, and at all.
     pub judged: BTreeMap<protocol::ImageId, [BTreeSet<Site>; 2]>,
 }
@@ -61,7 +63,7 @@ fn standing(ladders: &Ladders) -> impl Iterator<Item = &Site> {
 impl Engine<'_, '_> {
     /// Half of the judgments of the run are for what goes on without a late
     /// spelling.
-    fn late_is_over(&self) -> bool {
+    pub(super) fn late_is_over(&self) -> bool {
         self.judges.saturating_mul(2) >= self.basis.args.judge_rounds
     }
 
@@ -72,12 +74,13 @@ impl Engine<'_, '_> {
             let step = self.steps.get(delta);
             step.is_none_or(|(at, _)| m.frame.ladders.sites.get(at).is_none_or(|l| !l.is_kept()))
         };
+        let holding = self.front_end.holding(m);
         self.late_is_over()
-            && standing(&m.frame.ladders).next().is_some()
+            && standing(&m.frame.ladders).any(|at| !holding.contains(at))
             && batch.iter().flat_map(|unit| &unit.deltas).any(other)
     }
 
-    fn group(&mut self, at: &Site) -> Result<Option<Group>> {
+    pub(super) fn group(&mut self, at: &Site) -> Result<Option<Group>> {
         if let Some(group) = self.late.groups.get(at) {
             return Ok(group.clone());
         }
@@ -131,9 +134,11 @@ impl Engine<'_, '_> {
 
     /// Read the last trial, if the control is not its image. The groups that its
     /// failures name have failed with their spellings, and the others have not.
-    /// Where the failures name none, any of them can be the cause.
+    /// Where the failures name none, any of them can be the cause. Beside texts of the
+    /// front end it can be one of those. They are not tried again, and the groups are.
     pub(super) fn read_trial(&mut self) {
         let trial = std::mem::take(&mut self.late.trial);
+        let beside = std::mem::take(&mut self.late.beside);
         let ladders = &self.p.ladders;
         let stands =
             |(_, at, rung): &Step| ladders.sites.get(at).is_some_and(|l| l.chosen() == rung);
@@ -146,7 +151,8 @@ impl Engine<'_, '_> {
             trial.iter().filter(names).collect::<Vec<_>>()
         };
         let named = image.into_iter().flatten().map(named).find(|named| !named.is_empty());
-        for choice in named.unwrap_or_else(|| trial.iter().collect()) {
+        let any = || if beside { Vec::new() } else { trial.iter().collect() };
+        for choice in named.unwrap_or_else(any) {
             let failed = self.p.trace.late.entry(choice.group.clone()).or_default();
             failed.extend(choice.texts.iter().cloned());
         }
@@ -159,35 +165,60 @@ impl Engine<'_, '_> {
         if self.late_is_over() {
             return Ok(None);
         }
-        let choices = self.choices(m)?;
-        let (taken, left) = fit(choices, |choices| {
-            let steps = choices.iter().flat_map(|c| &c.steps);
-            self.apply(&m.frame, steps.map(|(delta, ..)| delta));
-            Ok(self.prepare(None)?.err().map(|refused| refused.why))
-        })?;
+        let choices = self.choices(m, &BTreeSet::new())?;
+        let (taken, left) = self.fit_choices(m, &[], choices)?;
         for (choice, why) in left {
             let failed = self.p.trace.late.entry(choice.group).or_default();
             failed.extend(choice.texts);
             let steps = choice.steps.into_iter();
             self.unavailable.extend(steps.map(|(delta, ..)| (delta, why.clone())));
         }
+        let unit = self.choice(m, taken);
+        Ok((!unit.deltas.is_empty()).then_some(unit))
+    }
+
+    /// The choices that an image can hold together with `texts`.
+    pub(super) fn fit_choices(
+        &mut self,
+        m: &Measured,
+        texts: &[Step],
+        choices: Vec<VecDeque<Choice>>,
+    ) -> Result<Fit<Choice>> {
+        fit(choices, |choices| {
+            let steps = texts.iter().chain(choices.iter().flat_map(|c| &c.steps));
+            self.apply(&m.frame, steps.map(|(delta, ..)| delta));
+            Ok(self.prepare(None)?.err().map(|refused| refused.why))
+        })
+    }
+
+    /// The one unit of a trial of these choices.
+    pub(super) fn choice(&mut self, m: &Measured, taken: Vec<Choice>) -> Unit {
         let mut unit = Unit { whole: true, ..Unit::default() };
         for (delta, at, _) in taken.iter().flat_map(|c| &c.steps) {
             add(&mut unit, m.unit(delta.clone(), at));
         }
         self.late.trial = taken;
-        Ok((!unit.deltas.is_empty()).then_some(unit))
+        unit
     }
 
     /// For each group with a refused name, the choices that are left, in order.
     /// First the refused names step. If a judgment refuses others of the group
-    /// after that, then all its places in the plan do.
-    pub(super) fn choices(&mut self, m: &Measured) -> Result<Vec<VecDeque<Choice>>> {
+    /// after that, then all its places in the plan do. None for the entities of `without`.
+    pub(super) fn choices(
+        &mut self,
+        m: &Measured,
+        without: &BTreeSet<Digest>,
+    ) -> Result<Vec<VecDeque<Choice>>> {
         m.frame.restore(self.p);
-        let written: Vec<_> = standing(&self.p.ladders).cloned().collect();
+        let holding = self.front_end.holding(m);
+        let written = standing(&self.p.ladders).filter(|at| !holding.contains(at));
+        let written: Vec<_> = written.cloned().collect();
         let written = self.grouped(written)?;
         let mut out = Vec::new();
         for (group, refused) in self.grouped(m.misnamed.iter().cloned())? {
+            if without.contains(&group.1) {
+                continue;
+            }
             let standing = written.get(&group);
             let (failing, kept): (BTreeSet<_>, _) =
                 refused.into_iter().partition(|at| standing.is_some_and(|all| all.contains(at)));
@@ -199,7 +230,7 @@ impl Engine<'_, '_> {
                 self.late.wide.insert(group.clone());
             }
             let places = if self.late.wide.contains(&group) {
-                self.places(&group)?
+                self.places(&group)?.difference(&holding).cloned().collect()
             } else {
                 failing
                     .into_iter()
@@ -247,7 +278,9 @@ impl Engine<'_, '_> {
     /// unless a spelling cured another group.
     pub(super) fn back(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Result<Option<Unit>> {
         m.frame.restore(self.p);
-        let written: Vec<_> = standing(&self.p.ladders).cloned().collect();
+        let holding = self.front_end.holding(m);
+        let written = standing(&self.p.ladders).filter(|at| !holding.contains(at));
+        let written: Vec<_> = written.cloned().collect();
         if written.is_empty() {
             return Ok(None);
         }
@@ -269,7 +302,7 @@ impl Engine<'_, '_> {
     }
 }
 
-fn add(unit: &mut Unit, part: Unit) {
+pub(super) fn add(unit: &mut Unit, part: Unit) {
     unit.deltas.extend(part.deltas);
     for (reader, rows) in part.requesters {
         unit.requesters.entry(reader).or_default().extend(rows);
