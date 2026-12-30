@@ -212,9 +212,6 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
 ];
 
 pub(super) fn rows() -> impl Iterator<Item = String> {
-    rows_().into_iter().inspect(|r| eprintln!("ROW\t{r}"))
-}
-fn rows_() -> impl Iterator<Item = String> {
     [PASS1_RESIDUAL_VARIANTS, CROSS_OBSERVER_TILING, DIRECT, HM_SHAPES, PLACEMENT]
         .into_iter()
         .flatten()
