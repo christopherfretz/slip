@@ -1848,7 +1848,8 @@ pub fn unfinished_tests(stdout: &[u8]) -> Vec<String> {
             }
             continue;
         };
-        if let Some((name, _)) = rest.split_once(LONG) {
+        // With one thread the notice of the 60 seconds follows on the line of the test.
+        if let Some((name, _)) = rest.split_once(LONG).filter(|(name, _)| !name.contains(" ...")) {
             if !open.iter().any(|one| one == name) {
                 open.push(name.to_owned());
             }
