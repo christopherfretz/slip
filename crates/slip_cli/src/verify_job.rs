@@ -463,7 +463,10 @@ fn compare_live(
     if let Some(reason) = guards {
         return unverifiable_now(post, &reason);
     }
-    let whole = params.moved.as_ref().map(|rule| image_lookups_are_whole(input.ast, rule));
+    // The declared world, not `closed_world`: a judge verifies with that one off.
+    let closed_world = params.skipped_includes.closed_world;
+    let whole = params.moved.as_ref();
+    let whole = whole.map(|rule| image_lookups_are_whole(input.ast, rule, closed_world));
     if let Some(Err(reason)) = whole {
         return unverifiable_now(post, &reason);
     }

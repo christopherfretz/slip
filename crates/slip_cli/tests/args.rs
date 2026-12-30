@@ -235,6 +235,7 @@ fn s8_4_worker_options() {
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
     assert_eq!(
@@ -265,6 +266,7 @@ fn s8_4_worker_options() {
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
 }
@@ -299,6 +301,7 @@ fn s8_4_worker_findings_and_locate() {
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
     assert_eq!(
@@ -329,6 +332,7 @@ fn s8_4_worker_findings_and_locate() {
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
 }
