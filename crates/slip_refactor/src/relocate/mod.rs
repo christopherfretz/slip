@@ -1538,8 +1538,7 @@ fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
 // ---------------------------------------------------------------------------
 // Shared AST helpers
 
-/// True iff `e` is a TU-local entity (internal linkage or inside an unnamed
-/// namespace) whose identity must be scoped by `(key, declaring_file)` (MF-B).
+/// True iff `e` is a TU-local entity whose identity must be scoped by `(key, declaring_file)` (MF-B).
 /// The criterion of a unit id (`spec/model.md` §3.1), shared with `slip
 /// declare` and `slip units`: [`slip_digest::query::is_tu_local`].
 pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
@@ -1549,7 +1548,7 @@ pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
 /// Returns the fold unit key (the unit id, `spec/model.md` §3.1) for namespace-scope
 /// entity `unit_ent`: its raw pre-image `KeyId` for program-wide entities, or
 /// `local_unit_key(raw, decl_file)` scoped by the file of its first declaration in the
-/// TU for internal-linkage / unnamed-namespace entities (MF-B), as
+/// TU for TU-local entities (MF-B), as
 /// `slip_digest::query::Keys::unit_id` gives it.
 pub(super) fn unit_key(
     ast: &Ast,
