@@ -631,3 +631,11 @@ A dash means the unit had no such definition.
 | `src/clang/unittests/Format/SortImportsTestJava.cpp` | 0 | — |
 | `src/clang/unittests/Format/SortIncludesTest.cpp` | 0 | — |
 | `src/clang/unittests/Format/UsingDeclarationsSorterTest.cpp` | 0 | — |
+
+#### Liveness check
+
+All 416 trace IDs matched one row each in their own unit. Exactly the five units with a changed sequence had a live held body. The 111 other units with definitions at the end had none.
+
+Live counts among held bodies were 4/5 for `CodeGenOptions.cpp` (bodies 1, 4, 2, 13), 1/5 each for `FormatTokenLexer.cpp`, `MacroExpander.cpp` and `SortJavaScriptImports.cpp`, and 1/1 for `UnwrappedLineParser.cpp`. In all four Format units only body 9 was live. Its key `ad95744e6306635605a932bdea1609f2` was non-live in `FormatToken.cpp`.
+
+No call in `HTMLRewrite.cpp` uses either cache default from `HTMLRewrite.h:80,87`. Lines 563 and 740 define the two functions. Lines 591 and 765 call their separate implementation helpers.
