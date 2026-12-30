@@ -176,10 +176,11 @@ fn wp1009_a_run_writes_its_log_and_its_times() {
     jobs().begin("map", b"/src/b.cpp").end(true, || "ok".into());
     let due = run.shared.lock().steps.due(s(30) + run.shared.began.elapsed(), || None);
     assert_eq!(texts(due), ["slip: [survey] 1 of 2, 0 running, 30 s"]);
-    let shared = Arc::clone(&run.shared);
+    // Another thread can still have something to say then.
+    let (shared, late) = (Arc::clone(&run.shared), jobs());
     run.finish(Some(1));
     shared.interrupted();
-    begin("fold", 2, "readers");
+    late.note(|| "late".into());
     let text = std::fs::read_to_string(&log).unwrap();
     let lines: Vec<_> = text.lines().map(|line| &line[9..]).collect();
     let starts = [
