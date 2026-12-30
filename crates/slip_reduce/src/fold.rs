@@ -316,7 +316,7 @@ impl FoldOptions {
     /// and the default built-in rules ([`S4Adl`], [`U1Directives`], [`U3Aliases`]).
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
-            physical_only: false,
+            physical_only: true,
             judged_pins: false,
             rule,
             policy: Policy::empty(),
