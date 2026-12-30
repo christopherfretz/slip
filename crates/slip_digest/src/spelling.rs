@@ -1549,7 +1549,12 @@ impl Check<'_, '_> {
                         let k = self.keys.ns_found_key(ns, &[referent]);
                         single(self, k)
                     }
-                    Role::UsingDecl => {
+                    // The enumeration of a `using enum` is a resolved name like
+                    // any other: what is written there is a reference to it (WP-998).
+                    // This arm is for any other using-declaration, and no input is
+                    // known that reaches it: `using_around` answers for the pieces
+                    // of its qualifier, above (WP-998).
+                    Role::UsingDecl if !self.is_using_enum(r) => {
                         let Some(u) = self.using_of(r, referent)? else { return Err(None) };
                         let found: Vec<DeclId> = ast.using_shadows(u).collect();
                         let k = self.keys.ns_found_key(ns, &found);
@@ -1801,6 +1806,15 @@ impl Check<'_, '_> {
                 && ast.decl_extent(d).is_some_and(|x| x.name.lo == r.name_lo)
                 && ast.using_shadows(d).any(|s| self.keys.entity(ast.strip_shadow(s)) == target)
         }))
+    }
+
+    /// Whether the reference `r` is the name of a `using enum`.
+    fn is_using_enum(&self, r: &Placed) -> bool {
+        let ast = self.input.ast;
+        ast.decls.ids().any(|d| {
+            ast.decls.get(d).kind() == DeclKind::UsingEnum
+                && ast.decl_extent(d).is_some_and(|x| x.name.lo == r.name_lo)
+        })
     }
 
     /// The using-declaration whose written qualifier holds the piece `p`

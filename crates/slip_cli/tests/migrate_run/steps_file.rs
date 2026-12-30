@@ -616,6 +616,33 @@ fn wp952_a_class_is_renamed_and_checked() {
     }
 }
 
+/// WP-998: a namespace is renamed by its own `--kind`, which the command has when the
+/// line has none. Its members follow. An empty one counts too.
+#[test]
+fn wp998_a_namespace_is_renamed_and_checked() {
+    let full = "namespace old { namespace x { inline int z = 3; } }\n\
+                namespace old { namespace x { inline int w = 0; } }\n\
+                int main() { return old::x::z + old::x::w; }\n";
+    let empty = "namespace old { namespace x { } inline int z = 3; }\n\
+                 int main() { return old::z; }\n";
+    for (tag, main, step) in [
+        ("kind", full, "rename old::x y namespace\n"),
+        ("none", full, "rename old::x y\n"),
+        ("empty", empty, "rename old::x y\n"),
+    ] {
+        let root = test_root(&format!("wp998-space-{tag}"));
+        let mut program = renaming(&root, "gnu++23", main);
+        // Another kind means another entity.
+        let why = "is not applied: there is no `old::y`; nothing is called `old::x`";
+        program.without_command("rename old::x y function\n", why);
+        let command = program.renames(step, "`old::x`");
+        assert!(command.contains(" --from old::x --to y --kind namespace "), "{command}");
+        assert_eq!(program.main, main.replace("namespace x", "namespace y").replace("::x", "::y"));
+        program.checked(step);
+        assert_eq!(program.values(), [3, 3]);
+    }
+}
+
 /// §2: what still has the old name is found, whatever it is. `slip rename` does not take
 /// these, so there is no command.
 #[test]
@@ -623,13 +650,6 @@ fn wp952_every_kind_of_owned_declaration_with_the_old_name_is_still_there() {
     let y = "namespace old { inline int y = 0; }\nint main() { return old::y; }\n";
     let needs = |kind: &str| format!("needs: rename-kind (`slip rename` takes no {kind})");
     for (tag, main, line, why) in [
-        (
-            "space",
-            "namespace old { namespace x { inline int z = 0; } }\n",
-            "x y",
-            needs("namespace"),
-        ),
-        ("empty-space", "namespace old { namespace x { } }\n", "x y", needs("namespace")),
         ("enumerator", "namespace old { enum E { x }; }\n", "x y", needs("enumerator")),
         ("scoped", "namespace old { enum class E { x, y }; }\n", "E::x y", needs("enumerator")),
         ("enum", "namespace old { enum x { A }; }\n", "x y", needs("enumeration")),

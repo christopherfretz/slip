@@ -83,6 +83,7 @@ impl Mapped {
             declared,
             image: Image::identity(),
             moved: Some(rule),
+            rename_request: false,
             outcome_digest: true,
             spelling_query: crate::args::SpellingQuery::Off,
             symbols: None,
