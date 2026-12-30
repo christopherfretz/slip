@@ -1,0 +1,196 @@
+//! WP-992 (`spec/landed/migrate/WP-992.md`): a unit that the survey or the fold cannot
+//! place is an item of the list. Every other reader is judged, and nothing is published.
+use super::conflict_list::{entities, items, readers, strings, what};
+use super::wp438_judge::run_to_end;
+use super::wp463_ladders::rows;
+use super::*;
+
+const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+const ENGINE: &[&str] =
+    &["--closed-world", "--placement-assumptions", "--judged-control", "--unlisted-readonly"];
+
+/// The function of the unnamed namespace has C linkage, so its other declaration is the
+/// same entity, and no opening of the old root holds that one.
+const UNPLACED: &str = "namespace legacy::proj {\n\
+    namespace { extern \"C\" { int ext_count_(); } int use() { return ext_count_(); } }\n\
+    int run() { return use(); }\n}\n\
+    extern \"C\" int ext_count_() { return 0; }\n\
+    int main() { return legacy::proj::run(); }\n";
+const NAME: &str = "legacy::proj::(anonymous namespace)::ext_count_()";
+/// The elaborated type declares `legacy::Y` in a class body outside the namespace, and
+/// the extract refuses the whole file (`wp652_placed_class`).
+const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
+    struct legacy::A::N { struct Y *p; int k; };\n\
+    namespace legacy { inline int f() { A::N n{}; return n.p ? 1 : 4; } }\n\
+    int g() { return legacy::f(); }\n";
+/// Nothing speaks against it.
+const FINE: &str = "namespace legacy { int one() { return 1; } int two() { return one() + 1; } }\n";
+/// Refused for a reason of its own: the destination has the class.
+const TAKEN: &str = "namespace acme { struct T { int v; }; }\n\
+    namespace legacy { struct T {}; T t; }\n";
+const MAIN: &str = "int main() { return 0; }\n";
+
+struct Ran {
+    root: case_scratch::Scratch,
+    code: i32,
+    said: String,
+    summary: Value,
+}
+
+fn run(name: &str, standard: &str, policy: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
+    let root = test_root(&format!("wp992-{name}-{}", &standard[3..]));
+    let [rounds, declared] = ["rounds", "declared"].map(|f| root.join(f).display().to_string());
+    let own = ["--rounds-dir", &rounds, "--declared", &declared];
+    // The readers have the path of this run.
+    let src = root.join("src").display().to_string();
+    let more: Vec<_> = more.iter().map(|option| option.replace("SRC", &src)).collect();
+    let more = more.iter().map(String::as_str);
+    let options: Vec<_> = ENGINE.iter().chain(&own).copied().chain(more).collect();
+    let [(_, main), rest @ ..] = files else { panic!("no file") };
+    let (code, said, summary) =
+        run_to_end(&root, "40", main, policy, rest, (&options, standard), |_| ());
+    for (file, text) in [&[("m.cpp", *main)], rest].concat() {
+        assert_eq!(fs::read_to_string(root.join("src").join(file)).unwrap(), text, "{name}");
+    }
+    Ran { root, code, said, summary }
+}
+
+impl Ran {
+    fn stop(&self) -> &str {
+        get_str(&self.summary, "stop_reason").unwrap()
+    }
+
+    fn list(&self) -> Value {
+        let text = fs::read(self.root.join("rounds/conflicts.json"));
+        json::parse(&text.unwrap_or_else(|_| panic!("no list: {}", self.said))).unwrap()
+    }
+
+    /// Exit 1 with the list, `n` units without a plan, and no output file.
+    fn writes_nothing(&self, n: u64) -> Value {
+        assert_eq!((self.code, self.stop()), (1, "conflicts"), "{}", self.said);
+        let first =
+            format!("plan gaps {n}: nothing can be published: {n} unit(s) could not be planned\n");
+        assert!(self.said.starts_with(&first), "{}", self.said);
+        assert_eq!(get_u64(&self.summary, "plan_gaps"), Some(n));
+        for file in ["final.patch", "vfs.json", "declared"] {
+            assert!(!self.root.join(file).exists(), "{file}: {}", self.said);
+        }
+        let list = self.list();
+        assert_eq!(get_u64(get_field(&list, "classes").unwrap(), "plan"), Some(n));
+        list
+    }
+}
+
+fn gap_of(list: &Value) -> &Value {
+    let gaps: Vec<_> = items(list).iter().filter(|i| get_str(i, "class") == Some("plan")).collect();
+    let [gap] = gaps[..] else { panic!("{list:?}") };
+    assert_eq!(what(gap), ["plan", "unit_unknown", "gap", "refused"]);
+    gap
+}
+
+fn count(list: &Value, what: &str) -> u64 {
+    get_u64(get_field(list, "readers").unwrap(), what).unwrap()
+}
+
+fn file(item: &Value) -> &str {
+    get_str(get_field(item, "place").unwrap(), "file").unwrap().rsplit('/').next().unwrap()
+}
+
+#[test]
+fn wp992_a_stayer_without_a_place_is_an_item_and_the_readers_are_judged() {
+    for standard in STANDARDS {
+        let ran = run("stayer", standard, "", &[("m.cpp", UNPLACED), ("b.cpp", FINE)], &[]);
+        let list = ran.writes_nothing(1);
+        assert_eq!((count(&list, "total"), count(&list, "accepted")), (2, 2), "{list:?}");
+        let gap = gap_of(&list);
+        assert_eq!(items(&list).len(), 1, "{list:?}");
+        let said = get_str(gap, "message").unwrap();
+        assert!(said.starts_with("fold: unit_unknown: owned stay-set unit "), "{said}");
+        assert_eq!(entities(gap), [[NAME, "subject", "stays"]]);
+        assert_eq!((file(gap), get_u64(gap, "file_readers")), ("m.cpp", Some(1)));
+        assert_eq!(get_u64(readers(gap), "count"), Some(0));
+        let [step] = rows(gap, "resolutions") else { panic!("{gap:?}") };
+        let line = format!("stay {NAME}");
+        assert_eq!(get_str(step, "line"), Some(&*line));
+        // KNOWN LIMIT: it stays already, so the line does not give it a place.
+        let ran = run("stayer-stays", standard, &format!("{line}\n"), &[("m.cpp", UNPLACED)], &[]);
+        gap_of(&ran.writes_nothing(1));
+    }
+}
+
+#[test]
+fn wp992_a_reader_that_the_extract_refuses_is_an_item_and_the_others_are_judged() {
+    for standard in STANDARDS {
+        let files = [("m.cpp", MAIN), ("a.cpp", REFUSED), ("b.cpp", FINE)];
+        let ran = run("refused", standard, "", &files, &[]);
+        let list = ran.writes_nothing(1);
+        assert_eq!((count(&list, "total"), count(&list, "accepted")), (3, 2), "{list:?}");
+        let gap = gap_of(&list);
+        assert_eq!(items(&list).len(), 1, "{list:?}");
+        let said = get_str(gap, "message").unwrap();
+        let why = "unit_unknown: unit legacy::Y under --from is declared in owned file a.cpp ";
+        assert!(said.starts_with(why), "{said}");
+        assert_eq!((file(gap), get_u64(gap, "file_readers")), ("a.cpp", Some(1)));
+        let [first] = strings(readers(gap), "first")[..] else { panic!("{gap:?}") };
+        assert!(first.ends_with("/a.cpp"), "{first}");
+        assert!(rows(gap, "resolutions").is_empty(), "{gap:?}");
+    }
+}
+
+/// The purpose of the list: one run shows both.
+#[test]
+fn wp992_a_plan_gap_and_a_cause_of_another_reader_are_in_one_list() {
+    for standard in STANDARDS {
+        for (name, unit) in [("stayer", UNPLACED), ("refused", REFUSED)] {
+            let files = [("m.cpp", unit), ("c.cpp", TAKEN)];
+            let ran = run(&format!("two-{name}"), standard, "", &files, &[]);
+            let list = ran.writes_nothing(1);
+            assert_eq!(file(gap_of(&list)), "m.cpp", "{name}: {list:?}");
+            let others: Vec<_> =
+                items(&list).iter().filter(|i| get_str(i, "class") != Some("plan")).collect();
+            let [taken] = others[..] else { panic!("{name}: {list:?}") };
+            assert_eq!(what(taken)[..2], ["collision/declaration", "sema_redefinition"], "{name}");
+            assert_eq!(
+                (file(taken), entities(taken)[0]),
+                ("c.cpp", ["legacy::T", "subject", "moves"])
+            );
+        }
+        // Without the unit the other cause is an item as before, and nothing is counted.
+        let ran = run("alone", standard, "", &[("m.cpp", TAKEN)], &[]);
+        assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
+        assert!(!ran.said.contains("plan gaps"), "{}", ran.said);
+        assert!(get_field(&ran.summary, "plan_gaps").is_none());
+        assert!(get_field(get_field(&ran.list(), "classes").unwrap(), "plan").is_none());
+    }
+}
+
+/// Every reader accepts the image, and no option publishes it.
+#[test]
+fn wp992_no_option_publishes_a_plan_with_a_gap() {
+    let (main, other) = ("--publish-unconfirmed=SRC/m.cpp", "--publish-unconfirmed=SRC/b.cpp");
+    let command = oracle::oracle().as_command_word();
+    let compiler = format!("--allow-not-compiled={}", command.display());
+    let files = [("m.cpp", UNPLACED), ("b.cpp", FINE)];
+    for more in [
+        &[main, other][..],
+        &[main, other, &*compiler],
+        &["--records-only"],
+        &["--no-old-spelling-aliases"],
+        &["--look-past", "0"],
+    ] {
+        let ran = run("option", "c++17", "", &files, more);
+        let list = ran.writes_nothing(1);
+        assert_eq!(count(&list, "accepted"), 2, "{more:?}: {list:?}");
+    }
+}
+
+/// A run that has no list, and a reader that fails for another reason, end as before.
+#[test]
+fn wp992_other_ends_of_the_fold_are_not_items() {
+    let ran = run("back-out", "c++17", "", &[("m.cpp", UNPLACED)], &["--back-out"]);
+    assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{}", ran.said);
+    let broken = "namespace legacy { int one() { return nowhere; } }\n";
+    let ran = run("broken", "c++17", "", &[("m.cpp", UNPLACED), ("b.cpp", broken)], &[]);
+    assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{}", ran.said);
+    assert!(!ran.root.join("rounds/conflicts.json").exists());
+}

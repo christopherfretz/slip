@@ -2637,8 +2637,7 @@ fn fold_from_summary(
         let stays = !seeded || stay_set.get(&key).is_some_and(|reasons| reasons.len() > 1);
         (key, (info.map(|info| info.name.clone()), stays))
     });
-    let plan_gaps =
-        plan_gaps::of_units(unplaced.collect(), blob_counts.keys().copied(), blobs)?;
+    let plan_gaps = plan_gaps::of_units(unplaced.collect(), blob_counts.keys().copied(), blobs)?;
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
