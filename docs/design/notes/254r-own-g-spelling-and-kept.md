@@ -1,5 +1,9 @@
 # Design 254r: which file writes a declaration, and one derivation of `kept`
 
+> The class of rebuilt files was removed by WP-1021; what this design says of
+> rebuilt roots and of `S1g` is no longer in force. One derivation of `kept`
+> stays. A file is now owned or read-only (`spec/edits.md` §2.1).
+
 Fable revisit of WP-254 (OWN-G), trigger (a): a wrong answer in two review rounds
 running (WA1 stale store, WA-A rebuilt macro). Unit head read: `origin/wp/254-own-g`
 `a21995ba2`. Kiln read at `origin/main` `0873055eb`. C++ proofs:

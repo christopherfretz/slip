@@ -659,19 +659,6 @@ fn s7_3_refusals_touch_nothing() {
         write(&c.overlay, c.id, &own, &w, &w, &w),
         Err(WriteError::Refused(Refused::NotOwned(b.clone())))
     );
-    // WP-118 A10: a rebuilt entry is not owned either: an edit in a
-    // rebuilt file is refused `not_owned`, and nothing is touched.
-    let c = case();
-    let w = c.world.healthy();
-    let own = Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![b"/w/b.h".to_vec()],
-    };
-    assert_eq!(
-        write(&c.overlay, c.id, &own, &w, &w, &w),
-        Err(WriteError::Refused(Refused::NotOwned(b)))
-    );
     untouched(&c, &w);
     let log = w.0.borrow().log.clone();
     assert!(
@@ -1300,15 +1287,6 @@ fn s7_3_ownership_is_validated() {
         Ownership { owned: vec![], readonly: vec![] },
         Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/../x".to_vec()] },
         Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w".to_vec()] },
-        // WP-118: the third list is checked as the other two are.
-        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"w/b".to_vec()] },
-        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"/".to_vec()] },
-        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"/w".to_vec()] },
-        Ownership {
-            owned: vec![b"/w".to_vec()],
-            readonly: vec![b"/w/b".to_vec()],
-            rebuilt: vec![b"/w/b".to_vec()],
-        },
     ];
     for own in bad {
         let w = c.world.healthy();
@@ -2437,20 +2415,6 @@ fn s2_1_disk_entry_through_a_link() {
     let real = own("tree/vendor");
     let got = slip_apply::check_owned(&o, &real, &tree);
     assert!(matches!(&got, Err(WriteError::Refused(_))), "the control is not_owned: {got:?}");
-    // WP-118 review S4: a rebuilt entry through the link is refused the
-    // same way, before anything is checked against the ownership.
-    let rebuilt = Ownership {
-        owned: vec![disk::bytes(&r.join("tree"))],
-        readonly: vec![],
-        rebuilt: vec![disk::bytes(&r.join("tree/vlink"))],
-    };
-    let want = want.replace("the readonly entry", "the rebuilt entry");
-    for got in [
-        slip_apply::check_owned(&o, &rebuilt, &tree),
-        write(&o, id, &rebuilt, &tree, &store, &store).map(|_| ()),
-    ] {
-        assert_eq!(got, Err(WriteError::Invalid(want.clone())));
-    }
     assert_eq!(std::fs::read(&x).unwrap(), b"int v;\n");
     common::remove_tree(&r);
 }
@@ -2809,22 +2773,18 @@ fn s2_1_an_ownership_entry_not_spelled_on_disk() {
             "ownership: the readonly entry \"/w/gone\" does not exist".to_string()
         ))
     );
-    // WP-118 review S4: the rebuilt list is checked as the other two are,
-    // in another case and missing; `write` and `recover` refuse it too.
-    let rebuilt = |e: &[u8]| Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![e.to_vec()],
-    };
+    // An entry that is a file, in another case and missing; `write` and
+    // `recover` refuse it too.
+    let file = |e: &[u8]| Ownership { owned: vec![b"/w".to_vec()], readonly: vec![e.to_vec()] };
     for (e, want) in [
         (
             &b"/w/Vendor/x.h"[..],
-            "ownership: the rebuilt entry \"/w/Vendor/x.h\" is not spelled as on disk \
+            "ownership: the readonly entry \"/w/Vendor/x.h\" is not spelled as on disk \
              (\"/w/vendor/x.h\")",
         ),
-        (&b"/w/gone.h"[..], "ownership: the rebuilt entry \"/w/gone.h\" does not exist"),
+        (&b"/w/gone.h"[..], "ownership: the readonly entry \"/w/gone.h\" does not exist"),
     ] {
-        let own = rebuilt(e);
+        let own = file(e);
         let want = Err(WriteError::Invalid(want.to_string()));
         w.0.borrow_mut().journal = None;
         assert_eq!(slip_apply::check_owned(&o, &own, &tree), want);

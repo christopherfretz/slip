@@ -223,7 +223,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `survey-declared-never-defined` | §11.1 section 3 (S2 across two observers; unimplemented classes) | `M4-S0` (active) |
 | `survey-collisions` | §11.1 section 4 (collisions: `pending M4-R1b`) | `M4-S0` (active) |
 | `survey-macro-audit` | §11.1 section 5 (owned, crossing, and read-only macros) | `M4-S0` (active) |
-| `survey-generated` | §11.1 section 6 (`--rebuilt`: fragment, requalify, opens_root) | `M4-S0` (active) |
+| `survey-unlisted` | §11.1 section 6 (files in neither list that declare under the root) | `M4-S0` (active) |
 | `survey-uncovered` | §11.1 section 7 (two-observer intersection & per-directory totals) | `M4-S0` (active) |
 | `survey-strings-rtti-symbols` | §11.1 section 8 (string literals, `typeid().name()`, `__PRETTY_FUNCTION__`, `dlsym`) | `M4-S0` (active) |
 | `survey-operator-bridges` | §11.1 section 9 (moving enum + staying dependency operator bridge) | `M4-S0` (active) |

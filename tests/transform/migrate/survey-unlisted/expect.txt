@@ -1,0 +1,3 @@
+## 6. unlisted files
+unlisted files declaring under legacy: 1
+  gen/opens.inc

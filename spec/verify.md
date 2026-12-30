@@ -4281,7 +4281,7 @@ changed files from the store, leaving the files on disk untouched.
    `spec/landed/exec/WP-074.md` §5: G1, L1, G5 and G6 do not run);
    `comparable` (§3). The first that fails makes
    the verdict `unverifiable` with the reason of §5.3, and the job ends.
-   Guard W runs before RB, in either form, when the judge of a migration names
+   Guard W runs last, in either form, when the judge of a migration names
    its rule (WP-905).
    L1 reads the lookups of the step 1 parse (Kiln's lookup log, asked for
    by `slip_kiln::ParseOptions::lookups`).

@@ -8,10 +8,6 @@ respelled.
   and are neither. Read from the root, both `OUT_` macros were listed.
   `LEG_UNUSED` is never expanded, so only its body's `legacy` lists it: a
   pre-check reading the root skipped it.
-- §6 generated: `rel.inc` writes `legacy::y()` (the renamed component first)
-  and `rooted.inc` writes `outer::legacy::z()` (the root first); both name the
-  renamed namespace inside the block that includes them, so both are
-  `requalify`. Read from the root alone, `rel.inc` was a `fragment`.
 - §7 uncovered: the skipped group spelling `legacy::f()` affects `legacy`; the
   one spelling `outer::keep()` affects nothing. Read from the root, the first
   lost `legacy` and the second gained `outer`.

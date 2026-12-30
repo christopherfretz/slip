@@ -12,14 +12,14 @@ use slip_model::migrate::{
     DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessGap,
     DirectiveWitnessRecord, DirectivesFact, FACT_BLOB_FORMAT, FACT_KIND_ADL_USES,
-    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, 
-    FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
-    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
-    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow, MacroBodyToken,
-    MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry,
-    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact,
-    SignatureEntry, SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier,
-    UncoveredCause, UncoveredFact, UncoveredRange, WrittenIdent,
+    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_MACRO_NAMES,
+    FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, FactBlob, FactRow, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
+    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    UncoveredRange, WrittenIdent,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 

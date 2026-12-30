@@ -2520,8 +2520,7 @@ fn unnamed_key(raw: Digest, scoped: Option<Vec<u8>>, directive: u8) -> UnnamedKe
 
 /// WP-232: raw pre-image `KeyId`s and flags of any anonymous-union unnamed `Var`
 /// object(s) written by `unit_ent`, with each object's entity and key kind, into
-/// `units`. Keyless objects (`NoKey::Indeterminate` / `NotAUnit`) stay out of `units`
-/// and go to `unkeyed`, with why (WP-254 T-B2: H-M fails closed on them, `h_unjudged`).
+/// `units`. Keyless objects (`NoKey::Indeterminate` / `NotAUnit`) stay out of `units`.
 fn anon_union_object_units(
     keys: &mut Keys<'_>,
     anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,

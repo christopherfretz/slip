@@ -15,7 +15,7 @@ use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, DefinedFact, FACT_KIND_MEMBERS, FACT_KIND_READING,
-    FactBlob, FactRow, Facts, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    FactBlob, FactRow, Facts, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
     MacroNamesFact, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
     OwnershipEntry, OwnershipFact, Policy, ReadInstance, ReadOnlyRefEntry, ReadOnlyRefsFact,
     ReadingFact, RootEntitiesFact, RootEntityEntry, StringsRttiEntry, StringsRttiFact,
@@ -25,7 +25,7 @@ use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{FoldError, FoldOptions, NoFiles, Wraps, fold};
 use slip_reduce::survey::{
-    CENSUS_JSON_FORMAT, GeneratedKind, MacroVoteStatus, SURVEY_JSON_FORMAT, SurveyCollector,
+    CENSUS_JSON_FORMAT, MacroVoteStatus, SURVEY_JSON_FORMAT, SurveyCollector,
     SurveyHandle, build_report, collect_census,
 };
 
@@ -849,27 +849,13 @@ fn full_12_section_report_text_and_json() {
         ],
     );
 
-    let b_gen = put_blob(
-        &mut blobs,
-        b"/proj/build/opts.inc",
-        vec![
-            GeneratedFact {
-                opens_root: false,
-                included_in_root: true,
-                mentions_root_qualifier: false,
-                referenced_keys: vec![],
-            }
-            .into_row(),
-        ],
-    );
-
     let shards = VecShards {
         items: vec![(
             d(100),
             "/proj/src/flags.cpp".to_owned(),
             Some(make_shard(
                 d(100),
-                Facts { rule: rule(), pp_complete: true, blobs: vec![b_owned, b_gen] },
+                Facts { rule: rule(), pp_complete: true, blobs: vec![b_owned] },
                 vec![
                     Counter { name: "m4.s0.fact_bytes".to_owned(), value: 512 },
                     Counter { name: "m4.s0.directive_table_passes".to_owned(), value: 1 },
@@ -898,8 +884,6 @@ fn full_12_section_report_text_and_json() {
         build_report(&out, &snap, census, &[b"/proj/src/orphan.h".to_vec()], Some(b"/proj"));
 
     // Check sections.
-    assert_eq!(report.generated.len(), 1);
-    assert_eq!(report.generated[0].kind, GeneratedKind::Fragment);
     assert_eq!(report.macro_audit.owned.len(), 1);
     assert_eq!(report.macro_audit.owned[0].vote, MacroVoteStatus::Agree);
     assert_eq!(report.macro_audit.crossing.len(), 1);
@@ -916,7 +900,7 @@ fn full_12_section_report_text_and_json() {
         "## 3. declared, never defined",
         "## 4. collisions",
         "## 5. macro audit",
-        "## 6. generated",
+        "## 6. unlisted files",
         "## 7. uncovered",
         "## 8. strings, RTTI, symbols",
         "## 9. operator bridges",
@@ -970,38 +954,9 @@ fn full_12_section_report_text_and_json() {
 }
 
 #[test]
-fn own_g_survey_s1g_and_unlisted_root_files_text_and_json() {
-    let (k_s1g, k_unlisted) = (d(11), d(12));
+fn own_g_survey_unlisted_root_files_text_and_json() {
+    let k_unlisted = d(12);
     let mut store = BTreeMap::new();
-    let b_gen = put_blob(
-        &mut store,
-        b"/proj/build/abi-breaking.h",
-        vec![
-            OwnershipFact {
-                entities: vec![OwnershipEntry {
-                    key: k_s1g,
-                    kind: KeyKind::Variable,
-                    dependency: false,
-                    rebuilt_opening: true,
-                    is_unit: true,
-                    unit: None,
-                    designator: None,
-                    designator_known: true,
-                    name: "legacy::DisableABIBreakingChecks".to_owned(),
-                    namespace_path: vec![b"legacy".to_vec()],
-                }],
-                local: Vec::new(),
-            }
-            .into_row(),
-            GeneratedFact {
-                opens_root: true,
-                included_in_root: false,
-                mentions_root_qualifier: false,
-                referenced_keys: Vec::new(),
-            }
-            .into_row(),
-        ],
-    );
     let b_unlisted = put_blob(
         &mut store,
         b"/proj/extra/unlisted.h",
@@ -1025,14 +980,13 @@ fn own_g_survey_s1g_and_unlisted_root_files_text_and_json() {
     );
     let shard = make_shard(
         d(0x99),
-        Facts { rule: rule(), pp_complete: true, blobs: vec![b_gen, b_unlisted] },
+        Facts { rule: rule(), pp_complete: true, blobs: vec![b_unlisted] },
         vec![],
     );
     let shards = VecShards { items: vec![(d(0x99), "/proj/src/a.cpp".to_owned(), Some(shard))] };
     let ownership = slip_model::transform::Ownership {
         owned: vec![b"/proj/src".to_vec()],
         readonly: Vec::new(),
-        rebuilt: vec![b"/proj/build".to_vec()],
     };
     let handle = SurveyHandle::new();
     let mut opts = FoldOptions::new(rule(), ownership, Wraps::Unwired);
@@ -1044,27 +998,14 @@ fn own_g_survey_s1g_and_unlisted_root_files_text_and_json() {
     let report = build_report(&out, &snap, census, &[], Some(b"/proj"));
 
     assert_eq!(report.stay_set.s1_count, 1);
-    assert_eq!(report.stay_set.s1g_count, 1);
-    assert_eq!(report.stay_set.s1g_list, vec!["legacy::DisableABIBreakingChecks"]);
-    assert_eq!(report.generated_held, vec!["legacy::DisableABIBreakingChecks"]);
     assert_eq!(report.unlisted_root_files, vec!["extra/unlisted.h"]);
 
     let text = report.render_text();
-    assert!(text.contains("S1g generated: 1"), "{text}");
-    assert!(text.contains("held until derived edits (S1g): 1"), "{text}");
-    assert!(text.contains("legacy::DisableABIBreakingChecks"), "{text}");
     assert!(text.contains("unlisted files declaring under legacy: 1"), "{text}");
     assert!(text.contains("extra/unlisted.h"), "{text}");
 
     let json_text = report.render_json().unwrap();
     let val = json::parse(json_text.as_bytes()).unwrap();
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(1)
-    );
-    let gh = val.get("generated_held").and_then(json::Value::as_array).unwrap();
-    assert_eq!(gh.len(), 1);
-    assert_eq!(gh[0].as_str(), Some("legacy::DisableABIBreakingChecks"));
     let ul = val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap();
     assert_eq!(ul.len(), 1);
     assert_eq!(ul[0].as_str(), Some("extra/unlisted.h"));

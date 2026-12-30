@@ -835,11 +835,10 @@ int run() { acme::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy::p
     assert_eq!(a.digests.tu, b.digests.tu, "v5b split: verify rejects");
 }
 
-/// WP-254 FR1 (MF1): ownership oracle checks BOTH `dependency` and `rebuilt_opening` bits
-/// (and mutual exclusion) on a rebuilt root opening, a rebuilt fragment included inside an
-/// owned block, and a read-only dependency.
+/// WP-254 FR1 (MF1): the ownership oracle on a generated, read-only root opening, a generated
+/// fragment included inside an owned block, and a vendored dependency.
 #[test]
-fn wp222_oracle_own_g_rebuilt_root_and_fragment() {
+fn wp222_oracle_own_g_generated_root_and_fragment() {
     let files: &[(&str, &str)] = &[
         ("dep/ro.h", "#pragma once\nnamespace legacy { extern int dep_v; }\n"),
         ("gen/root.h", "#pragma once\nnamespace legacy { extern int gen_v; }\n"),
@@ -853,31 +852,29 @@ fn wp222_oracle_own_g_rebuilt_root_and_fragment() {
     ];
     let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
-    let tree = Tree::new(&tree_parent, "o222_own_g_rebuilt", &bytes).unwrap();
+    let tree = Tree::new(&tree_parent, "o222_own_g_generated", &bytes).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![root.as_bytes().to_vec()],
-        readonly: vec![format!("{root}/dep").into_bytes()],
-        rebuilt: vec![format!("{root}/gen").into_bytes()],
+        readonly: vec![format!("{root}/dep").into_bytes(), format!("{root}/gen").into_bytes()],
     };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
-    check_clang(tree.root(), "m.cpp", "o222_own_g_rebuilt pre");
+    check_clang(tree.root(), "m.cpp", "o222_own_g_generated pre");
     let (_, facts, oracle) = extract_with_oracle(&tree, "m.cpp", &rule, &own);
-    wp222_oracle::assert_clean("o222_own_g_rebuilt", &oracle);
+    wp222_oracle::assert_clean("o222_own_g_generated", &oracle);
 
-    // Explicitly check the exact `(dependency, rebuilt_opening)` bits on each entity.
-    let mut by_name: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+    // Explicitly check the exact `dependency` bit on each entity.
+    let mut by_name: BTreeMap<String, bool> = BTreeMap::new();
     for (blob, _) in facts.blobs.values() {
         let Some(pl) = blob.row(slip_model::migrate::FACT_KIND_OWNERSHIP) else { continue };
         let fact = slip_model::migrate::OwnershipFact::from_bytes(pl).unwrap();
         for e in fact.entities.iter().chain(fact.local.iter()) {
-            assert!(!(e.dependency && e.rebuilt_opening), "mutually exclusive bits: {e:?}");
-            by_name.insert(e.name.clone(), (e.dependency, e.rebuilt_opening));
+            by_name.insert(e.name.clone(), e.dependency);
         }
     }
-    assert_eq!(by_name.get("legacy::dep_v"), Some(&(true, false)), "{by_name:?}");
-    assert_eq!(by_name.get("legacy::gen_v"), Some(&(false, true)), "{by_name:?}");
-    assert_eq!(by_name.get("legacy::frag_fn()"), Some(&(false, false)), "{by_name:?}");
+    assert_eq!(by_name.get("legacy::dep_v"), Some(&true), "{by_name:?}");
+    assert_eq!(by_name.get("legacy::gen_v"), Some(&true), "{by_name:?}");
+    assert_eq!(by_name.get("legacy::frag_fn()"), Some(&true), "{by_name:?}");
 }
 
 use common::case_scratch;

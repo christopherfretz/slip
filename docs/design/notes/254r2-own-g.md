@@ -1,5 +1,10 @@
 # Design 254r2: bindings from Kiln's rows, one opening class, a key inside every shard
 
+> The class of rebuilt files was removed by WP-1021; what this design says of
+> rebuilt roots, B-qual and the opening classes is no longer in force. The key
+> inside every shard (`made_by`) stays. A file is now owned or read-only
+> (`spec/edits.md` §2.1).
+
 Second Fable revisit of WP-254 (OWN-G), triggers (a) and (b). Written 2026-12-03 11:38 EST.
 Unit head read and probed: `origin/wp/254-own-g` `3031b0aac`. Kiln read at Slip's pin
 `647e2d61f` and at `origin/main` `a810a7632`. This note supersedes design 254r

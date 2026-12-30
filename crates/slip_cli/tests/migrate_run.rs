@@ -2699,7 +2699,7 @@ fn wp343_run_edited(
     tus: &[&str],
     every_edited: bool,
 ) -> (String, Value, Value) {
-    wp343_run_rebuilt(tag, files, tus, every_edited, None)
+    wp343_run_image(tag, files, tus, every_edited, &[], &|_, _| ())
 }
 
 /// Clang accepts each of `tus` on the image `vfs` overlays on `src`.
@@ -2733,32 +2733,18 @@ fn wp343_compile_image_standard(
     }
 }
 
-/// [`wp343_run_edited`], with `rebuilt` (a subdirectory of the sources) passed to
-/// `migrate run` as `--rebuilt` (WP-379): the build writes its files, so no edit
-/// may touch them.
-fn wp343_run_rebuilt(
-    tag: &str,
-    files: &[(&str, &str)],
-    tus: &[&str],
-    every_edited: bool,
-    rebuilt: Option<&str>,
-) -> (String, Value, Value) {
-    wp343_run_image(tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
-}
-
-/// [`wp343_run_rebuilt`] with further `migrate run` options, and `on_image`
+/// [`wp343_run_edited`] with further `migrate run` options, and `on_image`
 /// called with the sources and the overlay of the compiled post image.
 fn wp343_run_image(
     tag: &str,
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
     options: &[&str],
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
-    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, "c++20", on_image)
+    wp343_run_in(&root, tag, files, tus, every_edited, options, "c++20", on_image)
 }
 
 /// Keep the migrate store available to tests that inspect the map decisions.
@@ -2768,9 +2754,8 @@ fn wp343_run_at(
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
-    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], "c++20", &|_, _| ())
+    wp343_run_in(root, tag, files, tus, every_edited, &[], "c++20", &|_, _| ())
 }
 
 /// The body of [`wp343_run_image`] and [`wp343_run_at`]: the run in `root`, with
@@ -2782,12 +2767,11 @@ fn wp343_run_in(
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
     options: &[&str],
     standard: &str,
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
-    wp343_run_standard(root, tag, standard, files, tus, every_edited, rebuilt, options, on_image)
+    wp343_run_standard(root, tag, standard, files, tus, every_edited, options, on_image)
 }
 
 /// [`wp343_run_in`] at the C++ standard `standard`.
@@ -2799,16 +2783,12 @@ fn wp343_run_standard(
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
     options: &[&str],
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
-    if let Some(r) = rebuilt {
-        fs::create_dir_all(src.join(r)).unwrap();
-    }
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
@@ -2835,9 +2815,6 @@ fn wp343_run_standard(
         ("--relative-to", &src),
     ] {
         args.extend([flag.into(), path.into()]);
-    }
-    if let Some(r) = rebuilt {
-        args.extend([OsString::from("--rebuilt"), src.join(r).into()]);
     }
     args.extend(os(options));
     let (code, out, err) = run_slip_env(&args, Some("1"));
@@ -3215,9 +3192,6 @@ mod wp366_tier1_gstr;
 
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
-
-#[path = "migrate_run/wp379_rebuilt_pair.rs"]
-mod wp379_rebuilt_pair;
 
 #[path = "migrate_run/wp382_macro_line.rs"]
 mod wp382_macro_line;

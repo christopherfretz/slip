@@ -160,7 +160,6 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
         imports: Vec::new(),
         made: Vec::new(),
         fixed: Vec::new(),
-        rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
         token_homes: Vec::new(),
         ..on.clone()

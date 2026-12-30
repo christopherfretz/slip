@@ -5,10 +5,8 @@ owned macros: 2
 crossing macros: 1
   src/a.cpp: LEG_CALL (expansions 1, movers outer::legacy::f())
 readonly macros naming owned entities: 0
-## 6. generated
-rebuilt files: 2
-  gen/rel.inc: requalify
-  gen/rooted.inc: requalify
+## 6. unlisted files
+unlisted files: none
 ## 7. uncovered
 directories: 1
   dir src: 128 bytes (3 ranges; skipped_group=2, unsubstituted_arg=0, unexpanded_macro=1)

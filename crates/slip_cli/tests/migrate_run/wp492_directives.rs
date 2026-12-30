@@ -14,7 +14,7 @@ const USER: &str = "int go() {return moves() + x() + y();}\n";
 fn check(tag: &str, dep: &str, src: &str, expected: &[(&str, u64)]) -> (String, Value) {
     let root = test_root(tag);
     let (patch, report, summary) =
-        wp343_run_at(&root, tag, &[("dep/keep.h", dep), ("a.cpp", src)], &["a.cpp"], true, None);
+        wp343_run_at(&root, tag, &[("dep/keep.h", dep), ("a.cpp", src)], &["a.cpp"], true);
     let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
     let unit = &summary.get("units").unwrap().as_array().unwrap()[0];
     let observer = Digest::from_hex(get_str(unit, "observer").unwrap()).unwrap();

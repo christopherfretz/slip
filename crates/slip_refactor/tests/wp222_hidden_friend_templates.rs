@@ -217,12 +217,10 @@ fn run_fold_case(
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
-        readonly: vec![format!("{root_str}/dep").into_bytes()],
-        rebuilt: if pre_files.iter().any(|(p, _)| p.starts_with("gen/")) {
-            vec![format!("{root_str}/gen").into_bytes()]
-        } else {
-            Vec::new()
-        },
+        readonly: vec![
+            format!("{root_str}/dep").into_bytes(),
+            format!("{root_str}/gen").into_bytes(),
+        ],
     };
     let rule = MigrateRule::parse(rule_from, rule_to).unwrap();
 
@@ -1477,8 +1475,7 @@ fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
-        readonly: vec![format!("{root_str}/dep").into_bytes()],
-        rebuilt: vec![format!("{root_str}/gen").into_bytes()],
+        readonly: vec![format!("{root_str}/gen").into_bytes()],
     };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let obs = tree.observer("t.cpp", "c++20", &[]);
@@ -1552,12 +1549,11 @@ fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
     let (a, b) = (entries(&with_post), entries(&without_post));
     assert_eq!(a, b, "post: None must not change the ownership facts");
     for n in &made_names {
-        let expect_rebuilt_opening = n == "legacy::opens_fn()";
+        // `gen/opens.inc` is read-only.
+        let dependency = n == "legacy::opens_fn()";
         assert!(
-            b.iter().any(|e| &e.name == n
-                && !e.dependency
-                && e.rebuilt_opening == expect_rebuilt_opening),
-            "made entry {n} not recorded with dependency=false, rebuilt_opening={expect_rebuilt_opening}: {b:#?}"
+            b.iter().any(|e| &e.name == n && e.dependency == dependency),
+            "made entry {n} not recorded with dependency={dependency}: {b:#?}"
         );
     }
 }
@@ -1669,260 +1665,6 @@ int use() { return hash_value(legacy::Mine{}); }
     assert!(!h[0].dependency);
     owned_entry(&entries, "legacy::L0");
     owned_entry(&entries, "legacy::Mine");
-}
-
-// Merge round with WP-192 (`2276ccb03`, bug class "the merge drops one side's per-entity
-// flag"): main's `in_owned_from_opening` computes a per-entity OR over every declaration
-// under `--from` and marks a `made` entry in a `FileClass::Rebuilt` file as
-// `dependency: !in_owned_opening` (`09` §10: a rebuilt `fragment` included inside an owned
-// `--from` opening stays owned, while a rebuilt `opens_root` file that opens `--from`
-// itself becomes `dependency: true`).
-
-fn extract_with_rebuilt_and_oracle(
-    name: &str,
-    pre_files: &[(&str, &str)],
-    main_file: &str,
-) -> (case_scratch::Scratch, Tree, ObserverFacts) {
-    let bytes: Vec<(&str, &[u8])> = pre_files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
-    let tree = Tree::new(&tree_parent, name, &bytes).expect("create rebuilt tree");
-    let root_str = tree.root().to_string_lossy().into_owned();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: vec![format!("{root_str}/dep").into_bytes()],
-        rebuilt: vec![format!("{root_str}/gen").into_bytes()],
-    };
-    let rule = MigrateRule::parse("legacy", "acme").unwrap();
-    check_clang(tree.root(), main_file, &format!("{name} pre"));
-
-    let obs = tree.observer(main_file, "c++20", &[]);
-    let name_owned = name.to_owned();
-    let main_owned = main_file.to_owned();
-    let facts = std::thread::Builder::new()
-        .stack_size(slip_digest::STACK_SIZE)
-        .spawn(move || {
-            slip_kiln::parse_observer_with(
-                &obs,
-                slip_model::Phase::Map,
-                1,
-                {
-                    let mut opts = ParseOptions::default();
-                    opts.pp_record = true;
-                    opts.odr_uses = true;
-                    opts.written = true;
-                    opts
-                },
-                |unit| {
-                    assert_eq!(unit.errors(), 0, "{name_owned}: kiln errors in {main_owned}");
-                    let subject_path = |f: FileId| -> Vec<u8> {
-                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-                    };
-                    let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subject_path);
-                    let input = slip_digest::Input {
-                        ast: unit.ast(),
-                        sm: unit.sm(),
-                        subject_path: &subject_path,
-                        inclusions: unit.inclusions(),
-                    };
-                    let rules = RuleTable::new(vec![rule.to_key_rule()]).unwrap();
-                    let d_out = slip_digest::digest(&input, &digest_options(&rules, &ro));
-                    let facts =
-                        extract_facts_from_digest(unit, &d_out, &rule, &ownership, &subject_path)?;
-                    assert_ownership_oracle(
-                        &format!("{name_owned} ({main_owned})"),
-                        unit,
-                        &input,
-                        &ro,
-                        &d_out,
-                        &facts,
-                    );
-                    Ok::<_, String>(facts)
-                },
-            )
-            .expect("parse_observer_with")
-        })
-        .expect("spawn")
-        .join()
-        .expect("join")
-        .1
-        .expect("unit")
-        .unwrap_or_else(|e| panic!("{name}: extract failed: {e}"));
-    (tree_parent, tree, facts)
-}
-
-fn ownership_by_file(facts: &ObserverFacts) -> Vec<(String, OwnershipEntry)> {
-    let mut out = Vec::new();
-    for (blob, _) in facts.blobs.values() {
-        if let Some(payload) = blob.row(FACT_KIND_OWNERSHIP) {
-            let fact = OwnershipFact::from_bytes(payload).unwrap();
-            let file = String::from_utf8_lossy(&blob.file).into_owned();
-            for entry in fact.entities {
-                out.push((file.clone(), entry));
-            }
-        }
-    }
-    out
-}
-
-/// WP-192 merge test: a `made` entry (plus hidden friend templates instantiated twice)
-/// inside a `FileClass::Rebuilt` fragment included inside an owned `--from` opening stays
-/// owned (`dependency == false`), while a `made` entry in a `FileClass::Rebuilt` file that
-/// opens `--from` itself (`opens_root`) is marked `dependency == true`. Kills mutant
-/// "`in_owned_opening` always false" (and dropping `rebuilt_outside_owned`), checked
-/// against the WP-222 oracle and `clang++-19`.
-#[test]
-fn wp222_merge_wp192_rebuilt_fragment_owned_and_opens_root_dependency() {
-    let frag = "\
-inline int frag_fn() { return 1; }
-template <class T> struct FragQ {
-  template <class U> friend int frag_f(const FragQ &, U) { return 0; }
-};
-inline FragQ<int> fq_a;
-inline FragQ<long> fq_b;
-";
-    let opens = "\
-namespace legacy {
-inline int opens_fn() { return 2; }
-}
-";
-    let main_src = "\
-namespace legacy {
-#include \"gen/frag.inc\"
-}
-#include \"gen/opens.inc\"
-int run() {
-  return legacy::frag_fn() + legacy::opens_fn()
-       + frag_f(legacy::fq_a, 1) + frag_f(legacy::fq_b, 2);
-}
-";
-    let res = run_fold_case(
-        "wp222_merge_wp192_rebuilt_frag_vs_opens",
-        "legacy",
-        "acme",
-        &[("gen/frag.inc", frag), ("gen/opens.inc", opens), ("src/a.cpp", main_src)],
-        &["src/a.cpp"],
-        Policy::empty(),
-    );
-    let rows = ownership_by_file(&res.extracted[0]);
-    let find_one = |name: &str| -> (&str, &OwnershipEntry) {
-        let matches: Vec<_> = rows.iter().filter(|(_, e)| e.name == name).collect();
-        assert_eq!(matches.len(), 1, "expected one row for {name}: {rows:#?}");
-        (matches[0].0.as_str(), &matches[0].1)
-    };
-
-    let (frag_file, frag_fn) = find_one("legacy::frag_fn()");
-    assert!(frag_file.ends_with("/gen/frag.inc"), "frag_fn in rebuilt fragment: {frag_file}");
-    assert!(
-        !frag_fn.dependency && !frag_fn.rebuilt_opening,
-        "rebuilt fragment entry must stay owned and not S1g: {frag_fn:?}"
-    );
-
-    let (fq_file, frag_q) = find_one("legacy::FragQ");
-    assert!(fq_file.ends_with("/gen/frag.inc"), "FragQ in rebuilt fragment: {fq_file}");
-    assert!(
-        !frag_q.dependency && !frag_q.rebuilt_opening,
-        "rebuilt fragment template must stay owned and not S1g: {frag_q:?}"
-    );
-
-    let frag_friends: Vec<_> = rows.iter().filter(|(_, e)| e.name == "legacy::frag_f").collect();
-    assert_eq!(frag_friends.len(), 3, "pattern + 2 instantiations: {frag_friends:#?}");
-    assert!(
-        frag_friends
-            .iter()
-            .all(|(f, e)| f.ends_with("/gen/frag.inc") && !e.dependency && !e.rebuilt_opening),
-        "rebuilt fragment hidden friend templates must stay owned and not S1g: {frag_friends:#?}"
-    );
-
-    let (opens_file, opens_fn) = find_one("legacy::opens_fn()");
-    assert!(opens_file.ends_with("/gen/opens.inc"), "opens_fn in rebuilt opens_root: {opens_file}");
-    assert!(
-        !opens_fn.dependency && opens_fn.rebuilt_opening,
-        "rebuilt opens_root entry must be owned + rebuilt_opening (S1g, not S1): {opens_fn:?}"
-    );
-}
-
-/// WP-192 merge bug-class variant ("a merge drops one side's per-entity flag"):
-/// two declarations of one entity — one inside a rebuilt `opens_root` opening and one
-/// inside an owned `--from` opening — in BOTH declaration orders (`opens_root` first then
-/// owned/fragment opening, AND fragment opening first then `opens_root`), plus an
-/// `opens_root`-only control. Every dual-declared entity is filed in `gen/`
-/// (`FileClass::Rebuilt`) and its per-entity OR sets `in_owned_opening == true`
-/// (`dependency == false`), while the `opens_root`-only control stays `dependency == true`.
-/// Checked against the WP-222 oracle and `clang++-19`.
-#[test]
-fn wp222_merge_wp192_two_decls_rebuilt_and_owned_opening_per_entity_or() {
-    let opens_first = "\
-namespace legacy {
-int dual_opens_then_frag();
-inline int dual_opens_def_then_owned_decl() { return 33; }
-}
-";
-    let frag_second = "inline int dual_opens_then_frag() { return 11; }\n";
-    let frag_first = "int dual_frag_then_opens();\n";
-    let opens_second = "\
-namespace legacy {
-inline int dual_frag_then_opens() { return 22; }
-inline int pure_opens_only() { return 44; }
-}
-";
-    let main_src = "\
-#include \"gen/opens_first.inc\"
-namespace legacy {
-#include \"gen/frag_second.inc\"
-#include \"gen/frag_first.inc\"
-int dual_opens_def_then_owned_decl();
-}
-#include \"gen/opens_second.inc\"
-int use_all() {
-  return legacy::dual_opens_then_frag()
-       + legacy::dual_frag_then_opens()
-       + legacy::dual_opens_def_then_owned_decl()
-       + legacy::pure_opens_only();
-}
-";
-    let (_scratch, _tree, facts) = extract_with_rebuilt_and_oracle(
-        "wp222_merge_wp192_two_decls_or",
-        &[
-            ("gen/opens_first.inc", opens_first),
-            ("gen/frag_second.inc", frag_second),
-            ("gen/frag_first.inc", frag_first),
-            ("gen/opens_second.inc", opens_second),
-            ("src/a.cpp", main_src),
-        ],
-        "src/a.cpp",
-    );
-    let rows = ownership_by_file(&facts);
-    let find_one = |name: &str| -> (&str, &OwnershipEntry) {
-        let matches: Vec<_> = rows.iter().filter(|(_, e)| e.name == name).collect();
-        assert_eq!(matches.len(), 1, "expected one row for {name}: {rows:#?}");
-        (matches[0].0.as_str(), &matches[0].1)
-    };
-
-    for name in [
-        "legacy::dual_opens_then_frag()",
-        "legacy::dual_frag_then_opens()",
-        "legacy::dual_opens_def_then_owned_decl()",
-    ] {
-        let (file, entry) = find_one(name);
-        assert!(
-            file.contains("/gen/"),
-            "{name} must be filed in a FileClass::Rebuilt file: {file}"
-        );
-        // OWN-G3: any unit with a declaration in a rebuilt root opening carries
-        // `rebuilt_opening == true` (held as S1g under `Derived::Unwired`, not S1),
-        // even when another declaration sits inside an owned `--from` opening.
-        assert!(
-            !entry.dependency && entry.rebuilt_opening,
-            "{name} has a declaration in a rebuilt root opening so per-entity OR must set rebuilt_opening == true (and dependency == false): {entry:?}"
-        );
-    }
-
-    let (pure_file, pure_entry) = find_one("legacy::pure_opens_only()");
-    assert!(pure_file.ends_with("/gen/opens_second.inc"), "pure_opens_only in gen: {pure_file}");
-    assert!(
-        !pure_entry.dependency && pure_entry.rebuilt_opening,
-        "pure_opens_only in rebuilt root opening must be owned + rebuilt_opening (S1g): {pure_entry:?}"
-    );
 }
 
 use common::case_scratch;

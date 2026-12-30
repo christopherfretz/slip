@@ -168,7 +168,6 @@ pub(super) fn migrated_with(
         &[("a.cpp", source), ("dep/dep.h", dependency)],
         &["a.cpp"],
         false,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));

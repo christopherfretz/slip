@@ -7,9 +7,7 @@
 use std::fs;
 use std::path::Path;
 
-use slip_model::agreement::{
-    Binding, CreatedImport, How, KeptUse, Named, RuleUse, Surplus, Use,
-};
+use slip_model::agreement::{Binding, CreatedImport, How, KeptUse, Named, RuleUse, Surplus, Use};
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, GROUP_TAG, Group, GroupClass, SCHEME, TU_TAG,

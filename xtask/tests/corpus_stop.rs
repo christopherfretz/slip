@@ -1133,7 +1133,7 @@ fn wp524_corpus_target_run_normal_run_outputs_unchanged_and_pool_whole() {
           "to": "mason",
           "selection": {
             "owned": ["src/llvm/include/llvm/IR", "src/llvm/lib/IR"],
-            "readonly": [],
+            "readonly": ["build"],
             "only": ["llvm/lib/IR/"],
             "max_rounds": 8,
             "closed_world": true,

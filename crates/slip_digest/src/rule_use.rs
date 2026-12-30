@@ -480,7 +480,7 @@ impl Counting {
 impl Counting {
     /// Joins `o` into `self`, as the walk would have had it written the
     /// traces of both; the maps whose value is not joined (a namespace
-    /// parent, `R(e)` and `D(e)`) must agree, and each disagreement is
+    /// parent) must agree, and each disagreement is
     /// returned.
     pub(crate) fn absorb(&mut self, o: &Counting) -> Vec<String> {
         let mut conflicts = Vec::new();
@@ -506,16 +506,7 @@ impl Counting {
                 mine.insert(e, n);
             }
         }
-        for (&e, x) in &o.through {
-            if let Some(m) = self.through.get(&e)
-                && m != x
-            {
-                conflicts.push(format!("through {e:?}: {m:?} and {x:?}"));
-            }
-            self.through.insert(e, x.clone());
-        }
         self.view_units.extend(o.view_units.iter().copied());
-        self.ns_refs.extend(o.ns_refs.iter().cloned());
         conflicts
     }
 
@@ -527,15 +518,13 @@ impl Counting {
             m.join(";")
         };
         format!(
-            "entries[{}] views[{}] dep_direct[{}] parents[{}] dep_parents[{}] view_units{:?} through[{}] ns_refs[{}] uses{:?}",
+            "entries[{}] views[{}] dep_direct[{}] parents[{}] dep_parents[{}] view_units{:?} uses{:?}",
             sorted(self.entries.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.views.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.dep_direct.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.parents.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.dep_parents.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             self.view_units,
-            sorted(self.through.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
-            sorted(self.ns_refs.iter().map(|x| format!("{x:?}")).collect()),
             finish_ref(self).0,
         )
     }
@@ -552,8 +541,6 @@ fn finish_ref(c: &Counting) -> (Vec<Use>, Vec<KeptUse>) {
         dep_parents: c.dep_parents.clone(),
         view_units: c.view_units.clone(),
         kept: c.kept.clone(),
-        through: c.through.clone(),
-        ns_refs: c.ns_refs.clone(),
     };
     let f = finish(Some(copy), &|e| format!("{e:?}"), &|_| false);
     (f.uses, f.kept)

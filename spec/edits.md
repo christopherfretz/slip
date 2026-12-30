@@ -187,7 +187,7 @@ file of `src/` that a `readonly` entry `src/vendor` carves out, and one
 file could be named twice in one overlay.
 
 Where a request's ownership or a declaration's `files` are read for a
-run, every entry of the three lists must exist and be its own real
+run, every entry of the two lists must exist and be its own real
 path as spelled on disk (`slip_spelling::real_path`: `canonicalize`,
 then the walk above, equal byte for byte to the entry). Otherwise it is
 an `Input` error, status 3, naming the entry and either its spelling on

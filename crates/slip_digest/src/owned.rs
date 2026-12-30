@@ -2442,24 +2442,22 @@ mod tests {
         );
     }
 
-    /// WP-118 (`spec/verify.md` §2.1, A1, A1c, A2, A9): the class of each
-    /// buffer over three lists, by the longest covering entry and the real
-    /// path; a rebuilt file carries its entry's index; a buffer that is no
+    /// `spec/verify.md` §2.1: the class of each buffer over the two lists,
+    /// by the longest covering entry and the real path; a buffer that is no
     /// file or made later is read-only.
     #[test]
-    fn read_only_files_three_classes() {
+    fn read_only_files_two_classes() {
         let files = Ownership {
-            owned: vec![p("/s/src")],
-            readonly: vec![p("/b"), p("/b/gen/_deps")],
-            rebuilt: vec![p("/b/gen"), p("/s")],
+            owned: vec![p("/b/gen"), p("/s/src")],
+            readonly: vec![p("/b"), p("/b/gen/_deps"), p("/s")],
         };
         let names = [
-            "/post/s/src/a.h",      // owned (under the rebuilt /s: the longer owned entry, A9)
-            "/post/s/gen/g.h",      // rebuilt, entry 1 (/s)
-            "/b/gen/x.inc",         // rebuilt, entry 0 (under the read-only /b: A1c)
-            "/b/gen/_deps/inc/d.h", // read-only (the longer read-only entry: A1)
+            "/post/s/src/a.h",      // owned (under the read-only /s: the longer owned entry)
+            "/post/s/gen/g.h",      // read-only (/s)
+            "/b/gen/x.inc",         // owned (under the read-only /b)
+            "/b/gen/_deps/inc/d.h", // read-only (the longer read-only entry)
             "/b/generated/y.h",     // read-only (/b/gen does not cover /b/generated)
-            "/b/gen/link.h",        // a link to /opt/dep/d.h: read-only by its real path (A2)
+            "/b/gen/link.h",        // a link to /opt/dep/d.h: read-only by its real path
             "/opt/dep/d.h",         // read-only (no entry)
             "<built-in>",           // no file
         ];
@@ -2478,8 +2476,8 @@ mod tests {
             got,
             [
                 Class::Owned,
-                Class::Rebuilt(1),
-                Class::Rebuilt(0),
+                Class::ReadOnly,
+                Class::Owned,
                 Class::ReadOnly,
                 Class::ReadOnly,
                 Class::ReadOnly,
@@ -2489,17 +2487,17 @@ mod tests {
         );
         let r = ReadOnly::files(&ro);
         assert_eq!(ids.iter().map(|&f| r.class(f)).collect::<Vec<_>>(), got);
-        // read_only is the class ReadOnly: a rebuilt file is not.
+        // read_only is the class ReadOnly.
         assert_eq!(
             ids.iter().map(|&f| ro.read_only(f)).collect::<Vec<_>>(),
-            [false, false, false, true, true, true, true, true]
+            [false, true, false, true, true, true, true, true]
         );
         let later = sm.add_virtual("/post/s/gen/h.h", String::new()).unwrap();
         assert_eq!(ro.class(later), Class::ReadOnly);
-        // The spelling as the subject path would make the link rebuilt (M14).
+        // The spelling as the subject path would make the link owned.
         let spelled = |f: FileId| -> Vec<u8> { p(sm.file_name(f)) };
         let by_spelling = ReadOnlyFiles::new(Some(&files), &sm, &spelled);
-        assert_eq!(by_spelling.class(ids[5]), Class::Rebuilt(0));
+        assert_eq!(by_spelling.class(ids[5]), Class::Owned);
     }
 
     #[test]
@@ -2512,7 +2510,6 @@ mod tests {
         let r = ReadOnly::new(&f);
         assert!(!r.read_only(ids[0]) && r.read_only(ids[1]));
         assert_eq!(format!("{:?}", ReadOnly::EVERY_FILE), "ReadOnly(EVERY_FILE)");
-        // WP-118: the constants and a predicate answer two classes only.
         assert_eq!(ReadOnly::EVERY_FILE.class(ids[0]), Class::ReadOnly);
         assert_eq!(ReadOnly::NO_FILE.class(ids[0]), Class::Owned);
         assert_eq!((r.class(ids[0]), r.class(ids[1])), (Class::Owned, Class::ReadOnly));

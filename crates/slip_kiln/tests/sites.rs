@@ -168,8 +168,7 @@ fn written() -> ParseOptions<'static> {
     o
 }
 
-/// Parses `main` of a tree of `files` (owned, but for `dep/`, read-only,
-/// and `gen/`, rebuilt) with
+/// Parses `main` of a tree of `files` (owned, but for `dep/`, read-only) with
 /// `args`, expects no error, and calls `f` with the unit, its sites and
 /// the root.
 fn with_tree<R: Send>(
@@ -184,12 +183,6 @@ fn with_tree<R: Send>(
     let ownership = Ownership {
         owned: vec![root.clone().into_bytes()],
         readonly: vec![format!("{root}/dep").into_bytes()],
-        // WP-118: `gen/` is rebuilt in a tree that has it.
-        rebuilt: if files.iter().any(|(p, _)| p.starts_with("gen/")) {
-            vec![format!("{root}/gen").into_bytes()]
-        } else {
-            Vec::new()
-        },
     };
     let obs = tree.observer("main.cpp", "c++20", args);
     let (shard, r) = tree
@@ -673,16 +666,16 @@ fn s2_3_not_owned() {
     assert_eq!(one(got), refused(Reason::NotOwned, T0, Some(("dep/h.h", 4, "foo")), None));
 }
 
-// WP-118 R7: a name in a rebuilt file is refused `rebuilt`, not
-// `not_owned`; a read-only file beside it stays `not_owned` (M21), and
-// `Sites::class` gives each file's class.
+// A name in an owned generated file is a site like any other; in a
+// read-only file beside it, it is refused `not_owned`; and `Sites::class`
+// gives each file's class.
 #[test]
-fn s2_3_rebuilt() {
+fn s2_3_the_class_of_each_file() {
     let h = "int foo = 0;\n";
     let src = "#include \"gen/h.h\"\n#include \"dep/r.h\"\nint g() { return foo + bar; }\n";
     let r = "int bar = 0;\n";
     let (_scratch, _tree, got) = with_tree(
-        "rebuilt",
+        "classes",
         &[("main.cpp", src.as_bytes()), ("gen/h.h", h.as_bytes()), ("dep/r.h", r.as_bytes())],
         &[],
         |u, s, root| {
@@ -705,12 +698,12 @@ fn s2_3_rebuilt() {
     );
     assert_eq!(
         got.0,
-        [(true, FileClass::Owned), (false, FileClass::Rebuilt), (false, FileClass::ReadOnly)]
+        [(true, FileClass::Owned), (true, FileClass::Owned), (false, FileClass::ReadOnly)]
     );
     assert_eq!(
         got.1,
         vec![
-            refused(Reason::Rebuilt, T0, Some(("gen/h.h", 4, "foo")), None),
+            at("gen/h.h", 4, "foo", T0, None),
             refused(Reason::NotOwned, T0, Some(("dep/r.h", 4, "bar")), None),
         ]
     );
@@ -923,7 +916,6 @@ fn s2_3_reason_wire_values() {
         (Reason::NotAFile, W::NotAFile),
         (Reason::Directive, W::Directive),
         (Reason::NotOwned, W::NotOwned),
-        (Reason::Rebuilt, W::Rebuilt),
         (Reason::FileRecoded, W::FileRecoded),
         (Reason::NotPlain, W::NotPlain),
     ];

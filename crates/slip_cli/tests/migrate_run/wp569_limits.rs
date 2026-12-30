@@ -52,7 +52,7 @@ fn run_and_summary_at(
     let tag = format!("wp569-limits-{tag}");
     let root = test_root(&format!("wp343-{tag}"));
     let (patch, report, summary) =
-        wp343_run_in(&root, &tag, &all, &tus, false, None, options, standard, &|_, _| ());
+        wp343_run_in(&root, &tag, &all, &tus, false, options, standard, &|_, _| ());
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))

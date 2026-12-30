@@ -115,17 +115,8 @@ fn ran_with(
     };
     let root = test_root(&format!("wp580-{tag}"));
     let files = [("a.cpp", source.as_str()), ("dep/dep.h", dependency)];
-    let (patch, report, summary) = wp343_run_standard(
-        &root,
-        tag,
-        standard,
-        &files,
-        &["a.cpp"],
-        false,
-        None,
-        &options,
-        &on_image,
-    );
+    let (patch, report, summary) =
+        wp343_run_standard(&root, tag, standard, &files, &["a.cpp"], false, &options, &on_image);
     Ran { patch, report, summary }
 }
 
@@ -688,8 +679,7 @@ fn wp580_limit_a_name_with_no_pin_stops_the_other_translation_units() {
         );
         let root = test_root(&format!("wp580-units-{tag}"));
         let files = [("a.cpp", a.as_str()), ("b.cpp", b)];
-        let (patch, report, summary) =
-            wp343_run_at(&root, tag, &files, &["a.cpp", "b.cpp"], false, None);
+        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp", "b.cpp"], false);
         let run = Ran { patch, report, summary };
         assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
         assert_eq!(run.frozen(), Some(frozen), "{tag}: {:?}", run.summary);

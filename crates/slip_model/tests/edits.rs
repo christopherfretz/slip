@@ -2616,16 +2616,14 @@ fn transform_structural() {
 fn transform_version_1_is_refused() {
     let bytes = rename_bytes();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 5] {
+    for v in [1u32, 3, 5] {
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())), (ErrorKind::UnsupportedVersion, 12));
     }
-    for v in [3, 4] {
-        let mut w = Writer::new(*b"TRFM", v);
-        w.section(1, payload);
-        assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
-    }
+    let mut w = Writer::new(*b"TRFM", 4);
+    w.section(1, payload);
+    assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
     let mut j = rename_request().to_json();
     set(&mut j, &["version"], Value::Int(1));
     assert_eq!(Transform::from_json(&j).unwrap_err().path, "version");
@@ -2781,17 +2779,12 @@ fn transform_v4_bytes_and_round_trip() {
     ]));
     assert_eq!(t.to_bytes(), bytes);
     assert_eq!(raw_transform(&t).0, bytes);
-    {
-        let t = &t;
-        t.validate().unwrap();
-        let bytes = t.to_bytes();
-        assert_eq!(raw_transform(t).0, bytes);
-        assert_eq!(&Transform::from_bytes(&bytes).unwrap(), t);
-        let text = dump(&bytes).unwrap();
-        assert!(text.contains("\"version\": 4") && text.contains("\"free_in\": ["), "{text}");
-        assert_eq!(&Transform::from_json(&parse(&text)).unwrap(), t);
-        assert_eq!(undump(&parse(&text)).unwrap(), bytes);
-    }
+    t.validate().unwrap();
+    assert_eq!(Transform::from_bytes(&bytes).unwrap(), t);
+    let text = dump(&bytes).unwrap();
+    assert!(text.contains("\"version\": 4") && text.contains("\"free_in\": ["), "{text}");
+    assert_eq!(Transform::from_json(&parse(&text)).unwrap(), t);
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
     assert_ne!(content_id(&bytes).unwrap(), content_id(&rename_bytes()).unwrap());
 }
 

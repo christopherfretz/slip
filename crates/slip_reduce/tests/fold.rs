@@ -8738,7 +8738,7 @@ fn d_skip_built_facts() {
 }
 
 // ---------------------------------------------------------------------------
-// WP-254 (195-Ka A3, OWN-G): unlisted declaring files, longest-match lists, S1g
+// WP-254 (195-Ka A3, OWN-G): unlisted declaring files, longest-match lists
 
 fn own_g_counter(out: &FoldOutput, name: &str) -> Option<u64> {
     out.counters.iter().find(|c| c.name == name).map(|c| c.value)
@@ -8820,101 +8820,23 @@ fn own_g_fold_unlisted_declaring_file_error_and_unlisted_readonly() {
 }
 
 #[test]
-fn own_g_fold_s1g_derived_unwired_vs_wired_and_policy_moves() {
-    let (k_gen, k_local) = (d(1), d(2));
-    let mut store = BTreeMap::new();
-    let b = put_raw(
-        &mut store,
-        &FactBlob::new(
-            b"/build/abi-breaking.h".to_vec(),
-            vec![
-                OwnershipFact {
-                    entities: vec![OwnershipEntry {
-                        key: k_gen,
-                        kind: KeyKind::Variable,
-                        dependency: false,
-                        rebuilt_opening: true,
-                        is_unit: true,
-                        unit: None,
-                        designator: None,
-                        designator_known: true,
-                        name: "legacy::DisableABIBreakingChecks".to_owned(),
-                        namespace_path: vec![b"legacy".to_vec()],
-                    }],
-                    local: vec![OwnershipEntry {
-                        key: k_local,
-                        kind: KeyKind::Variable,
-                        dependency: false,
-                        rebuilt_opening: true,
-                        is_unit: true,
-                        unit: None,
-                        designator: None,
-                        designator_known: true,
-                        name: "legacy::LocalABI".to_owned(),
-                        namespace_path: vec![b"legacy".to_vec()],
-                    }],
-                }
-                .into_row(),
-            ],
-        ),
-    );
-    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let ownership = slip_model::transform::Ownership {
-        owned: vec![b"/src".to_vec()],
-        readonly: Vec::new(),
-        rebuilt: vec![b"/build".to_vec()],
-    };
-
-    // Derived::Unwired: S1g stay reason (NOT S1), exported in kept/local_kept, passes WA3,
-    // and `policy moves` cannot override S1g.
-    let mut opts = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired);
-    opts.policy = Policy::parse("moves legacy::DisableABIBreakingChecks\n").unwrap();
-    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
-    assert_eq!(own_g_reasons(&out, &k_gen), Some(&[StayReason::S1gGenerated][..]));
-    let lk = local_unit_key(&k_local, b"/build/abi-breaking.h");
-    assert_eq!(own_g_reasons(&out, &lk), Some(&[StayReason::S1gGenerated][..]));
-    assert!(out.stay_set.kept.contains(&k_gen), "S1g must be exported to kept for slip verify");
-    assert!(
-        out.stay_set
-            .local_kept
-            .iter()
-            .any(|l| l.key == k_local && l.file == b"/build/abi-breaking.h"),
-        "TU-local S1g must be exported to local_kept"
-    );
-    assert_eq!(own_g_counter(&out, "m4.fold.generated_held"), Some(2));
-    assert!(out.unlisted_root_files.is_empty());
-
-    // Derived::Wired: S1g is NOT applied (unit is not held by S1g, so without a MembersFact
-    // row WA3 fails closed with `unit_unknown` — proving Wired does not silently hold it).
-    let mut opts_wired = FoldOptions::new(rule(), ownership, Wraps::Unwired);
-    let err = fold(&shards, &store, &NoFiles, &mut opts_wired).unwrap_err();
-    assert!(
-        matches!(err, FoldError::MoverUnknown { .. }) && err.to_string().contains("unit_unknown"),
-        "expected MoverUnknown (unit_unknown) under Wired, got {err}"
-    );
-}
-
-#[test]
 fn own_g_fold_longest_match_precedence_all_permutations() {
     use slip_model::transform::{FileClass, Ownership};
     let o = Ownership {
-        owned: vec![b"/a".to_vec(), b"/a/gen/hand".to_vec()],
+        owned: vec![b"/a".to_vec(), b"/a/gen/hand".to_vec(), b"/build".to_vec()],
         readonly: vec![
-            b"/a/gen/vendor".to_vec(),
+            b"/a/gen".to_vec(),
             b"/build/_deps".to_vec(),
             b"/build/one.h".to_vec(),
         ],
-        rebuilt: vec![b"/a/gen".to_vec(), b"/build".to_vec()],
     };
     assert_eq!(o.class(b"/a/src.cpp"), FileClass::Owned);
     assert!(o.is_listed(b"/a/src.cpp"));
-    assert_eq!(o.class(b"/a/gen/foo.h"), FileClass::Rebuilt);
+    assert_eq!(o.class(b"/a/gen/foo.h"), FileClass::ReadOnly);
     assert!(o.is_listed(b"/a/gen/foo.h"));
-    assert_eq!(o.class(b"/a/gen/vendor/dep.h"), FileClass::ReadOnly);
-    assert!(o.is_listed(b"/a/gen/vendor/dep.h"));
     assert_eq!(o.class(b"/a/gen/hand/mine.h"), FileClass::Owned);
     assert!(o.is_listed(b"/a/gen/hand/mine.h"));
-    assert_eq!(o.class(b"/build/abi-breaking.h"), FileClass::Rebuilt);
+    assert_eq!(o.class(b"/build/abi-breaking.h"), FileClass::Owned);
     assert!(o.is_listed(b"/build/abi-breaking.h"));
     assert_eq!(o.class(b"/build/_deps/third.h"), FileClass::ReadOnly);
     assert!(o.is_listed(b"/build/_deps/third.h"));

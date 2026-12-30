@@ -1232,9 +1232,7 @@ fn declared_v4_reader_version_and_rules() {
 // is non-empty; v1 and v2 ids are unchanged when both are empty.
 #[test]
 fn rules_id_v4() {
-    let x = golden_declared()
-        .with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")])
-        .unwrap();
+    let x = golden_declared().with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")]).unwrap();
     let mut e = Encoder::new();
     e.count(x.rules().rules().len());
     for r in x.rules().rules() {
@@ -1246,13 +1244,9 @@ fn rules_id_v4() {
     assert_eq!(x.rules_id(), tagged_digest(RULES_V4_TAG, e.as_bytes()));
     assert_ne!(RULES_V4_TAG, RULES_V2_TAG);
     // Changing existing or existing_local changes rules_id.
-    let y = golden_declared()
-        .with_existing(vec![d(10)], vec![local(11, "/src/b.cpp")])
-        .unwrap();
+    let y = golden_declared().with_existing(vec![d(10)], vec![local(11, "/src/b.cpp")]).unwrap();
     assert_ne!(x.rules_id(), y.rules_id());
-    let z = golden_declared()
-        .with_existing(vec![d(12)], vec![local(11, "/src/a.cpp")])
-        .unwrap();
+    let z = golden_declared().with_existing(vec![d(12)], vec![local(11, "/src/a.cpp")]).unwrap();
     assert_ne!(x.rules_id(), z.rules_id());
 }
 
@@ -1393,9 +1387,8 @@ fn declared_v5_tokens_round_trip_and_version_rule() {
     assert_eq!(d_v2_files.rules_id(), golden_declared().rules_id());
 
     // 2. With rules, ownership, and v4 `existing`: writes v5 and keeps v4 `rules_id`!
-    let base_v4 = golden_declared()
-        .with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")])
-        .unwrap();
+    let base_v4 =
+        golden_declared().with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")]).unwrap();
     let d_v4_and_tokens = base_v4.clone().with_tokens(tokens.clone());
     d_v4_and_tokens.validate().unwrap();
     let bytes4 = d_v4_and_tokens.to_bytes();

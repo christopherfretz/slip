@@ -55,7 +55,6 @@ fn judged_beside(
         &[("a.cpp", &source), ("dep/dep.h", dep)],
         &["a.cpp"],
         true,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
@@ -109,7 +108,6 @@ fn held_with_its_file(tag: &str, body: &str, result: i32) {
         &[("a.cpp", &source), ("dep/dep.h", DEP)],
         &["a.cpp"],
         false,
-        None,
         &[],
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
@@ -624,7 +622,6 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
         &[("a.cpp", source), ("dep/dep.h", dep)],
         &["a.cpp"],
         false,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));

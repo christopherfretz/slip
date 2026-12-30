@@ -1,0 +1,1 @@
+# gen.h and dep.h read-only: equal.

@@ -419,7 +419,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             namespace_surplus: Vec::new(),
             made: Vec::new(),
             fixed: Vec::new(),
-            rebuilt: slip_digest::RebuiltOutput::default(),
+            read_only_cuts: Vec::new(),
             existing_use: slip_model::ExistingUse::default(),
             token_homes: Vec::new(),
             skipped_group_opener: None,

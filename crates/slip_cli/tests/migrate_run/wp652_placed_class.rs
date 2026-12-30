@@ -48,16 +48,8 @@ pub(super) fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&s
             });
         values.borrow_mut().push(compilers.collect());
     };
-    let (patch, report, summary) = wp343_run_standard(
-        &root,
-        tag,
-        standard,
-        files,
-        &units,
-        false,
-        None,
-        options,
-        &|src, vfs| {
+    let (patch, report, summary) =
+        wp343_run_standard(&root, tag, standard, files, &units, false, options, &|src, vfs| {
             build(src, src);
             if !vfs.exists() {
                 return;
@@ -79,8 +71,7 @@ pub(super) fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&s
                 fs::copy(contents, image.join(get_str(entry, "name").unwrap())).unwrap();
             }
             build(src, &image);
-        },
-    );
+        });
     Run { patch, report, summary, values: values.into_inner() }
 }
 

@@ -1363,7 +1363,7 @@ and lines starting with `#` are skipped:
 | `std` | the language standard | `c++20` |
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
-| `owned`, `readonly`, `rebuilt` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
+| `owned`, `readonly` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
 | `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
 | `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test (`no-clang` is forbidden in area `migrate`) | all on |
 | `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
@@ -1656,7 +1656,7 @@ nothing observable is turned off per test with `oracle: no-mutation
 
 ```
 cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
-        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--owned <path>]… [--readonly <path>]…
         [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
         [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]
 ```
@@ -1666,10 +1666,11 @@ corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
 `--candidate-patch` (`spec/edits.md` §8.6: the patch whatever the state,
 its first line saying whether the result is accepted; never `--write`:
 the corpus's source tree is shared and stays as fetched). Ownership resolution is shared with `corpus migrate` (§6.6):
-relative `--owned`, `--readonly` and `--rebuilt` paths resolve against the
+relative `--owned` and `--readonly` paths resolve against the
 corpus directory, `--owned` defaults to the corpus's source directory `src/`,
-and `--rebuilt` defaults to the corpus's build tree `build/` when that
-directory exists (so generated files in the build tree are marked rebuilt).
+and the corpus's build tree `build/` is added to the read-only paths when that
+directory exists and neither option names it (the build writes its files
+again; a run that is to change one names it, or a directory in it, in `--owned`).
 `--dependent` forwards to `slip rename` (whose default is `offer`). It then
 checks, in order:
 
@@ -1958,7 +1959,7 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 
 ```
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
-        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--owned <path>]… [--readonly <path>]…
         [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
         [--slip <path>] [--verify-timeout <seconds>] [--iteration]
         [--reuse-store <dir>] [--keep]
@@ -2186,7 +2187,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `member[virtual=…,used=…,incomplete=…]`, its declared-only members counted
   by the first arm that holds each; `policy`; `pin`; `primary_to_dependent`,
   `dependent_to_primary`, `unit_text` or `unnamed_positional`; `adl:<hold
-  class>`; `dependency`; `rebuilt_opening`), its name and key, what it came
+  class>`; `dependency`; `unwritable_opening`), its name and key, what it came
   through (`via=<count>:` and at most three `<name>=<key>`: the holding
   members, the S7 neighbour, the S4 row's staying units) and where it was
   recorded (`decl=<file>` with no offset for S2 rows, naming the declaring
@@ -2267,7 +2268,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `scripts/requal_chains.py` summarizes a store's chains by signature,
   weighted by the stayers each pin roots (`scripts/pin_attribution.py`).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
-  `--readonly`, `--rebuilt`, and `--unobserved` resolve under `<corpus>`
+  `--readonly`, and `--unobserved` resolve under `<corpus>`
   (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match
   `[lib-support-slice]` so the run satisfies the run-level closure check
   (`spec/migrate.md` §9): `--only llvm/lib/Support/ --only llvm/lib/Demangle/`,
@@ -2275,7 +2276,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `src/llvm/lib/{Demangle,Support}`,
   `--readonly src/llvm/lib/Support/{BLAKE3,rpmalloc}`,
   `--unobserved src/llvm/lib/Support/{Windows,BLAKE3,rpmalloc}` (when `--owned`
-  is also defaulted), and `--rebuilt build` when `<corpus>/build` exists. `src/` is strictly read-only; if `<corpus>` itself
+  is also defaulted). For every corpus `<corpus>/build` is read-only too when it
+  exists and neither `--owned` nor `--readonly` names it. `src/` is strictly read-only; if `<corpus>` itself
   is read-only, scratch stores and intermediate files are written under
   `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
@@ -2576,7 +2578,7 @@ in `verified_by_outcome`.
   binaries; requires `tests`, never combined with `only` or overlapping
   `tests`), or `only`
   (substrings of a unit's path), never both, neither selecting every unit of
-  the database; `owned`, `readonly`, `rebuilt`, `unobserved` (as `corpus migrate`'s
+  the database; `owned`, `readonly`, `unobserved` (as `corpus migrate`'s
   flags, with its defaults when empty; `unobserved` lists owned paths outside
   the configurations the compile database observes — compile-database units
   cannot be waived as unobserved — left untouched and reported in the summary
@@ -3174,17 +3176,17 @@ cargo xtask corpus fetch <name>
 cargo xtask corpus configure <name>
 cargo xtask corpus status <name>
 cargo xtask corpus path <name> [--db]
-cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]… [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>] [--format text|json] [-j <n>] [--slip <path>]
+cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--readonly <path>]… [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>] [--format text|json] [-j <n>] [--slip <path>]
 ```
 
 `corpus survey` runs `slip migrate survey` (`spec/migrate.md` §10) over the
-corpus's database. Relative paths given to `--owned`, `--readonly` and
-`--rebuilt` resolve under the corpus directory `<corpus>` (§8.2: the
+corpus's database. Relative paths given to `--owned` and `--readonly`
+resolve under the corpus directory `<corpus>` (§8.2: the
 directory holding `src/` and `build/`), not under `<corpus>/src` as before
 WP-254: the `llvm` rung-1 owned set is `src/llvm/…`, and a path written for
 the old base (`--owned llvm`) names a directory that does not exist, which
-fails the run as an input error. Absolute paths are used as they are. When
-`--rebuilt` is omitted, `<corpus>/build` is added if it exists;
+fails the run as an input error. Absolute paths are used as they are. `<corpus>/build` is
+added to the read-only paths if it exists and neither option names it;
 `--unlisted-readonly` is passed through (`spec/edits.md` §2.1, OWN-G2).
 
 ### 8.1 `bench/corpora.toml`

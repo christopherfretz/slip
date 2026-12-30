@@ -1,0 +1,13 @@
+# WP-180 Decision 4 (WP-118): generated gen.h is read-only and is entered
+# directly first, then dep.h (read-only) skips it: read-only by its own path
+# and by the chain.
+added acme
+added acme::GenType
+added acme::GenType::v
+added use(acme::GenType *)
+removed legacy
+removed legacy::GenType
+removed legacy::GenType::v
+removed use(legacy::GenType *)
+use 1 via 0 direct 0
+fixed M acme::GenType

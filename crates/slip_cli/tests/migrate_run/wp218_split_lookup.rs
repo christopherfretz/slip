@@ -254,7 +254,6 @@ fn wp585_run(
         &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
         &["m.cpp"],
         true,
-        None,
         options,
         standard,
         &|src, vfs| {
@@ -466,7 +465,6 @@ fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i3
             &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
             &["m.cpp"],
             true,
-            None,
             &[],
             standard,
             &|src, vfs| {
@@ -515,7 +513,6 @@ fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
             &files,
             &units,
             false,
-            None,
             &["--site-ladders"],
             standard,
             &|_, _| (),
