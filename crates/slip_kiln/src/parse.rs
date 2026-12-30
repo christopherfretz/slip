@@ -1449,9 +1449,9 @@ pub fn observer_frontend_runs() -> u64 {
 }
 
 /// The inclusions of the record that the front end kept, if it kept one.
-fn inclusions_of(fe: &FrontEnd<'_, '_>) -> Option<crate::inclusions::Inclusions> {
+fn inclusions_of(fe: &FrontEnd<'_, '_>) -> Option<Inclusions> {
     let rec = fe.pp.record()?;
-    let mut inc = crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+    let mut inc = Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
     if let Some(log) = fe.lookups {
         inc.search_origins.clone_from(&log.list_origins);
     }
