@@ -17,6 +17,8 @@ const UNSEARCHED: &str = "namespace legacy { struct Node { void f() {} void f() 
     int main() { return check(&legacy::Node::f); }\n";
 const SAID: &str = "lookup_unknown: check<legacy::Node>(void (legacy::Node::*)()) has an \
     argument-dependent lookup that is not whole (not-searched; `spec/migrate.md` §2.2, kind 7)";
+const BY_HAND: &str = "no step lifts a plan gap: qualify the name at the item's place by hand, as in \
+    `::f(x)`, then run again; report it with the item's words";
 const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
 const UNLISTED: [&str; 3] = ["--closed-world", "--placement-assumptions", "--unlisted-readonly"];
 
@@ -63,7 +65,7 @@ fn wp1007_a_lookup_that_is_not_whole_is_an_item_with_the_place_of_the_call() {
     for said in [report, &text] {
         assert!(said.contains(SAID), "{said}");
         assert!(said.contains("m.cpp:4:21\n"), "{said}");
-        assert!(said.contains("by hand") && said.contains("then run again; report it"), "{said}");
+        assert!(said.contains(BY_HAND), "{said}");
         assert!(!said.contains("refused unit"), "{said}");
     }
 }
@@ -130,7 +132,7 @@ fn wp1007_a_line_that_is_wrong_in_itself_ends_the_run() {
     assert!(said.contains("is not in the namespace of `--from`"), "{said}");
 }
 
-/// §3: the item of `unit_unknown` is that of WP-992, field by field.
+/// §3: the item of `unit_unknown` is that of WP-992 and WP-999, field by field.
 #[test]
 fn wp1007_an_item_of_unit_unknown_is_as_it_was() {
     let ran = wp1007("unplaced", "", &[("m.cpp", REFUSED), ("b.cpp", FINE)], &[]);

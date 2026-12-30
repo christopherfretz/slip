@@ -1127,10 +1127,9 @@ pub fn fold(
             continue;
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
-            let file = observer_error_file(shards, i, &shard, expected_obs);
             errored_observers.push(ObserverError {
                 observer: expected_obs,
-                file,
+                file: observer_error_file(shards, i, &shard, expected_obs),
                 errors: shard.outcome.errors,
                 first_error: refused_unit::words(&shard.outcome.message).to_owned(),
             });
