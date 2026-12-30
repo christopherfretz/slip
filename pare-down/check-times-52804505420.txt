@@ -1,0 +1,1946 @@
+SECONDS PER TEST BINARY, kiln step, all four lanes, run 52804505420; total 12189
+    6226 s  51.1%  slip_cli::test::migrate_run
+     797 s   6.5%  slip_cli::test::relocate_render_verify
+     738 s   6.1%  slip_cli::test::rename
+     609 s   5.0%  slip_kiln::test::ranges
+     310 s   2.5%  slip_cli::test::verify
+     305 s   2.5%  slip_digest::lib::slip_digest
+     203 s   1.7%  slip_cli::test::verify_wrong_images
+     155 s   1.3%  slip_script::test::subject_references
+     155 s   1.3%  slip_cli::test::transform_map
+     121 s   1.0%  slip_digest::test::records
+     120 s   1.0%  slip_script::test::api
+     118 s   1.0%  slip_script::test::subject_calls
+     110 s   0.9%  slip_script::test::isolation
+     108 s   0.9%  slip_cli::test::wp530_driver
+     108 s   0.9%  slip_digest::test::k6_tu
+     105 s   0.9%  slip_digest::test::tree_spine
+     104 s   0.9%  slip_refactor::test::relocate_fold
+      96 s   0.8%  slip_digest::test::inert
+      90 s   0.7%  slip_digest::test::determinism
+      85 s   0.7%  slip_digest::test::tree_spine_corpus
+      81 s   0.7%  slip_script::test::contexts
+      79 s   0.6%  slip_digest::test::trace
+      78 s   0.6%  slip_cli::test::emitted_module
+      72 s   0.6%  slip_cli::test::pitfalls
+      71 s   0.6%  slip_script::test::examples
+      65 s   0.5%  slip_digest::test::rule_use
+      64 s   0.5%  slip_digest::test::reach
+      59 s   0.5%  slip_refactor::test::relocate_refusals
+      58 s   0.5%  slip_digest::test::head_coverage
+      57 s   0.5%  slip_digest::test::map
+      55 s   0.4%  slip_script::test::stack
+      48 s   0.4%  slip_cli::test::migrate_survey
+      47 s   0.4%  slip_cli::test::relocate_wraps_plain
+      42 s   0.3%  slip_digest::test::rules
+      39 s   0.3%  slip_digest::test::api_keys
+      38 s   0.3%  slip_cli::test::census
+      33 s   0.3%  slip_digest::test::local_chains
+      30 s   0.2%  slip_digest::test::gpat
+      30 s   0.2%  slip_digest::test::k7_partial_clang
+      30 s   0.2%  slip_cli::test::wp463_retirement
+      27 s   0.2%  slip_cli::test::jobserver
+      27 s   0.2%  slip_kiln::test::written
+      27 s   0.2%  slip_script::test::entry
+      26 s   0.2%  slip_cli::test::verify_job
+      25 s   0.2%  slip_digest::test::differ
+      21 s   0.2%  slip_cli::test::wp477_worker_loss
+      20 s   0.2%  slip_cli::test::relocate_wraps_raw
+      20 s   0.2%  slip_refactor::test::relocate_blocks
+      16 s   0.1%  slip_cli::test::wp713_missing_row
+      16 s   0.1%  slip_cli::test::gstr
+      14 s   0.1%  slip_digest::test::depth_dag
+      14 s   0.1%  slip_digest::test::written_on_off
+      13 s   0.1%  slip_digest::test::stmt_chains
+      12 s   0.1%  slip_cli::test::relocate_wraps_disk
+      12 s   0.1%  slip_script::test::budgets
+      11 s   0.1%  slip_digest::test::expr_chains
+       8 s   0.1%  slip_cli::test::enumerate
+       8 s   0.1%  slip_script::test::identity
+       8 s   0.1%  slip_refactor::test::relocate_requalify
+       7 s   0.1%  slip_cli::test::wp283_rule_u
+
+TESTS PER TOP MODULE in crates/slip_cli/tests/verify_job.rs total 293
+  30  wp526
+  27  default_arguments
+  16  default_argument_operands
+  12  default_argument_uses
+   9  wp539
+   7  wp487
+   7  wp493
+   7  wp540
+   1  added_named_and_localised_on_the_retained_post_unit
+   1  a3_link_deeper_in_the_word
+   1  a3_post_directory_becomes_a_link
+   1  f1_failed_probe_into_the_subject
+   1  f1b_shadowing_header_added
+   1  f3_case_insensitive_spelling
+   1  f3_symbolic_link_to_the_subject
+   1  f4b_outside_header_added_after_the_map
+   1  f4b_pair_without_the_drift
+   1  f6r_two_routes_no_edit
+   1  f6s_two_routes_through_a_link
+   1  f6_embed_resolved_through_another_embed_dir
+   1  g1_absolute_include
+   1  f7_absolute_has_include
+   1  g1_identity_image
+   1  g1_absolute_include_directory
+   1  g1_symlink
+   1  g1_relative_include_directory
+   1  g1_under_rules_keeps_the_sections
+   1  g2_not_reached_at_the_sums
+   1  g2_header_edited
+   1  g2_header_added_and_removed
+   1  g4_response_file
+   1  g3_under_rules_keeps_the_sections
+   1  g5_command_prefix_map
+   1  g6_created_file_in_a_created_directory
+   1  g5_line_name
+   1  g6_directory_in_subject_link_in_post
+   1  f6_two_routes_to_one_file
+   1  g6_header_leaves_through_dot_dot
+   1  g6_leaving_under_rules_keeps_the_sections
+   1  g3_post_image_changed_during_the_job
+   1  g6_file_level_link
+   1  g6_link_on_the_main_route
+   1  g6_link_in_subject_directory_in_post
+   1  g6_link_only_in_post
+   1  g6_link_chain_leaves_and_comes_back
+   1  g6_relative_include_leaving_the_root
+   1  g6_link_outside_the_roots
+   1  g6_same_link_other_target
+   1  g6_relative_link_leaving_the_root
+   1  g6_same_link_in_both
+   1  g6_search_directory_leaving_the_root
+   1  g6_sibling_reaches_the_same_outside
+   1  g6_under_rules_keeps_the_sections
+   1  l1_failed_probe_through_a_word_not_resolved
+   1  g6_tried_location_beside_one_tree
+   1  l1_lookup_from_a_file_outside_both_roots
+   1  l1_includer_directory_only
+   1  n1_added_and_removed
+   1  l1_successful_lookup_tried_the_subject
+   1  n1_checked_when_the_sums_differ
+   1  n1_dangling_link_is_no_file
+   1  n1_directory_is_no_file
+   1  n1_directory_created_since
+   1  n1_directory_created_after_the_hit
+   1  n1_duplicate_directory_retargeted
+   1  n1_duplicate_directory_pair
+   1  n1_dot_dot_components
+   1  n1_identity_image
+   1  n1_first_in_path_order
+   1  n1_has_include_now_true
+   1  n1_include_next_between
+   1  n1_pre_shard_without_negatives
+   1  n1_link_retargeted_since
+   1  n1_negative_under_a_post_root_by_a_link
+   1  n1_subject_root_file_is_not_refused
+   1  n1_quoted_include_beside_the_includer
+   1  n1_two_spellings_of_one_directory
+   1  n1_unreadable_file
+   1  n2_absolute_name_first_spelling
+   1  n2_absolute_name_first_read_through_another_spelling
+   1  n2_first_spelling_moved_by_the_edit
+   1  n2_embed_of_an_entered_header_by_another_spelling
+   1  n2_hard_link_read_as_one_buffer
+   1  n2_hard_linked_inputs_separated
+   1  n2_hard_linked_inputs_that_stay
+   1  n2_has_include_hit_retargeted_to_absent
+   1  n2_includer_second_spelling
+   1  n2_link_retargeted_out_of_the_subject
+   1  n2_link_retargeted_into_the_subject
+   1  n2_link_retargeted_to_the_same_file
+   1  n2_map_shard_without_found
+   1  n2_one_class_subject_and_outside_post_copy
+   1  n2_outside_input_made_one_file_with_the_post_counterpart
+   1  n2_record_place_to_no_input
+   1  n2_outside_input_made_one_file_with_a_subject_input
+   1  n2_place_under_the_subject_root_retargeted
+   1  n2_place_spelled_through_the_subject_root
+   1  n2_subject_edited_in_place_after_the_map_phase
+   1  n2_subject_header_created_after_the_map_phase
+   1  n2_two_subject_inputs_made_one_file_in_the_post_tree
+   1  names_no_note_beside_unverifiable
+   1  n2_two_subject_inputs_made_one_file
+   1  names_note_beside_a_finding
+   1  names_note_beside_verified
+   1  o2_found_outside_header_deleted
+   1  names_no_note_without_a_string_change
+   1  o2_has_include_true_then_deleted
+   1  o2_has_include_true_then_deleted_pair
+   1  o2_input_merged_by_symbolic_link
+   1  o2_found_outside_header_deleted_pair
+   1  o2_inputs_merged_by_hard_link
+   1  o2_merged_inputs_pair
+   1  o2_link_to_a_found_header_retargeted
+   1  o2_outside_drift_at_the_sums
+   1  o2_unread_input_directory_linked_under_the_subject
+   1  o2_unread_input_changed
+   1  o2_unread_input_directory_linked_to_the_subject
+   1  o2_unread_input_directory_removed
+   1  o2_unread_relative_input_directory_linked_to_the_subject
+   1  o2_unread_input_unchanged
+   1  p1_no_map_shard
+   1  p3_map_shard_without_digests
+   1  p2_map_shard_not_ok
+   1  o2_unread_relative_input_directory_linked_under_the_subject
+   1  one_sided_derived_named_and_located_on_verified_verdict
+   1  s2_1_negatives_record_on_folding_volume
+   1  s2_1_negatives_walk_on_folding_volume
+   1  r2_digests_not_those_of_the_map_shard
+   1  r1_pre_image_no_longer_parses
+   1  s2_1_still_there_and_as_recorded_on_unlistable_dir
+   1  s2_1_still_there_and_as_recorded_on_folding_volume
+   1  s5_1_directory_rewritten
+   1  r2_digests_that_differ_in_a_definition
+   1  s5_1_resolved_word_keeps_its_spelling
+   1  s5_2_mismatch_on_a_changed_callee
+   1  s5_2_pre_image_without_rules_at_step_4
+   1  s5_2_post_image_not_parsed
+   1  s5_2_pre_shard_altered_fails_the_job
+   1  s5_2_verified_at_the_sums
+   1  s5_2_verify_refuses_other_jobs
+   1  s2_1_rule_on_a_dependency_entity_not_verified
+   1  s5_2_rules_applied_to_the_post_image
+   1  s6_1_removed_named_from_the_pre_image
+   1  s4_3_emitted_counters_by_side
+   1  s6_1_locate
+   1  s6_limit
+   1  s7_2_exemptions_used
+   1  s9_1_jobs_of_one_run_write_one_binding
+   1  s9_1_sections_per_outcome
+   1  s9_1_binding_in_every_shard_read_back
+   1  s9_1_no_rules_shard_unchanged
+   1  s9_3_map_shard_republished_between_job_and_report
+   1  s9_2_the_job_walks_with_kept
+   1  s9_2_rename_with_a_stale_observer
+   1  worker_binding_from_the_post
+   1  s9_3_agreement_takes_the_jobs_own_shards
+   1  wp136_pre_image_unmarked_invalid_reaches_report
+   1  s9_3_relocation_verified_over_two_observers
+   1  wp140_relocation_into_a_namespace_a_dependency_opens_over_two_observers
+   1  worker_phase_task
+   1  wp140_untouched_observers_that_open_the_dependency_namespace
+   1  wp144_existing_and_moved_collide_across_observers_is_not_verified
+   1  wp146_ownership_differs_between_observers_is_not_verified
+   1  wp144_existing_local_two_observers_verified
+   1  wp187_step4_parse_options_and_production_invariance
+   1  wp189_fr1_wa1_non_moving_source_members_refused_e2e
+   1  wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e
+   1  wp189_fr2_mf3_main_file_pattern_e2e
+   1  wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e
+   1  wp189_fr5_extern_c_gained_mover_e2e
+   1  wp189_fr5_hider_in_one_observer_e2e
+   1  wp189_fr4_main_file_exposure_by_build_shape_e2e
+   1  wp144_probe_abort_at_depth_limit_is_not_verified
+   1  wp189_verify_job_gpat_end_to_end_and_cross_observer_witness
+   1  sweep_no_wrong_verified
+   1  wp189_fr6_global_using_keeps_the_hider_e2e
+   1  wp483_changed_command_uses_its_own_pre_unit
+   1  wp483_changed_rules_use_their_own_pre_unit
+   1  wp483_missed_include_now_present_invalidates_the_warm_unit
+   1  wp483_redirected_lookup_to_identical_bytes_invalidates_the_warm_unit
+   1  wp483_same_size_pre_edit_invalidates_the_warm_unit
+   1  wp623_a_job_over_a_tree_does_not_count_linker_text
+   1  z1_word_leaves_the_subject
+   1  z2_word_leaves_the_subject_absolute_include
+   1  z_word_leaves_into_another_root
+   1  z_control_word_stays_in_the_subject
+
+TESTS PER TOP MODULE in crates/slip_cli/tests/relocate_render_verify.rs total 768
+ 720  cases
+   9  pb224_review
+   1  harness_binds_by_name_then_whole_label
+   1  pin_does_not_hide_a_keyed_unit_left_behind
+   1  planner_c_linkage_stayer_is_rejected
+   1  policy_stay_unrelated_same_name_staying_verifies
+   1  signature_refuses_an_unknown_report_member
+   1  wp304_split_friend_changes_instantiated_access
+   1  wp326_static_assert_keeps_dependent_adl
+   1  wp340_value_dependent_class_argument_verifies
+   1  units_name_parity_explicit_fn_spec
+   1  policy_stay_name_target_binds_using_declarations
+   1  c1v_friend_spec_right_image_verifies
+   1  pin_shapes
+   1  policy_stay_owned_member_removed_is_rejected
+   1  stayer_lines_are_verbatim
+   1  policy_stay_using_enum_names_nothing
+   1  wp326_resolved_class_argument_keeps_its_binding
+   1  policy_stay_is_kept_when_the_plan_drops_it
+   1  wp340_dependent_base_member_keeps_deferred_adl
+   1  wp232_udir_wrong_images
+   1  class_i_pin_does_not_hide_a_mismatch
+   1  pin_does_not_hide_a_failed_run
+   1  pin_takes_its_image
+   1  policy_stay_name_target_binds_every_overload
+   1  signature_reads_the_skipped_includes
+   1  policy_stay_partial_variants
+   1  wp304_checks_the_edge_drop_image_with_a_qualified_friend_definition
+   1  wp326_static_assert_call_without_abi_owner
+   1  wp340_qualified_call_loses_deferred_adl
+   1  units_name_lists_what_the_fold_binds
+   1  a_planner_key_without_a_line_fails
+   1  hook_sees_a_mismatch
+   1  pin_does_not_hide_an_ownership_conflict
+   1  policy_stay_instantiated_template_verifies
+   1  slip_is_never_taken_from_path
+   1  policy_stay_other_overload_kept_by_planner_verifies
+   1  policy_stay_using_declaration_moved_is_rejected
+   1  wp232_anon_union_wrong_images
+   1  wp326_member_template_fixed_argument_verifies
+   1  wp326_static_assert_keeps_qualified_call_binding
+
+TESTS PER TOP MODULE in crates/slip_cli/tests/verify_wrong_images.rs total 482
+  26  block_scope_names
+  26  wp611
+  23  wp285
+  20  wp284
+  19  wp289
+  12  wp492
+   5  trait_builtin_constrained
+   4  wp783
+   3  wp291
+   2  reflections
+   1  every_fixture_has_a_test
+   1  owner_stays_right_keeps_the_owner_once
+   1  revisit7_s0_control
+   1  revisit7_s1_static_assert
+   1  revisit7_s2_using_directive
+   1  revisit7_s3_namespace_alias
+   1  revisit7_s4_using_declaration
+   1  revisit7_s5_global_using_directive
+   1  revisit7_s6_global_alias
+   1  revisit7_s7_dep_static_assert
+   1  revisit7_s8_dep_using_directive
+   1  revisit7_s9_dep_alias
+   1  unobserved_c_linkage_block_extern_moved_out
+   1  unobserved_c_linkage_block_extern_moved_out_right
+   1  unobserved_c_linkage_stayer_moved
+   1  unobserved_c_linkage_stayer_moved_dep_declares
+   1  unobserved_owner_fn_spec_removed
+   1  unobserved_owner_member_def_in_acme
+   1  unobserved_owner_member_removed
+   1  unobserved_owner_member_tmpl_spec_removed
+   1  unobserved_owner_moved_with_stayer_member
+   1  unobserved_owner_spec_text_in_acme
+   1  unobserved_owner_partial_spec_removed
+   1  unobserved_owner_stays_right
+   1  unobserved_owner_tmpl_friend_def_moved
+   1  unobserved_owner_tmpl_friend_def_moved_unused
+   1  unobserved_owner_tmpl_friend_removed
+   1  unobserved_stayer_chained_existing_held
+   1  unobserved_stayer_chained_existing_moved
+   1  unobserved_v12_nested_rule
+   1  unobserved_v10_kept_into_inline_ns
+   1  unobserved_v11_kept_forwarder
+   1  unobserved_v16_definition_only_moved
+   1  unobserved_v14_dependency_decl_owned_def_moved
+   1  unobserved_v13_placed_twice
+   1  unobserved_v19_c_linkage_kept
+   1  unobserved_v18_c_linkage_moved_right
+   1  unobserved_v17_friend_left_in_moved_class
+   1  unobserved_v3_kept_class_beside_function
+   1  unobserved_v1_kept_one_observer
+   1  unobserved_v2_placed_moved_elsewhere
+   1  unobserved_v4_chained_kept_moved
+   1  unobserved_v4b_chained_kept_second
+   1  unobserved_v5_existing_and_kept
+   1  unobserved_v6_static_one_tu_moves
+   1  unobserved_v7_inline_variable
+   1  unobserved_v8_template_and_specialisation
+   1  unobserved_v8b_kept_specialisation
+   1  unobserved_v9_block_extern_moved
+   1  wp193_a_p04b_inline_multi_to
+   1  wp193_a_p06c_define_name_qualifier
+   1  wp193_a_p04b_inline_multi_to_right
+   1  wp193_a_p08_two_views
+   1  wp193_b_w2_forward_inline_mismatch_root_dep
+   1  wp193_b_w2_reverse_inline_mismatch_root
+   1  wp193_b_w2_to_existing_class
+   1  wp193_b_w2_to_existing_class_component
+   1  wp193_b_w2_to_existing_collision
+   1  wp193_b_w2_to_existing_noninline_root_inline
+   1  wp193_c_wc1_macro_acme_cmdline
+   1  wp193_c_wc1_macro_acme_dep
+   1  wp193_c_wc1_macro_acme_empty
+   1  wp193_c_wc2_block_extern
+   1  wp193_c_wc3_attr_one_view
+   1  wp193_d_wd1_inline_parent_sibling
+   1  wp193_c_wc3_attr_one_view_right
+   1  wp193_d_wd2_inline_renamed_away
+   1  wp193_d_wd3_attr_macro_empty
+   1  wp193_e_we1_root_dep_directive
+   1  wp193_d_wd3_attr_macro_empty_right
+   1  wp193_e_we1_root_dep_directive_values
+   1  wp193_e_we2_multi_parent_directive_silent
+   1  wp193_e_we3_prefix_directive_dep_use
+   1  wp193_e_we2_multi_parent_directive_silent_values
+   1  wp193_e_we3_prefix_directive_dep_use_values
+   1  wp193_f_adl_values
+   1  wp193_f_adl
+   1  wp193_f_adlm
+   1  wp193_f_adlm_values
+   1  wp193_f_adlt
+   1  wp193_f_au
+   1  wp193_f_adlt_values
+   1  wp193_f_aun
+   1  wp193_f_ets
+   1  wp193_f_ets2
+   1  wp193_f_ets2_values
+   1  wp193_f_fc2
+   1  wp193_f_fc
+   1  wp193_f_fc_values
+   1  wp193_f_hf
+   1  wp193_f_hf_values
+   1  wp193_f_hfg
+   1  wp193_f_hfg_values
+   1  wp193_f_ue
+   1  wp193_f_ue_values
+   1  wp193_f_uem
+   1  wp193_f_uem_values
+   1  wp193_f_ueu
+   1  wp193_g_a1_comment
+   1  wp193_f_ueu_values
+   1  wp193_g_a1_macro
+   1  wp193_g_a1_comment_values
+   1  wp193_g_a1_trigraph
+   1  wp193_g_dep_nodecl
+   1  wp193_h_h1c
+   1  wp193_g_dep_nodecl_targs
+   1  wp193_h_h1f
+   1  wp193_h_h1c_values
+   1  wp193_i_i1f
+   1  wp193_i_i1h
+   1  wp193_i_i1f_values
+   1  wp193_i_i1h_values
+   1  wp193_j_j5
+   1  wp194_c_d1
+   1  wp193_j_j5_values
+   1  wp194_c_f1
+   1  wp194_e_i1f
+   1  wp194_e_i1g
+   1  wp194_e_i1f_values
+   1  wp194_e_i1g_values
+   1  wp194_e_i1h_values
+   1  wp194_e_i1h
+   1  wp194_f1
+   1  wp194_f2
+   1  wp194_f1_kept_typo
+   1  wp194_f4
+   1  wp194_f5
+   1  wp194_f5_values
+   1  wp194_f6
+   1  wp194_f6_right
+   1  wp194_p19_alias_inside
+   1  wp194_q2b_ro_begin_uses_owned_begin_two_blocks
+   1  wp194_q3a_identity_image_takes_every_kept_line
+   1  wp194_q3a_keep_whole_in_one_view_rename_in_other
+   1  wp194_q3g_f6_empty_inline_first_opening_stays
+   1  wp194_q4a_pragma_from_macro_in_header
+   1  wp194_q3g_f6_empty_inline_first_opening_stays_right
+   1  wp194_q4c_header_macro_redefined_in_body
+   1  wp194_q4a_pragma_from_macro_in_header_values
+   1  wp194_q4d_attr_macro_redefined_in_body
+   1  wp194_q4j_owned_nsname_macro_two_uses
+   1  wp195_b01_arg_qualifier_body_name
+   1  wp195_b01_arg_qualifier_body_name_values
+   1  wp195_b10_alias_via_abs_directive_other_block
+   1  wp195_b10_alias_via_abs_directive_other_block_values
+   1  wp195_b11_ns_alias_via_abs_directive_other_block
+   1  wp195_b12_blockscope_using_decl_moving_class
+   1  wp195_b11_ns_alias_via_abs_directive_other_block_values
+   1  wp195_b14_alias_to_moving_alias
+   1  wp195_b12_blockscope_using_decl_moving_class_values
+   1  wp195_b14_alias_to_moving_alias_values
+   1  wp195_b15_moved_relative_directive_hides_global
+   1  wp195_b15_moved_relative_directive_hides_global_values
+   1  wp195_b20_dependent_adl_empty_found_set
+   1  wp195_b20_dependent_adl_empty_found_set_values
+   1  wp195_b24_both_relative_directive_pins
+   1  wp195_b24_both_relative_directive_pins_values
+   1  wp195_b26_pasted_name_needs_edit
+   1  wp195_b26_pasted_name_needs_edit_values
+   1  wp195_b27_pasted_qualified_needs_edit
+   1  wp195_b27_pasted_qualified_needs_edit_values
+   1  wp195_b40_alias_declared_after_use
+   1  wp195_b40_alias_declared_after_use_values
+   1  wp195_b42_directive_to_absolute_alias_moved
+   1  wp195_b42_directive_to_absolute_alias_moved_values
+   1  wp195_b48_using_decl_overload_snapshot
+   1  wp195_b49_macro_body_dependent_template_id_staying
+   1  wp195_b48_using_decl_overload_snapshot_values
+   1  wp195_b49_macro_body_dependent_template_id_staying_values
+   1  wp195_b50_operator_adl_class_stays
+   1  wp195_b50_operator_adl_class_stays_values
+   1  wp195_b51_operator_adl_only_class_stays
+   1  wp195_b51_operator_adl_only_class_stays_values
+   1  wp195_b52_udl_staying_global_fallback
+   1  wp195_b52_udl_staying_global_fallback_values
+   1  wp195_c02_out_of_line_def_same_file
+   1  wp195_c07_inc_reference_not_decl
+   1  wp195_c07_inc_reference_not_decl_values
+   1  wp195_e01_rewritten_ne_dep_gain
+   1  wp195_e01_rewritten_ne_dep_gain_values
+   1  wp195_e08c_directive_through_moving_alias_cured
+   1  wp195_e08c_directive_through_moving_alias_cured_values
+   1  wp195_e14_dep_directive_in_to_captures_global
+   1  wp195_e14_dep_directive_in_to_captures_global_values
+   1  wp195_e15_dep_using_decl_in_to_hides_global
+   1  wp195_e15_dep_using_decl_in_to_hides_global_values
+   1  wp195_e16_dep_inline_ns_in_to_hides_global
+   1  wp195_e16_dep_inline_ns_in_to_hides_global_values
+   1  wp195_e17_dep_direct_decl_in_to_control
+   1  wp195_e02_rewritten_lt_spaceship_dep_gain
+   1  wp195_e17_dep_direct_decl_in_to_control_values
+   1  wp195_e18_dep_inline_ns_class_member
+   1  wp195_e18_dep_inline_ns_class_member_values
+   1  wp195_e19_dep_directive_template_nondep
+   1  wp195_e20_dep_directive_template_dependent
+   1  wp195_e19_dep_directive_template_nondep_values
+   1  wp195_e21_dep_inline_ns_template_dependent
+   1  wp195_e20_dep_directive_template_dependent_values
+   1  wp195_e24_op_dep_directive_in_to
+   1  wp195_e21_dep_inline_ns_template_dependent_values
+   1  wp195_e24_op_dep_directive_in_to_values
+   1  wp195_k1_captured_directive
+   1  wp195_k2_captured_block_alias
+   1  wp195_k1_captured_directive_values
+   1  wp195_k2_captured_block_alias_values
+   1  wp195_k3_captured_directive_qualified
+   1  wp195_k4_captured_ns_alias
+   1  wp195_k3_captured_directive_qualified_values
+   1  wp195_k4_captured_ns_alias_values
+   1  wp195_k5_captured_ns_directive
+   1  wp195_k5_captured_ns_directive_values
+   1  wp195_p09_tier2_silent_expansion
+   1  wp195_p10_tier1_two_scopes
+   1  wp195_p09_tier2_silent_expansion_values
+   1  wp195_p10_tier1_two_scopes_values
+   1  wp195_p11_tier2_readonly_expansion
+   1  wp195_p11_tier2_readonly_expansion_values
+   1  wp195_e02_rewritten_lt_spaceship_dep_gain_values
+   1  wp195_p12_two_config_local
+   1  wp195_p13_using_and_relative_alias
+   1  wp195_p12_two_config_local_values
+   1  wp195_p13_using_and_relative_alias_values
+   1  wp195_p14_directives
+   1  wp195_p17_relative_alias_moved
+   1  wp195_p14_directives_values
+   1  wp195_p18_two_config_global
+   1  wp195_p17_relative_alias_moved_values
+   1  wp195_p18_two_config_global_values
+   1  wp195_p20_tier2_local_vs_mover
+   1  wp195_p20_tier2_local_vs_mover_values
+   1  wp220_kept_kind_beside_post_alias
+   1  wp220_kept_namespace
+   1  wp220_kept_moved_stayer
+   1  wp220_kept_moved_stayer_right
+   1  wp220_kept_renamed_under_namespace_rule
+   1  wp220_kept_signature_drift_left
+   1  wp220_kept_signature_drift_moved
+   1  wp220_kept_stayer_deleted
+   1  wp220_kept_typo_and_removed
+   1  wp220_kept_two_local_units
+   1  wp220_kept_typo_unit_removed_no_line
+   1  wp220_kept_under_entity_rule
+   1  wp220_kindless_kept_beside_post_alias
+   1  wp220_kindless_kept_beside_post_alias_right
+   1  wp232_requalified_dependent_friend_captured_by_global
+   1  wp232_requalified_dependent_friend_right
+   1  wp238_a1_friend_spec_captured_by_dest
+   1  wp238_a1_friend_spec_captured_by_dest_right
+   1  wp238_a2_friend_spec_losing_arrival
+   1  wp238_a2_friend_spec_losing_arrival_tmpl
+   1  wp238_a2_friend_spec_more_constrained_arrival
+   1  wp238_a6_friend_type_captured_by_dest
+   1  wp238_a6_friend_type_captured_by_dest_right
+   1  wp238_close_a2_same_sig_no_call
+   1  wp238_close_fn_dep_all_move_right
+   1  wp238_close_two_view_fn_dep_split
+   1  wp238_close_two_view_fn_dep_split_keep
+   1  wp238_close_two_view_fn_dep_split_inst
+   1  wp238_fr1_fn_dep_other_ns_inst_wrong
+   1  wp238_fr1_fn_dep_other_ns_right
+   1  wp238_fr1_fn_dep_other_ns_wrong
+   1  wp238_fr1_two_view_dep_loser_right
+   1  wp238_friend_class_tmpl_inline_ns_split
+   1  wp238_fr1_two_view_dep_loser_tmpl_overrefuse
+   1  wp238_friend_class_tmpl_inline_ns_split_right
+   1  wp238_friend_spec_split_no_param_ref_right
+   1  wp238_friend_class_tmpl_using_dir_moved
+   1  wp238_friend_class_tmpl_using_decl_moved
+   1  wp245_b5_user_kept_directive_moved_right
+   1  wp241_requalified_dependent_friend_right_accepted_since_kiln_wp4018
+   1  wp245_b5_user_kept_directive_moved
+   1  wp245_n3_type_kept
+   1  wp245_chain_inner_link_only_tied
+   1  wp245_n3_type_kept_right
+   1  wp261_w01_hidden_dropped
+   1  wp261_w02_hidden_swapped
+   1  wp261_w03_abi_tag_first_right
+   1  wp261_w03_abi_tag_first
+   1  wp261_w04_abi_tag_lost_right
+   1  wp261_w04_abi_tag_lost
+   1  wp261_w05_deprecated_lost
+   1  wp261_w05_deprecated_lost_right
+   1  wp261_w06_inline_lost
+   1  wp261_w07_extern_c_lost
+   1  wp261_w08_pragma_vis_suspended
+   1  wp255_revisit7_nominations_are_not_cleared
+   1  wp261_w09_hidden_swapped_kinds
+   1  wp261_w11_hidden_outer_swapped
+   1  wp261_w10_type_visibility_swapped
+   1  wp279_a_substituted_default_argument_is_spelled_from_the_built_root
+
+TESTS PER TOP MODULE in crates/slip_digest/src/lib.rs total 683
+  66  reach
+  45  local
+  40  own_spelling
+  37  expr_misc
+  36  attrs
+  32  tree
+  28  walk
+  26  value
+  25  tests
+  24  units
+  23  decl_class
+  20  operands
+  18  decl_func
+  18  expr
+  18  spelling
+  17  bodies
+  15  records
+  14  demand
+  13  expr_dep
+  13  wp208_tests
+  12  expr_init
+  12  expr_profile
+  11  types
+  10  decl_scope
+  10  stmt
+   9  order
+   8  decl
+   8  trace
+   7  gpat
+   7  linker_text
+   6  owned
+   6  wp383_tests
+   5  attempts
+   4  fp
+   4  injected
+   4  other
+   4  owned_lists
+   4  rule_use
+   4  stream
+   3  placed
+   3  relax
+   3  names
+   2  macro_walk
+   2  keys
+   1  ns_refs
+   1  tokens
+   1  contents
+   1  own_lists
+   1  templ
+   1  enclosing
+   1  subst
+
+TESTS PER TOP MODULE in crates/slip_cli/tests/migrate_run.rs total 2399
+ 109  outcome_digest
+  61  wp463_ladders
+  56  wp609_gate
+  43  could_find_rows
+  41  derived_rows
+  41  skipped_includes
+  38  reach_holds
+  34  steps_file
+  34  wp361_dir_residue
+  33  emitted_texts
+  31  block_scope_names
+  31  wp569_held_in_a_lambda
+  30  conflict_list
+  29  spelling_query
+  29  wp474_gate
+  28  emitted_images
+  27  alias_targets
+  27  wp351_relative_directive
+  26  equal_undecided
+  26  wp603_proposals
+  25  alias_holds
+  25  kept_callee
+  25  refuted_name_holds
+  25  unsearched_places
+  24  wp580_using_enum
+  23  wp623_unedited
+  22  reexported_destination_name
+  22  wp584_control
+  21  closure_gap
+  21  wp476_passes
+  21  wp509
+  20  conflict_resolutions
+  20  wp218_split_lookup
+  20  wp468_body
+  19  c_linkage_in_unnamed_namespace
+  19  dependent_callee
+  19  differing_rows
+  19  unplanned_reader
+  19  wp513
+  18  unnamed_namespace_uses
+  18  wp571_judge
+  17  no_moved_name
+  17  wp532
+  17  wp567_member_qualifier
+  17  wp610_keys
+  17  wp636_rejected_readers
+  16  namespace_collision
+  16  openings_not_written
+  16  wp610_many_readers
+  16  wp827_friend_lines
+  15  body_prefix_offered
+  15  look_past
+  15  macro_written_unit
+  15  qualified_operators
+  15  refused_openings
+  15  using_enum
+  15  wp477_ownership
+  15  wp495_census
+  14  empty_parts
+  14  failed_lookup
+  14  wp217_placement
+  14  wp526
+  14  wp636_stays
+  13  look_past_keys
+  13  refused_opening_reports
+  13  wp584_engine
+  13  wp630_known_base
+  12  changed_callee
+  12  lost_calls
+  12  wp263_unpaired_directive
+  12  wp571_split
+  12  wp636_local_comparisons
+  12  wp791_friend_outside
+  11  destructor_qualifier
+  11  expansion_error_place
+  11  kept_name_paths
+  11  refused_openings_shared
+  11  wp474_rollback
+  11  wp511_alias
+  11  wp584_programs
+  10  emitted_outside
+  10  header_included_twice
+  10  made_guide_unit
+  10  plan_gaps
+  10  wp438_judge
+  10  wp463_withdraw
+  10  wp499_readers
+  10  wp501_friends
+  10  wp530_forwarders
+  10  wp631_friend
+  10  wp820_holds
+  10  wp942_one_pass
+   9  global_name_paths
+   9  name_gaps
+   9  split_moving_declarators
+   9  wp190_old_directive
+   9  wp549
+   9  wp584_readers
+   9  wp630_definition_proposals
+   9  wp780_class_allocation
+   8  emitted_unlisted
+   8  refused_units
+   8  requal_chains
+   8  tag_heads
+   8  wp396_only
+   8  wp783_using_from_macro
+   7  closed_world_limits
+   7  emitted_rows
+   7  included_unnamed_units
+   7  s2_linkage_identity
+   7  unwritten_roots
+   7  wp256_observed_unit
+   7  wp387_head_sites
+   7  wp465_reselected
+   7  wp471_convergence
+   7  wp569_limits
+   7  wp636_library
+   7  wp652_placed_class
+   6  computed_include
+   6  guide_constraint_rows
+   6  pair_presence
+   6  pin_adoption
+   6  refused_openings_judged
+   6  wp378_namespace_pin
+   6  wp394_nested_rule
+   6  wp501_block_scope
+   6  wp553_changed
+   6  tried_candidates
+   6  wp610_equal_texts
+   6  wp630_flipped_value
+   6  written_stays
+   5  emitted_proposals
+   5  list_equal_rows
+   5  refused_openings_reach
+   5  static_init_5584
+   5  unreached_asm
+   5  wp250_publication
+   5  wp269_nested_opening
+   5  wp471_repair
+   5  wp501_census
+   5  wp630_type_first
+   5  wp652_signature
+   4  preferred_type
+   4  printed_name_spaces
+   4  wp269_macro_opening
+   4  wp329_retained_spelling
+   4  wp366_tier1_gstr
+   4  wp492_directives
+   4  wp506_recheck
+   4  wp584_compilers
+   4  wp584_operators
+   4  wp630_block_scope
+   4  wp630_kiln_pin
+   3  emitted_owners
+   3  friend_first
+   3  one_loop
+   3  wp390_line_neutral
+   3  wp469_using_overload_set
+   3  wp496_ladder
+   3  wp500_directives
+   3  wp636_mixed
+   3  wp989_literal_then_macro
+   3  wp636_found_apart
+   3  block_scope_links
+   3  item_symbols
+   3  residue_budget
+   3  wp264_adl_bringer
+   3  wp500_opening
+   3  wp526_engine
+   3  wp630_kept_root
+   2  wp259_image_lookup
+   2  wp382_macro_line
+   2  wp397_witness_e2e
+   2  wp539_using_definition
+   2  wp802_macro_root
+   2  trait_builtin_constrained
+   2  wp276_reader_veto
+   2  wp388_injected_base
+   2  wp397_policy_asked
+   2  wp511_overloads
+   2  wp547_stringized_unknown
+   2  wp557_using_shadow
+   2  wp636_programs
+   1  defaulted_comparison
+   1  failed_round_map_can_finish_after_its_freeze
+   1  m4_operator_using_after_a_converted_directive_pair
+   1  migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify
+   1  migrate_run_rejects_write_flag
+   1  migration_phase_peaks_match_worker_runs
+   1  p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate
+   1  wp329_overload_split_pins_only_the_curing_overloads
+   1  wp336_destructor_alias_in_the_object_class_needs_no_separate_placement
+   1  wp336_destructor_alias_typedef_moves_away_from_staying_holder
+   1  wp343_block_directive_qualified_target_in_a_moved_member_is_respelled
+   1  wp343_known_limit_directive_in_a_namespace_without_the_movers_view_is_kept
+   1  wp464_migrate_run_checks_flatten_i4
+   1  wp4721_unqualified_destructor_companion_does_not_pin_its_holder
+   1  wp496_capped_fold_withholds_all_three_owned_units
+   1  design_11_explicit_instantiation_with_shared_header_and_adl
+   1  loop_pin_none_with_new_pins_continues
+   1  m4_operator_using_with_paired_root_and_nested_retarget
+   1  migrate_run_records_movers_and_enforces_max_pins
+   1  migrate_run_summary_counts_defined_stayer_adl_reach_lost
+   1  wp336_destructor_alias_preserves_the_found_using_shadow
+   1  wp334_macro_pin_then_explicit_instantiation_maps
+   1  wp343_block_directive_in_a_moved_function_in_a_cpp_is_respelled
+   1  wp343_directive_in_a_function_body_is_kept
+   1  wp343_tu_directive_reaching_only_stayers_is_paired
+   1  wp438_diagnostics
+   1  wp391_nested_attempt_place
+   1  wp496_move_request_is_held_by_the_stop
+   1  wp496_fold_error_survey_leaves_out_read_only_dependencies
+   1  wp734_block_class
+   1  loop_pin_none_without_new_pins_withholds_the_reader
+   1  m4_identifier_using_overlay_verifies_every_landing
+   1  migrate_run_refuses_without_harness_env_and_names_nd2
+   1  migrate_run_writes_stay_explanation
+   1  static_texts_5584
+   1  wp255_witness_census
+   1  wp322_covers_specializations_and_hidden_friends_under_their_owners
+   1  wp336_destructor_alias_and_class_share_the_nested_qualifier
+   1  wp336_destructor_alias_qualified_typedef_stays_holder_moves
+   1  wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled
+   1  wp343_directive_in_a_header_is_guarded_for_every_includer
+   1  wp343_tu_directive_without_the_movers_view_is_guarded
+   1  wp379_rebuilt_pair
+   1  wp4721_qualified_destructor_companion_shares_the_primary_spelling
+   1  wp496_patch_failure_preserves_the_last_round
+   1  wp512_created
+   1  design_11_explicit_instantiation_readers_map_with_a_healthy_observer
+   1  front_end_fix_6863
+   1  friend_block_5751
+   1  loop_never_applies_refused_set
+   1  m4_operator_using_overlay_verifies_every_landing
+   1  migrate_run_is_hidden_from_help
+   1  migrate_run_respects_max_rounds_cap
+   1  migration_run_distinguishes_unlisted_declarations_from_other_fold_errors
+   1  wp336_destructor_alias_preserves_a_template_alias
+   1  wp329_refused_opening_does_not_pin_other_paired_movers
+   1  wp336_destructor_alias_typedef_stays_holder_moves
+   1  wp343_block_directive_unqualified_target_in_a_moved_member_is_respelled
+   1  wp343_nested_nominee_is_guarded
+   1  wp406_paired_routes
+   1  wp496_failed_reader_keeps_other_readers_owned_and_local_units
+   1  wp584_comparisons
+
+TESTS PER TOP MODULE in crates/slip_digest/tests/subst_partial_match.rs total 213
+  40  recheck_cases
+  38  review_cases
+  24  subst_keyed
+  15  attempts
+  13  attempt_places
+   7  attempt_builtin
+   4  kept_parts
+   4  wp548_base_clause_chain
+   3  indeterminate_attempt
+   2  attempt_adl
+   1  alias_without_root_refuses_its_own_unit
+   1  fail_closed_incomplete
+   1  fail_closed_local
+   1  fail_closed_module_keys
+   1  fail_closed_module_keys_left_out
+   1  fail_closed_none_unedited
+   1  fail_closed_missing_account_reached_through_alias
+   1  fail_closed_pack_root
+   1  fail_closed_prefix_keys
+   1  fail_closed_row_miss
+   1  fail_closed_root_argument
+   1  fail_closed_row_namespace
+   1  fail_closed_row_unresolved
+   1  fail_closed_unaccounted
+   1  local_argument_has_unit
+   1  nope_records_failed_match_only_when_lookup_was_attempted
+   1  one_sided_completed_matches_do_not_supersede_the_failed_deduction
+   1  probe_pm2_rows_since_kiln_wp4456
+   1  probe_pm1_rows_since_kiln_wp4456
+   1  probe_tw1
+   1  probe_tw2
+   1  ps_class
+   1  probe_tw3
+   1  ps_macro_rows_since_kiln_wp4456
+   1  ps_in_fn
+   1  ps_macro_twice_rows_since_kiln_wp4456
+   1  ps_member
+   1  ps_var
+   1  no_key_partial_has_unit
+   1  row_miss_keeps_the_unresolved_row_behind_it
+   1  row_miss_keeps_the_account_behind_it
+   1  rows_expanded
+   1  satisfaction_without_account_refuses_its_own_unit
+   1  unit_name_and_counters
+   1  sugar_depth_is_walk_depth
+   1  v3_c2_partial_spec_args_member_of_class_tmpl
+   1  v3_c3_partial_spec_args_used_in_fn_tmpl
+   1  v3_p_partial_spec_args
+   1  v3_p_var_partial_spec_args
+   1  variant_class_scope
+   1  variant_macro_whole_name_rows_since_kiln_wp4456
+   1  variant_from_deduced_fn_template
+   1  variant_namespace_scope
+   1  variant_nttp_value
+   1  variant_nested
+   1  variant_pack
+   1  variant_var_pointer
+   1  variant_two_uses_one_key
+   1  variant_written_twice_one_argument
+   1  variant_written_three_times
+   1  wa1_alias_argument
+   1  wa1_expression_root
+   1  wa1_member_typedef
+   1  wa1_requalified_qualifier_is_the_same_match
+   1  wa1_variadic_primary
+   1  wa1_variant_decltype_member
+   1  wa1_variant_enumerator
+   1  wa1_variant_inside_compound_types
+   1  wa1_variant_second_slot
+   1  wa1_variant_typedef_chain
+   1  wa1_variant_typedef_to_builtin_through_alias_template
+   1  wa1_variant_typedef_of_base
+   1  wa1_variant_using_declaration
+
+TESTS PER TOP MODULE in crates/slip_cli/src/lib.rs total 860
+ 620  migrate_run
+ 117  emitted
+  44  verify_job
+  14  worker
+  13  transform
+   9  survey_key
+   8  locate
+   8  verify_cmd
+   6  units
+   4  symbols
+   3  declare
+   3  ownership_fold
+   3  skipped_includes
+   2  census
+   2  commands
+   2  verify_diagnostics
+   1  migrate_survey
+   1  verify_sites
+
+TESTS PER TOP MODULE in crates/slip_refactor/src/lib.rs total 277
+ 258  relocate
+  11  rename
+   8  declared_twice
+
+TESTS PER TOP MODULE in crates/slip_refactor/tests/relocate_refusals.rs total 174
+   1  contested_replace_at_global_scope_pins_the_found_mover
+   1  carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_specialisation
+   1  d_skip_all_movers_unchanged
+   1  contested_replace_pins_holder_and_found
+   1  d_skip_all_stayers_with_unread_group_is_kept
+   1  d_skip_mixed_keeps_mixed
+   1  d_skip_nested_opening
+   1  carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour
+   1  fr7_a_macro_named_like_a_keyword_cannot_pass_the_whitelist
+   1  audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses
+   1  fr7_the_whitelisted_forms_read_and_rename
+   1  fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag
+   1  g_dep_a_dependent_call_in_a_class_template_member
+   1  fr7_over_refusals_until_kiln_records_the_written_inline
+   1  g_dep_a_dependent_call_in_owned_code
+   1  g_dep_a_dependent_call_to_an_inner_component
+   1  fr6_the_other_ways_a_name_reaches_a_namespace_scope
+   1  g_dep_a_dependent_call_with_no_declaration
+   1  h_f_closure_holder
+   1  fr8_over_refusals_a_word_of_the_run_named_like_a_macro
+   1  h_f_export_block_stayer
+   1  g_dep_a_dependent_call_with_template_arguments
+   1  h_f_friend_first_function
+   1  h_f_forward_declaration_of_stayer
+   1  h_f_linkage_block_stayer
+   1  h_f_macro_written_nested_opening
+   1  h_f_every_mover_in_a_group_one_observer_reads
+   1  h_f_mixed_root_unwired_refuses_stay_not_honoured
+   1  h_f_out_of_line_member_of_stayer
+   1  h_f_s7_guide_tied_to_staying_primary
+   1  h_f_nested_opening_stayer
+   1  ga1_openings_the_whitelist_does_not_read_refuse
+   1  h_f_pins_are_subtree_movers_of_every_view
+   1  hc1_h6_a_first_declaration_read_plain_against_an_inline_flag_refuses
+   1  hc2_q4_a_wrapped_opening_refuses_crossing
+   1  h_f_stayer_reached_through_another_file
+   1  k2_a_has_include_probe_of_an_owned_header_does_not_refuse
+   1  k2_a_has_embed_probe_of_an_owned_header_refuses_until_kiln_names_its_file
+   1  ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses
+   1  k2_begin_end_headers_fail_closed
+   1  k2_a_skipped_header_or_a_moved_name_refuses
+   1  k2_an_embedded_owned_header_refuses
+   1  k2_i1h_across_two_observers_refuses
+   1  k3_a_body_brace_from_an_included_file_fails_closed
+   1  k2_r2_a_macro_written_opening_defined_in_a_file_read_twice
+   1  ha1_variants_where_the_macro_is_and_where_the_first_declaration_is
+   1  k2_controls_read_twice_skipped_or_split_by_groups_rename
+   1  k3_a_name_from_another_inclusion_of_the_same_file_fails_closed
+   1  k3_a_linkage_block_around_the_include_never_writes_a_wrong_image
+   1  k3_a_name_spelled_in_one_reading_and_macro_made_in_another_refuses
+   1  k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation
+   1  k3_an_owned_macro_opening_refuses_macro_body_until_token_uses
+   1  k3_an_enclosing_inline_namespace_in_one_reading_refuses
+   1  k3_a_keyword_or_name_from_another_file_fails_closed
+   1  k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both
+   1  k3_q1_v1_cwg2061_a_reopening_through_the_inline_set_refuses
+   1  k3_q1_v4_a_nested_name_against_nested_openings_refuses
+   1  k3_q1_v5_a_macro_written_inline_in_one_reading_refuses
+   1  k3_the_map_refuses_an_owned_macro_body_name_without_a_basis_refusal
+   1  known_limit_wp243_map_refusal_round_reads_collision
+   1  migration_harness_counts_the_reduced_sets_refusals_and_pins
+   1  migration_harness_uses_the_product_plan
+   1  k3_class_variants_refuse
+   1  n1_an_imported_declaration_without_a_record_refuses_inline_mismatch
+   1  n_b2_pin_entry_carries_every_reason
+   1  k3_q1_v7_one_header_reached_by_two_paths_refuses
+   1  n_b1_an_inline_root_s_pins_name_what_stay_names
+   1  k3_q1_v9_only_the_path_differs_refuses
+   1  n_e13_n_e14_an_all_stayer_block_with_an_unread_group_is_kept
+   1  n_e8_a_mover_inside_a_linkage_block_is_pinned
+   1  n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespace
+   1  n_f3_directives_nominating_the_old_root_that_refuse_today
+   1  n_f2_a_late_destination_after_a_kept_first_opening_still_refuses
+   1  n_b2_two_refusals_at_one_site_render_both_reasons
+   1  n_f4_a_directive_nominating_an_inline_child_does_not_reach_a_sibling
+   1  open2_a_group_no_reading_read_still_makes_the_block_mixed
+   1  probe_an_inline_root_with_a_nested_inline_namespace
+   1  probe_destination_declared_only_under_a_skipped_if
+   1  open1_a_contested_refusal_pins_the_replace_s_subjects_and_staying_them_keeps
+   1  probe_stay_on_a_friend_and_on_an_enumerator
+   1  probe_observers_disagree_on_whether_a_member_exists
+   1  probe_stay_on_a_member_of_a_nested_namespace
+   1  probe_stay_on_a_macro_made_declaration
+   1  probe_stay_on_a_member_of_an_included_header_s_own_opening
+   1  sf_b1_every_observer_of_a_refused_opening_writes_the_basis_pin_set
+   1  probe_to_names_an_enum_or_concept_under_a_namespace
+   1  sf_b2_member_level_include_split_fails_closed
+   1  sf_b2_member_level_refusal_inside_a_nested_opening_fails_closed
+   1  sf_b2_member_refusal_in_a_renamed_root_is_an_error_at_the_map
+   1  sf_b1_three_views_of_one_header_converge_in_two_rounds
+   1  sf_b2_nested_opening_read_under_two_views_fails_closed
+   1  sf_b2_refusal_of_a_block_that_needs_no_rename_fails_closed
+   1  sf_b2_nested_opening_s_own_refusal_is_planned_at_its_anchor
+   1  sf_b2_refusals_inside_a_root_that_is_not_renamed_wait
+   1  sf_b3_block_refusals_with_only_empty_pin_sets_are_an_error
+   1  sf_b3_nested_opening_refusals_with_only_empty_pin_sets_are_an_error
+   1  open3_every_renaming_reading_with_no_unit_keeps_and_edits_nothing
+   1  sf_c2_destination_records_kill_the_surviving_mutants
+   1  sf_c2_the_destination_extension_is_consulted_once_per_unit
+   1  sf_d1_an_alias_holder_in_another_header_converges
+   1  sf_c1_an_inline_root_reopened_without_inline_refuses
+   1  sf_d1_a_block_holding_only_a_using_declaration_or_an_alias_pins_it
+   1  sf_d2_block_scope_declarations_in_a_constructor_and_a_destructor
+   1  sf_d2_macros_a_target_or_a_forced_include_defines_refuse_the_rule
+   1  sf_d2_the_cxx20_inline_form_of_the_root_refuses
+   1  verify_into_an_owned_existing_destination
+   1  sf_e1_an_unread_group_beside_a_keeping_reading_refuses_then_keeps
+   1  wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split
+   1  wa_i1_a_run_across_two_inclusions_of_one_header_refuses
+   1  wa_j1_a_define_in_macro_arguments_refuses_inline_mismatch
+   1  wa_j5_a_dependency_reopening_spelled_in_macro_arguments_refuses
+   1  wa_i1_variants_three_inclusions_two_observers_and_include_next
+   1  wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end
+   1  open1_every_contested_pin_parses_back_as_a_stay_the_resolver_accepts
+   1  wa_k1_a_class_in_one_inclusion_and_a_namespace_in_another
+   1  wa_k1_a_class_in_one_observer_and_a_namespace_in_another
+   1  wa_k2_one_expansion_two_copies_refuses
+   1  wa_k2_a_macro_body_token_read_otherwise_refuses
+   1  wa_k2_verify_rejects_the_naive_images
+   1  wa_k3_an_opening_of_another_namespace_at_the_offset_refuses
+   1  wa_k3_controls_keep_refusing
+   1  wb1_inline_mismatch_forward_destination_non_inline_in_read_only_dependency
+   1  wb1_inline_mismatch_reverse_destination_inline_in_read_only_dependency
+   1  wb1_inline_prefix_of_a_multi_component_destination
+   1  wa_k1_verify_rejects_the_naive_images
+   1  wb1_matching_inline_ness_renames
+   1  wb1_inline_mismatch_forward_in_the_same_file_and_only_in_one_observer
+   1  wb2_to_names_a_non_namespace
+   1  wb3_nested_opening_without_local_movers_keeps
+   1  wb2_names_that_are_not_members_of_the_destination_s_parent_do_not_refuse
+   1  wc1_an_object_like_macro_named_like_a_to_component_refuses_the_rule
+   1  wb3_nested_opening_one_site_converges_in_every_observer_order
+   1  wc1_macros_that_do_not_expand_in_the_renamed_opening_rename
+   1  wc1_variants_through_configuration_and_undef
+   1  wc2_block_scope_names_that_stay_in_the_block_rename
+   1  wc3_a_local_nested_opening_the_basis_does_not_refuse_fails_closed
+   1  wc2_block_scope_declarations_enter_the_innermost_namespace
+   1  sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts
+   1  wc3_a_keep_contests_the_other_observer_s_replace_at_the_name_token
+   1  wc3_attribute_variants
+   1  wd1_a_to_under_an_inline_parent_collides_one_level_out
+   1  wd2_renaming_the_opening_that_makes_the_root_inline_refuses
+   1  wd3_variants_pragma_function_like_and_empty_macros
+   1  wd1_variants_collisions_directives_and_hiding
+   1  wc3_nested_opening_is_pinned_across_observers_and_converges
+   1  we1_a_using_directive_that_brings_a_name_like_the_root_s_destination_refuses
+   1  we2_a_using_directive_in_a_prefix_scope_of_to_refuses
+   1  wd4_readings_of_one_opening_share_its_close_brace_and_its_pins
+   1  we_the_directive_s_refusal_is_a_consulted_block_decision_positive_or_negative
+   1  we_order_a_destination_declared_after_the_first_renamed_opening_exempts_nothing
+   1  wf1_a_function_argument_dependent_lookup_finds_refuses
+   1  wf1_the_function_s_refusal_is_a_consulted_block_decision_positive_or_negative
+   1  we_variants_scopes_chains_observers_and_order
+   1  wf1_variants_templates_friends_parents_and_observers
+   1  wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail
+   1  wp249_l3_an_explicit_instantiation_s_qualifier_is_requalified
+   1  wf2_names_a_using_enum_or_an_anonymous_union_brings_are_recorded
+   1  wp250_nested_opening_decision_reopened_cpp17_nested_component
+   1  wp250_nested_member_refusal_in_a_reopened_nested_namespace
+   1  wp250_two_view_member_refusal_in_a_reopened_nested_namespace
+   1  wp250_reopened_nested_first_opening_renamed_later_kept
+   1  wp250_two_view_three_level_member_refusal_in_a_reopened_nested_namespace
+   1  wp250_variant_cross_header_first_decl_reopened_in_tu
+   1  wp250_variant_cpp17_nested_namespace_reopened
+   1  wp250_variant_inline_nested_reopened
+   1  wp250_variant_macro_member_refusal_in_reopened_nested
+   1  wp250_variant_multi_component_from_reopened_nested
+   1  wf2_variants_nesting_scopes_enum_kinds_and_parents
+   1  wp250_variant_three_level_nested_reopened
+   1  wd4_every_empty_pin_set_names_why_no_stay_cures_it
+   1  wp394_known_fail_closed_directive_beside_destination
+   1  wp394_nested_rule_inline_from_is_renamed_in_place
+   1  wp394_nested_rule_capture_of_the_new_name_is_refused
+   1  wp394_alias_chain_to_a_moved_namespace_is_respelled
+
+TESTS PER TOP MODULE in crates/slip_cli/tests/verify.rs total 383
+  35  wp383_review_variants
+  26  wp268_neighbours
+  19  wp280_closure_swap
+  18  wp383_explicit_instantiation
+  17  wp327_namespace_operands
+  16  failed_lookup
+  16  injected_friend
+  10  wp467_conversion_denoted
+   9  wp475_determinate
+   9  wp512_created
+   8  using_enum
+   8  wp557_import_evidence
+   5  wp325_destructor
+   4  wp268_attributes
+   4  wp291_member_pointer
+   4  wp420_closed_world
+   3  wp313_nttp_type
+   3  wp504_ctor_errors
+   3  wp484_prototypes
+   2  completed_class
+   2  wp315_member_qualifier
+   2  wp611_older_store
+   2  wp623_image
+   2  wp652_placed_class
+   2  wp734_attribute_tag
+   1  an_alias_named_only_in_an_unexpanded_macro_is_accepted_without_what_it_reached
+   1  an_alias_turned_without_what_it_reached_is_accepted_when_nothing_uses_it
+   1  an_alias_line_that_the_image_drops_or_puts_elsewhere_is_refused
+   1  an_unused_alias_in_a_moved_block_is_accepted_without_what_it_reached
+   1  an_alias_of_a_split_namespace_is_accepted_by_outcome
+   1  an_alias_turned_without_what_it_reached_is_refused_at_each_use
+   1  an_alias_keeps_its_finding_where_nothing_of_its_target_has_arrived
+   1  g6_link_in_subject_directory_in_post_end_to_end
+   1  g6_route_leaving_the_root_end_to_end
+   1  s11_5_work_root
+   1  s2_1_declared_files_spelled_on_disk
+   1  s2_1_read_only_file_through_a_link_under_the_owned_root
+   1  s2_1_readonly_in_another_case_is_read_only
+   1  s2_1_refused_rule_is_an_input_error
+   1  s2_1_rule_naming_a_dependency_entity_matches_nothing
+   1  s2_2_created_resolved_under_the_rules_and_files
+   1  s2_2_exemption_through_the_whole_path
+   1  s2_3_declare_one_way_to_each_key
+   1  s2_3_declare_errors
+   1  s2_3_dependency_entity_through_a_link_each_way
+   1  s2_3_relocate_into_a_parent_of_the_post_image
+   1  s4_4_names_note_for_a_respelled_template_parameter
+   1  s5_1_a_job_whose_roots_are_in_another_case_is_refused
+   1  s5_1_report_names_the_roots_as_on_disk
+   1  s2_relocation_through_the_whole_path
+   1  s5_1_roots_in_another_case
+   1  s7_1_strict_names_on_the_command_line
+   1  s7_changed_callee_mismatch_localised
+   1  s7_failed_by_the_memory_cap
+   1  s7_identity_verified_one_parse_each
+   1  s7_never_parsed_is_incomplete
+   1  s7_not_parsed
+   1  s7_unverifiable_without_a_map_shard
+   1  s8_7_empty_selection_is_incomplete
+   1  s8_7_a_round_run_again
+   1  s8_7_findings_and_locate
+   1  s8_7_input_errors
+   1  s8_7_report_replaced_whole
+   1  s8_8_declare_files
+   1  s8_8_declare_output
+   1  s8_8_declare_owned_entry_that_covers_nothing
+   1  s8_8_declare_input_errors
+   1  s8_8_declare_warning_for_an_image_that_does_not_parse
+   1  s8_9_units_flags_and_warning
+   1  s8_9_units
+   1  s9_2_unused_rule_declared
+   1  s9_2_rename_declared_with_a_stale_observer
+   1  s9_3_relocation_declared_and_verified
+   1  verify_rejects_inline_flip
+   1  wp140_a_view_unit_is_named_by_its_key_and_its_namespace
+   1  wp140_empty_opening_moved_is_a_declared_removal
+   1  wp140_redirected_references_declared
+   1  wp143_c7_through_g_and_d1_beside_d2
+   1  wp143_f3_opening_note_and_part_note_in_report
+   1  wp141_a_use_of_an_alias_that_two_shared_namespaces_answer_has_its_own_row
+   1  wp144_declare_existing_threaded_into_post_mapped
+   1  wp144_declare_existing_and_verify_end_to_end
+   1  wp173_old_kiln_pin_plan_and_map_run_are_refused
+   1  wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence
+   1  wp231_type_traits_repro_verifies_complete_default_arguments
+   1  wp231_unused_alias_template_headers
+   1  wp231_used_alias_template_good_and_wrong
+   1  wp251_host_independent_aarch64_using_namespace_std_verifies
+   1  wp251_host_independent_x86_64_using_namespace_std_verifies
+   1  wp220_v_declared_lines_are_observed
+   1  wp251_implicit_std_extended_by_written_std_still_splits
+   1  wp251_implicit_std_nested_and_alias_variants
+   1  wp251_implicit_std_other_triggers_still_split
+   1  wp251_namespace_alias_to_std_verifies
+   1  wp251_nested_std_namespaces_verify
+   1  visit_built_root
+   1  wp251_nested_relocation_rule_variants
+   1  wp251_tu_scope_using_namespace_std_verifies
+   1  wp251_using_declaration_std_abs_verifies
+   1  wp251_using_namespace_global_std_verifies
+   1  wp251_using_namespace_non_std_dependency_verifies
+   1  wp251_real_split_namespace_still_rejects
+   1  wp261_abi_tag_on_moved_first_opening
+   1  wp261_deprecated_both_parts_kept
+   1  wp251_va_list_and_new_before_owned_std_verify
+   1  wp251_using_namespace_std_inside_moved_namespace_verifies
+   1  wp261_extern_c_kept
+   1  wp261_hidden_opening_kept_on_move
+   1  wp261_k3_ignored_namespace_attributes_verify
+   1  wp261_inline_kept
+   1  wp261_libstdcxx_relocate_std_initializer_list
+   1  wp261_n2_q01w_cross_tu_wrong_post_rejected
+   1  wp261_n2_q02a_aarch64_new_then_owned_only_std_verifies
+   1  wp261_pragma_visibility_kept
+   1  wp261_r5_readonly_opening_visibility
+   1  wp261_r5_type_visibility_readonly_opening
+   1  wp261_r6_both_openings_visibility
+   1  wp261_type_visibility_kept_on_move
+   1  wp261_v3_export_of_namespace_lost
+   1  wp268_fr1_a01_android_availability_unavailable_reordered
+   1  wp268_fr1_a02_android_availability_obsoleted_reordered
+   1  wp268_fr1_a03_android_availability_deprecated_werror_reordered
+   1  wp268_fr1_a04_android_availability_deprecated_dropped_control
+   1  wp268_fr1_a05_android_availability_unavailable_added
+   1  wp268_fr1_kr23_error_attr_on_namespace
+   1  wp268_fr1_kr23_objc_ownership_on_namespace
+   1  wp268_fr1_kr23_opencl_unroll_hint_on_namespace
+   1  wp268_fr1_kr23_type_tag_for_datatype_on_namespace
+   1  wp268_fr1_kr23_warning_attr_on_namespace
+   1  wp268_fr1_m7a_visibility_implies_type_visibility
+   1  wp268_fr1_n01_deprecated_member_to_opening_werror_not_parsed
+   1  wp268_fr1_n02_deprecated_message_changed_conservative_changed
+   1  wp268_fr1_n03_gnu_deprecated_reordered_werror_not_parsed
+   1  wp268_fr1_sw04_android_cxx11_clang_availability_unavailable
+   1  wp268_fr1_v01_decl_hidden_def_plain_conservative_indeterminate
+   1  wp268_fr1_v01x_def_qualified_outside_conservative_indeterminate
+   1  wp268_fr2_kr23_uncalled_error_function_is_unaccounted
+   1  wp268_fr1_v04x_ns_attr_dropped_class_default_conservative_changed
+   1  wp268_fr2_kr24_vecreturn_on_class_verifies
+   1  wp268_fr2_m01_android_unavailable_function
+   1  wp268_fr2_m02_android_strict_future_function
+   1  wp268_fr2_m03_android_nonstrict_future_is_unaccounted
+   1  wp268_fr2_m04_android_obsoleted_function_with_replacement
+   1  wp268_fr2_m05_unavailable_function_fails_closed
+   1  wp268_fr2_m06_android_strict_future_namespace
+   1  wp268_fr2_m08_android_namespace_availability_via_pragma
+   1  wp268_fr2_m24_android_ignores_ios_availability
+   1  wp268_fr2_m25_android_unavailable_class
+   1  wp268_fr2_m26_gnu_error_on_namespace
+   1  wp268_fr4_c06_uncalled_cxx11_gnu_error_function_is_unaccounted
+   1  wp261_libstdcxx_relocate_std_compare
+   1  wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate
+   1  wp268_fr3_wp4307_attribute_subject_matrix
+   1  wp268_p4_deprecated_reordered_plain_verifies
+   1  wp268_p4_deprecated_reordered_werror_not_parsed
+   1  wp268_p5_unavailable_reordered_not_parsed
+   1  wp268_r5_readonly_opening_type_visibility_hidden
+   1  wp268_r5_readonly_opening_visibility_hidden
+   1  wp268_r5_type_visibility_via_macro
+   1  wp268_type_visibility_hidden_kept_on_move
+   1  wp268_type_visibility_kept_on_move_via_macro
+   1  wp268_visibility_hidden_kept_on_move_plain_dep
+   1  wp279_dependent_libraries_control_no_pragma_verifies
+   1  wp268_visibility_hidden_via_macro
+   1  wp279_dependent_libraries_pragma_added_not_verified
+   1  wp279_dependent_libraries_pragma_dropped_not_verified
+   1  wp279_dependent_libraries_pragma_in_readonly_header_not_verified
+   1  wp279_dependent_libraries_pragma_renamed_by_macro_not_verified
+   1  wp279_dependent_libraries_same_pragma_owned_not_verified
+   1  wp287_traced
+   1  wp318_verify_compares_complete_failed_matches
+   1  wp336_conversion_name
+   1  wp398_adl_bringer
+   1  wp466_specialisation_in_the_wrong_namespace_is_refuted
+   1  wp475_content
+   1  wp483_environment
+   1  wp483_new_detail_and_interrupted_snapshot
+   1  wp567_member_qualifier
+   1  wp630_failed_attempts
+
+TESTS PER TOP MODULE in crates/slip_cli/tests/rename.rs total 243
+  26  fresh_name
+  26  wp947
+  25  wp998
+  24  wp998_dependent
+  17  wp943
+  14  wp957
+  13  wp970
+   8  wp944
+   7  wp540
+   5  wp284_wrong_images
+   4  wp631
+   1  not_parsed_at_residue_after_non_ascii_on_the_line
+   1  not_parsed_at_residue_names_the_failing_token_on_a_shared_line
+   1  rename_and_check_name_the_skipped_include_of_an_owned_file
+   1  s10_1_map_alone
+   1  s10_1_rename_dependent_default_offers_and_leave_reports_residue
+   1  s10_1_rename_dependent_offer_edits_an_instance
+   1  s10_2_check_of_a_refused_set_with_declared
+   1  s10_2_a_given_declaration_exempts_only_what_the_set_derives
+   1  s10_2_check_refuses_another_rounds_set
+   1  s10_2_check_with_an_edit_at_a_kept_range
+   1  s10_2_check_with_a_spelling_of_another_entity
+   1  s10_2_reduce_of_a_partial_round_reads_the_selected
+   1  s10_2_reduce_of_a_round_with_a_shard_not_ok
+   1  s10_2_check_without_an_edit_is_stale
+   1  s10_2_reduce_refuses_an_unusable_map_shard
+   1  s10_2_reduce_refuses_an_interrupted_map
+   1  s10_5_rename_with_db_prints_the_plan_lines_first
+   1  s10_6_check_interrupted_in_verify
+   1  s10_6_rename_interrupted_in_map
+   1  s10_2_the_stages_give_renames_ids
+   1  s10_6_the_run_records
+   1  s10_6_rename_interrupted_after_its_verify_phase
+   1  s10_rename_changes_nothing_but_the_store
+   1  s10_rename_patch
+   1  s10_usage_errors
+   1  s10_rename_write
+   1  s2_1_rename_relative_to_in_another_case
+   1  s5_4_a_contested_name
+   1  s2_1_rename_relative_to_through_symlink
+   1  s8_1_a_refused_run
+   1  s1_determinism_of_the_threads
+   1  s8_1_check_of_a_refused_set_of_an_interrupted_map
+   1  s8_2_case_spelling_is_not_unchanged
+   1  s8_1_one_file_under_two_spellings_in_the_set
+   1  s8_2_unchanged_by_identity_case_spelling
+   1  s8_4_a_file_is_scanned_once_by_identity
+   1  s8_4_a_file_read_but_not_owned_is_not_scanned
+   1  s8_2_unchanged_by_identity_hard_link
+   1  s8_4_a_mention
+   1  s8_4_rebuilt_files_are_not_scanned
+   1  s8_4_residue_does_not_depend_on_the_threads
+   1  s8_4_the_scan_refuses_a_file_changed_since_the_map_phase
+   1  s8_4_the_walk_follows_no_link_and_skips_readonly
+   1  s8_4_residue_in_a_file_no_observer_compiles
+   1  s8_4_unparsed_mains_are_scanned_with_allow_unparsed
+   1  s8_5_an_interrupted_map_is_not_unparsed
+   1  s8_5_a_partial_result
+   1  s8_5_the_published_result
+   1  s8_5_check_of_a_partial_round
+   1  s8_5_an_observer_that_does_not_parse
+   1  s9_2_a_second_declaration_missed
+   1  s9_4_class_template_ctor_unqualified_dependent_call
+   1  s9_4_row1_class_template_ctor_uninstantiated_dependent_call
+   1  s9_4_row1_replace_meets_row2_keep_across_observers
+   1  wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes
+   1  wp180_sf_e3_and_ne2_rename_witness_pending_names_cause
+   1  wp247_rename_and_check_print_the_cmdline_once_guard_note
+   1  wp242_a_rename_hands_the_plans_closed_world_to_its_check
+   1  wp284_a_rename_accepted_by_outcome_is_written
+   1  wp180_ne2_refusal_names_cause_across_paths
+   1  wp284_by_outcome_with_not_compiled_residue_needs_allow_residue
+   1  wp288_residue_keeps_its_exit_with_a_candidate_patch
+   1  wp290_apply_names_no_pending_cause_without_a_namespace_rule
+   1  wp294_another_observer_covers_an_observer_without_rows
+   1  wp294_another_observers_different_copy_is_not_covered
+   1  wp290_rename_dep_with_our_api_prints_the_limit
+   1  wp294_a_mismatching_observer_covers_nothing
+   1  wp294_another_observers_same_copy_is_covered
+   1  wp294_branch_only_a_non_instantiating_observer_sees_is_not_instantiated
+   1  wp294_discarded_if_constexpr_branch_is_not_instantiated
+   1  wp294_result_distinguishes_two_tokens_of_one_rename
+   1  wp294_unused_default_argument_is_not_instantiated
+   1  wp294_uninstantiated_token_beside_a_by_outcome_rename
+   1  wp294_tree_image_verify_reads_the_tokens
+
+TESTS PER TOP MODULE in crates/slip_refactor/tests/relocate_requalify.rs total 231
+   1  judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims
+   1  an_uncertified_alias_target_has_candidates_that_name_the_namespace
+   1  rq_a_applied_fixed_point_cycle_terminates
+   1  rq_a_applied_inline_view_declarator_refuses
+   1  rq_a_applied_declined_declarator_refuses_silent_shape
+   1  rq_a_applied_fixed_point_two_steps
+   1  rq_alias_block_scope_tail_mover
+   1  rq_a_applied_s3_declarators
+   1  rq_a_applied_declined_alias_declarator_refuses
+   1  rq_alias_in_moving_opening_reroots
+   1  rq_alias_of_moving_alias_not_keep
+   1  rq_alias_split_target_respells_mover
+   1  rq_alias_target_outside_root_dead_as_written_not_keep
+   1  rq_block_udir_target_dead_as_written_not_keep
+   1  rq_claim_tier0_twice_two_texts_refuse_uses_disagree
+   1  rq_claim_tier0_twice_one_kept_by_a_respelled_alias_proposes_the_other
+   1  rq_contest_compares_path_and_side
+   1  rq_contest_file_scope_definition_is_one_side
+   1  rq_contest_c_linkage_is_contested_side
+   1  rq_contest_inline_namespace_true_split
+   1  rq_contest_from_h_violating_forward_decl
+   1  rq_contest_inline_namespace_per_unit
+   1  rq_contest_out_vs_m_is_split
+   1  rq_contest_inline_namespace_unqualified
+   1  rq_comment_in_name_refuses
+   1  rq_contested_refused_round_redeclaration
+   1  rq_contested_refused_through_linkage_block
+   1  rq_denotes_a_respelled_target_that_is_unseen_as_written
+   1  rq_counters_and_shared_header_tally
+   1  rq_contest_same_side_different_view_has_a_kind
+   1  rq_denotes_dead_target_through_root_is_unseen
+   1  rq_contested_h_is_any_observer
+   1  rq_denotes_unseen_target_passes_its_cause
+   1  rq_direct_spelling_meets_cross_side_alias_judged
+   1  rq_denotes_outside_target_alive_keeps
+   1  rq_found_breaks_h_per_observer
+   1  rq_denotes_dead_target_positions
+   1  rq_found_refused_any_of_two
+   1  rq_found_side_block_scope_redeclaration
+   1  rq_found_refused_nested_opening
+   1  rq_found_side_definition_in_enclosing_opening
+   1  rq_found_side_template_and_class_at_file_scope
+   1  rq_found_side_readonly_declared_defined_at_file_scope
+   1  rq_found_side_friend_redeclaration_other_side
+   1  rq_found_side_definition_at_file_scope
+   1  rq_k3_anonymous_union_route_has_no_claim_site
+   1  rq_name_anchor_alias
+   1  rq_name_anchor_class_then_member
+   1  rq_name_anchor_declarator_is_d
+   1  rq_name_anchor_nested_namespaces
+   1  rq_name_anchor_found_through_qualified_using_directive
+   1  rq_name_anchor_none
+   1  rq_name_anchor_split
+   1  rq_name_anchor_stayer_keeps
+   1  rq_name_anchor_include_order
+   1  rq_name_fork_is_unclassified
+   1  rq_name_prefix_rows_have_no_site
+   1  rq_name_template_argument_is_its_own_name
+   1  rq_name_terminal_namespace_is_d
+   1  rq_p0_out_found_keeps
+   1  rq_p0_split_two_sides
+   1  rq_no_row_at_root_token
+   1  rq_placement_enumerator_of_file_scope_enum_is_unseen
+   1  rq_r4_inline_root_the_name_passes_refuses
+   1  rq_refused_nested_stayer_refuses_root
+   1  rq_route_cycle_is_first_path
+   1  rq_r4_route_moves_refuses_inline_view
+   1  rq_rooted_alias_through_moving_alias_not_reroot
+   1  rq_route_direct_hides_directive_reroot
+   1  rq_route_inline_step_transparent
+   1  rq_route_selected_only
+   1  rq_route_prefix_through_staying_directive_direct
+   1  rq_route_global_qualifier_through_directive
+   1  rq_route_udir_path_of_two_reroot
+   1  rq_route_udir_first_hop_moves_reroot
+   1  rq_route_udir_first_hop_stays_keep
+   1  rq_route_udir_prefix_component_reroot
+   1  rq_route_udir_readonly_nominates_owned_direct
+   1  rq_route_unnamed_link_after_directive_reroot
+   1  rq_route_unnamed_namespace_step_transparent
+   1  rq_row_class_a_definition_set_only
+   1  rq_route_unqualified_udir_held_caller_keeps
+   1  rq_row_class_adl
+   1  rq_row_class_d_base_anchor_earlier
+   1  rq_row_class_c_linkage_found_decl_side
+   1  rq_row_class_c_linkage_held_caller
+   1  rq_row_class_d_spec_target_anchor_earlier
+   1  rq_row_class_declarative
+   1  rq_row_class_declaring_tag
+   1  rq_row_class_friend_template_tag
+   1  rq_row_class_l_block_using_dependent
+   1  rq_row_class_l_dependent_class_member_set
+   1  rq_row_class_l_found_before_entity
+   1  rq_row_class_l_dependent_designator
+   1  rq_row_class_l_unresolved_member
+   1  rq_row_class_l_template_parameter_kinds
+   1  rq_row_class_l_transparent_contexts
+   1  rq_row_class_local
+   1  rq_row_class_named
+   1  rq_row_class_order_l_x_o
+   1  rq_row_class_operator
+   1  rq_row_class_read_only_or_uneditable
+   1  rq_row_class_rebuilt_file
+   1  rq_row_class_x_inexact
+   1  rq_row_class_x_macro_mid_qualifier
+   1  rq_row_class_x_macro_qualifier
+   1  rq_row_found_side_using_shadow
+   1  rq_row_names_namespace_mixed_and_all_movers
+   1  rq_row_side_text_lexical_holder
+   1  rq_row_names_namespace_owned_kept_and_renamed
+   1  rq_shadow_class_scope_using_declarator_is_local
+   1  rq_shadow_declarator_spelled_keeps
+   1  rq_same_header_forward_decl_uncontested_on_refused_round
+   1  rq_shadow_macro_declarator_has_a_tier2_site
+   1  rq_shadow_rerooted_declarator_keeps
+   1  rq_shadow_split_declarator_not_keep
+   1  rq_shadow_split_declarator_overload_bound_by_call_not_keep
+   1  rq_shadow_split_declarator_sides_swapped
+   1  rq_side_text_global_qualifier
+   1  rq_shadow_uneditable_declarator_is_unseen
+   1  rq_shadow_split_declarator_template_set
+   1  rq_sites_only_d_and_n
+   1  rq_side_text_leader_rules
+   1  rq_side_text_two_component_rule
+   1  rq_spell_view_namespace_row
+   1  rq_spell_view_using_shadow_is_its_own
+   1  rq_step_after_namespace_outside_root_read_from_out
+   1  rq_spell_view_split_across_namespaces
+   1  rq_spell_view_one_namespace
+   1  rq_inv_dead_written_name_never_keeps
+   1  rq_step_exposure_alias_of_outside_namespace
+   1  rq_step_exposed_from_moving_holder
+   1  rq_step_disagreement_inline_alias_twin_is_unseen
+   1  rq_step_from_file_scope_directive
+   1  rq_step_from_staying_holder_keeps
+   1  rq_step_two_aliases_outside_root_one_dead
+   1  rq_step_inline_alias_twin_in_staying_opening_direct
+   1  rq_step_qualified_two_paths_not_reroot
+   1  rq_t1_claim_adl_landing_keeps
+   1  rq_step_two_declarations_not_keep
+   1  rq_survey_waives_unplanned_refusal_census_does_not
+   1  rq_t1_claim_keep_landing_is_not_refused
+   1  rq_t1_claim_merged_keeps_the_landing_notes
+   1  rq_t1_claim_paste_interior_replaced
+   1  rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified
+   1  rq_t1_claim_raised_keep_declarative
+   1  rq_t1_claim_raised_keep_stringized_is_noted
+   1  rq_t1_claim_refusal_beside_a_landing_that_a_respelled_alias_keeps
+   1  rq_t1_claim_raised_keep_va_opt
+   1  rq_t1_claim_raised_keep_paste_edge
+   1  rq_t1_claim_refusals_union_their_pins
+   1  rq_t1_claim_site_guard_beside_own_refusal
+   1  rq_t1_claim_site_guard_beside_a_landing_that_a_respelled_alias_keeps
+   1  rq_t1_claim_site_guard_beside_own_refusal_counted
+   1  rq_t1_claim_site_guard_beside_raised_through
+   1  rq_t1_claim_tier0_and_tier1_same_text_unify
+   1  rq_t1_claim_tier0_local_beside_tier1_edit_refuses
+   1  rq_t1_claim_tier0_and_tier1_two_keys_refuse_uses_disagree
+   1  rq_t1_claim_tier0_replace_beside_tier1_keep_refuses
+   1  rq_t1_claim_two_meanings_pins_union
+   1  rq_t1_claim_refusal_causes
+   1  rq_t1_claim_token_not_its_spelling_is_class_x
+   1  rq_t2_macro_body_rooted_refusal_pins_found_only
+   1  rq_t2_rooted_body_refusal_pins_found_only
+   1  rq_t2_owned_rooted_body_is_replaced
+   1  rq_token_less_counted
+   1  rq_udir_scope_shift_call_not_keep
+   1  rq_udir_block_chain_capture_refused_stay_not_honoured
+   1  rq_udir_cross_side_qualified_is_walked
+   1  rq_udir_scope_shift_variable_not_keep
+   1  rq_t1_claim_votes_and_notes
+   1  rq_udir_target_outside_root_held_holder_keeps
+   1  rq_udir_target_outside_root_dead_as_written_not_keep
+   1  rq_udir_target_outside_root_staying_holder_moving_alias
+   1  rq_udir_target_through_inline_namespace_alias_not_keep
+   1  rq_udir_target_through_root_directive_other_side_not_keep
+   1  rq_unqualified_udir_hold_gap_counted
+   1  rq_unqualified_udir_unnamed_inner_link_not_keep
+   1  rq_unqualified_udir_outer_link_other_side_not_keep
+   1  rq_unqualified_udir_outer_link_calls_held_keep
+   1  rq_view_split_claim_refuses_dependent_set
+   1  rq_waived_root_contest_not_refusal_free
+   1  rq_walk_route_agreement_two_aliases
+   1  rq_world_all_movers_block
+   1  rq_walk_every_selected_route_is_read
+   1  rq_world_h_skips_implicit_members
+   1  rq_world_h_skips_non_units
+   1  rq_world_h_violation_fails_map
+   1  rq_world_insertion_fails_build
+   1  rq_world_keep_beside_replace_is_m
+   1  rq_world_linkage_block_member
+   1  rq_white_space_in_a_name_stays_where_it_was_written
+   1  rq_world_mixed_run_unwired_is_m
+   1  rq_world_mixed_run_wrapped_is_s
+   1  rq_world_macro_opening_fails_closed
+   1  rq_world_nested_opening
+   1  rq_world_out_of_line_member_takes_its_opening
+   1  rq_world_root_path_with_unnamed
+   1  rq_world_tier0_root_name_with_macros_nearby
+   1  rq_world_unplaced_replace_fails_closed
+   1  rq_x_body_site_counters
+   1  rq_x_body_site_readonly_macro_is_none
+   1  rq_x_macro_body_keeps_when_found_stays
+   1  rq_x_macro_body_relative_pins_holder_and_found
+   1  rq_walk_route_declaration_variants
+   1  rq_x_rebuilt_reference_refuses_rebuilt
+   1  rq_x_macro_invoked_outside_root
+   1  rq_x_two_expansions_disagree
+   1  wp291_anonymous_record_route_stays_in_read_only_namespace
+   1  wp291_namespace_anonymous_record_routes
+   1  wp306_block_directive_target_reads_function_context
+   1  wp306_dependent_specifier_keeps_its_member
+   1  wp306_qualified_operator_route_proposes_reroot
+   1  wp306_type_qualifier_keep_reads_the_member_route
+   1  wp378_directive_holder_pins_its_unit_never_pin_none
+   1  wp276_using_enum_declarative_rows
+   1  wp379_macro_body_name_through_a_pair_keeps_it
+   1  wp389_instantiated_definition_takes_its_patterns_segment
+   1  wp378_explicit_instantiation_pins_found_units_never_the_namespace
+   1  wp389_every_textless_instance_takes_its_patterns_side
+   1  wp379_rebuilt_name_through_a_pair_unpairs_it
+   1  wp469_a_macro_body_using_declarator_keeps_its_key
+   1  wp389_written_directive_keeps_its_own_segment
+   1  wp469_a_using_declarator_of_an_overload_set_has_no_key
+   1  wp448_a_declined_nomination_withdraws_the_retained_declarator_receipt
+   1  wp469_directives_keep_their_namespace_claims
+   1  wp630_definition_only_routes_offer_and_never_certify
+   1  wp630_what_kiln_says_of_the_objects_bases
+   1  wp389_instantiated_definition_under_a_whole_rename_still_breaks_h
+   1  wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path
+   1  wp630_an_ambiguous_definition_only_record_gives_no_proposal
+
+TESTS PER TOP MODULE in crates/slip_refactor/tests/relocate_fold.rs total 155
+   1  a_class_allocation_function_with_unknown_evidence_in_one_unit_holds_its_class
+   1  a_class_template_is_held_by_another_use_in_any_specialization
+   1  a_new_expression_in_a_template_never_instantiated_holds_its_class
+   1  a_class_allocation_function_used_only_by_a_constructor_or_destructor_does_not_hold_its_class
+   1  facts_blob_written_once
+   1  fold_adversarial_w2_variants
+   1  fold_adversarial_sf2_and_order_variants
+   1  fold_adversarial_w1_variants
+   1  fold_adversarial_w3_variants
+   1  a_class_allocation_function_with_another_use_holds_its_class
+   1  fold_declared_only
+   1  fold_existing_excludes_readonly_dep_entities
+   1  fold_adversarial_w4_variants
+   1  fold_existing_two_classes
+   1  fold_fr3_wa1_all_explicit_instantiation_forms
+   1  fold_fr3_wa5_hidden_friends_all_shapes
+   1  fold_g1_unmangled_mentions_move
+   1  fold_k3_a_whole_macro_nested_opening_writes_an_incomplete_role_row
+   1  fold_kept_excludes_spec_of_dependency_template_and_readonly_decls
+   1  fold_label_inline_root_double_unnamed_ns
+   1  fold_fr3_wa3_wa4_all_template_kinds_and_s7_iff
+   1  fold_label_inline_root_non_inline_sub_unnamed_ns
+   1  fold_label_inline_root_unnamed_ns_tu_local
+   1  fold_members_all_stayers_with_skipped_group_is_kept
+   1  fold_members_disposition_all_movers
+   1  fold_members_disposition_all_stayers
+   1  fold_members_disposition_mixed
+   1  fold_members_out_of_line_dependency_member
+   1  fold_members_nested_stayer
+   1  fold_name_target_block_scope_extern
+   1  fold_name_target_function_template_overload
+   1  fold_name_target_hidden_friend
+   1  fold_name_target_inline_namespace
+   1  fold_name_target_unnamed_class_by_typedef
+   1  fold_fr3_wa2_mfb_sfa_multi_observer_shapes
+   1  fold_ownership_two_observers
+   1  fold_name_target_using_declarations
+   1  fold_policy_change_no_new_facts
+   1  fold_members_a_skipped_group_another_reading_read_is_not_unread
+   1  fold_policy_entry_names_nothing
+   1  fold_policy_stay
+   1  fold_policy_wildcard_and_normalised_signature_cxx
+   1  fold_s1_deduction_guide_of_dependency_template
+   1  fold_runs_by_file_bytes
+   1  fold_s7_primary_stays
+   1  fold_s2_class_members_cxx_rules
+   1  fold_s4_cxx_kills_o2_o3_o5_o6_o7
+   1  fold_sf2_cxx_observer_with_errors_fails
+   1  fold_tu_local_spec_on_unnamed_arg_two_tus_two_units
+   1  fold_w2_n3_macro_openings_and_braces
+   1  fold_w3_unnamed_nested_namespace_and_ro_internal_s1
+   1  fold_wk2_alias_of_alias_chain_ties_every_alias
+   1  fold_w1_n2_member_level_includes
+   1  fold_w4_class_template_instantiation_units
+   1  fold_wk2_ties_every_alias_redeclaration
+   1  fold_wp217_fr1_holder_dtor_in_another_header
+   1  fold_wp217_fr2_deleting_dtor_shapes
+   1  fold_wp217_fr2_extern_template_in_class_member_stays
+   1  fold_wp217_fr2_extern_template_emitted_here_moves
+   1  fold_wp217_fr2_extern_template_variants_stay
+   1  fold_wp217_fr1_implicit_use_variants
+   1  fold_wp217_fr3_extern_template_nondynamic_overpin
+   1  fold_wp217_fr2_throw_use_in_header_blob
+   1  fold_wp217_fr3_extern_template_vtable_stays
+   1  fold_wp217_fr3_extern_template_vtable_defined_in_plan_moves
+   1  fold_wp217_fr3_implicit_instantiation_class_level_overpinned
+   1  fold_wp217_fr3_gnu_inline_refuses
+   1  fold_wp217_fr3_keyless_class_declaration_refuses
+   1  fold_wp217_fr3_unused_pure_interface_moves
+   1  fold_wp217_fr3_implicit_instantiation_does_not_provide
+   1  fold_wp217_mf1_out_of_line_dtor_two_observers
+   1  fold_wp217_n1_followup_constant_static_read
+   1  fold_wp217_mf1_out_of_line_holder_dtor_shapes
+   1  fold_wp217_n1_followup_unselected_overload
+   1  fold_wp224_bug_class_variants_operators_nontype_args_and_inline_anon
+   1  fold_wp224_name_target_binds_tu_local_in_two_files_with_note
+   1  fold_wp224_operator_less_spec_on_paren_arg_not_in_shl_set
+   1  fold_wp224_repro_ambiguous_full_name_and_disambiguation
+   1  fold_wp217_fr3_extern_template_vtable_variants
+   1  fold_wp224_targs_only_target_ambiguous_via_label_index
+   1  fold_wp224_spec_pin_same_stay_set_as_template_pin
+   1  fold_wp233_row74_tu_local_fn_spec_fold_and_records_unit_ids_agree
+   1  fold_wp291_function_pattern_does_not_tie_other_overloads
+   1  fold_wp291_instantiated_class_friend_ties_the_class
+   1  fold_wp224_variants_closures_overloads_specs_and_operators
+   1  fold_wp295_declared_never_defined_member_stays
+   1  fold_wp295_dependent_operator_access_is_no_use
+   1  fold_wp295_db_repro_moves
+   1  fold_wp295_extern_template_variant_stays
+   1  fold_wp295_real_invalid_decl_still_incomplete
+   1  fold_wp295_uninstantiated_member_is_not_declared_only
+   1  fold_wp295_unused_implicit_member_does_not_provide
+   1  fold_wp295_virtual_member_defined_unowned_stays
+   1  fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link
+   1  fold_wp295_silent_subst_failure_leaves_record_complete
+   1  fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_ties_the_class
+   1  fold_wp304_hidden_definition_follows_the_class_without_an_s7_stay
+   1  fold_wp304_nested_class_friend_uses_its_pattern_context
+   1  fold_wp304_unrelated_overload_does_not_keep_a_hidden_friend_class
+   1  fold_wp429_odr_use_in_an_evaluated_operand
+   1  fold_wp429_array_cleanup_holds_its_destructor
+   1  fold_wp429_reports_migration_main_path_requirement
+   1  fold_wp434_a_friend_that_only_the_pattern_and_an_instance_declare_ties_the_pattern
+   1  fold_wp434_unbound_redeclaring_friend_ties_the_second_pattern
+   1  fold_wp434_class_friend_uses_the_recorded_binding
+   1  own_g_listed_readonly_is_s1
+   1  own_g_longest_entry_readonly_inside_rebuilt
+   1  own_g_h_m_checks_rebuilt_roots
+   1  own_g_non_unit_member_in_rebuilt_root_exported_as_owned
+   1  own_g_probe_dual_declared_rebuilt_and_owned_both_orders_stays_s1g
+   1  own_g_probe_nested_rebuilt_fragment_and_tu_local_rebuilt_root
+   1  own_g_probe_sites_classifies_rebuilt_reference_file
+   1  own_g_probe_unlisted_redecl_after_listed_readonly_still_caught
+   1  own_g_probe_unlisted_outside_from_and_ref_only_allowed
+   1  own_g_probe_unlisted_sibling_prefix_build2_is_unlisted
+   1  own_g_rebuilt_fragment_in_owned_block_moves
+   1  own_g_rebuilt_macro_spelled_opening_h_check_sees_root
+   1  own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g
+   1  own_g_rebuilt_opening_units_stay_s1g
+   1  own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g
+   1  own_g_unlisted_file_declaring_under_root_is_input_error
+   1  own_g_unlisted_macro_made_decl_names_spelling_file
+   1  own_g_unlisted_readonly_flag_restores
+   1  own_g_unlisted_unkeyed_counter_increments
+   1  w1_refusal_pins_from_basis_and_separate_observer_wraps
+   1  w1_refusal_pins_from_basis_and_withholds_rename
+   1  w1_wrap_pins_empty_is_map_error
+   1  wp237_fr1_forced_include_define_and_unexpanded_macro_seen
+   1  wp237_fr1_forced_include_undef_and_include_barriers_seen
+   1  wp426_a_stayer_in_one_expansion_rules_out_a_shared_definition_edit
+   1  wp426_macro_opening_fates_follow_the_delivered_token_in_each_observer
+   1  wp426_macro_body_refusals_report_pin_causes
+   1  wp426_read_only_macro_definition_pins_the_opening
+   1  wp426_owned_macro_braces_use_file_cuts
+   1  wp429_cleanup_of_current_instantiation_counts_as_use
+   1  wp429_implicit_inline_static_member_is_defined
+   1  wp429_implicit_literal_and_range_for_uses_stay
+   1  wp429_instantiated_noexcept_counts_as_use
+   1  wp430_macro_written_lookup_declarations_keep_their_macro_barrier
+   1  wp466_a_file_cut_keeps_a_macro_opening_writable
+   1  wp468_command_line_definition_has_no_file_site
+   1  wp468_declarative_names_use_kiln_qualifier_links
+   1  wp468_kiln_reports_each_replacement_list_fate
+   1  wp468_joined_opening_emits_no_per_invocation_claim
+   1  wp532_direct_implicit_candidates_keep_their_digest_kinds
+   1  wp468_rescan_keeps_invocation_and_specialisation_identity
+   1  wp532_failed_substitution_adds_no_resident
+   1  wp532_instantiated_friend_follows_its_class_template
+   1  wp532_invalid_namespace_variable_has_no_resident_entry
+   1  wp532_nested_destination_namespace_has_no_resident_entry
+   1  wp532_residents_follow_digest_scope_and_all_declaring_files
+   1  wp802_a_macro_cut_is_certified_beside_a_populated_destination
+   1  wp780_limit_a_use_that_no_object_needs_holds_the_class
+   1  fold_wp239_opening_members_linear_growth_1600_vs_25600
+   1  fold_mf2_openings_linear_growth_1600_vs_25600
+
+TESTS REPORTED AS RUNNING OVER 60 SECONDS
+crates/slip_cli/tests/emitted_module.rs judged::wp713_the_tables_of_a_class_are_compared
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_fr11_class_template_friend_functions
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_mfg1_variants
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_mfh1_variants
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_mfi1_variants
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_mfi2_variants
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_nl3_owner_variants
+crates/slip_cli/tests/relocate_render_verify.rs cases::render_nl3_requires_expression_lambda
+crates/slip_cli/tests/relocate_render_verify.rs cases::wp319_definition_time_using_shadow_stays_even_when_not_selected
+crates/slip_cli/tests/verify_wrong_images.rs block_scope_names::a_directive_at_the_other_half_that_rebinds_any_defaulted_comparison_is_rejected
+crates/slip_digest/src/lib.rs local::tests::the_walk_declares_what_the_numbering_found
+crates/slip_digest/src/lib.rs own_spelling::tests::a_list_changes_only_the_units_that_write_one
+crates/slip_digest/src/lib.rs wp208_tests::every_memo_at_every_depth_rules_existing
+crates/slip_digest/tests/trace.rs pairs_trace_every_unit
+crates/slip_digest/tests/tree_spine.rs fr2_mf3_fifty_thousand_term_chain_through_spine_on_8_mib
+crates/slip_script/tests/contexts.rs s2_6_each_forbidden_context_is_refused
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_00
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_01
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_02
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_03
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_04
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_05
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_06
+crates/slip_kiln/tests/ranges.rs s5_4_test4_property_over_digest_pair_tests_large_07
+crates/slip_cli/tests/migrate_run.rs alias_holds::a_friend_of_a_specialization_whose_name_is_not_respelled_stays_with_it
+crates/slip_cli/tests/migrate_run.rs alias_holds::a_friend_that_an_opening_declares_too_stays_on_one_side_with_the_specialization
+crates/slip_cli/tests/migrate_run.rs alias_holds::a_specialization_moves_by_what_respells_its_name
+crates/slip_cli/tests/migrate_run.rs alias_holds::a_specialization_whose_name_is_not_respelled_stays
+crates/slip_cli/tests/migrate_run.rs alias_holds::what_the_text_of_a_specialization_declares_moves_with_it
+crates/slip_cli/tests/migrate_run.rs alias_targets::limit_an_alias_that_a_unit_sees_without_anything_that_arrived
+crates/slip_cli/tests/migrate_run.rs block_scope_links::a_body_that_declares_a_function_no_file_defines_stays_only_if_it_uses_it
+crates/slip_cli/tests/migrate_run.rs block_scope_names::a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong
+crates/slip_cli/tests/migrate_run.rs block_scope_names::a_moved_closure_with_a_changed_row_is_refused
+crates/slip_cli/tests/migrate_run.rs block_scope_names::the_engine_withholds_an_undecided_closure_that_moves
+crates/slip_cli/tests/migrate_run.rs block_scope_names::the_engine_withholds_an_undecided_directive_that_finds_another_namespace
+crates/slip_cli/tests/migrate_run.rs block_scope_names::the_engine_withholds_an_undecided_directive_with_no_other_namespace
+crates/slip_cli/tests/migrate_run.rs body_prefix_offered::wp897_an_empty_operand_is_a_landing_of_the_head
+crates/slip_cli/tests/migrate_run.rs c_linkage_in_unnamed_namespace::inline_caller_moves_whatever_one_reader_declares_first
+crates/slip_cli/tests/migrate_run.rs c_linkage_in_unnamed_namespace::uses_in_a_header_that_get_no_path_need_a_declared_step
+crates/slip_cli/tests/migrate_run.rs changed_callee::wp908_a_dropped_substitution_is_still_released
+crates/slip_cli/tests/migrate_run.rs changed_callee::wp908_an_undecided_member_alone_is_still_released
+crates/slip_cli/tests/migrate_run.rs changed_callee::wp908_another_callee_beside_an_undecided_member_is_refused
+crates/slip_cli/tests/migrate_run.rs changed_callee::wp908_another_callee_that_leaves_no_code_is_refused
+crates/slip_cli/tests/migrate_run.rs changed_callee::wp908_another_constructor_in_a_member_of_an_instance_is_refused
+crates/slip_cli/tests/migrate_run.rs closed_world_limits::known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_published
+crates/slip_cli/tests/migrate_run.rs closed_world_limits::wp794_a_substitution_in_the_standard_library_in_the_closed_world
+crates/slip_cli/tests/migrate_run.rs could_find_rows::selection_outside_a_body_refuses
+crates/slip_cli/tests/migrate_run.rs defaulted_comparison::a_defaulted_comparison_that_would_select_another_function_is_never_published
+crates/slip_cli/tests/migrate_run.rs dependent_callee::wp973_an_instance_that_no_code_shows_is_refused_by_its_records
+crates/slip_cli/tests/migrate_run.rs derived_rows::a_changed_row_of_an_operand_or_a_substitution_rejects
+crates/slip_cli/tests/migrate_run.rs derived_rows::a_changed_row_rejects
+crates/slip_cli/tests/migrate_run.rs derived_rows::a_dropped_body_of_a_comparison_makes_nothing_incomplete
+crates/slip_cli/tests/migrate_run.rs derived_rows::a_failed_attempt_is_judged_where_it_is_written_20
+crates/slip_cli/tests/migrate_run.rs derived_rows::a_failed_attempt_is_judged_where_it_is_written_23
+crates/slip_cli/tests/migrate_run.rs derived_rows::a_lambda_that_decides_whether_a_substitution_fails_rejects
+crates/slip_cli/tests/migrate_run.rs derived_rows::known_limit_a_lookup_that_is_not_whole_stops_the_run
+crates/slip_cli/tests/migrate_run.rs derived_rows::known_lost_moves
+crates/slip_cli/tests/migrate_run.rs derived_rows::programs_of_the_standard_library_keep_their_meaning_and_move
+crates/slip_cli/tests/migrate_run.rs emitted_images::wp713_a_constrained_constructor_is_placed_by_its_name
+crates/slip_cli/tests/migrate_run.rs emitted_texts::wp915_a_function_that_stores_a_lambda_is_published
+crates/slip_cli/tests/migrate_run.rs emitted_texts::wp915_a_function_that_stores_an_object_of_a_class_is_published
+crates/slip_cli/tests/migrate_run.rs equal_undecided::wp794_a_kept_directive_beside_undecided_rows_is_published
+crates/slip_cli/tests/migrate_run.rs equal_undecided::wp794_a_kept_directive_that_finds_another_name_is_refused
+crates/slip_cli/tests/migrate_run.rs equal_undecided::wp794_the_library_holds_no_reader_back
+crates/slip_cli/tests/migrate_run.rs equal_undecided::wp862_a_constructor_of_the_library_with_a_condition_is_published
+crates/slip_cli/tests/migrate_run.rs friend_first::friend_first_the_name_goes_with_the_class_that_writes_it
+crates/slip_cli/tests/migrate_run.rs header_included_twice::a_header_included_twice_rejects_same_scope_and_dependent_twins
+crates/slip_cli/tests/migrate_run.rs reexported_destination_name::wp793_an_import_that_both_namespaces_hold_moves
+crates/slip_cli/tests/migrate_run.rs reexported_destination_name::wp793_two_imports_in_a_shared_header_move
+crates/slip_cli/tests/migrate_run.rs refused_openings_reach::a_type_moves_with_the_operator_out_of_an_opening_that_is_cut
+crates/slip_cli/tests/migrate_run.rs refused_openings_reach::known_loss_a_class_whose_member_calls_an_operator_that_stays_holds_back_the_file
+crates/slip_cli/tests/migrate_run.rs refused_openings_reach::known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_file
+crates/slip_cli/tests/migrate_run.rs refused_openings_shared::only_what_shares_a_text_with_a_stayer_stays
+crates/slip_cli/tests/migrate_run.rs skipped_includes::a_librarys_optional_part_is_judged_whatever_its_reader_moves
+crates/slip_cli/tests/migrate_run.rs skipped_includes::a_reader_of_string_ends_the_same_without_a_skipped_include
+crates/slip_cli/tests/migrate_run.rs skipped_includes::a_skipped_include_of_string_in_a_release_build_stops_nothing
+crates/slip_cli/tests/migrate_run.rs tried_candidates::a_candidate_that_a_match_drops_is_decided_by_the_code
+crates/slip_cli/tests/migrate_run.rs tried_candidates::another_match_that_a_match_makes_is_refused
+crates/slip_cli/tests/migrate_run.rs tried_candidates::another_operator_that_a_match_selects_is_refused
+crates/slip_cli/tests/migrate_run.rs tried_candidates::what_a_dropped_candidate_instantiates_is_refused
+crates/slip_cli/tests/migrate_run.rs unsearched_places::std_endl_moves
+crates/slip_cli/tests/migrate_run.rs wp571_judge::wp571_a_libcxx_header_holds_back_the_image_at_cxx17
+crates/slip_cli/tests/migrate_run.rs wp571_judge::wp571_a_standard_header_holds_back_the_image
+crates/slip_cli/tests/migrate_run.rs wp584_operators::wp584_a_class_split_from_its_functions_is_refused
+crates/slip_cli/tests/migrate_run.rs wp584_operators::wp584_limit_a_substitution_in_the_standard_library_is_undecided
+crates/slip_cli/tests/migrate_run.rs wp609_gate::definitions_without_a_row::known_wrong_a_label_or_a_section_from_a_templated_body_is_published_by_the_ordinary_mode
+crates/slip_cli/tests/migrate_run.rs wp609_gate::the_judged_engine_refuses_a_definition_of_one_image
+crates/slip_cli/tests/migrate_run.rs wp610_equal_texts::wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled
+crates/slip_cli/tests/migrate_run.rs wp636_found_apart::wp636_a_function_and_its_class_apart_hold_back_one_of_them
+crates/slip_cli/tests/migrate_run.rs wp636_local_comparisons::wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison
+crates/slip_digest/tests/reach.rs reach_stdlib_units
+crates/slip_digest/tests/inert.rs a_rule_that_matches_nothing_changes_nothing
+crates/slip_digest/tests/tree_spine_corpus.rs determinacy_flat_indeterminate_tree_indeterminate
+crates/slip_script/tests/subject_calls.rs item7_differential_against_clang
+crates/slip_cli/tests/pitfalls.rs pitfalls
+crates/slip_digest/tests/determinism.rs determinism
+crates/slip_digest/tests/k6_tu.rs wp218_k6_tu_standard_headers_not_refused
+crates/slip_digest/tests/k6_tu.rs wp611_every_body_of_the_standard_headers_is_in_one_unit
+crates/slip_digest/tests/records.rs records_of_every_pair_test
+crates/slip_digest/tests/rule_use.rs pair_tests_on_and_off
+crates/slip_cli/tests/rename.rs wp957::wp957_a_class_in_a_reader_of_the_library_at_cxx17
+crates/slip_cli/tests/rename.rs wp957::wp957_a_class_in_a_reader_of_the_library_at_cxx23
+crates/slip_cli/tests/rename.rs wp957::wp957_a_class_whose_header_has_its_name
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_beside_the_header_chrono
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_beside_the_header_chrono_in_cpp20
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_beside_the_header_format
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_beside_the_header_iostream
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_beside_the_header_memory
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_beside_the_header_string
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_lookups_of_an_instantiation_under_the_records
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_p1_beside_the_header_string
+crates/slip_cli/tests/rename.rs wp998_dependent::wp998_the_new_name_is_not_fresh
+crates/slip_refactor/tests/relocate_fold.rs fold_mf2_openings_linear_growth_1600_vs_25600
+crates/slip_refactor/tests/relocate_fold.rs fold_wp239_opening_members_linear_growth_1600_vs_25600
+crates/slip_script/tests/examples.rs wp132_no_example_writes_text
+crates/slip_script/tests/subject_references.rs wp085_one_name_rule_with_sites_over_digest_pair_tests
