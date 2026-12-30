@@ -393,3 +393,35 @@ fn a_key_is_32_lower_case_digits() {
         assert!(said.message.contains("not a row key"), "{said:?}");
     }
 }
+
+/// `spec/landed/migrate/WP-963.md` §3: the list of a unit in which nothing differs but
+/// strings made from names has no end. One row of another kind, and it has one.
+#[test]
+fn wp963_rows_that_differ_by_a_name_alone_are_all_listed() {
+    let name_text =
+        OutcomeRow { components: Components::NAME_TEXT, ..row(RowVerdict::EqualInCore) };
+    let rows = vec![name_text.clone(); LISTED_MAX + 1];
+    let all = of(UnitVerdict::EqualInCore, rows);
+    assert!(all.lists_all());
+    round_trip(&with(all.clone()));
+    // The list of an older shard ends, and does not say that it is whole.
+    let mut cut = all.clone();
+    cut.rows.truncate(LISTED_MAX);
+    assert!(!cut.lists_all());
+    round_trip(&with(cut));
+    let both = Components { position: true, ..Components::NAME_TEXT };
+    for other in [
+        row(RowVerdict::EqualInCore),
+        OutcomeRow { components: both, ..name_text.clone() },
+        OutcomeRow {
+            components: Components { spelled_text: true, ..Components::default() },
+            ..name_text.clone()
+        },
+    ] {
+        let mut mixed = vec![name_text.clone(); LISTED_MAX];
+        mixed.push(other);
+        let mixed = of(UnitVerdict::EqualInCore, mixed);
+        assert!(!mixed.lists_all());
+        refused(&with(mixed), "sections.outcome_digest", "first 50 rows");
+    }
+}

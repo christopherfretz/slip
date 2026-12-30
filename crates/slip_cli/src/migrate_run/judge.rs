@@ -12,7 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, Edit, EditSet, SetState};
-use slip_model::migrate::WaiverStep;
+use slip_model::migrate::{ClassWaiver, WaiverStep};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -70,6 +70,8 @@ pub(super) struct Driver {
     pub(super) images: Images,
     /// The `waive` lines of the steps file (WP-952).
     pub(super) waivers: Vec<WaiverStep>,
+    /// Its line `waive-class name-text` (WP-963).
+    pub(super) name_text: Option<ClassWaiver>,
     /// What they accepted, by image.
     waived: BTreeMap<Digest, Accepted>,
     /// Why the last search ended with nothing left to keep back (WP-919).
@@ -108,6 +110,7 @@ impl Default for Driver {
             second: None,
             images: Images::default(),
             waivers: Vec::new(),
+            name_text: None,
             waived: BTreeMap::new(),
             ended: Vec::new(),
             spelling_query: super::spelling_query::Said::default(),
@@ -173,6 +176,7 @@ impl Driver {
     pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
         self.accepted.insert(image);
         self.unaccepted.remove(&image);
+        self.images.note_name_text(image, accepted.by_name_text());
         self.waived.insert(image, accepted);
     }
 

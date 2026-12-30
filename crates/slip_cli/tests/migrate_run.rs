@@ -3854,6 +3854,8 @@ mod front_end_fix_6863;
 mod global_name_paths;
 #[path = "migrate_run/item_symbols.rs"]
 mod item_symbols;
+#[path = "migrate_run/list_equal_rows.rs"]
+mod list_equal_rows;
 #[path = "migrate_run/look_past.rs"]
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]

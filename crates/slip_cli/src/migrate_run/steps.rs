@@ -3,10 +3,10 @@
 //! judgment; `renames` and `waive` have the rest.
 use std::path::Path;
 
-use slip_model::migrate::{RenameStep, Steps};
+use slip_model::migrate::{ClassWaiver, RenameStep, Steps};
 
 use super::{Failure, Result};
-use crate::args::MigrateRunArgs;
+use crate::args::{DigestUse, MigrateRunArgs};
 
 /// The steps file at `path`, or one without a line.
 pub(crate) fn read(path: Option<&Path>) -> Result<Steps> {
@@ -33,14 +33,21 @@ pub(super) fn fits(steps: &Steps, a: &MigrateRunArgs) -> Result<()> {
         )));
     }
     let line = steps.renames.iter().map(|r| (r.line, "rename"));
-    let line = line.chain(steps.waivers.iter().map(|w| (w.line, w.directive()))).min();
-    let Some((line, word)) = line else { return Ok(()) };
+    let line = line.chain(steps.waivers.iter().map(|w| (w.line, w.directive())));
+    let class = steps.name_text.as_ref().map(|class| (class.line, ClassWaiver::DIRECTIVE));
+    let line = line.chain(class).min();
+    let waives = class.is_some() || !steps.waivers.is_empty();
+    let Some((mut line, mut word)) = line else { return Ok(()) };
     let why = if !a.judged_control {
         "needs `--judged-control`"
-    } else if a.back_out && !steps.waivers.is_empty() {
+    } else if a.back_out && waives {
         "is not for a run with `--back-out`"
-    } else if a.passes > 1 && !steps.waivers.is_empty() {
+    } else if a.passes > 1 && waives {
         "is not for a run with more than one of `--passes`"
+    } else if let Some(class) = class.filter(|_| a.outcome_digest == DigestUse::Off) {
+        (line, word) = class;
+        "needs the outcome digest, `--outcome-digest first` or `only`: nothing else tells a string \
+         that is made from a name"
     } else {
         return Ok(());
     };

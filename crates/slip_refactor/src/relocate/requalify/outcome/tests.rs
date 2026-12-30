@@ -485,3 +485,38 @@ fn wp978_the_order_of_the_start_explains_equal_in_core() {
     assert!(one.reason.starts_with("init_order: "), "{}", one.reason);
     assert!(!one.reason.contains("items that no row has"), "{}", one.reason);
 }
+
+/// `spec/landed/migrate/WP-963.md` §3: each row is told of a unit in which nothing
+/// differs but strings that are made from names. With any other row the list ends.
+#[test]
+fn wp963_the_rows_that_differ_by_a_name_are_all_listed() {
+    let state = |position, name_text| {
+        RowState::Digest(Digest { core: 1, position, name_text, ..Digest::default() })
+    };
+    let of = |name, last| {
+        let mut rows = vec![(state(0, name), LIVE); LISTED_MAX + 3];
+        rows.extend(last);
+        unit(&rows)
+    };
+    let said = compared(&of(1, None), &of(2, None));
+    assert_eq!((said.unit, said.rows.len()), (UnitVerdict::EqualInCore, LISTED_MAX + 3));
+    assert!(said.lists_all());
+    // An equal row, and one that is not live, change nothing.
+    let not_live = |core| Some((digest(core, 0), !LIVE));
+    assert!(compared(&of(1, not_live(1)), &of(2, not_live(2))).lists_all());
+    assert!(
+        compared(&of(1, Some((digest(1, 1), LIVE))), &of(2, Some((digest(1, 1), LIVE))))
+            .lists_all()
+    );
+    let unknown = RowState::Unknown(UnknownReason::Reflection);
+    for (what, before, after) in [
+        ("a position", state(1, 0), state(2, 0)),
+        ("both", state(1, 1), state(2, 2)),
+        ("another core", digest(1, 0), digest(2, 0)),
+        ("not known", unknown, unknown),
+    ] {
+        let said = compared(&of(1, Some((before, LIVE))), &of(2, Some((after, LIVE))));
+        assert_eq!(said.rows.len(), LISTED_MAX, "{what}");
+        assert!(!said.lists_all(), "{what}");
+    }
+}

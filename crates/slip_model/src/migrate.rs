@@ -702,10 +702,10 @@ impl Policy {
     }
 }
 
-/// The three kinds of line of a steps file that decide nothing about the plan
+/// The four kinds of line of a steps file that decide nothing about the plan
 /// (`spec/landed/migrate/WP-952.md`), so they are no [`PolicyEntry`] and not in the
 /// basis.
-const STEPS: [&str; 3] = ["rename", "waive", "accept-change"];
+const STEPS: [&str; 4] = ["rename", "waive", "accept-change", ClassWaiver::DIRECTIVE];
 
 /// `rename <qualified> <identifier> [kind]`: a rename that was done before the run.
 /// The run checks that it was, and never does it.
@@ -776,6 +776,22 @@ impl WaiverStep {
     }
 }
 
+/// `waive-class name-text "<reason>"`: someone decided that a string which the
+/// compiler makes from a name may change with the name, wherever nothing else of a
+/// reader does (`spec/landed/migrate/WP-963.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassWaiver {
+    /// 1-based line number.
+    pub line: usize,
+    pub reason: String,
+}
+
+impl ClassWaiver {
+    pub const DIRECTIVE: &str = "waive-class";
+    /// The one class that a line can accept.
+    pub const CLASS: &str = "name-text";
+}
+
 /// A steps file: the policy, and what was decided besides it. In the order of
 /// the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -783,13 +799,16 @@ pub struct Steps {
     pub policy: Policy,
     pub renames: Vec<RenameStep>,
     pub waivers: Vec<WaiverStep>,
+    /// The one line `waive-class name-text`.
+    pub name_text: Option<ClassWaiver>,
 }
 
 impl Steps {
     /// Parses a steps file (`spec/landed/migrate/WP-952.md` §1). A policy file is one
-    /// without the three kinds of line, and [`Policy::parse`] reads all the others.
+    /// without the four kinds of line, and [`Policy::parse`] reads all the others.
     pub fn parse(text: &str) -> Result<Steps, PolicyParseError> {
         let (mut renames, mut waivers) = (Vec::<RenameStep>::new(), Vec::<WaiverStep>::new());
+        let mut name_text = None;
         // The lines keep their numbers.
         let mut policy = String::with_capacity(text.len());
         for (idx, raw) in text.lines().enumerate() {
@@ -806,6 +825,12 @@ impl Steps {
                     return Err(failed(format!("a second `rename` of `{}`", step.from)));
                 }
                 renames.push(step);
+            } else if word == ClassWaiver::DIRECTIVE {
+                let step = parse_class_waiver(line, rest);
+                let step = step.map_err(|e| failed(format!("`{word}` {e}")))?;
+                if name_text.replace(step).is_some() {
+                    return Err(failed(format!("a second `{word} {}`", ClassWaiver::CLASS)));
+                }
             } else {
                 let step = parse_waiver(line, word == "accept-change", rest);
                 let step = step.map_err(|e| failed(format!("`{word}` {e}")))?;
@@ -816,7 +841,7 @@ impl Steps {
             }
             policy.push('\n');
         }
-        Ok(Steps { policy: Policy::parse(&policy)?, renames, waivers })
+        Ok(Steps { policy: Policy::parse(&policy)?, renames, waivers, name_text })
     }
 }
 
@@ -848,16 +873,9 @@ fn parse_rename(line: usize, rest: &str) -> Result<RenameStep, String> {
 }
 
 fn parse_waiver(line: usize, differs: bool, rest: &str) -> Result<WaiverStep, String> {
-    let form = || "needs `<id> <evidence> \"<reason>\"`".to_owned();
-    // The reason can hold a `#`, so nothing is cut before it is read.
-    let (head, quoted) = rest.split_once('"').ok_or_else(form)?;
-    let (reason, after) = quoted.split_once('"').ok_or_else(form)?;
-    let words: Vec<_> = head.split_whitespace().collect();
-    let [id, evidence] = words[..] else { return Err(form()) };
-    let after = after.trim();
-    if !after.is_empty() && !after.starts_with('#') {
-        return Err(format!("has `{after}` after its reason"));
-    }
+    let form = "needs `<id> <evidence> \"<reason>\"`";
+    let (words, reason) = parse_reason(rest, form)?;
+    let [id, evidence] = words[..] else { return Err(form.to_owned()) };
     let hex = |word: &str| word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if !hex(id) || id.len() != WaiverStep::ID {
         return Err(format!("needs the 16 lower-case hexadecimal digits of an id, not `{id}`"));
@@ -869,14 +887,41 @@ fn parse_waiver(line: usize, differs: bool, rest: &str) -> Result<WaiverStep, St
             "needs 8 to 64 lower-case hexadecimal digits of the evidence, not `{evidence}`"
         ));
     }
+    let [id, evidence, reason] = [id, evidence, checked_reason(reason)?].map(str::to_owned);
+    Ok(WaiverStep { line, differs, id, evidence, reason })
+}
+
+fn parse_class_waiver(line: usize, rest: &str) -> Result<ClassWaiver, String> {
+    let form = "needs `name-text \"<reason>\"`";
+    let (words, reason) = parse_reason(rest, form)?;
+    let [class] = words[..] else { return Err(form.to_owned()) };
+    if class != ClassWaiver::CLASS {
+        return Err(format!("of `{class}`: the one class is `{}`", ClassWaiver::CLASS));
+    }
+    Ok(ClassWaiver { line, reason: checked_reason(reason)?.to_owned() })
+}
+
+/// The words before the reason in double quotes, and the reason. After it only a
+/// comment can come. `form` is the error for a line that has no such reason.
+fn parse_reason<'a>(rest: &'a str, form: &str) -> Result<(Vec<&'a str>, &'a str), String> {
+    // The reason can hold a `#`, so nothing is cut before it is read.
+    let (head, quoted) = rest.split_once('"').ok_or(form)?;
+    let (reason, after) = quoted.split_once('"').ok_or(form)?;
+    let after = after.trim();
+    if !after.is_empty() && !after.starts_with('#') {
+        return Err(format!("has `{after}` after its reason"));
+    }
+    Ok((head.split_whitespace().collect(), reason))
+}
+
+fn checked_reason(reason: &str) -> Result<&str, String> {
     if reason.trim().is_empty() {
         return Err("needs a reason that is not empty".to_owned());
     }
     if reason.chars().any(char::is_control) {
         return Err("has a control character in its reason".to_owned());
     }
-    let [id, evidence, reason] = [id, evidence, reason.trim()].map(str::to_owned);
-    Ok(WaiverStep { line, differs, id, evidence, reason })
+    Ok(reason.trim())
 }
 
 fn parse_policy_target(

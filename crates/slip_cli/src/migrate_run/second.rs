@@ -36,7 +36,7 @@ use super::outside::{self, Held, Rows};
 use super::publication::Verdict;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
 use crate::args::DigestUse;
-pub(super) use digests::{Digested, Use, row_json as digest_row_json};
+pub(super) use digests::{Digested, NameText, Use, row_json as digest_row_json};
 use digests::{Digests, Kind as DigestKind, Records, Table};
 
 /// The count of [`Said::reading_only`] in the summary.
@@ -326,9 +326,8 @@ impl Covered {
         if said.unit != UnitVerdict::Equal {
             return Err(None);
         }
-        match rows::held(rows, hold) {
+        match digest_barred(rows, (closed_world, hold)) {
             Some(bar) => Err(Some(bar)),
-            None if !closed_world => Err(Some(NOT_CLOSED.to_owned())),
             None => Ok(Self(reader)),
         }
     }
@@ -356,6 +355,31 @@ fn not_confirmed(
             Covered::of(reader, answer, rows, hold).map_or_else(Some, |_| found(reader))
         }
     }
+}
+
+/// Why no outcome digest accepts a reader of which verify cannot decide `rows`,
+/// whatever it says; `None`: it can.
+fn digest_barred(rows: &OpenRows, (closed_world, hold): (bool, bool)) -> Option<String> {
+    rows::held(rows, hold).or_else(|| (!closed_world).then(|| NOT_CLOSED.to_owned()))
+}
+
+/// The rows for which the line `waive-class name-text` can accept a refused reader
+/// with the digest `said` (`spec/landed/migrate/WP-963.md` §2); none if it cannot.
+/// `rows` are those that verify cannot decide, if there are any, and `answer` is what
+/// the compiled comparison says, if it was asked.
+fn by_name_text(
+    said: &Digested,
+    (uses, closed_world, hold): (DigestUse, bool, bool),
+    rows: Option<&OpenRows>,
+    answer: Option<&Answer>,
+) -> NameText {
+    let compiled = match answer {
+        Some(Answer::Refused { strings, .. }) => *strings,
+        // Here a compiler checks what was accepted, and says nothing against this one.
+        Some(Answer::Same(_) | Answer::NotCompiled { .. }) | None => uses == DigestUse::Only,
+    };
+    let barred = rows.is_some_and(|rows| digest_barred(rows, (closed_world, hold)).is_some());
+    if compiled && !barred { said.name_text.clone() } else { NameText::default() }
 }
 
 /// What the comparison said of each image it was asked about.
@@ -513,6 +537,9 @@ pub(super) struct Refusal {
     pub digest: Option<Digested>,
     /// The first error line of the compiler, where it rejects the image.
     pub rejected: Option<String>,
+    /// The rows that differ by a name's text, if the line `waive-class name-text` can
+    /// accept the reader for them; else none ([`by_name_text`]).
+    pub name_text: NameText,
 }
 
 impl Refusal {
@@ -895,6 +922,18 @@ impl Second {
             let checked_digest = settled.accepted.contains(observer)
                 || self.digests.cross_check && unread && !undecided;
             let mut digest = digests.remove(observer);
+            let rows = said.undecided.get(observer).map(|u| &u.rows);
+            // No line accepts a reader that the cross-check does not confirm.
+            let confirmed = !self.digests.cross_check
+                || rows.is_none_or(|rows| {
+                    let answer = answers.get(observer);
+                    not_confirmed(*observer, answer, (rows, self.hold), found).is_none()
+                });
+            // The digest of a reader that reads no changed file is not asked.
+            let name_text = digest.as_ref().filter(|_| !unread && confirmed);
+            let name_text =
+                name_text.map(|digest| by_name_text(digest, how, rows, answers.get(observer)));
+            let name_text = name_text.unwrap_or_default();
             let words = digest.as_ref().map(Digested::words).unwrap_or_default();
             let of_check = if let Some(Answer::Refused {
                 why,
@@ -951,7 +990,15 @@ impl Second {
                 said.against.insert(*observer);
             }
             let (why, first, rejected) = (why.clone(), first.clone(), rejected.clone());
-            let of = Refusal { why, first, symbols: list, digest, rejected, ..Refusal::default() };
+            let of = Refusal {
+                why,
+                first,
+                symbols: list,
+                digest,
+                rejected,
+                name_text,
+                ..Refusal::default()
+            };
             // No option publishes a reader of which two judges say different things.
             if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);
@@ -1027,8 +1074,7 @@ impl Second {
             };
             out.table.add(observer, records, said.as_ref().map_err(|why| *why));
             if records != Records::Refused {
-                let said = said.map_or_else(Digested::unknown, |said| Digested::of(&said));
-                out.of.insert(id, said);
+                out.add(id, said);
             }
         }
         out
@@ -1221,6 +1267,17 @@ impl Images {
     pub fn undecided(&self, image: Digest) -> impl Iterator<Item = (Digest, bool)> {
         let said = self.said.get(&image).into_iter();
         said.flat_map(|said| said.undecided.iter().map(|(id, u)| (*id, u.open.is_none())))
+    }
+
+    /// Notes that a line of the steps file accepts `readers` of `image` by their
+    /// digests (WP-963). No compiler was asked about some of them.
+    pub fn note_name_text(&mut self, image: Digest, readers: impl Iterator<Item = Digest>) {
+        let Some(said) = self.said.get_mut(&image) else { return };
+        let asked = |id: &Digest| {
+            matches!(said.answers.get(id), Some(Answer::Same(_) | Answer::Refused { .. }))
+        };
+        let alone: Vec<_> = readers.filter(|id| !asked(id)).collect();
+        said.reading_only.extend(alone);
     }
 
     /// Whether the comparison was asked about every reader of `image`.
@@ -1722,6 +1779,7 @@ pub(super) mod tests {
                     differs: true,
                     rejected,
                     failed: false,
+                    strings: false,
                 }
             }
         }
@@ -1751,6 +1809,7 @@ pub(super) mod tests {
             differs: false,
             rejected: None,
             failed: false,
+            strings: false,
         }
     }
 

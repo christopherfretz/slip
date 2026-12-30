@@ -89,7 +89,9 @@ pub(crate) enum Answer {
     /// any, moved or not, and `nameless` what it is about besides. `differs`: the
     /// two sides are not the same. Otherwise there was no comparison, as for a
     /// command that does not compile or a symbol without a name, and nothing is
-    /// known. `failed`: the compiler gave no text for a side.
+    /// known. `failed`: the compiler gave no text for a side. `strings`: the
+    /// command's own compiler emits the same code, and the texts of string constants
+    /// alone differ.
     Refused {
         why: String,
         first: Option<String>,
@@ -101,6 +103,7 @@ pub(crate) enum Answer {
         /// The first error line of the compiler, where it rejects the image.
         rejected: Option<String>,
         failed: bool,
+        strings: bool,
     },
 }
 
@@ -113,8 +116,9 @@ impl Answer {
         symbols: SymbolList,
         differs: bool,
     ) -> Self {
-        let (first, rejected, failed) = (Some(first), None, false);
-        Self::Refused { why, first, movers, nameless, symbols, differs, rejected, failed }
+        let (first, rejected) = (Some(first), None);
+        let (failed, strings) = (false, false);
+        Self::Refused { why, first, movers, nameless, symbols, differs, rejected, failed, strings }
     }
 }
 
@@ -200,19 +204,21 @@ pub(super) struct Changed {
 
 impl Changed {
     fn refuse(&self, slot: &Slot, open: &str) -> Answer {
-        Self::refused(self.movers.clone(), &self.symbols, slot, open)
+        Self::refused(self.movers.clone(), &self.symbols, slot, open, &self.same)
     }
 
     /// The refusal for the text of `slot`, which is not accepted for the reason
-    /// `open`. `symbols` are all that have a changed text.
+    /// `open`. `symbols` are all that have a changed text, and `same` says which
+    /// compiler found that only texts changed.
     fn refused(
         movers: BTreeSet<Digest>,
         symbols: &BTreeSet<String>,
         slot: &Slot,
         open: &str,
+        same: &Same,
     ) -> Answer {
         let (before, after) = from_difference(&slot.before, &slot.after);
-        Self::refused_text((movers, symbols), &slot.place.entity, [&before, &after], open)
+        Self::refused_text((movers, symbols), &slot.place.entity, [&before, &after], open, same)
     }
 
     /// The same for a text that `user` uses first.
@@ -221,6 +227,7 @@ impl Changed {
         user: &str,
         [before, after]: [&str; 2],
         open: &str,
+        same: &Same,
     ) -> Answer {
         let why = format!(
             "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is not \
@@ -229,8 +236,19 @@ impl Changed {
         // A definition without a label has a name in brackets.
         let first = Some(user.to_owned()).filter(|entity| !entity.starts_with('('));
         let symbols = SymbolList::of(symbols, user, true);
-        let (nameless, differs, rejected, failed) = (Nameless::new(), true, None, false);
-        Answer::Refused { why, first, movers, nameless, symbols, differs, rejected, failed }
+        let (nameless, rejected) = (Nameless::new(), None);
+        let (differs, failed, strings) = (true, false, same.instead.is_none());
+        Answer::Refused {
+            why,
+            first,
+            movers,
+            nameless,
+            symbols,
+            differs,
+            rejected,
+            failed,
+            strings,
+        }
     }
 }
 
@@ -244,7 +262,7 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
         Verdict::Equal => return Settled::Said(Answer::Same(same)),
         Verdict::Strings { texts, movers, symbols } => {
             if let Err((open, slot)) = of_texts(&found.slots, accepted) {
-                return Settled::Said(Changed::refused(movers, &symbols, slot, open.why()));
+                return Settled::Said(Changed::refused(movers, &symbols, slot, open.why(), &same));
             }
             if let Some(text) = lost {
                 let user = text.user.as_deref().unwrap_or("(no label)");
@@ -254,6 +272,7 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
                     user,
                     texts,
                     Open::NoSlot.why(),
+                    &same,
                 ));
             }
             let same = Same { texts: texts.into_iter().map(Printed::of).collect(), ..same };
@@ -289,7 +308,8 @@ const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 fn refused(no: impl Into<NoSide>) -> Answer {
     let (first, movers, nameless, symbols) = Default::default();
     let NoSide { why, rejected, failed } = no.into();
-    Answer::Refused { why, first, movers, nameless, symbols, differs: false, rejected, failed }
+    let (differs, strings) = (false, false);
+    Answer::Refused { why, first, movers, nameless, symbols, differs, rejected, failed, strings }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
