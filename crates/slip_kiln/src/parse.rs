@@ -2428,8 +2428,9 @@ mod tests {
     // WP-6865 (413, the places an argument-dependent lookup left unsearched),
     // WP-5787 (414, the attributes that were dropped and what pragmas and
     // file-scope `asm` can do), WP-6895 (415, a pragma that names a symbol
-    // and changed no declaration), and WP-6909 (416, the classes that a
-    // recording notes, schema hash only).
+    // and changed no declaration), WP-6909 (416, the classes that a
+    // recording notes, schema hash only), and WP-6958 (417, the warning for
+    // a macro right after a literal, schema hash only).
     fn pch_load_note(base: &std::path::Path, pch_path: &std::path::Path) -> String {
         use std::io;
         use std::sync::{Arc, Mutex};
@@ -2509,7 +2510,7 @@ mod tests {
 
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-416");
+        let base = test_dir("pch-417");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -2528,12 +2529,12 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &416u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x54bb_636d_60ea_a996u64.to_le_bytes());
+        assert_eq!(&header[..4], &417u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x9a04_300e_5da0_46f8u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
         // The attempt-evidence policy is "6" since format 352 (WP-548). Verify that
-        // the current PCH is loaded while stale format 415 and policy "5"
+        // the current PCH is loaded while stale format 416 and policy "5"
         // snapshots are not reused.
         let attempt_policy = b"written-reference attempt evidence";
         assert!(
@@ -2544,19 +2545,19 @@ mod tests {
         let fresh_note = pch_load_note(&base, &output);
         assert!(
             fresh_note.contains("snapshot matches; restoring it"),
-            "expected current format 416 PCH to be used, got:\n{fresh_note}"
+            "expected current format 417 PCH to be used, got:\n{fresh_note}"
         );
 
-        let old_pch = base.join("p_old_415.pch");
+        let old_pch = base.join("p_old_416.pch");
         let stale_ver = rewrite_pch_snapshot_section(&bytes, |sec| {
-            sec[8..12].copy_from_slice(&415u32.to_le_bytes());
+            sec[8..12].copy_from_slice(&416u32.to_le_bytes());
         });
         std::fs::write(&old_pch, &stale_ver).unwrap();
         let old_ver_note = pch_load_note(&base, &old_pch);
         assert!(
-            old_ver_note.contains("not used: its section has format version 415, expected 416")
+            old_ver_note.contains("not used: its section has format version 416, expected 417")
                 && !old_ver_note.contains("snapshot matches; restoring it"),
-            "expected stale format 415 PCH not to be reused, got:\n{old_ver_note}"
+            "expected stale format 416 PCH not to be reused, got:\n{old_ver_note}"
         );
 
         let old_pol_pch = base.join("p_old_pol5.pch");
