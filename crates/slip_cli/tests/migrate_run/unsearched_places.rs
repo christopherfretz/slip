@@ -9,6 +9,8 @@ use super::*;
 
 #[path = "unsearched_places/by_name.rs"]
 mod by_name;
+#[path = "unsearched_places/zz_wp1006.rs"]
+mod zz_wp1006;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const CLOSED: [&str; 2] = [ENGINE, "--closed-world"];
