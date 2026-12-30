@@ -2257,17 +2257,31 @@ impl ImageLookupError {
     }
 }
 
+/// Whether the site uses an entity that stays in an unnamed namespace and is not
+/// local to the translation unit ([`slip_digest::query::is_tu_local`]). The first
+/// declaration says where the entity is: one that is declared outside before is
+/// found there under its written name. A declarator is no use, it keeps its name.
+fn uses_shared_stayer(ask: &Ask<'_>, side: Side) -> bool {
+    let ast = ask.unit.ast();
+    let entity = ast.written_refs.get(ask.anchor).entity;
+    side == Side::S
+        && !function_or_variable_declarator(ast, ask.terminal)
+        && entity.and_then(|e| ast.redecls_of(e).last()).is_some_and(|first| {
+            ast.in_anonymous_namespace(first) && !slip_digest::query::is_tu_local(ast, first)
+        })
+}
+
 /// The view's path in the image (row 111): its own names for a view that
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
 /// root for a view that moves (`M`). An unnamed namespace has no component
 /// ([`ImageLookupError::Unnamed`]), and a view in one that does not move has
-/// no path here. The path and its lookup are separate so D-1 can pass a known
+/// a path here only for [`uses_shared_stayer`]. The path and its lookup are separate so D-1 can pass a known
 /// spelling to the post-parse judge.
 fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why> {
     let ast = ask.unit.ast();
     let mut path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
     let unnamed = path.iter().any(|c| c.name.is_none());
-    if unnamed && side != Side::M {
+    if unnamed && side != Side::M && !uses_shared_stayer(ask, side) {
         return Err(Reason::UnnamedView.into());
     }
     path.retain(|c| c.name.is_some());
@@ -2278,9 +2292,13 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
     match side {
         Side::S | Side::Out => {
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
-            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
-                .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup));
+            let lookup = if unnamed {
+                Err(ImageLookupError::Unnamed)
+            } else {
+                resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                    .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
+                    .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup))
+            };
             let components = path
                 .iter()
                 .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })
