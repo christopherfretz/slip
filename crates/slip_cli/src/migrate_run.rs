@@ -98,6 +98,7 @@ pub(crate) mod command_files;
 mod outside;
 mod repairs;
 mod requal_chains;
+pub(crate) mod reread;
 mod rollback;
 mod second;
 mod spelling_query;

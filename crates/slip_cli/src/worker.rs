@@ -122,6 +122,9 @@ pub struct MapTask {
     /// When set, a job counts what its unit starts and does nothing else
     /// ([`crate::census`]).
     start_up_census: Option<std::path::PathBuf>,
+    /// When set, a job reads the definition sets of its reader again and does
+    /// nothing else.
+    reread: Option<crate::migrate_run::reread::Rereader>,
     /// The transform thread of a script request (`docs/wp/WP-092.md` rule
     /// 2), started at its first job.
     script: transform::ScriptThread,
@@ -407,6 +410,9 @@ impl Task for MapTask {
         }
         if let Some(dir) = &self.start_up_census {
             return crate::census::job(dir, &job.observer, job.round);
+        }
+        if let Some(reread) = &mut self.reread {
+            return reread.job(&job.observer, job.round);
         }
         let store = open_store(&mut self.store, job)?;
         let base_img = match job.base_image {
@@ -2063,6 +2069,10 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.map.start_up_census.clone_from(&args.start_up_census);
+    if let (Some(dir), Some(rule)) = (&args.migrate_reread, &task.map.survey_rule) {
+        task.map.reread =
+            Some(crate::migrate_run::reread::Rereader::new(dir.clone(), rule.clone()));
+    }
     task.verify.closed_world = args.closed_world;
     task.verify.declared_world = args.closed_world_declared;
     if let Err(e) = task.verify.configure_diagnostics(args) {
