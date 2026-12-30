@@ -1799,6 +1799,97 @@ impl Drop for HeartbeatGateWriter {
     }
 }
 
+/// Collects the gate's output, and makes the file `seen` once `until` is in it.
+struct SeenWriter {
+    buf: Vec<u8>,
+    until: &'static str,
+    seen: PathBuf,
+}
+impl std::io::Write for SeenWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        if !self.seen.exists() && String::from_utf8_lossy(&self.buf).contains(self.until) {
+            std::fs::write(&self.seen, "")?;
+        }
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Runs a binary that does `before`, then waits until the gate's output has `until` (for a
+/// minute at most, so that a missing report fails the test), then does `after`.
+fn reported_run(name: &str, before: &str, until: &'static str, after: &str) -> String {
+    let f = Fixture::new(&format!("wp999-{name}"));
+    let seen = f.path("seen");
+    let wait = format!(
+        "n=0; while [ ! -e '{}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done",
+        seen.display()
+    );
+    let binary = script(&f, &format!("bin/{name}"), &format!("{before}\n{wait}\n{after}\n"));
+    let mut out = SeenWriter { buf: Vec::new(), until, seen };
+    let mut opts = RunOptions::new(1);
+    opts.scratch_base = Some(f.root());
+    opts.report_every = Some(Duration::from_millis(300));
+    let specs = vec![spec_for(name, binary)];
+    let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+    let text = String::from_utf8(out.buf).unwrap();
+    assert!(summary.ok, "{text}");
+    text
+}
+
+/// WP-999 (spec/harness.md §2.1): what a binary wrote so far, and the test that it does not
+/// end, are in the gate's output while it runs. It is not stopped, and it passes.
+#[test]
+fn wp999_a_binary_that_does_not_end_is_reported_while_it_runs() {
+    let named = "tests of `hangs` that started and did not end: area::hangs\n";
+    let before = "echo 'test ends ... ok'\n\
+                  echo 'test area::hangs has been running for over 60 seconds'\n\
+                  echo 'a word on stderr' >&2";
+    let text = reported_run("hangs", before, named, "echo 'test area::hangs ... ok'");
+    let (report, after) = text.split_once(named).unwrap_or_else(|| panic!("no report: {text}"));
+    for line in [
+        "test `hangs` has not ended after ",
+        "  | test ends ... ok\n",
+        "  | test area::hangs has been running for over 60 seconds\n",
+        "  | a word on stderr\n",
+    ] {
+        assert!(report.contains(line), "{line}: {text}");
+    }
+    assert!(!report.contains("test area::hangs ... ok"), "reported after the end: {text}");
+    assert!(after.contains("test area::hangs ... ok"), "{text}");
+}
+
+/// WP-999: a report has the last 200 lines of a stream, and says how many there are.
+#[test]
+fn wp999_a_report_has_the_last_200_lines() {
+    let before = "i=1; while [ $i -le 250 ]; do echo \"line $i.\"; i=$((i + 1)); done";
+    let until = "  stdout, 200 of 250 line(s):\n";
+    let text = reported_run("writes", before, until, "");
+    let (_, report) = text.split_once(until).unwrap_or_else(|| panic!("no report: {text}"));
+    let lines: Vec<_> = report.lines().take_while(|line| line.starts_with("  | ")).collect();
+    assert_eq!((lines.len(), lines[0], lines[199]), (200, "  | line 51.", "  | line 250."));
+    assert!(report.contains("did not end: none named in its output"), "{text}");
+}
+
+/// WP-999: the forms in which libtest names a test before it ends.
+#[test]
+fn wp999_the_unfinished_tests_are_read_from_libtest_lines() {
+    let of = |text: &str| test_runner::unfinished_tests(text.as_bytes());
+    let long = |name: &str| format!("test {name} has been running for over 60 seconds\n");
+    assert!(of("running 2 tests\ntest a ... ok\ntest b ... ignored, why\n").is_empty());
+    assert_eq!(of(&format!("{}{}test a ... ok\n", long("a"), long("m::b"))), ["m::b"]);
+    assert!(of(&format!("{}test a - should panic ... ok\n", long("a"))).is_empty());
+    assert!(of(&format!("{}test a ... FAILED\n", long("a"))).is_empty());
+    // One thread: the name comes first, and the result ends the line.
+    assert_eq!(of("test a ... ok\ntest b ... "), ["b"]);
+    assert_eq!(of("test b ... a word\nand more\n"), ["b"]);
+    assert_eq!(of(&format!("test b ... {}", long("b"))), ["b"]);
+    assert!(of("test b ... a word\nok\n").is_empty());
+    assert_eq!(of("test b ... a word\ntest c ... "), ["c"]);
+}
+
 fn tr_panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
         .downcast_ref::<String>()

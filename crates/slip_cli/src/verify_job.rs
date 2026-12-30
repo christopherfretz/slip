@@ -48,7 +48,9 @@ use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
-use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, new_names, one_new_name};
+use slip_model::fresh_name::{
+    FreshCondition, FreshName, FreshState, OneName, new_names, one_new_name,
+};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::MigrateRule;
@@ -107,6 +109,9 @@ pub struct Params {
     /// image has a lookup that is not whole for the move is `unverifiable`
     /// (`spec/verify.md` §5.2 step 2, WP-905).
     pub moved: Option<MigrateRule>,
+    /// The run is one of `slip rename` (`--rename-request`): its one rule may be
+    /// that of a namespace (`one_new_name`). A migration never says so.
+    pub rename_request: bool,
     /// Whether the front end digests what the source and the image of such a
     /// reader resolve to, and compares the two (section 59, WP-953).
     pub outcome_digest: bool,
@@ -352,7 +357,7 @@ impl VerifyWalk<'_> {
             && let Some((overlay, read)) = overlay
         {
             let declared = &self.params.declared;
-            post.fresh_name = fresh_name(unit, declared.rules(), overlay, &post);
+            post.fresh_name = fresh_name(unit, self.params, overlay, &post);
             if post.fresh_name.is_none() {
                 post.fresh_names = fresh_names(unit, declared, overlay, &read, &post);
             }
@@ -366,12 +371,12 @@ impl VerifyWalk<'_> {
 /// of the image say of the two names. By itself it accepts nothing.
 fn fresh_name(
     unit: &slip_kiln::Unit<'_>,
-    rules: &RuleTable,
+    params: &Params,
     overlay: &Overlay,
     post: &Post,
 ) -> Option<FreshName> {
-    let (was, now) = one_new_name(rules)?;
-    Some(fresh_facts(unit, (was, now), overlay, post))
+    let name = one_new_name(params.declared.rules(), params.rename_request)?;
+    Some(fresh_facts(unit, name, overlay, post))
 }
 
 /// Whether an edit wrote `[lo, hi)` of the image's file at `path`.
@@ -390,12 +395,12 @@ fn wrote(overlay: &Overlay, path: &[u8], lo: u64, hi: u64) -> bool {
 
 fn fresh_facts(
     unit: &slip_kiln::Unit<'_>,
-    (was, now): (&str, &str),
+    OneName { was, now, namespace }: OneName<'_>,
     overlay: &Overlay,
     post: &Post,
 ) -> FreshName {
     let wrote = |path: &[u8], lo: u64, hi: u64| wrote(overlay, path, lo, hi);
-    let rename = slip_kiln::fresh_name::Rename { was, now, wrote: &wrote };
+    let rename = slip_kiln::fresh_name::Rename { was, now, namespace, wrote: &wrote };
     let mut facts = slip_kiln::fresh_name::facts(unit, &rename);
     facts.keys = post.substitutions;
     let spellings = post.spellings.as_ref().map(|(s, _)| s);
@@ -430,7 +435,9 @@ fn fresh_names(
     let of_reader: Vec<_> =
         names.iter().filter(|n| n.rules.iter().any(|&r| used(r)) || edited(n.now)).collect();
     let facts = |n: &&slip_model::fresh_name::NewName<'_>| {
-        let mut facts = fresh_facts(unit, (n.was, n.now), overlay, post);
+        // No line of a batch is of a namespace.
+        let name = OneName { was: n.was, now: n.now, namespace: false };
+        let mut facts = fresh_facts(unit, name, overlay, post);
         let why = if !n.one_scope {
             "the rename is of entities of several scopes"
         } else if of_reader.iter().any(|o| o.was == n.was && o.now != n.now) {
@@ -1003,6 +1010,7 @@ pub(crate) fn post_walk_parse_options(declared: &Declared) -> ParseOptions<'stat
 /// Production [`ParseOptions`] for `overlay_walk` (WP-482).
 pub(crate) fn overlay_walk_parse_options<'a>(
     declared: &Declared,
+    rename_request: bool,
     loaded: &'a Loaded<'a>,
     edits: &[MarkableEdit],
 ) -> ParseOptions<'a> {
@@ -1020,7 +1028,7 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     options.resolve_skipped_includes |= !declared.rules().is_empty();
     // Section 71 reads the names of the declarations too (WP-948).
     options.decl_extents_only |= obligated
-        || one_new_name(declared.rules()).is_some()
+        || one_new_name(declared.rules(), rename_request).is_some()
         || new_names(declared.rules()).is_some_and(|names| names.len() > 1);
     options
 }
@@ -1349,7 +1357,8 @@ fn overlay_walk(
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
         let obligated = l.overlay().obligation_count() != 0;
-        let mut options = overlay_walk_parse_options(&params.declared, l, &edits);
+        let mut options =
+            overlay_walk_parse_options(&params.declared, params.rename_request, l, &edits);
         if observation.is_some() {
             options.written = true;
             options.odr_uses = true;
@@ -4010,6 +4019,7 @@ mod tests {
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
                 moved: None,
+                rename_request: false,
                 outcome_digest: false,
                 spelling_query: SpellingQuery::Off,
                 symbols: None,
@@ -4091,6 +4101,7 @@ mod tests {
             declared,
             image: Image::overlay(id, overlay.into()),
             moved: None,
+            rename_request: false,
             outcome_digest: false,
             spelling_query: SpellingQuery::Off,
             symbols: None,
@@ -4231,6 +4242,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 declared: declared.clone(),
                 image: Image::new(vec![map.clone()]).unwrap(),
                 moved: None,
+                rename_request: false,
                 outcome_digest: false,
                 spelling_query: SpellingQuery::Off,
                 symbols: None,

@@ -316,6 +316,9 @@ fn verify(
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
     verify_cmd::push_declared_world(&mut worker.args, input.plan);
+    if input.transform.kind == TransformKind::Rename {
+        worker.args.push("--rename-request".into());
+    }
     let diagnostics = verify_cmd::diagnostic_dir(
         store,
         &mut worker.args,
@@ -958,22 +961,22 @@ pub(crate) fn main(
 }
 
 /// The premise of the fresh-name rule (`spec/landed/verify/WP-948.md`): the
-/// run is one rename request, of an entity or an overload set, and exempts no
-/// key and no token.
+/// run is one rename request, of an entity, an overload set or a namespace, and
+/// exempts no key and no token.
 ///
 /// Of a batch of renames (WP-1005) only that no key is exempted: the worker
 /// says the rest of each rename in each reader. It does so where the rules
 /// have several new names; with one, the premise is that of one rename.
 fn is_fresh_name_run(transform: &Transform, declared: &Declared) -> bool {
     let several = !transform.batch.is_empty()
-        && slip_model::fresh_name::one_new_name(declared.rules()).is_none();
+        && slip_model::fresh_name::one_new_name(declared.rules(), true).is_none();
     if several { declared.changed().is_empty() } else { one_rename(transform.kind, declared) }
 }
 
 /// [`is_fresh_name_run`] of one rename.
 fn one_rename(kind: TransformKind, declared: &Declared) -> bool {
     kind == TransformKind::Rename
-        && slip_model::fresh_name::one_new_name(declared.rules()).is_some()
+        && slip_model::fresh_name::one_new_name(declared.rules(), true).is_some()
         && declared.changed().is_empty()
         && declared.tokens().is_empty()
 }
@@ -1019,5 +1022,19 @@ mod fresh_name_tests {
             let two = declared(vec![f(1), other], Vec::new());
             assert!(!one_rename(TransformKind::Rename, &two));
         }
+    }
+
+    /// WP-998: a migration of the same scope has a rule like the one of a
+    /// namespace's rename. Only the request tells them apart.
+    #[test]
+    fn wp998_the_rule_of_a_namespace_counts_in_a_rename_request() {
+        let n = Parent::Unit(Digest([7; 32]));
+        let space = Rule { kind: KeyKind::Namespace, disc: None, ..rule(n, "a", "b", 1) };
+        let one = declared(vec![space.clone()], Vec::new());
+        assert!(one_rename(TransformKind::Rename, &one));
+        assert!(!one_rename(TransformKind::Script, &one));
+        // Beside another rule it is not that of a rename.
+        let two = declared(vec![space, rule(n, "a", "b", 1)], Vec::new());
+        assert!(!one_rename(TransformKind::Rename, &two));
     }
 }

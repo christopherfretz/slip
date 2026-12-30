@@ -407,9 +407,9 @@ impl Covered {
 }
 
 /// Whether the digest judges a move: with `only`, in a closed world
-/// (`spec/landed/migrate/WP-984.md`). The one place that says it: whether the compilers of
-/// the readers are looked up, what becomes of a reader and what is reported ask here, each
-/// with the world of the plan ([`every_build_is_seen`]).
+/// (`spec/landed/migrate/WP-984.md`). The one place that says whether the digest judges a run,
+/// by the world of the plan ([`every_build_is_seen`]). The look-up of the compilers and the
+/// report ask it; what becomes of a reader is decided by the option and the same premise.
 fn digest_judges((uses, closed_world, _): (DigestUse, bool, bool)) -> bool {
     uses == DigestUse::Only && closed_world
 }

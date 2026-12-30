@@ -66,6 +66,14 @@ pub const DEFAULT_CI_EST_RSS_KB: u64 = 2 * 1024 * 1024;
 /// Default interval between periodic "still running" heartbeat lines.
 pub const DEFAULT_HEARTBEAT: Duration = Duration::from_mins(1);
 
+/// How long a binary of the `test` step runs before the gate prints what it wrote so far,
+/// and between two such reports (WP-999, spec/harness.md §2.1). The longest binary of the
+/// step takes two minutes in the hosted gate, whose job is cut after fifteen.
+pub const TEST_STEP_REPORT_EVERY: Duration = Duration::from_mins(5);
+
+/// The lines of a binary's output that such a report has at most, of each stream.
+pub const REPORT_LINES: usize = 200;
+
 /// Unique per-run counter for scratch output directories.
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -544,6 +552,10 @@ pub struct RunOptions<'a> {
     /// descendants', passes it is killed and fails ([`FailureReason::RssCap`]);
     /// `xtask`'s own binaries are exempt (spec/harness.md §2.1).
     pub rss_cap_kb: Option<u64>,
+    /// After each such time that a binary runs, what it wrote so far is printed, with the
+    /// tests that started and did not end ([`unfinished_tests`]). It is not stopped, and
+    /// its result does not change. `None`: no such report.
+    pub report_every: Option<Duration>,
 }
 
 impl RunOptions<'_> {
@@ -555,6 +567,7 @@ impl RunOptions<'_> {
             filter_show_output: false,
             base_env: &[],
             rss_cap_kb: None,
+            report_every: None,
         }
     }
 }
@@ -1576,6 +1589,7 @@ fn run_scheduler_loop(
 
     std::thread::scope(|scope| {
         let mut active: BTreeMap<usize, (String, Instant)> = BTreeMap::new();
+        let mut reports: BTreeMap<usize, u32> = BTreeMap::new();
         let mut next_job_id: usize = 0;
         let mut token_req: Option<jobserver::Request> = None;
 
@@ -1649,6 +1663,9 @@ fn run_scheduler_loop(
             if !active.is_empty() && last_heartbeat.elapsed() >= heartbeat {
                 write_heartbeat(out, run_start.elapsed(), results.len(), total, &active);
                 last_heartbeat = Instant::now();
+            }
+            if let Some(every) = opts.report_every {
+                report_long_runs(out, every, &active, &mut reports, scratch_path);
             }
         }
         drop(token_req);
@@ -1752,6 +1769,109 @@ fn write_heartbeat(
     let _ = out.flush();
 }
 
+/// Reports each binary of `active` that has run for `every` since it started or since its
+/// last report. `reports` has the number of reports of each job.
+fn report_long_runs(
+    out: &mut dyn Write,
+    every: Duration,
+    active: &BTreeMap<usize, (String, Instant)>,
+    reports: &mut BTreeMap<usize, u32>,
+    scratch_path: &Path,
+) {
+    for (job_id, (name, started)) in active {
+        let (elapsed, done) = (started.elapsed(), reports.entry(*job_id).or_default());
+        if elapsed >= every.saturating_mul(*done + 1) {
+            *done += 1;
+            let read = |stream: &str| std::fs::read(capture_path(scratch_path, *job_id, stream));
+            write_long_run(out, name, elapsed, &read("stdout"), &read("stderr"));
+        }
+    }
+}
+
+fn write_long_run(
+    out: &mut dyn Write,
+    name: &str,
+    elapsed: Duration,
+    stdout: &std::io::Result<Vec<u8>>,
+    stderr: &std::io::Result<Vec<u8>>,
+) {
+    let _ = writeln!(
+        out,
+        "test `{name}` has not ended after {:.0}s; its output so far:",
+        elapsed.as_secs_f64()
+    );
+    for (stream, read) in [("stdout", stdout), ("stderr", stderr)] {
+        match read {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(bytes);
+                let lines: Vec<&str> = text.lines().collect();
+                let from = lines.len().saturating_sub(REPORT_LINES);
+                let _ =
+                    writeln!(out, "  {stream}, {} of {} line(s):", lines.len() - from, lines.len());
+                for line in &lines[from..] {
+                    let _ = writeln!(out, "  | {line}");
+                }
+            }
+            Err(err) => {
+                let _ = writeln!(out, "  {stream}: cannot be read: {err}");
+            }
+        }
+    }
+    let unfinished = stdout.as_ref().map(|bytes| unfinished_tests(bytes)).unwrap_or_default();
+    let names = if unfinished.is_empty() {
+        "none named in its output".to_owned()
+    } else {
+        unfinished.join(", ")
+    };
+    let _ = writeln!(out, "  tests of `{name}` that started and did not end: {names}");
+    let _ = out.flush();
+}
+
+/// The tests that the output of a libtest binary shows as started and not as ended, in the
+/// order in which it names them. With one thread libtest writes `test <name> ... ` when a
+/// test starts. With more it names a test when that ends, and before only with the line
+/// `test <name> has been running for over 60 seconds`.
+pub fn unfinished_tests(stdout: &[u8]) -> Vec<String> {
+    const LONG: &str = " has been running for over ";
+    let text = String::from_utf8_lossy(stdout);
+    let mut open: Vec<String> = Vec::new();
+    // The test whose line has no result yet: libtest runs one at a time then.
+    let mut waits: Option<String> = None;
+    let ended = |rest: &str| ["ok", "FAILED", "ignored"].iter().any(|end| rest.starts_with(end));
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("test ") else {
+            // The result comes alone where the test wrote to the line itself.
+            if ended(line)
+                && let Some(name) = waits.take()
+            {
+                open.retain(|one| *one != name);
+            }
+            continue;
+        };
+        // With one thread the notice of the 60 seconds follows on the line of the test.
+        if let Some((name, _)) = rest.split_once(LONG).filter(|(name, _)| !name.contains(" ...")) {
+            if !open.iter().any(|one| one == name) {
+                open.push(name.to_owned());
+            }
+        } else if let Some((name, result)) = rest.split_once(" ...") {
+            let name = name.split(" - ").next().unwrap_or(name);
+            if let Some(before) = waits.take() {
+                open.retain(|one| *one != before);
+            }
+            open.retain(|one| one != name);
+            if !ended(result.trim_start()) {
+                open.push(name.to_owned());
+                waits = Some(name.to_owned());
+            }
+        }
+    }
+    open
+}
+
+fn capture_path(scratch_dir: &Path, job_id: usize, stream: &str) -> PathBuf {
+    scratch_dir.join(format!("job-{job_id}.{stream}"))
+}
+
 /// What one run of a binary left: its output, its status (or why there
 /// is none) and the gate's own refusal.
 struct Ran {
@@ -1783,8 +1903,8 @@ fn execute_one(
     scratch_dir: &Path,
     job_id: usize,
 ) -> Ran {
-    let out_path = scratch_dir.join(format!("job-{job_id}.stdout"));
-    let err_path = scratch_dir.join(format!("job-{job_id}.stderr"));
+    let out_path = capture_path(scratch_dir, job_id, "stdout");
+    let err_path = capture_path(scratch_dir, job_id, "stderr");
     let (mut out_file, mut err_file) =
         match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
             Ok(files) => files,

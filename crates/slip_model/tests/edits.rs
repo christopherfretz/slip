@@ -2402,6 +2402,7 @@ fn transform_round_trip() {
         (TargetKind::Variable, 2, "variable"),
         (TargetKind::Class, 3, "class"),
         (TargetKind::AnyWithClass, 4, "any_with_class"),
+        (TargetKind::Namespace, 5, "namespace"),
     ] {
         let mut t = rename_request();
         t.rename.as_mut().unwrap().kind = kind;
@@ -2571,7 +2572,7 @@ fn transform_rename_names() {
 fn transform_structural() {
     let bytes = rename_bytes();
     for (at, from, to) in
-        [(18, 1, 3), (18, 1, 0), (31, 1, 2), (32, 1, 2), (38, 1, 5), (41, 0, 3), (42, 0, 2)]
+        [(18, 1, 3), (18, 1, 0), (31, 1, 2), (32, 1, 2), (38, 1, 6), (41, 0, 3), (42, 0, 2)]
     {
         assert_eq!(
             error(Transform::from_bytes(&patch(&bytes, at, from, to))),

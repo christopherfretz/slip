@@ -42,12 +42,12 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip units --plan <id> --fields --diff <KeyId> --round <verify round>
                   [--store <dir>] [--observer <id> | --only <substring>... [--limit <n>]]
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
-                  (--from <qualified name> --to <identifier> [--kind function|variable|class]
+                  (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
                    [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [the store, selection, memory, timeout and worker options of parse]
-       slip rename --from <qualified name> --to <identifier> [--kind function|variable|class]
+       slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
                   [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
@@ -381,7 +381,7 @@ pub enum MapTransform {
 pub struct RenameTarget {
     pub from: OsString,
     pub to: OsString,
-    /// `--kind function|variable|class`; `None`: any of them.
+    /// `--kind function|variable|class|namespace`; `None`: any of the first three.
     pub kind: Option<slip_model::transform::TargetKind>,
     /// Each `--free-in`, as given (`spec/edits.md` §9.5; WP-943).
     pub free_in: Vec<OsString>,
@@ -664,6 +664,8 @@ pub struct WorkerArgs {
     /// `--closed-world-declared`: the plan declares its closed world,
     /// whichever observers the verify phase selected (WP-242).
     pub closed_world_declared: bool,
+    /// `--rename-request`: `Params::rename_request` of every verify job.
+    pub rename_request: bool,
     pub worker_jobs: u64,
     pub worker_stack: u64,
     /// `--findings`: `limit` of every verify job the worker serves.
@@ -797,6 +799,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--closed-world-declared",
+    "--rename-request",
     "--placement-assumptions",
     "--no-old-spelling-aliases",
     "--assert-flatten-i4",
@@ -1427,7 +1430,7 @@ fn plan_or_db(values: &Values, command: &str) -> Result<PlanSource, UsageError> 
     }
 }
 
-/// `--kind function|variable|class` (`spec/edits.md` §3).
+/// `--kind function|variable|class|namespace` (`spec/edits.md` §3).
 fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKind>, UsageError> {
     use slip_model::transform::TargetKind;
     match values.one("--kind").map(|v| v.to_str()) {
@@ -1435,8 +1438,9 @@ fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKi
         Some(Some("function")) => Ok(Some(TargetKind::Function)),
         Some(Some("variable")) => Ok(Some(TargetKind::Variable)),
         Some(Some("class")) => Ok(Some(TargetKind::Class)),
+        Some(Some("namespace")) => Ok(Some(TargetKind::Namespace)),
         Some(v) => usage(format!(
-            "`--kind`: `{}` is not `function`, `variable` or `class`",
+            "`--kind`: `{}` is not `function`, `variable`, `class` or `namespace`",
             v.unwrap_or("<not UTF-8>")
         )),
     }
@@ -2135,6 +2139,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-pre",
             "--closed-world",
             "--closed-world-declared",
+            "--rename-request",
             "--start-up-census",
             "--symbols-from",
             "--symbols-to",
@@ -2144,6 +2149,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--survey-cover-records",
             "--closed-world",
             "--closed-world-declared",
+            "--rename-request",
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-ladders",
@@ -2210,6 +2216,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::Worker(WorkerArgs {
         closed_world: values.flag("--closed-world"),
         closed_world_declared: values.flag("--closed-world-declared"),
+        rename_request: values.flag("--rename-request"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),

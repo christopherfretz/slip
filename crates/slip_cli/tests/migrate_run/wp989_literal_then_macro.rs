@@ -69,8 +69,11 @@ fn wp989_where_clang_compiles_the_source_is_refused() {
     }
 }
 
-/// The condition is that the macro is defined at that place. If it is not, the front end
-/// has an error, as g++ has: the name is taken as the suffix of the literal.
+/// The condition is a macro defined there whose name does not start with `_` and is no
+/// standard literal suffix (s, sv, h, min, ms, us, ns, il, i; from C++20 d, y); g++ accepts
+/// it, Clang does not. A macro such as `__FILE__`, `__PRI64_PREFIX` or `h` is still read as a
+/// suffix, so the unit is refused. If no macro is defined there, the front end has an error,
+/// as g++ has: the name is taken as the suffix of the literal.
 #[test]
 fn wp989_a_name_that_is_no_macro_is_an_error() {
     let header = HEADER.replace("#define VFMT_LU", "#define VFMT_LX");

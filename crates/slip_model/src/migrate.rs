@@ -726,16 +726,18 @@ pub enum RenameKind {
     Class,
     Function,
     Variable,
+    Namespace,
 }
 
 impl RenameKind {
-    pub const ALL: [Self; 3] = [Self::Class, Self::Function, Self::Variable];
+    pub const ALL: [Self; 4] = [Self::Class, Self::Function, Self::Variable, Self::Namespace];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Class => "class",
             Self::Function => "function",
             Self::Variable => "variable",
+            Self::Namespace => "namespace",
         }
     }
 
@@ -745,6 +747,7 @@ impl RenameKind {
             Self::Class => matches!(key, KeyKind::Class | KeyKind::ClassTemplate),
             Self::Function => matches!(key, KeyKind::Function | KeyKind::FunctionTemplate),
             Self::Variable => matches!(key, KeyKind::Variable | KeyKind::VariableTemplate),
+            Self::Namespace => key == KeyKind::Namespace,
         }
     }
 }
@@ -891,7 +894,10 @@ fn parse_rename(line: usize, rest: &str) -> Result<RenameStep, String> {
     let kind = kind
         .map(|word| {
             known(word).ok_or_else(|| {
-                format!("`rename` of a `{word}`: the kind is `class`, `function` or `variable`")
+                format!(
+                    "`rename` of a `{word}`: the kind is `class`, `function`, \
+                         `variable` or `namespace`"
+                )
             })
         })
         .transpose()?;

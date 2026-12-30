@@ -192,6 +192,16 @@ pub fn rename_request(
         }
         names.push(name);
     }
+    // Two namespaces of one name in one scope are one namespace, also when no
+    // reader sees both: the new name must be free in the scope for every
+    // reader, not only for those that see the target (WP-998).
+    if let Some(r) = &request.rename
+        && r.kind == TargetKind::Namespace
+        && let [scope @ .., _] = r.target.as_slice()
+        && !scope.is_empty()
+    {
+        names.push(scope.to_vec());
+    }
     names.sort_unstable();
     names.dedup();
     if let Some(r) = &mut request.rename {
@@ -381,14 +391,21 @@ pub(crate) fn request_of_input(
     let steps = slip_model::migrate::rename_lines(text).map_err(|(line, why)| usage(line, &why))?;
     let mut requests = Vec::with_capacity(steps.len());
     for s in &steps {
+        let kind = match s.kind {
+            None => None,
+            Some(RenameKind::Class) => Some(TargetKind::Class),
+            Some(RenameKind::Function) => Some(TargetKind::Function),
+            Some(RenameKind::Variable) => Some(TargetKind::Variable),
+            Some(RenameKind::Namespace) => {
+                let why = "`rename` of a `namespace`: the kind is `class`, `function` or \
+                           `variable` here; rename a namespace with `--kind namespace`";
+                return Err(usage(s.line, why));
+            }
+        };
         let target = args::RenameTarget {
             from: s.from.clone().into(),
             to: s.to.clone().into(),
-            kind: s.kind.map(|k| match k {
-                RenameKind::Class => TargetKind::Class,
-                RenameKind::Function => TargetKind::Function,
-                RenameKind::Variable => TargetKind::Variable,
-            }),
+            kind,
             free_in: free_in.clone(),
         };
         let request = request_of(&target, options).map_err(|e| match e {
