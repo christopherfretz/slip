@@ -8,8 +8,7 @@
 //! change any such declaration's identity, isolate the exact moving culprits,
 //! and refuse with `Reason::LinkageIdentity` pinning them.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::display_name;
 use slip_digest::query::Keys;
@@ -19,9 +18,11 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
+};
 use slip_kiln::kiln::source::{FileId, SourceManager};
-use slip_kiln::linkage_deps::{Asked, NotAnswered};
+use slip_kiln::linkage_deps::{Asked, Named, NotAnswered};
 use slip_model::FileRef;
 use slip_model::edits::{Reason, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule, StayReason};
@@ -67,11 +68,17 @@ pub(super) fn check<L: BasisPartLoader>(
     let mut search = Search::new(unit, rename, &movers, &retained);
     let mut compared = Compared::requested();
 
+    let mut rows = Vec::new();
     for (first, unit_decl) in candidates {
         let pre = unmoved.declaration_key(first);
         if pre.is_ok() && search.whole.as_ref().is_some_and(|w| w.declaration_key(first) == pre) {
             continue;
         }
+        rows.push((first, unit_decl, pre));
+    }
+    search.name(rows.iter().filter(|(_, _, pre)| pre.is_ok()).map(|&(first, ..)| first));
+
+    for (first, unit_decl, pre) in rows {
         let culprits = if let Ok(pre_bytes) = &pre {
             let found = match &mut compared {
                 Some(compared) => compared.culprits(&mut search, first, pre_bytes),
@@ -256,7 +263,13 @@ struct Search<'a> {
     retained: &'a [DeclId],
     /// The whole move, unless the front end refuses it.
     whole: Option<DeclIdentityMove<'a>>,
-    asked: OnceCell<Asked>,
+    /// What the record says of each row.
+    named: HashMap<DeclId, Result<Named, &'static str>>,
+    /// Every mover in the name of some row.
+    in_names: Vec<DeclId>,
+    /// The move of the movers that are in no name of a row. A key that it changes
+    /// holds more than the linkage name.
+    others: Option<DeclIdentityMove<'a>>,
     /// The move of one mover alone, by mover; `None` where the front end refuses it.
     alone: HashMap<DeclId, Option<DeclIdentityMove<'a>>>,
     tally: Tally,
@@ -282,16 +295,80 @@ impl<'a> Search<'a> {
         movers: &'a [DeclId],
         retained: &'a [DeclId],
     ) -> Self {
-        let whole = DeclIdentityMove::new(unit.ast(), unit.sm(), rename, movers, retained).ok();
-        let tally = Tally { plans: 1, ..Tally::default() };
-        let (asked, alone) = (OnceCell::new(), HashMap::new());
-        Self { unit, rename, movers, retained, whole, asked, alone, tally }
+        let mut search = Self {
+            unit,
+            rename,
+            movers,
+            retained,
+            whole: None,
+            named: HashMap::new(),
+            in_names: Vec::new(),
+            others: None,
+            alone: HashMap::new(),
+            tally: Tally::default(),
+        };
+        search.whole = search.moving(movers).ok();
+        search
+    }
+
+    fn moving(&mut self, movers: &[DeclId]) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
+        self.tally.plans += 1;
+        let unit = self.unit;
+        DeclIdentityMove::new(unit.ast(), unit.sm(), self.rename, movers, self.retained)
+    }
+
+    /// Asks the front end's record for the movers in the name of each of `rows`.
+    fn name(&mut self, rows: impl Iterator<Item = DeclId>) {
+        let mut rows = rows.peekable();
+        if rows.peek().is_none() {
+            return;
+        }
+        let unit = self.unit;
+        let names = unit.name_dependencies();
+        let asked = Asked::new(unit.ast(), unit.sm(), self.movers);
+        let mut in_names = BTreeSet::new();
+        for first in rows {
+            let named = names.ok_or("no_front_end").and_then(|names| {
+                names.named(first, &asked).map_err(|why| match why {
+                    NotAnswered::NoRow => "no_row",
+                    NotAnswered::Symbols => "symbols",
+                    NotAnswered::Attribution => "attribution",
+                })
+            });
+            if let Ok(named) = &named {
+                in_names.extend(named.spelled.iter().chain(&named.tag_only).copied());
+            }
+            self.named.insert(first, named);
+        }
+        self.others = self.moving_others(&in_names);
+        self.in_names = in_names.into_iter().collect();
+    }
+
+    /// The move of every mover outside `in_names`, less those that the front end
+    /// does not even let move alone: they are no culprits.
+    fn moving_others(&mut self, in_names: &BTreeSet<DeclId>) -> Option<DeclIdentityMove<'a>> {
+        let ast = self.unit.ast();
+        let mut others: Vec<DeclId> =
+            self.movers.iter().copied().filter(|m| !in_names.contains(m)).collect();
+        loop {
+            let incoming = match self.moving(&others) {
+                Ok(plan) => return Some(plan),
+                Err(DeclIdentityMoveError::DestinationCollision { incoming, .. }) => incoming,
+                Err(_) => return None,
+            };
+            let mover = ast.entity_key(ast.described_template(incoming).unwrap_or(incoming));
+            let at = others.binary_search(&mover).ok()?;
+            if self.alone(mover).is_some() {
+                return None;
+            }
+            others.remove(at);
+        }
     }
 
     /// The movers that change the key `pre` of `first`, in their order.
     fn culprits(&mut self, first: DeclId, pre: &[u8]) -> Vec<DeclId> {
         self.tally.asked += 1;
-        match self.named(first, pre) {
+        match self.from_name(first, pre) {
             Ok(found) => found,
             Err(cause) => {
                 *self.tally.open.entry(cause).or_default() += 1;
@@ -301,25 +378,21 @@ impl<'a> Search<'a> {
     }
 
     /// The culprits from the front end's record, or why it does not decide them.
-    fn named(&mut self, first: DeclId, pre: &[u8]) -> Result<Vec<DeclId>, &'static str> {
-        if self.whole.as_ref().is_some_and(|whole| whole.declaration_key(first).is_err()) {
-            return Err("moved_key_unknown");
-        }
-        let (ast, sm) = (self.unit.ast(), self.unit.sm());
-        let names = self.unit.name_dependencies().ok_or("no_front_end")?;
-        let asked = self.asked.get_or_init(|| Asked::new(ast, sm, self.movers));
-        let named = names.named(first, asked).map_err(|why| match why {
-            NotAnswered::NoRow => "no_row",
-            NotAnswered::Symbols => "symbols",
-            NotAnswered::Attribution => "attribution",
-        })?;
+    fn from_name(&mut self, first: DeclId, pre: &[u8]) -> Result<Vec<DeclId>, &'static str> {
+        let named = self.named.get(&first).cloned().ok_or("no_row")??;
         self.tally.tag_only += usize::from(!named.tag_only.is_empty());
-        // The whole move is accepted, so each spelled mover can move. Where it is
-        // refused, a mover that cannot move by itself is no culprit.
-        let (mut found, open) = if self.whole.is_some() {
-            (named.spelled, named.tag_only)
-        } else {
-            (Vec::new(), [named.spelled, named.tag_only].concat())
+        let others = self.others.as_ref().ok_or("others_refused")?;
+        if others.declaration_key(first).as_deref() != Ok(pre) {
+            return Err("not_in_name");
+        }
+        // Where the whole move is accepted, each spelled mover can move. Where it is
+        // refused, a mover that cannot move alone is no culprit.
+        let (mut found, open) = match &self.whole {
+            Some(whole) if whole.declaration_key(first).is_err() => {
+                return Err("moved_key_unknown");
+            }
+            Some(_) => (named.spelled, named.tag_only),
+            None => (Vec::new(), self.in_names.clone()),
         };
         for mover in open {
             if self.changes_alone(mover, first, pre) {
@@ -328,20 +401,21 @@ impl<'a> Search<'a> {
         }
         found.sort_unstable();
         if found.is_empty() && self.whole.is_some() {
-            // The whole move changes the key by something that is not in the name.
             return Err("not_in_name");
         }
         Ok(found)
     }
 
+    fn alone(&mut self, mover: DeclId) -> Option<&DeclIdentityMove<'a>> {
+        if !self.alone.contains_key(&mover) {
+            let plan = self.moving(&[mover]).ok();
+            self.alone.insert(mover, plan);
+        }
+        self.alone[&mover].as_ref()
+    }
+
     fn changes_alone(&mut self, mover: DeclId, first: DeclId, pre: &[u8]) -> bool {
-        let (unit, rename, retained) = (self.unit, self.rename, self.retained);
-        let plans = &mut self.tally.plans;
-        let plan = self.alone.entry(mover).or_insert_with(|| {
-            *plans += 1;
-            DeclIdentityMove::new(unit.ast(), unit.sm(), rename, &[mover], retained).ok()
-        });
-        plan.as_ref().is_some_and(|plan| plan.declaration_key(first).as_deref() != Ok(pre))
+        self.alone(mover).is_some_and(|plan| plan.declaration_key(first).as_deref() != Ok(pre))
     }
 
     /// The culprits by trial moves of all movers.
@@ -368,14 +442,8 @@ impl<'a> Search<'a> {
         if slice.is_empty() {
             return true;
         }
-        self.tally.plans += 1;
-        let (ast, sm) = (self.unit.ast(), self.unit.sm());
-        let Ok(plan) = DeclIdentityMove::new(ast, sm, self.rename, slice, self.retained) else {
-            return false;
-        };
-        let Ok(key) = plan.declaration_key(first) else {
-            return false;
-        };
+        let Ok(plan) = self.moving(slice) else { return false };
+        let Ok(key) = plan.declaration_key(first) else { return false };
         if key.as_ref() == pre {
             return true;
         }
@@ -435,9 +503,13 @@ impl Compared {
         let main = unit.main_file().map_or("?", |f| unit.sm().file_name(f));
         let Tally { asked, open, tag_only, plans } = &search.tally;
         let mut text = format!(
-            "unit\t{main}\twhole={}\trows={}\tasked={asked}\topen={open:?}\ttag_only={tag_only}\t\
+            "unit\t{main}\twhole={}\tmovers={}\tin_names={}\tsets={}\tothers={}\trows={}\tasked={asked}\topen={open:?}\ttag_only={tag_only}\t\
              plans={plans}\tdiffer={}\n",
             search.whole.is_some(),
+            search.movers.len(),
+            search.in_names.len(),
+            search.named.values().flatten().map(|n| &n.spelled).collect::<HashSet<_>>().len(),
+            search.others.is_some(),
             self.rows,
             self.differ.len(),
         );

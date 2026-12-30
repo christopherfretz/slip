@@ -55,24 +55,28 @@ fn ask(tag: &str, source: &str, movers: &[&str], staying: &[&str]) -> Answers {
             let unmoved = DeclIdentityMove::new(ast, sm, rename, &[], &[]).unwrap();
             let mut search = Search::new(unit, rename, &moving, &[]);
             let mut compared = Compared::default();
-            let rows = staying
-                .iter()
-                .map(|name| {
-                    let first = ast.first(find(name));
-                    let pre = unmoved.declaration_key(first).unwrap();
-                    let same =
-                        |w: &DeclIdentityMove<'_>| w.declaration_key(first) == Ok(pre.clone());
-                    if search.whole.as_ref().is_some_and(same) {
-                        return said(&[]);
-                    }
-                    search.tally.open.clear();
-                    let found = compared.culprits(&mut search, first, &pre);
-                    Said {
-                        culprits: found.into_iter().map(|d| display_name(ast, d)).collect(),
-                        open: search.tally.open.keys().copied().collect(),
-                    }
-                })
-                .collect();
+            let firsts: Vec<DeclId> = staying.iter().map(|name| ast.first(find(name))).collect();
+            let mut keys = Vec::new();
+            for &first in &firsts {
+                let pre = unmoved.declaration_key(first).unwrap();
+                let same = |w: &DeclIdentityMove<'_>| w.declaration_key(first) == Ok(pre.clone());
+                let settled = search.whole.as_ref().is_some_and(same);
+                keys.push((first, (!settled).then_some(pre)));
+            }
+            search.name(keys.iter().filter(|(_, pre)| pre.is_some()).map(|&(first, _)| first));
+            let mut rows = Vec::new();
+            for (first, pre) in keys {
+                let Some(pre) = pre else {
+                    rows.push(said(&[]));
+                    continue;
+                };
+                search.tally.open.clear();
+                let found = compared.culprits(&mut search, first, &pre);
+                rows.push(Said {
+                    culprits: found.into_iter().map(|d| display_name(ast, d)).collect(),
+                    open: search.tally.open.keys().copied().collect(),
+                });
+            }
             assert_eq!(compared.differ, [], "{tag}: the record and the trial moves disagree");
             Answers { rows, whole: search.whole.is_some(), plans: search.tally.plans }
         })
@@ -81,7 +85,7 @@ fn ask(tag: &str, source: &str, movers: &[&str], staying: &[&str]) -> Answers {
 }
 
 /// `spec/landed/migrate/WP-1004.md` §1: a function that is only declared has a row,
-/// and the row names the moving class of its parameter. The move is prepared once.
+/// and the row names the moving class of its parameter. Two moves are prepared.
 #[test]
 fn a_declared_function_names_its_moving_parameter() {
     let source = "namespace legacy {
@@ -97,7 +101,7 @@ fn a_declared_function_names_its_moving_parameter() {
     );
     assert!(got.whole);
     assert_eq!(got.rows, [said(&["legacy::Tag"]), said(&[])]);
-    assert_eq!(got.plans, 1);
+    assert_eq!(got.plans, 2);
 }
 
 /// §1: the argument of a staying class template, and a moving class template.
@@ -122,7 +126,7 @@ fn a_declared_function_names_moving_templates_and_arguments() {
         got.rows,
         [said(&["legacy::Arg"]), said(&["legacy::Goes"]), said(&["legacy::Arg", "legacy::Goes"])]
     );
-    assert_eq!(got.plans, 1);
+    assert_eq!(got.plans, 2);
 }
 
 /// §1: a hidden friend, and a member function and a constructor of a staying class.
@@ -146,7 +150,7 @@ fn friends_and_members_name_their_moving_parameters() {
     assert!(got.whole);
     let tag = || said(&["legacy::Tag"]);
     assert_eq!(got.rows, [tag(), tag(), said(&[]), tag()]);
-    assert_eq!(got.plans, 1);
+    assert_eq!(got.plans, 2);
 }
 
 /// §1: a namespace in a name is no mover, whatever moves out of it.
@@ -162,7 +166,7 @@ fn a_namespace_prefix_names_no_mover() {
         ask("prefix", source, &["legacy::inner::Goes"], &["legacy::prefix", "legacy::member"]);
     assert!(got.whole);
     assert_eq!(got.rows, [said(&[]), said(&["legacy::inner::Goes"])]);
-    assert_eq!(got.plans, 1);
+    assert_eq!(got.plans, 2);
 }
 
 /// §1: a name with C language linkage holds no declaration.
@@ -201,7 +205,7 @@ fn a_refused_move_tries_only_the_movers_in_the_names() {
     );
     assert!(!got.whole);
     assert_eq!(got.rows, [said(&["legacy::Tag"]), said(&[]), said(&[]), said(&[])]);
-    assert_eq!(got.plans, 3, "the whole move, Clash and Tag");
+    assert_eq!(got.plans, 4, "the whole move, that of the others, Clash and Tag");
 }
 
 /// §2: the key of a declaration holds the constraints of the templates it names. The
@@ -222,6 +226,9 @@ fn a_mover_in_a_constraint_is_found_by_trial() {
         &["legacy::constrained", "legacy::mixed"],
     );
     assert!(got.whole);
-    assert_eq!(got.rows[0].culprits, ["legacy::Good"]);
-    assert_eq!(got.rows[1].culprits, ["legacy::Tag", "legacy::Good"]);
+    let tried = |culprits| Said { open: vec!["not_in_name"], ..said(culprits) };
+    assert_eq!(
+        got.rows,
+        [tried(&["legacy::Good"][..]), tried(&["legacy::Tag", "legacy::Good"][..])]
+    );
 }

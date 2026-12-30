@@ -228,7 +228,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
 
 /// Runs only the product claim writers (`plan_blocks` and
 /// `write_requalify_claims`) needed for round >= 1 placement discovery
-/// (WP-482): skips `requalify::survey`, `s2_linkage::find_culprits`, chain
+/// (WP-482): skips `requalify::survey`, `s2_linkage::check`, chain
 /// capture, judge-site capture, and `finish_unit_plan`, constructing neither
 /// [`MigratePlan`] nor [`Survey`].
 ///
