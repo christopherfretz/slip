@@ -1064,6 +1064,490 @@ mod tests {
         }
     }
 
+
+    struct Rng(u64);
+    impl Rng {
+        fn n(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    fn zz_body(rng: &mut Rng, next: &mut u32, depth: u32, includes: bool, out: &mut String) {
+        let items = 2 + rng.n(4);
+        for _ in 0..items {
+            match rng.n(if depth > 2 { 4 } else { 12 }) {
+                0 | 1 => {
+                    *next += 1;
+                    out.push_str(&format!("int v{next};\n"));
+                }
+                2 => {
+                    let cond = ["#ifdef OPTIONAL", "#ifndef PRESENT", "#if EXT_VAL > 1", "#if defined(EXT_FLAG)"]
+                        [rng.n(4) as usize];
+                    let inner = ["namespace hidden {", "}", "#include \"ext_missing.h\"", "#define namespace struct"]
+                        [rng.n(2) as usize];
+                    out.push_str(&format!("{cond}\n{inner}\n#endif\n"));
+                }
+                3 => {
+                    if includes && depth < 2 {
+                        out.push_str(if rng.n(3) == 0 { "#include \"h.h\"\n" } else { "#include \"t.h\"\n" });
+                    }
+                }
+                4 => {
+                    *next += 1;
+                    let ns = *next;
+                    out.push_str(&format!("namespace n{ns} {{\n"));
+                    zz_body(rng, next, depth + 1, includes, out);
+                    out.push_str("}\n");
+                }
+                5 => {
+                    let cond = ["#ifndef MISSING", "#ifdef PRESENT", "#if EXT_VAL < 1", "#if !defined(EXT_FLAG)", "#ifdef __cplusplus", "#if 1", "#if 0"]
+                        [rng.n(7) as usize];
+                    out.push_str(&format!("{cond}\n"));
+                    zz_body(rng, next, depth + 1, includes, out);
+                    if rng.n(2) == 0 {
+                        out.push_str("#else\n");
+                        zz_body(rng, next, depth + 1, includes, out);
+                    }
+                    out.push_str("#endif\n");
+                }
+                6 => {
+                    *next += 1;
+                    let ns = *next;
+                    out.push_str(&format!(
+                        "#ifdef OPTIONAL\n#define OPEN{ns} namespace other {{\n#else\n#define OPEN{ns} namespace w{ns} {{\n#endif\nOPEN{ns}\n"
+                    ));
+                    zz_body(rng, next, depth + 1, includes, out);
+                    out.push_str("}\n");
+                }
+                7 => {
+                    out.push_str("#ifdef EXT_FLAG\n#define LAB 1\n#endif\n#ifdef LAB\n#endif\n");
+                }
+                _ => {
+                    *next += 1;
+                    out.push_str(&format!("int v{next};\n"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zz_table_rows_equal_reports_at_random_cuts() {
+        use crate::openings::PlacementOptions;
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-zz-diff").unwrap();
+        let from: u64 = std::env::var("ZZ_FROM").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let to: u64 = std::env::var("ZZ_TO").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        let started = std::time::Instant::now();
+        let (mut programs, mut skipped, mut recorded, mut refused, mut mixed, mut header_cuts, mut lines_total) =
+            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for seed in from..to {
+            if started.elapsed().as_secs() > 420 {
+                eprintln!("zz: time stop at seed {seed}");
+                break;
+            }
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut next = 0;
+            let mut main = String::new();
+            if rng.n(2) == 0 {
+                main.push_str("#define PRESENT 1\n");
+            }
+            zz_body(&mut rng, &mut next, 0, true, &mut main);
+            main.push_str("#include \"t.h\"\nint last_a;\nint last_b;\n");
+            let t = [
+                "#ifdef OPTIONAL\nnamespace hidden {\n#endif\n",
+                "#ifndef T_ONCE\n#define T_ONCE\n#ifdef OPTIONAL\n}\n#endif\n#else\n#ifdef EXT_FLAG\nnamespace x {\n#endif\n#endif\n",
+                "#if EXT_VAL > 1\nnamespace hidden {\n#endif\n#ifdef OPTIONAL\n#endif\n",
+            ][rng.n(3) as usize]
+                .to_owned();
+            let mut h = String::from("#pragma once\n");
+            let mut hnext = 1000;
+            zz_body(&mut rng, &mut hnext, 1, false, &mut h);
+            let files = [("m.cpp", main.as_bytes()), ("t.h", t.as_bytes()), ("h.h", h.as_bytes())];
+            let tree = Tree::new(&parent, &format!("s{seed}"), &files).unwrap();
+            let args: &[&str] = if rng.n(2) == 0 { &[] } else { &["-DEXT_VAL=2"] };
+            let observer = tree.observer("m.cpp", "c++17", args);
+            let offsets = |s: &str| {
+                s.match_indices("int ").map(|(i, _)| u32::try_from(i).unwrap()).collect::<Vec<_>>()
+            };
+            let main_cuts = offsets(&main);
+            let h_cuts = offsets(&h);
+            let h_path = tree.root().join("h.h");
+            let files_of = |unit: &Unit<'_>| {
+                let main_file = unit.main_file().unwrap();
+                let mut all: Vec<(FileId, u32)> =
+                    main_cuts.iter().map(|&o| (main_file, o)).collect();
+                let sm = unit.sm();
+                if let Some(f) = sm
+                    .file_ids()
+                    .find(|&f| unit.real_path(f) == Some(h_path.as_os_str().as_encoded_bytes()))
+                {
+                    all.extend(h_cuts.iter().map(|&o| (f, o)));
+                }
+                (main_file, all)
+            };
+            let mut closed = Closed::default();
+            let mut ok_unit = false;
+            {
+                let options = ParseOptions {
+                    pp_record: true,
+                    written: true,
+                    placement_checks: Some(&Policy::Discover),
+                    ..Default::default()
+                };
+                let parsed = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                    if unit.errors() != 0 {
+                        return;
+                    }
+                    ok_unit = true;
+                    let (_, cuts) = files_of(unit);
+                    for &(f, o) in &cuts {
+                        unit.placement_admissible_with_evidence(f, o).ok();
+                    }
+                    for (key, check) in unit.take_placement_discovery().checks {
+                        if let Some(w) = check.witnesses.into_iter().next() {
+                            closed.observed.insert(key, w);
+                        }
+                    }
+                    if let Some(any) = closed.observed.values().next().cloned() {
+                        for &(f, o) in &cuts {
+                            if let Some(key) = direct(unit, f, o) {
+                                closed.observed.entry(key).or_insert_with(|| any.clone());
+                            }
+                        }
+                    }
+                });
+                parsed.unwrap().1.unwrap();
+            }
+            if !ok_unit || closed.observed.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            programs += 1;
+            let policy = Policy::Checked(&closed);
+            let second = PlacementOptions::with_a5_discover_all();
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(&policy),
+                fact_placement: Some(crate::PlacementPolicy {
+                    options: &second,
+                    checks: Some(Policy::Checked(&closed)),
+                }),
+                ..Default::default()
+            };
+            let mut order: Vec<(u64, u64)> = Vec::new();
+            for i in 0..(main_cuts.len() + h_cuts.len()) as u64 {
+                for which in 0..2 {
+                    for _ in 0..1 + rng.n(2) {
+                        order.push((i, which));
+                    }
+                }
+            }
+            for i in (1..order.len()).rev() {
+                let j = rng.n(i as u64 + 1) as usize;
+                order.swap(i, j);
+            }
+            let parsed = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                let (_, cuts) = files_of(unit);
+                let (ast, sm, pp) = (unit.ast(), unit.sm(), unit.pp_record().unwrap());
+                let mut reports = Vec::new();
+                let mut seen = BTreeSet::new();
+                let mut first: BTreeMap<(u64, u64), Option<kiln_driver::PlacementEvidence>> =
+                    BTreeMap::new();
+                let mut used = [false; 2];
+                for &(i, which) in &order {
+                    let Some(&(f, o)) = cuts.get(i as usize) else { continue };
+                    let answer = if which == 0 {
+                        unit.placement_admissible_with_evidence(f, o)
+                    } else {
+                        unit.fact_placement_at(f, o)
+                    };
+                    let answer = answer.ok();
+                    match first.get(&(i, which)) {
+                        Some(before) => assert_eq!(before, &answer, "seed {seed} repeat {i} {which}"),
+                        None => {
+                            first.insert((i, which), answer.clone());
+                        }
+                    }
+                    let base_opts = if which == 0 { PlacementOptions::off() } else { second.clone() };
+                    let a8 = base_opts.clone().with_observed_unit_scope();
+                    let Some(answer) = answer else {
+                        refused += 1;
+                        let fleet = kiln_driver::placement_admissible_with_options(
+                            ast, sm, pp, f, o, &base_opts,
+                        );
+                        let observed = kiln_driver::placement_admissible_with_options(
+                            ast, sm, pp, f, o, &a8,
+                        );
+                        if fleet.is_err() {
+                            if let (Ok(ob), Some(key)) = (observed, direct(unit, f, o)) {
+                                let w = ob.observed.as_ref().map(Witness::of);
+                                assert_ne!(
+                                    closed.observed.get(&key),
+                                    w.as_ref(),
+                                    "seed {seed}: refused though closed, cut {i} {which}"
+                                );
+                            }
+                        }
+                        continue;
+                    };
+                    if answer.observed.is_none() {
+                        continue;
+                    }
+                    let direct_answer =
+                        kiln_driver::placement_admissible_with_options(ast, sm, pp, f, o, &a8);
+                    assert_eq!(direct_answer.as_ref().ok(), Some(&answer), "seed {seed} verdict");
+                    let key = direct(unit, f, o).unwrap();
+                    if seen.insert(key) {
+                        let report = kiln_driver::placement_hazards(ast, sm, pp, f, o, &a8);
+                        assert_eq!(report.verdict.as_ref().ok(), Some(&answer), "seed {seed}");
+                        assert!(report.blocking_hazards().next().is_none(), "seed {seed} blocking");
+                        assert!(
+                            report.waived_hazards().all(|h| h.observed.is_some()),
+                            "seed {seed} unobserved"
+                        );
+                        recorded += 1;
+                        used[which as usize] = true;
+                        if (i as usize) >= main_cuts.len() {
+                            header_cuts += 1;
+                        }
+                        reports.push((key, report));
+                    }
+                }
+                if used[0] && used[1] {
+                    mixed += 1;
+                }
+                let hazards = unit.take_placement_discovery().hazards;
+                let want = written_again(unit, &reports);
+                lines_total += want.len();
+                assert_eq!(hazards, want, "seed {seed}\nmain:\n{main}\nt.h:\n{t}\nh.h:\n{h}");
+            });
+            parsed.unwrap().1.unwrap();
+        }
+        eprintln!(
+            "zz: programs {programs} skipped {skipped} recorded-cuts {recorded} header-cuts {header_cuts} refused-asks {refused} units-with-both-option-sets {mixed} hazard-lines {lines_total}"
+        );
+        assert!(programs > 0 && recorded > 0);
+    }
+
+    #[test]
+    fn zz_a_cut_asked_again_asks_the_front_end_nothing() {
+        let source = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\nnamespace legacy {\nint a;\n}\n";
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-zz-repeat").unwrap();
+        let tree = Tree::new(&parent, "repeat", &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let at = u32::try_from(source.find("int a;").unwrap()).unwrap();
+        let under = |policy: &Policy<'_>, check: &mut (dyn FnMut(&Unit<'_>, FileId) + Send)| {
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(policy),
+                ..Default::default()
+            };
+            parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                check(unit, unit.main_file().unwrap());
+            })
+            .unwrap()
+            .1
+            .unwrap();
+        };
+        let mut closed = Closed::default();
+        under(&Policy::Discover, &mut |unit, file| {
+            unit.placement_admissible_with_evidence(file, at).ok();
+            for (key, check) in unit.take_placement_discovery().checks {
+                if let Some(witness) = check.witnesses.into_iter().next() {
+                    closed.observed.insert(key, witness);
+                }
+            }
+        });
+        under(&Policy::Checked(&closed), &mut |unit, file| {
+            let count =
+                || (crate::parse::ZZ_FLEET_ASKED.get(), crate::parse::OBSERVED_ASKED.get());
+            let start = count();
+            assert!(unit.placement_admissible_with_evidence(file, at).unwrap().observed.is_some());
+            let first = count();
+            assert!(unit.placement_admissible_with_evidence(file, at).unwrap().observed.is_some());
+            let second = count();
+            eprintln!(
+                "zz-repeat: first ask fleet {} observed {}; same ask again fleet {} observed {}",
+                first.0 - start.0,
+                first.1 - start.1,
+                second.0 - first.0,
+                second.1 - first.1
+            );
+            assert_eq!(second, first, "the same cut asked again reached the front end");
+        });
+    }
+
+    #[test]
+    fn zz_repeat_clauses() {
+        let source = "int z;\n#ifdef OPTIONAL\nnamespace hidden {\n#endif\nnamespace legacy {\nint a;\n}\nint b;\n";
+        let first = u32::try_from(source.find("int z;").unwrap()).unwrap();
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-zz-clauses").unwrap();
+        let tree = Tree::new(&parent, "clauses", &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let at = u32::try_from(source.find("int a;").unwrap()).unwrap();
+        let other = u32::try_from(source.find("int b;").unwrap()).unwrap();
+        let under = |policy: &Policy<'_>, check: &mut (dyn FnMut(&Unit<'_>, FileId) + Send)| {
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(policy),
+                ..Default::default()
+            };
+            parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                check(unit, unit.main_file().unwrap());
+            })
+            .unwrap()
+            .1
+            .unwrap();
+        };
+        let mut closed = Closed::default();
+        under(&Policy::Discover, &mut |unit, file| {
+            unit.placement_admissible_with_evidence(file, at).ok();
+            for (key, check) in unit.take_placement_discovery().checks {
+                if let Some(witness) = check.witnesses.into_iter().next() {
+                    closed.observed.insert(key, witness);
+                }
+            }
+        });
+        under(&Policy::Checked(&closed), &mut |unit, file| {
+            let count =
+                || (crate::parse::ZZ_FLEET_ASKED.get(), crate::parse::OBSERVED_ASKED.get());
+            for (name, offset) in [("unclosed", other), ("unclosed again", other), ("fleet-admitted", first), ("fleet-admitted again", first)] {
+                let start = count();
+                let admitted = unit.placement_admissible_with_evidence(file, offset).is_ok();
+                let end = count();
+                eprintln!(
+                    "zz-clauses {name}: admitted {admitted} fleet {} observed {}",
+                    end.0 - start.0,
+                    end.1 - start.1
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn zz_two_option_sets_keep_their_own_rows() {
+        use crate::openings::PlacementOptions;
+        let header = "#pragma once\nint h0;\n#ifdef OPTIONAL\nnamespace other {\n#endif\nint h1;\n";
+        let source = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\nint a;\n#include \"h.h\"\nint b;\n";
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-zz-two").unwrap();
+        let files = [("m.cpp", source.as_bytes()), ("h.h", header.as_bytes())];
+        let tree = Tree::new(&parent, "two", &files).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let h_path = tree.root().join("h.h");
+        let at = |unit: &Unit<'_>, t: &str| {
+            let sm = unit.sm();
+            if let Some(o) = source.find(t) {
+                (unit.main_file().unwrap(), u32::try_from(o).unwrap())
+            } else {
+                let f = sm
+                    .file_ids()
+                    .find(|&f| unit.real_path(f) == Some(h_path.as_os_str().as_encoded_bytes()))
+                    .unwrap();
+                (f, u32::try_from(header.find(t).unwrap()).unwrap())
+            }
+        };
+        for (x, y) in [("int h1;", "int a;")] {
+            let mut closed = Closed::default();
+            let discover = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(&Policy::Discover),
+                ..Default::default()
+            };
+            parse_observer_with(&observer, Phase::Map, 0, discover, |unit| {
+                for t in [x, y] {
+                    let (file, o) = at(unit, t);
+                    unit.placement_admissible_with_evidence(file, o).ok();
+                }
+                for (key, check) in unit.take_placement_discovery().checks {
+                    if let Some(w) = check.witnesses.into_iter().next() {
+                        closed.observed.insert(key, w);
+                    }
+                }
+            })
+            .unwrap()
+            .1
+            .unwrap();
+            let policy = Policy::Checked(&closed);
+            let second = PlacementOptions::with_a5_discover_all();
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(&policy),
+                fact_placement: Some(crate::PlacementPolicy {
+                    options: &second,
+                    checks: Some(Policy::Checked(&closed)),
+                }),
+                ..Default::default()
+            };
+            parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                let (ast, sm, pp) = (unit.ast(), unit.sm(), unit.pp_record().unwrap());
+                let first = unit.placement_admissible_with_evidence(at(unit, x).0, at(unit, x).1);
+                let other = unit.fact_placement_at(at(unit, y).0, at(unit, y).1);
+                let mut reports = Vec::new();
+                for (answer, t, opts) in [(first, x, PlacementOptions::off()), (other, y, second.clone())] {
+                    if answer.ok().is_some_and(|a| a.observed.is_some()) {
+                        let a8 = opts.with_observed_unit_scope();
+                        let (file, o) = at(unit, t);
+                        reports.push((
+                            direct(unit, file, o).unwrap(),
+                            kiln_driver::placement_hazards(ast, sm, pp, file, o, &a8),
+                        ));
+                    }
+                }
+                eprintln!("zz-two: {x} then {y}: {} recorded cuts", reports.len());
+                let got = unit.take_placement_discovery().hazards;
+                assert_eq!(got, written_again(unit, &reports), "{x} then {y}");
+            })
+            .unwrap()
+            .1
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn zz_fuzz_ranges_against_rows() {
+        let mut rng = Rng(0x1234_5678_9abc_def1);
+        for round in 0..40_000 {
+            let mut rows = HazardRows::default();
+            let mut naive = Hazards::new();
+            let cuts = 1 + rng.n(6);
+            let width = 2 + rng.n(14) as usize;
+            for n in 0..cuts {
+                let key = Digest([u8::try_from(n % 4).unwrap(); 32]);
+                for _ in 0..1 + rng.n(4) {
+                    let start = rng.n(width as u64) as usize;
+                    let end = start + rng.n((width - start) as u64 + 1) as usize;
+                    let range = start..end;
+                    for row in rows.unknown(range.clone()).into_iter().flatten() {
+                        assert!(!rows.lines.contains_key(&row), "round {round}: row read twice");
+                        let record = HazardRecord { record: format!("r{}", row % 5), instance: row.to_string() };
+                        rows.lines.insert(row, record);
+                    }
+                    rows.learn(range.clone());
+                    rows.cuts.entry((range.start, range.end)).or_default().insert(key);
+                    for row in range {
+                        let e = naive.entry(format!("r{}", row % 5)).or_default();
+                        e.0.insert(key);
+                        e.1.insert(row.to_string());
+                    }
+                }
+            }
+            let mut folded = Hazards::new();
+            rows.fold(&mut folded);
+            assert_eq!(folded, naive, "round {round}");
+        }
+    }
+
     /// `spec/landed/migrate/WP-1001.md`, "The table": a session's cut is kept
     /// from the same rows, and gives what its whole report gives.
     #[test]

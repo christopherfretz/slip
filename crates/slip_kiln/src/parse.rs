@@ -175,6 +175,11 @@ thread_local! {
     pub(crate) static OBSERVED_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ZZ_FLEET_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Kiln's admitted A8 answers at direct cuts, by the options and the cut that
 /// were asked. A command's options are one or two sets.
 #[derive(Debug, Default)]
@@ -963,6 +968,8 @@ impl<'r> Unit<'r> {
         } else {
             (options, checks)
         };
+        #[cfg(test)]
+        ZZ_FLEET_ASKED.set(ZZ_FLEET_ASKED.get() + 1);
         let fleet = kiln_driver::placement_admissible_with_options(
             self.ast, self.sm, pp, file, offset, options,
         )
