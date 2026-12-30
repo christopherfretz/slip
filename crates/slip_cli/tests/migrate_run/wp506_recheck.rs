@@ -6,7 +6,7 @@
 //! B too. That is no collision for the merge check (WP-986): the names move, and
 //! only a use of one that is ambiguous then would refuse the image. The four tests
 //! ended with a pin before: old search only; not cured. In the second program the
-//! check still refuses: a specialization would stand beside another template.
+//! check refuses: a specialization would stand beside another template.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
 use super::*;

@@ -383,6 +383,7 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
         declared_id,
         image,
         moved: None,
+        rename_request: false,
         outcome_digest: false,
         spelling_query: slip_cli::args::SpellingQuery::Off,
         symbols: None,

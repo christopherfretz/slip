@@ -198,10 +198,11 @@ pub(super) fn path_of(name: &Designator) -> Option<Vec<String>> {
 
 /// Whether an item of the class is for the owner of the tool.
 pub(super) fn to_file(class: &str) -> bool {
-    matches!(class, "spelling" | "unattributed" | "search_budget")
+    matches!(class, "spelling" | "unattributed" | "search_budget" | PLAN)
 }
 
-/// The word of `--kind`. No other kind has a rename.
+/// The word of `--kind`. No other kind has a rename here: that of a namespace
+/// (WP-998) is not offered.
 fn kind_word(kind: KeyKind) -> Option<&'static str> {
     match kind {
         KeyKind::Function | KeyKind::FunctionTemplate => Some("function"),
@@ -296,15 +297,9 @@ impl Rules<'_> {
     /// The recommended one first.
     pub fn of(&self, cause: &Cause<'_>) -> Vec<Resolution> {
         if cause.class == PLAN {
-            // It already stays in the plan of the list, so the line alone lifts nothing.
-            let named = cause.sides.iter().filter(|side| side.label.is_some());
-            return named
-                .map(|side| {
-                    let stay = self.stay(side);
-                    let effect = format!("{}; the unit still has no place in a plan", stay.effect);
-                    Resolution { effect, workaround: true, ..stay }
-                })
-                .collect();
+            // WP-999. It already stays in the plan of the list, and a line that says so can
+            // take from another reader what the image gave it. The report says what to do.
+            return Vec::new();
         }
         let movers = || cause.sides.iter().filter(|side| side.moves);
         let others = cause.sides.iter().filter(|side| !side.moves);
