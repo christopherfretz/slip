@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+
 use slip_model::outcome_digest::{Components, OutcomeRow};
 use slip_model::verdict::FindingKind;
 use slip_verify::run::migration::{JudgedRow, RowClass};
 
-use super::super::tests::observer as made_observer;
-use super::super::{NOT_CLOSED, OpenRows, Reader, Verdict, settle_by_digest};
+use super::super::settle_by_digest;
+use super::super::tests::{observer as made_observer, over_of};
+use super::super::{NOT_CLOSED, OpenRows, Over, Overruled, Reader, Refusing, Said, Verdict};
 use super::*;
 
 fn observer(main: &str) -> Observer {
@@ -503,7 +506,7 @@ fn wp963_only_rows_that_differ_by_a_name_alone_are_of_the_class() {
 #[test]
 fn wp963_the_compiled_comparison_has_to_agree() {
     use super::super::tests::{said as answer, same};
-    use super::super::{Answer, by_name_text};
+    use super::super::{Answer, Left, by_name_text};
     let digest = Digested::of(&core(&[NAME]));
     let strings = |to: bool| {
         let mut answer = answer("a string constant changed");
@@ -530,7 +533,7 @@ fn wp963_the_compiled_comparison_has_to_agree() {
     for uses in ALL {
         for (closed_world, hold, accepted) in [(true, false, true), (false, false, false)] {
             let how = (uses, closed_world, hold);
-            let rows = by_name_text(&digest, how, Some(&open), Some(&answer));
+            let rows = by_name_text(&digest, how, Some(Left::Rows(&open)), Some(&answer));
             assert_eq!(!rows.is_empty(), accepted, "{uses:?}, closed world: {closed_world}");
             // One that verify accepts is not barred.
             assert_eq!(by_name_text(&digest, how, None, Some(&answer)).len(), 1);
@@ -540,11 +543,83 @@ fn wp963_the_compiled_comparison_has_to_agree() {
     assert!(by_name_text(&equal, (DigestUse::Only, true, false), None, None).is_empty());
 }
 
+/// WP-979: a reader that verify refuses is asked with what is asked of one that it
+/// cannot decide. Only `equal` speaks for it: not a unit whose objects start in another
+/// order, nor one with a live row that the source does not have.
+#[test]
+fn wp979_only_an_equal_digest_speaks_over_the_records() {
+    use RowVerdict::{Added, Different, Equal, EqualInCore, Unknown};
+    let reader = Digest([7; 32]);
+    let order = || made(UnitVerdict::EqualInCore, &[Equal]);
+    let not_equal = [
+        order(),
+        made(UnitVerdict::EqualInCore, &[EqualInCore]),
+        made(UnitVerdict::Different, &[Equal, Added]),
+        made(UnitVerdict::Different, &[Different]),
+        made(UnitVerdict::Unknown, &[Equal, Unknown]),
+        OutcomeDigest::unknown(OPEN),
+    ];
+    for uses in ALL {
+        let ask = |said: &OutcomeDigest, how: (bool, bool), changes| {
+            over_of(reader, said, (uses, how.0, how.1), changes)
+        };
+        let over = ask(&equal(), (true, false), true).unwrap();
+        assert!(matches!(over.speaks(), Some(Ok(_))));
+        for (n, said) in not_equal.iter().enumerate() {
+            let over = ask(said, (true, false), true).unwrap();
+            assert!(over.speaks().is_none(), "{uses:?} {n}");
+        }
+        assert!(ask(&order(), (true, false), true).unwrap().digest.name_text.is_empty());
+        let why = |over: Option<Over>| match over.unwrap().speaks() {
+            Some(Err(why)) => why,
+            other => panic!("{uses:?}: {other:?}"),
+        };
+        let held = why(ask(&equal(), (true, true), true));
+        assert!(held.contains("`--hold-unseen-rows`"), "{held}");
+        let unread = why(ask(&equal(), (true, false), false));
+        assert!(unread.contains("reads no file that the image changes"), "{unread}");
+        assert!(ask(&equal(), (false, false), true).is_none(), "an open world");
+    }
+    assert!(over_of(reader, &equal(), (DigestUse::Off, true, false), true).is_none());
+}
+
+/// Each reader is in one part, also one that the digest accepts over the records, and
+/// the words about it are there only then.
+#[test]
+fn wp979_an_overruled_reader_is_a_part_of_its_own() {
+    let [by_records, overruled, refused] = [1, 2, 3].map(|n| Digest([n; 32]));
+    let row = Refusing { kind: "Changed".into(), entity: "old::f()".into() };
+    let mut over = Overruled::default();
+    over.accepted.insert(overruled, ("/s/b.cpp".into(), BTreeSet::from([row])));
+    over.refused.insert(refused, ("/s/c.cpp".into(), "a bar".into()));
+    let mut said = Said {
+        readers: 3,
+        asked: BTreeSet::from([by_records, refused]),
+        against: BTreeSet::from([refused]),
+        digests: Some(Table::default()),
+        over_records: Some(over.clone()),
+        ..Said::default()
+    };
+    said.ask_over(overruled, None);
+    let parts = "3 reader(s): 1 decided_by_records, 0 decided_by_compiler_equal_rows, \
+                 0 decided_by_compiler_differing_rows, 1 not_decided, 0 decided_by_digest, \
+                 1 decided_by_digest_over_records";
+    assert_eq!(said.decided(3).line(), parts);
+    assert!(said.reading_only.contains(&overruled));
+    let whole = "; 1 accepted by the outcome digest over the records; 1 refused";
+    assert!(said.whose().1.ends_with(whole), "{}", said.whose().1);
+    let lines = [
+        "records overruled by an equal outcome digest: /s/b.cpp: 1 row(s): Changed old::f()",
+        "outcome digest equal, refused all the same: /s/c.cpp: a bar",
+    ];
+    assert_eq!(over.lines(), lines);
+}
+
 /// A row that differs and has no known place bars an equal digest (WP-971), and so the
 /// line `waive-class name-text`, also without `--hold-unseen-rows`.
 #[test]
 fn wp981_a_row_of_no_known_place_bars_the_line() {
-    use super::super::by_name_text;
+    use super::super::{Left, by_name_text};
     let digest = Digested::of(&core(&[NAME]));
     for class in RowClass::ALL {
         let row = JudgedRow {
@@ -559,7 +634,8 @@ fn wp981_a_row_of_no_known_place_bars_the_line() {
             further: false,
         };
         let rows = OpenRows { equal: 0, differing: vec![row] };
-        let accepted = by_name_text(&digest, (DigestUse::Only, true, false), Some(&rows), None);
+        let accepted =
+            by_name_text(&digest, (DigestUse::Only, true, false), Some(Left::Rows(&rows)), None);
         assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
     }
 }

@@ -45,7 +45,18 @@ fn run_by(
     compiler: impl FnOnce(&Path) -> String,
     options: &[&str],
 ) -> Ended {
-    run_at(tag, case, compiler, options, (STANDARD, "\"-c\""))
+    run_with(tag, case, STANDARD, compiler, options)
+}
+
+/// The same with another standard.
+fn run_with(
+    tag: &str,
+    case: &Case,
+    standard: &str,
+    compiler: impl FnOnce(&Path) -> String,
+    options: &[&str],
+) -> Ended {
+    run_at(tag, case, compiler, options, (standard, "\"-c\""))
 }
 
 /// [`run_by`] with the standard and the words that stand for `-c` in the commands.
@@ -690,6 +701,9 @@ mod wp967;
 
 #[path = "outcome_digest/wp978.rs"]
 mod wp978;
+
+#[path = "outcome_digest/wp979.rs"]
+mod wp979;
 
 #[path = "outcome_digest/wp986.rs"]
 mod wp986;

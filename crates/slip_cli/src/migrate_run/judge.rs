@@ -28,7 +28,7 @@ use super::census::Follows;
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
-use super::second::{Images, Second};
+use super::second::{Images, Over, Overruled, Second};
 use super::unaccepted::Unaccepted;
 use super::waive::Accepted;
 use super::{
@@ -170,11 +170,33 @@ impl Driver {
     }
 
     /// Notes that `image` may be published because of what `accepted` waives.
-    pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
+    pub(super) fn waive(
+        &mut self,
+        image: Digest,
+        accepted: Accepted,
+        over: &mut BTreeMap<Digest, Over>,
+    ) {
+        // The digests alone can be what accepts the image.
+        if accepted.each().next().is_none() {
+            return;
+        }
         self.accepted.insert(image);
         self.unaccepted.remove(&image);
-        self.images.note_name_text(image, accepted.by_name_text());
+        self.images.note_name_text(image, accepted.by_name_text(), over);
         self.waived.insert(image, accepted);
+    }
+
+    /// Notes that `image` may be published because the digests in `over` accept the
+    /// readers `of` it that verify's records refuse (WP-979).
+    pub(super) fn accept_over(
+        &mut self,
+        image: Digest,
+        of: Overruled,
+        over: &mut BTreeMap<Digest, Over>,
+    ) {
+        self.accepted.insert(image);
+        self.unaccepted.remove(&image);
+        self.images.overrule(image, of, over);
     }
 
     /// What the steps file waived for `image`.
