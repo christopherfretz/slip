@@ -1539,7 +1539,8 @@ impl Judged<'_> {
                 out.push(row);
             }
         }
-        if items.is_empty() && out.is_empty() {
+        // A reader without a survey refuses each image, and its item says so.
+        if items.is_empty() && out.is_empty() && self.basis.refused_surveys.is_empty() {
             out.push(Row::new(None, Class::Unattributed, "not_publishable"));
         }
         out
@@ -1594,7 +1595,10 @@ impl Judged<'_> {
             let lines = self.plan.bindings.iter().filter(|b| b.entry.kind == PolicyKind::Stay);
             self.owned.contains(key) || lines.flat_map(|b| &b.units).any(|unit| unit == key)
         };
-        if self.image.1.contains(key) {
+        if self.basis.plan_gaps.iter().any(|gap| gap.what == *key) {
+            // The plan is made as if it stayed.
+            Some("stays")
+        } else if self.image.1.contains(key) {
             Some("moves")
         } else if self.table.resident(key).is_some() {
             Some("destination")

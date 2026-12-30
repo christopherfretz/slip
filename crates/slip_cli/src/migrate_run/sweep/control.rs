@@ -399,7 +399,13 @@ pub(super) fn run(
                         fields.push(("unpublished".into(), why));
                     }
                     if accepted {
+                        // Every reader accepts it, and the plan alone holds it back.
                         stop = crate::migrate_run::one_pass::CONFLICTS;
+                        if let Value::Object(fields) = &mut trace
+                            && let Some((_, said)) = fields.iter_mut().find(|(k, _)| k == "stop")
+                        {
+                            *said = Value::Str(stop.into());
+                        }
                     }
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));

@@ -897,7 +897,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
-                let _ = writeln!(err, "slip: migrate run: {}", gap.words);
+                // What an extract said is printed already, with its reader.
+                if gap.kind != PlanGapKind::Observer {
+                    let _ = writeln!(err, "slip: migrate run: {}", gap.words);
+                }
                 plan_gaps.push(gap.clone());
                 refused_surveys.extend((gap.kind == PlanGapKind::Observer).then_some(gap.what));
             }
