@@ -1,0 +1,16 @@
+src/clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp
+src/clang/lib/StaticAnalyzer/Checkers/AnalysisOrderChecker.cpp
+src/clang/lib/StaticAnalyzer/Checkers/AnalyzerStatsChecker.cpp
+src/clang/lib/StaticAnalyzer/Checkers/ArrayBoundChecker.cpp
+src/clang/lib/StaticAnalyzer/Checkers/ArrayBoundCheckerV2.cpp
+src/clang/lib/StaticAnalyzer/Checkers/BasicObjCFoundationChecks.cpp
+src/clang/lib/StaticAnalyzer/Checkers/BitwiseShiftChecker.cpp
+src/clang/lib/StaticAnalyzer/Checkers/BlockInCriticalSectionChecker.cpp
+src/clang/lib/Analysis/AnalysisDeclContext.cpp
+src/clang/lib/Analysis/BodyFarm.cpp
+src/clang/lib/Analysis/CFG.cpp
+src/clang/lib/Analysis/CFGReachabilityAnalysis.cpp
+src/clang/lib/Analysis/CFGStmtMap.cpp
+src/clang/lib/Analysis/CallGraph.cpp
+src/clang/lib/Analysis/CalledOnceCheck.cpp
+src/clang/lib/Analysis/CloneDetection.cpp

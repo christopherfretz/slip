@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Samples the memory of one `slip migrate run` by phase, and can profile it.
 
-    watch.py SLIP STORE SAMPLES.tsv PERF_DIR|- [SECONDS]
+    watch.py SLIP STORE SAMPLES.tsv PERF_DIR|- [SECONDS] [--stop-after-plan]
 
 A phase is told by the arguments of its workers (each pool run starts its
 workers with the same ones). Every SECONDS (default 5) one line: the resident
 memory and high-water mark of the coordinating process, the number of workers,
 the largest worker, the sum. With PERF_DIR, `perf record` is attached to one
 worker of each phase at a time, one after the other for as long as the phase
-runs (a worker reads one unit): PERF_DIR/<n>.<phase>.<pid>.data. It never
-stops or signals the run. It ends when the run has ended.
+runs (a worker reads one unit): PERF_DIR/<n>.<phase>.<pid>.data. In
+the plan step itself every worker is recorded, at a lower rate. With
+--stop-after-plan the run is interrupted (SIGINT to the coordinating process)
+when the store has the record of the first plan step. It ends when the run has
+ended.
 """
+import glob
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -53,10 +58,13 @@ def phase(args):
 
 
 def main():
+    stop = '--stop-after-plan' in sys.argv
+    if stop:
+        sys.argv.remove('--stop-after-plan')
     slip, store, out, perf = sys.argv[1:5]
     every = float(sys.argv[5]) if len(sys.argv) > 5 else 5
     slip, t0, seen, last, n = os.path.realpath(slip), time.time(), False, 0, 0
-    recorder = None
+    recorder, recorded, everyone = None, set(), []
     f = open(out, 'w', buffering=1)
     f.write('second\tphase\tcoordinator_rss_mib\tcoordinator_hwm_mib\tworkers\t'
             'largest_worker_rss_mib\tlargest_worker_hwm_mib\tall_slip_rss_mib\n')
@@ -71,13 +79,23 @@ def main():
         seen, c = True, top[0]
         workers = {p: v for p, v in t.items() if v[0] == c}
         name = phase(next(iter(workers.values()))[3]) if workers else 'coordinator'
-        if perf != '-' and workers and (recorder is None or recorder.poll() is not None):
-            pid = min(workers)
+        if stop and glob.glob(store + '/runs/*/map.1.*.run'):
+            os.kill(c, signal.SIGINT)
+            stop = False
+
+        def record(pid, rate):
+            nonlocal n
             n += 1
-            recorder = subprocess.Popen(
-                ['perf', 'record', '-q', '-F', FREQUENCY, '--call-graph', 'dwarf,' + STACK, '-p', str(pid),
+            recorded.add(pid)
+            return subprocess.Popen(
+                ['perf', 'record', '-q', '-F', rate, '--call-graph', 'dwarf,' + STACK, '-p', str(pid),
                  '-o', '%s/%03d.%s.%d.data' % (perf, n, phase(workers[pid][3]), pid)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if perf != '-' and workers:
+            if name == 'plan':
+                everyone += [record(p, '8') for p in sorted(workers) if p not in recorded]
+            elif recorder is None or recorder.poll() is not None:
+                recorder = record(min(workers), FREQUENCY)
         if time.time() - last >= every:
             last = time.time()
             w = list(workers.values())
@@ -85,8 +103,9 @@ def main():
                 last - t0, name, t[c][1], t[c][2], len(w), max([x[1] for x in w] or [0]),
                 max([x[2] for x in w] or [0]), t[c][1] + sum(x[1] for x in w)))
         time.sleep(1)
-    if recorder:
-        recorder.wait()
+    for r in everyone + [recorder]:
+        if r:
+            r.wait()
 
 
 main()
