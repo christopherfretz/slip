@@ -28,16 +28,16 @@ const MOVER: &str = "namespace legacy { int unrelated() { return 0; } }";
 const MOVED: &str = "namespace acme { int unrelated() { return 0; } }";
 
 /// [`judged`], and verify accepts the image.
-fn migrated(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value) {
-    let (lines, sites, report) = judged(tag, body, result, options);
+fn migrated(tag: &str, body: &str, result: i32, options: &[&str]) -> Vec<String> {
+    let (lines, report) = judged(tag, body, result, options);
     wp343_verified(tag, &report, &lines.join("\n"));
-    (lines, sites)
+    lines
 }
 
 /// Runs the migration of `body`. Clang accepts both images and the program
 /// returns `result` before and after. Gives the changed lines after the edit,
-/// without [`MOVED`], the first round's sites by reason and verify's report.
-fn judged(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value, Value) {
+/// without [`MOVED`], and verify's report.
+fn judged(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value) {
     judged_beside(DEP, tag, body, result, options)
 }
 
@@ -48,7 +48,7 @@ fn judged_beside(
     body: &str,
     result: i32,
     options: &[&str],
-) -> (Vec<String>, Value, Value) {
+) -> (Vec<String>, Value) {
     let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
     let (patch, report, summary) = wp343_run_image(
         &format!("wp567-{tag}"),
@@ -73,8 +73,7 @@ fn judged_beside(
     if !options.contains(&"--judge-rounds") {
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
     }
-    let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap().clone();
-    (lines, sites, report)
+    (lines, report)
 }
 
 /// A template over the object's type, and a `main` that instantiates it.
@@ -85,42 +84,73 @@ fn template(expr: &str, object: &str) -> String {
     )
 }
 
-/// Nothing of `body` is edited: its holder stays, for Kiln's refusal of
-/// `refused` sites in the first round.
-fn held(tag: &str, body: &str, result: i32, refused: u64) {
-    let (lines, sites) = migrated(tag, body, result, &[]);
-    assert_eq!(lines, [] as [&str; 0], "{tag}");
-    assert_eq!(
-        get_u64(&sites, "spell_rejected:dependent_member_qualifier"),
-        Some(refused),
-        "{tag}: {sites:?}"
-    );
+/// The holder in `body` moves with its name as written, and so do the uses of it in
+/// `main`. The name finds the same declaration by another lookup, in the object's class,
+/// and `slip verify`, which does not have the judge's answer, reports that.
+fn moves_as_written(tag: &str, body: &str, result: i32) {
+    let names = ["f", "D", "H"].map(|name| (format!("legacy::{name}"), format!("acme::{name}")));
+    let after =
+        names.iter().fold(body.replace("namespace legacy", "namespace acme"), |t, (old, new)| {
+            t.replace(old, new)
+        });
+    let changed = body.lines().zip(after.lines()).filter(|(old, new)| old != new);
+    let expected: Vec<_> = changed.map(|(_, new)| new).collect();
+    moves_and_verify_reports(tag, body, result, &expected);
 }
 
-/// Nothing of the file is edited, also not [`MOVER`]. Kiln gives a namespace behind
-/// `.` or `->` on a dependent object, and the names after it, no lookup route since
-/// WP-5523. Slip refuses the name (`route_unseen`), and again when what it finds
-/// stays, so the file is kept: a known loss (`wp630_kiln_pin`). The name is not
-/// rewritten, as before.
-fn held_with_its_file(tag: &str, body: &str, result: i32) {
+/// The one pass changes the lines of `body` to `expected`, and `slip verify` reports the
+/// lookup of the name.
+fn moves_and_verify_reports(tag: &str, body: &str, result: i32, expected: &[&str]) {
+    let (lines, report) = judged(tag, body, result, &[]);
+    assert_eq!(lines, expected, "{tag}");
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{tag}: {report:?}");
+}
+
+/// The one pass over `files`, whose `dep/` is read-only, ends `conflicts` and writes
+/// nothing. The `.cpp` files are the units. With `value` the program of the first one
+/// returns it. The causes are those of [`causes_of`].
+pub(super) fn refused_whole(
+    tag: &str,
+    standard: &str,
+    files: &[(&str, &str)],
+    options: &[&str],
+    value: Option<i32>,
+) -> Vec<String> {
+    let tus: Vec<_> = files
+        .iter()
+        .map(|f| f.0)
+        .filter(|f| Path::new(f).extension().is_some_and(|e| e == "cpp"))
+        .collect();
+    let root = test_root(tag);
+    let rounds = root.join("rounds");
+    let options = [&["--rounds-dir", rounds.to_str().unwrap()], options].concat();
+    let ended = wp343_migrate(&root, standard, files, &tus, None, &options);
+    if let Some(value) = value {
+        let (main, program) = (root.join("src").join(tus[0]), root.join("program"));
+        assert_eq!(clang_runs_standard(standard, &main, &program, None), value, "{tag}");
+    }
+    causes_of(&root, &ended)
+}
+
+/// The one pass ends `conflicts` and writes nothing, also not [`MOVER`]. Its causes
+/// are `causes`. The program returns `result`.
+fn conflicts(tag: &str, body: &str, result: i32, causes: &[&str]) {
+    conflicts_beside(DEP, tag, body, result, &[], causes);
+}
+
+/// [`conflicts`] with the read-only header `dep` and further options.
+fn conflicts_beside(
+    dep: &str,
+    tag: &str,
+    body: &str,
+    result: i32,
+    options: &[&str],
+    causes: &[&str],
+) {
     let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
-    let (patch, _, summary) = wp343_run_image(
-        &format!("wp567-{tag}"),
-        &[("a.cpp", &source), ("dep/dep.h", DEP)],
-        &["a.cpp"],
-        false,
-        None,
-        &[],
-        &|src, vfs| {
-            let (main, program) = (src.join("a.cpp"), src.join("program"));
-            assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
-            assert_eq!(clang_runs_fixture(&main, &program, Some(vfs)), result, "{tag}: after");
-        },
-    );
-    assert_eq!(patch, "", "{tag}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
-    let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap();
-    assert_eq!(get_u64(sites, "route_unseen"), Some(1), "{tag}: {sites:?}");
+    let files = [("a.cpp", source.as_str()), ("dep/dep.h", dep)];
+    let found = refused_whole(&format!("wp567-{tag}"), "c++20", &files, options, Some(result));
+    assert_eq!(found, causes, "{tag}");
 }
 
 /// The object's class has a member template `X` of its own, beside the base
@@ -154,93 +184,107 @@ const WRAPPED_KEYWORD: &str = "namespace acme { } namespace legacy {  template <
 /// The four forms first found: `p->X<ns::Y>::k()` (the namespace is found in the
 /// template's arguments), the same in a template never instantiated,
 /// `p->template X<…>::k()`, whose respelling Clang rejects, and arguments that
-/// name another namespace or none.
+/// name another namespace or none. The one pass does not respell the name either. Moved
+/// as written, the definition no longer finds the template, so the run ends `conflicts`.
 #[test]
 fn wp567_member_template_qualifier_is_never_respelled() {
-    held("template-id", &over_own("p->X<legacy::Y>::k()", "legacy::Y"), 1, 1);
-    held("keyword", &keyword_on_own(), 1, 1);
-    held("builtin-arg", &over_own("p->X<int>::k()", "int"), 1, 1);
-    held("other-namespace", &over_own("p->X<other::Y>::k()", "other::Y"), 1, 1);
+    let own = &["parse_missing_dependent_template_kw a.cpp:6"];
+    conflicts("template-id", &over_own("p->X<legacy::Y>::k()", "legacy::Y"), 1, own);
+    let keyword =
+        &["parse_expected_semi_after_stmt a.cpp:3", "sema_member_type_via_access a.cpp:3"];
+    conflicts("keyword", &keyword_on_own(), 1, keyword);
+    conflicts("builtin-arg", &over_own("p->X<int>::k()", "int"), 1, own);
+    conflicts("other-namespace", &over_own("p->X<other::Y>::k()", "other::Y"), 1, own);
     let uninstantiated = "namespace legacy { template <class T> int f(T *p) \
                           { return p->X<legacy::Y>::k(); } }\nint main() { return 0; }";
-    held("uninstantiated", uninstantiated, 0, 1);
-    held("keyword-found", &template("p->template TB<int>::k()", "legacy::TB<int>"), 6, 1);
-    held("name-in-args", &template("p->template X<B>::k()", "legacy::X<legacy::B>"), 1, 1);
+    conflicts(
+        "uninstantiated",
+        uninstantiated,
+        0,
+        &["parse_missing_dependent_template_kw a.cpp:2"],
+    );
+    let keyword =
+        &["parse_expected_semi_after_stmt a.cpp:2", "sema_member_type_via_access a.cpp:2"];
+    let found = template("p->template TB<int>::k()", "legacy::TB<int>");
+    conflicts("keyword-found", &found, 6, keyword);
+    let in_arguments = template("p->template X<B>::k()", "legacy::X<legacy::B>");
+    conflicts("name-in-args", &in_arguments, 1, keyword);
 }
 
 /// Class, alias and namespace qualifiers after `->` and `.`, naming a function,
-/// a function template and a data member.
+/// a function template and a data member. The class of the object has the name of a
+/// class as its own (\[class.pre]/2), so the function moves with it as written. An
+/// alias and a namespace are not found from the destination, and the run ends
+/// `conflicts`.
 #[test]
 fn wp567_member_class_qualifier_is_never_respelled() {
-    held("class", &template("p->B::k()", "legacy::S"), 4, 1);
-    held("alias", &template("p->A::k()", "legacy::S"), 4, 1);
-    held_with_its_file("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5);
-    held("dot", &template("(*p).B::k()", "legacy::S"), 4, 1);
-    held("function-template", &template("p->B::template tk<int>()", "legacy::S"), 2, 1);
-    held("data", &template("p->B::d", "legacy::S"), 9, 1);
-    held("requires", &template("requires { p->B::k(); } ? 4 : 0", "legacy::S"), 4, 1);
+    moves_as_written("class", &template("p->B::k()", "legacy::S"), 4);
+    let unseen = &["sema_undeclared_var_use a.cpp:2"];
+    conflicts("alias", &template("p->A::k()", "legacy::S"), 4, unseen);
+    conflicts("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5, unseen);
+    moves_as_written("dot", &template("(*p).B::k()", "legacy::S"), 4);
+    moves_as_written("function-template", &template("p->B::template tk<int>()", "legacy::S"), 2);
+    moves_as_written("data", &template("p->B::d", "legacy::S"), 9);
+    moves_as_written("requires", &template("requires { p->B::k(); } ? 4 : 0", "legacy::S"), 4);
 }
 
 /// The holders of the name other than a function template.
 #[test]
-fn wp567_member_qualifier_is_held_in_every_kind_of_template() {
+fn wp567_member_qualifier_moves_as_written_in_every_kind_of_template() {
     let base = "namespace legacy { template <class T> struct D : T \
                 { int g() { return this->B::m(); } }; }\n\
                 int main() { legacy::D<legacy::B> d; return d.g(); }";
-    held("this-base", base, 3, 1);
+    moves_as_written("this-base", base, 3);
     let abbreviated = "namespace legacy { int f(auto *p) { return p->B::k(); } }\n\
                        int main() { legacy::S s; return legacy::f(&s); }";
-    held("abbreviated", abbreviated, 4, 1);
+    moves_as_written("abbreviated", abbreviated, 4);
     let variable = "namespace legacy { template <class T> int f = T().B::k(); }\n\
                     int main() { return legacy::f<legacy::S>; }";
-    held("variable-template", variable, 4, 1);
+    moves_as_written("variable-template", variable, 4);
     let member = "namespace legacy { struct H { template <class T> int f(T *p) \
                   { return p->B::k(); } }; }\n\
                   int main() { legacy::S s; return legacy::H().f(&s); }";
-    held("member-template", member, 4, 1);
+    moves_as_written("member-template", member, 4);
 }
 
 /// A destructor name is looked up as its qualifier is, or in the object's class.
+/// Alone it moves as written. Behind a qualifier the moved definition does not find it,
+/// and the run ends `conflicts`.
 #[test]
 fn wp567_member_destructor_name_is_never_respelled() {
-    let (lines, sites) = migrated("destructor", &template("(p->~B(), 7)", "legacy::B"), 7, &[]);
-    assert_eq!(lines, [] as [&str; 0]);
-    // The spelling is refused before Kiln is asked.
-    assert_eq!(get_u64(&sites, "spell_rejected:anchor_not_at_site_start"), Some(1), "{sites:?}");
-
-    let (lines, sites, report) =
-        judged("qualified-destructor", &template("(p->B::~B(), 7)", "legacy::B"), 7, &[]);
-    assert_eq!(lines, [] as [&str; 0]);
-    assert_eq!(get_u64(&sites, "spell_rejected:dependent_member_qualifier"), Some(1), "{sites:?}");
-    // Verify reads the qualifier (WP-923): the template is the same in both images.
-    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{report:?}");
-    assert!(!format!("{report:?}").contains("pseudo-destructor-qualifier"), "{report:?}");
+    moves_as_written("destructor", &template("(p->~B(), 7)", "legacy::B"), 7);
+    let qualified = template("(p->B::~B(), 7)", "legacy::B");
+    let causes = &["sema_pseudo_dtor_not_type a.cpp:2"];
+    conflicts("qualified-destructor", &qualified, 7, causes);
 }
 
 /// A leading namespace name after `->` is itself looked up in the object's
-/// class first: it is neither renamed nor rooted.
+/// class first: it is neither renamed nor rooted. The one pass finds no namespace
+/// `legacy` with the class any more and ends `conflicts`.
 #[test]
 fn wp567_leading_namespace_name_is_never_renamed() {
     let body = "namespace legacy { struct M { static int k() { return 8; } };\n\
                 template <class T> int f(T *p) { return p->legacy::M::k(); } }\n\
                 int main() { legacy::M s; return legacy::f(&s); }";
-    held_with_its_file("leading-namespace", body, 8);
+    let causes = &["sema_expected_class_or_namespace a.cpp:3"];
+    conflicts("leading-namespace", body, 8, causes);
     let outside = "namespace legacy { struct M { static int k() { return 8; } }; }\n\
                    template <class T> int f(T *p) { return p->legacy::M::k(); }\n\
                    int main() { legacy::M s; return f(&s); }";
-    held_with_its_file("leading-namespace-outside", outside, 8);
+    conflicts("leading-namespace-outside", outside, 8, causes);
 }
 
-/// The same form written in a macro's argument and in its replacement list.
+/// The same form written in a macro's argument and in its replacement list. The function
+/// moves with it as written.
 #[test]
 fn wp567_member_qualifier_in_a_macro_is_never_respelled() {
     let argument = format!("#define ID(x) x\n{}", template("ID(p->B::k())", "legacy::S"));
-    held("macro-argument", &argument, 4, 1);
+    moves_as_written("macro-argument", &argument, 4);
     let twice =
         format!("#define TWICE(x) (x) + (x)\n{}", template("TWICE(p->B::k())", "legacy::S"));
-    held("macro-argument-twice", &twice, 8, 1);
+    moves_as_written("macro-argument-twice", &twice, 8);
     let body = format!("#define CALL(p) p->B::k()\n{}", template("CALL(p)", "legacy::S"));
-    held("macro-body", &body, 4, 1);
+    moves_as_written("macro-body", &body, 4);
 }
 
 /// The judge's candidates and the site ladders write no respelling either.
@@ -253,22 +297,18 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
     ];
     // The use in `main` steps through every rung before its declaration is
     // held: more passes than the ladders' default, after which nothing moves.
-    let ladders = ["--site-ladders", "--judge-rounds", "10"];
-    for (options, mode) in [(&["--judge-rounds", "4"][..], "judged"), (&ladders[..], "ladders")] {
-        for (name, body, result) in &cases {
-            let tag = format!("{mode}-{name}");
-            let (lines, _) = migrated(&tag, body, *result, options);
-            // The ladders wrap a held declaration in its own opening (WP-471)
-            // before they hold the whole one. The name stays as written.
-            let wrapped = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
-                 { return p->X<legacy::Y>::k(); } } namespace acme {  }";
-            let expected: &[&str] = match tag.as_str() {
-                "ladders-template-id" => &[wrapped],
-                "ladders-keyword" => &[WRAPPED_KEYWORD],
-                _ => &[],
-            };
-            assert_eq!(lines, expected, "{tag}");
-        }
+    for (name, body, result) in &cases {
+        let lines = migrated(&format!("ladders-{name}"), body, *result, MANY_ROUNDS);
+        // The ladders wrap a held declaration in its own opening (WP-471)
+        // before they hold the whole one. The name stays as written.
+        let wrapped = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
+             { return p->X<legacy::Y>::k(); } } namespace acme {  }";
+        let expected: &[&str] = match *name {
+            "template-id" => &[wrapped],
+            "keyword" => &[WRAPPED_KEYWORD],
+            _ => &[],
+        };
+        assert_eq!(lines, expected, "{name}");
     }
 }
 
@@ -280,10 +320,10 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
 fn wp567_template_name_unseen_at_the_definition_is_held_until_kiln_accepts_it() {
     let body = keyword_on_own();
     let ladders = ["--site-ladders", "--judge-rounds", "10"];
-    let (lines, _) = migrated("ladders-unseen-name", &body, 1, &ladders);
+    let lines = migrated("ladders-unseen-name", &body, 1, &ladders);
     assert_eq!(lines, [WRAPPED_KEYWORD]);
     let no_aliases = [&ladders[..], &["--no-old-spelling-aliases"]].concat();
-    let (lines, _) = migrated("ladders-unseen-name-no-aliases", &body, 1, &no_aliases);
+    let lines = migrated("ladders-unseen-name-no-aliases", &body, 1, &no_aliases);
     assert_eq!(lines, [] as [&str; 0]);
 
     // The image with `f` moved is a valid program with the same result.
@@ -297,15 +337,9 @@ fn wp567_template_name_unseen_at_the_definition_is_held_until_kiln_accepts_it() 
     assert_eq!(clang_runs_fixture(&main, &root.join("program"), None), 1);
 }
 
-/// `body` moves, and no site is refused for its object's class.
+/// `body` moves to `expected`, with each name respelled, and verify accepts the image.
 fn respelled(tag: &str, body: &str, result: i32, expected: &[&str]) {
-    let (lines, sites) = migrated(tag, body, result, &[]);
-    assert_eq!(lines, expected, "{tag}");
-    assert_eq!(
-        get_u64(&sites, "spell_rejected:dependent_member_qualifier"),
-        None,
-        "{tag}: {sites:?}"
-    );
+    assert_eq!(migrated(tag, body, result, &[]), expected, "{tag}");
 }
 
 /// What is still respelled: the qualifier on an object of known class, a
@@ -431,15 +465,11 @@ fn part_in_header() -> String {
 /// A dependent call and a using-declaration name the whole set. When a part of
 /// it stays, by the policy or in a read-only header, no spelling finds it, and
 /// P0 refuses the name (`found_split`) before Kiln is asked for its owner.
-/// Without that check, in the ordinary mode, the using-declaration is written
-/// and its image fails, so the rest of the file would not move either. A name
-/// given as an argument is not refused there:
+/// A name given as an argument is not refused there:
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 ///
-/// The ordinary-mode cases guard the check, for both forms. The ladder cases
-/// record the end state only: patch, stop reason and verdict of the
-/// using-declaration are the same without the check, and the dependent call's
-/// case passes without it too.
+/// The one pass judges the image with the name as written. What the name finds is no
+/// longer the same, and the run ends `conflicts`.
 ///
 /// The ladder case of the dependent call runs without the old-spelling aliases
 /// (WP-511): with them an alias serves the call as written and its end state is
@@ -452,52 +482,54 @@ fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
     let policy = root.join("policy");
     fs::write(&policy, "stay legacy::h(long)\n").unwrap();
     let policy = ["--policy", policy.to_str().unwrap()];
-    let ladders = MODES[1].1;
+    let ladders = MANY_ROUNDS;
     let no_aliases = [ladders, &["--no-old-spelling-aliases"]].concat();
     let header = part_in_header();
-    for (form, uses, ladders) in [
-        ("dependent-call", PART_CALL, &no_aliases[..]),
+    for (form, uses, ladders, by_policy_causes, by_header_causes) in [
+        (
+            "dependent-call",
+            PART_CALL,
+            &no_aliases[..],
+            ["Changed a.cpp:7", "DerivedChanged a.cpp:7"],
+            ["Changed a.cpp:5", "DerivedChanged a.cpp:5"],
+        ),
         (
             "using",
             "namespace app { using legacy::h; }\nint main() { return app::h(1) * 10 + app::h(1.0); }",
             ladders,
+            ["Changed a.cpp:8", "Removed a.cpp:7"],
+            ["Changed a.cpp:6", "Removed a.cpp:5"],
         ),
     ] {
         let (by_policy, by_header) = (part_by_policy(uses), part_by_header(uses));
-        for (part, dep, body, options) in
-            [("policy", DEP, &by_policy, &policy[..]), ("read-only", &header, &by_header, &[])]
-        {
-            for with_ladders in [false, true] {
-                let tag = format!("part-{form}-{part}-{with_ladders}");
-                let options = [options, if with_ladders { ladders } else { &[] }].concat();
-                let (lines, sites, report) = judged_beside(dep, &tag, body, 12, &options);
-                assert_eq!(lines, [] as [&str; 0], "{tag}");
-                wp343_verified(&tag, &report, "");
-                if !with_ladders {
-                    assert_eq!(get_u64(&sites, "found_split"), Some(1), "{tag}: {sites:?}");
-                }
-            }
+        for (part, dep, body, options, causes) in [
+            ("policy", DEP, &by_policy, &policy[..], &by_policy_causes),
+            ("read-only", &header, &by_header, &[], &by_header_causes),
+        ] {
+            let tag = format!("part-{form}-{part}");
+            conflicts_beside(dep, &tag, body, 12, options, causes);
+            let tag = format!("{tag}-ladders");
+            let (lines, report) = judged_beside(dep, &tag, body, 12, &[options, ladders].concat());
+            assert_eq!(lines, [] as [&str; 0], "{tag}");
+            wp343_verified(&tag, &report, "");
         }
     }
 }
 
-/// The refusal holds its holder only: a neighbour that names the same class
-/// moves and is respelled.
+/// Only the name on the dependent object keeps its spelling: a neighbour that names the
+/// same class is respelled, and both functions move.
 #[test]
-fn wp567_refusal_holds_no_neighbour() {
+fn wp567_member_qualifier_moves_as_written_beside_a_respelled_name() {
     let body = "namespace legacy { template <class T> int f(T *p) { return p->B::k(); } }\n\
                 // apart\n// apart\n\
                 namespace legacy { int g() { return B::k(); } }\n\
                 int main() { legacy::S s; return legacy::f(&s) + legacy::g(); }";
-    let (lines, sites) = migrated("neighbour", body, 8, &[]);
-    assert_eq!(
-        lines,
-        [
-            "namespace acme { int g() { return ::legacy::B::k(); } }",
-            "int main() { legacy::S s; return legacy::f(&s) + acme::g(); }",
-        ]
-    );
-    assert_eq!(get_u64(&sites, "spell_rejected:dependent_member_qualifier"), Some(1));
+    let moved = [
+        "namespace acme { template <class T> int f(T *p) { return p->B::k(); } }",
+        "namespace acme { int g() { return ::legacy::B::k(); } }",
+        "int main() { legacy::S s; return acme::f(&s) + acme::g(); }",
+    ];
+    moves_and_verify_reports("neighbour", body, 8, &moved);
 }
 
 /// A destructor name on a dependent object under the site ladders. Their offers
@@ -506,47 +538,39 @@ fn wp567_refusal_holds_no_neighbour() {
 ///
 /// The qualified name was a known limit with ladders until WP-923: verify had
 /// no verdict on it, and with ladders a run publishes only what verify accepts
-/// of every reader (WP-571). It reads the qualifier now, and both modes publish
-/// an image with the name as written and `unrelated` moved. With ladders `f`
-/// stays in an opening of its own (WP-471).
+/// of every reader (WP-571). It reads the qualifier now, and the run publishes
+/// an image with the name as written and `unrelated` moved. `f` stays in an
+/// opening of its own (WP-471).
 #[test]
 fn wp567_member_destructor_name_is_no_ladder_candidate() {
     let ladders = ["--site-ladders", "--judge-rounds", "10"];
     let tag = "ladders-destructor-plain";
-    let (lines, _, _) = judged(tag, &template("(p->~B(), 7)", "legacy::B"), 7, &ladders);
+    let (lines, _) = judged(tag, &template("(p->~B(), 7)", "legacy::B"), 7, &ladders);
     assert_eq!(lines, [] as [&str; 0], "{tag}");
 
     let body = template("(p->B::~B(), 7)", "legacy::B");
     let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
     for standard in ["c++17", "c++20", "c++23"] {
-        let run = |mode: &str, options: &[&str]| {
-            let tag = format!("wp567-destructor-{standard}-{mode}");
-            migrate_at(standard, &tag, &source, &[("dep/dep.h", DEP)], "", options, None)
-        };
+        let tag = format!("wp567-destructor-{standard}-ladders");
         // `migrate_at` compares what the sources and the image return.
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
-            let run = run(mode, options);
-            assert_eq!((run.stop(), run.code), ("refusal_free", 7), "{mode} {standard}");
-            let added = run.patch.lines().filter(|l| l.starts_with('+'));
-            let added: Vec<_> = added.skip(1).collect();
-            let unrelated = format!("+{MOVED}");
-            let split = format!(
-                "+namespace acme {{ }} {} namespace acme {{  }}",
-                body.lines().next().unwrap().replacen("{ ", "{  ", 1)
-            );
-            let wanted = if mode == "ladders" { vec![split, unrelated] } else { vec![unrelated] };
-            assert_eq!(added, wanted, "{mode} {standard}");
-            let report = verify_whole_image(&run.root, "store");
-            assert_eq!(get_str(&report, "verdict"), Some("verified"), "{mode} {standard}");
-            let groups = array(get_field(&report, "findings").unwrap(), "groups");
-            assert!(groups.is_empty(), "{mode} {standard}: {groups:?}");
-        }
+        let run = migrate_at(standard, &tag, &source, &[("dep/dep.h", DEP)], "", LADDERS, None);
+        assert_eq!((run.stop(), run.code), ("refusal_free", 7), "{standard}");
+        let added = run.patch.lines().filter(|l| l.starts_with('+'));
+        let added: Vec<_> = added.skip(1).collect();
+        let split = format!(
+            "+namespace acme {{ }} {} namespace acme {{  }}",
+            body.lines().next().unwrap().replacen("{ ", "{  ", 1)
+        );
+        assert_eq!(added, [split, format!("+{MOVED}")], "{standard}");
+        let report = verify_whole_image(&run.root, "store");
+        assert_eq!(get_str(&report, "verdict"), Some("verified"), "{standard}");
+        let groups = array(get_field(&report, "findings").unwrap(), "groups");
+        assert!(groups.is_empty(), "{standard}: {groups:?}");
     }
 }
 
-/// The two modes the known limits below are recorded in.
-const MODES: [(&str, &[&str]); 2] =
-    [("ordinary", &[]), ("ladders", &["--site-ladders", "--judge-rounds", "10"])];
+/// The mode the known limits below are recorded in.
+const MANY_ROUNDS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
 
 /// How a run of one program ended.
 struct End {
@@ -647,44 +671,40 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
 /// default argument. All that `legacy::cf` finds moves, Kiln answers
 /// `QualifierUnstable` and the name is written `acme::cf`; `acme::cf(t)` is
 /// valid where `legacy::cf(t)` was not, so the image would return 3 for 4.
-/// WP-567 published it, in both modes. The `requires` expression of
+/// WP-567 published it. The `requires` expression of
 /// `app::f<int>` is a changed row, which rejects the image since WP-609
 /// (`tests/wrong-images/wp609`, and `derived_rows/entity.txt` in C++20 and
-/// C++23). The name is still written, so the whole file pays for it.
+/// C++23). The name is still written, so the whole file pays for it. The one pass has
+/// that row as a cause of its `conflicts`.
 #[test]
 fn wp567_c_linkage_redeclared_in_the_target_is_refused() {
     let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
-    let source = format!(
-        "#include \"dep/dep.h\"\n\
-         namespace legacy {{ extern \"C\" int cf(int x, int y) {{ return x + y; }} }}\n// apart\n\
-         namespace app {{ template <class T> int f(T t) \
-         {{ if constexpr (requires {{ legacy::cf(t); }}) return 3; else return 4; }} }}\n\
-         int main() {{ return app::f(1); }}\n// apart\n// apart\n{MOVER}\n"
+    let body = "namespace legacy { extern \"C\" int cf(int x, int y) { return x + y; } }\n// apart\n\
+         namespace app { template <class T> int f(T t) \
+         { if constexpr (requires { legacy::cf(t); }) return 3; else return 4; } }\n\
+         int main() { return app::f(1); }";
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let end = end_state("c-linkage-ladders", dep, &source, MANY_ROUNDS);
+    assert_eq!(end.results, (4, 4), "before and after");
+    assert_eq!(end.lines, [] as [&str; 0]);
+    assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"));
+    let [frozen] = array(&end.summary, "frozen_observers") else { panic!("{:?}", end.summary) };
+    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"));
+    let first = &array(wp463_ladders::report(&end.summary), "blame")[0];
+    let [failure] = array(first, "refutations") else { panic!("{first:?}") };
+    let row = get_field(failure, "evidence").unwrap();
+    assert_eq!(get_str(row, "kind"), Some("DerivedChanged"));
+    let node = get_str(get_field(row, "post").unwrap(), "node");
+    assert_eq!(node, Some("RequiresExpr"));
+
+    conflicts_beside(
+        dep,
+        "c-linkage",
+        body,
+        4,
+        &[],
+        &["DerivedChanged a.cpp:4", "digest_unknown"],
     );
-    for (mode, options) in MODES {
-        let end = end_state(&format!("c-linkage-{mode}"), dep, &source, options);
-        assert_eq!(end.results, (4, 4), "{mode}: before and after");
-        assert_eq!(end.lines, [] as [&str; 0], "{mode}");
-        assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"), "{mode}");
-        let [frozen] = array(&end.summary, "frozen_observers") else {
-            panic!("{mode}: {:?}", end.summary)
-        };
-        assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{mode}");
-        // The row: the gate counts it by kind, the judge of the ladders names it.
-        if mode == "ordinary" {
-            let gate = get_field(&rounds_of(&end.summary)[0], "publication").unwrap();
-            let [reader] = array(gate, "rejected") else { panic!("{gate:?}") };
-            let findings = get_field(reader, "findings").unwrap();
-            assert_eq!(get_u64(findings, "derived_changed"), Some(1), "{findings:?}");
-        } else {
-            let first = &array(wp463_ladders::report(&end.summary), "blame")[0];
-            let [failure] = array(first, "refutations") else { panic!("{first:?}") };
-            let row = get_field(failure, "evidence").unwrap();
-            assert_eq!(get_str(row, "kind"), Some("DerivedChanged"));
-            let node = get_str(get_field(row, "post").unwrap(), "node");
-            assert_eq!(node, Some("RequiresExpr"));
-        }
-    }
 }
 
 /// A KNOWN LIMIT, not a wanted result: a wrong spelling is written, and the
@@ -692,39 +712,36 @@ fn wp567_c_linkage_redeclared_in_the_target_is_refused() {
 /// read-only `h(long)` of its set stays. Kiln records the one function chosen,
 /// which moves, so P0 sees no split; it answers `QualifierUnstable` for the
 /// owner, and the name is written `acme::h`. With `h(int)` alone in the set the
-/// template `call` deduces `T` ([temp.deduct.call]/6) and would be called. Both
-/// modes reject that image and withdraw the file, so `unrelated` does not move
-/// either. Were the name held, `unrelated` would.
+/// template `call` deduces `T` ([temp.deduct.call]/6) and would be called. The
+/// ladders reject that image and withdraw the file, so `unrelated` does not move
+/// either. Were the name held, `unrelated` would. The one pass ends `conflicts`.
 #[test]
 fn wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file() {
     let dep = "#pragma once\nnamespace legacy { inline long h(long) { return 7; } }\n";
-    let source = format!(
-        "#include \"dep/dep.h\"\n{OTHER}\n\
+    let body = format!(
+        "{OTHER}\n\
          namespace legacy {{ inline int h(int) {{ return 1; }} using other::h; }}\n// apart\n\
          template <class T> int call(T (*)(T), long) {{ return 7; }}\n\
          int call(int (*)(int), int) {{ return 8; }}\n\
-         int main() {{ return call(legacy::h, 1L); }}\n// apart\n// apart\n{MOVER}\n"
+         int main() {{ return call(legacy::h, 1L); }}"
     );
-    for (mode, options) in MODES {
-        let end = end_state(&format!("limit-argument-{mode}"), dep, &source, options);
-        assert_eq!(end.results, (8, 8), "{mode}: before and after");
-        assert_eq!(end.lines, [] as [&str; 0], "{mode}");
-        assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"), "{mode}");
-        let [unit] = array(&end.summary, "units") else { panic!("{mode}: {:?}", end.summary) };
-        assert_eq!(
-            get_field(unit, "refusal_reasons"),
-            Some(&Value::Array(vec![Value::Str("verify_rejected".into())])),
-            "{mode}: {unit:?}"
-        );
-        // The image is the text as written. With site ladders the declared set
-        // still says that `legacy::h` moves, and verify rejects that alone.
-        let (verdict, stale) = match mode {
-            "ordinary" => ("verified", &[][..]),
-            _ => ("not_verified", &["legacy::h"][..]),
-        };
-        assert_eq!(get_str(&end.report, "verdict"), Some(verdict), "{mode}: {:?}", end.report);
-        assert_eq!(end.stale(), stale, "{mode}: {:?}", end.report);
-    }
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let end = end_state("limit-argument-ladders", dep, &source, MANY_ROUNDS);
+    assert_eq!(end.results, (8, 8), "before and after");
+    assert_eq!(end.lines, [] as [&str; 0]);
+    assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"));
+    let [unit] = array(&end.summary, "units") else { panic!("{:?}", end.summary) };
+    assert_eq!(
+        get_field(unit, "refusal_reasons"),
+        Some(&Value::Array(vec![Value::Str("verify_rejected".into())])),
+        "{unit:?}"
+    );
+    // The image is the text as written. The declared set still says that
+    // `legacy::h` moves, and verify rejects that alone.
+    assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{:?}", end.report);
+    assert_eq!(end.stale(), ["legacy::h"], "{:?}", end.report);
+
+    conflicts_beside(dep, "limit-argument", &body, 8, &[], &["denotes_other a.cpp:7"]);
 }
 
 /// A KNOWN LIMIT, not a wanted result: a move lost against the behaviour before
@@ -732,17 +749,17 @@ fn wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file() {
 /// data member, named after no `.` or `->`; the `B` is looked up from the
 /// definition, so `::legacy::B::m()` is right. Kiln answers
 /// `DependentMemberQualifier` all the same, because `D` has a dependent base,
-/// and the name is held.
+/// and the name is not respelled. The one pass ends `conflicts` for it, and what
+/// follows is with site ladders:
 ///
-/// - `B` stays and `D` would move: `D` stays, in its own opening with site
-///   ladders.
-/// - The class named, `M`, would move: `M` stays. Site ladders serve the name by
-///   an alias (WP-511), and `M` moves; without aliases it stays there too.
+/// - `B` stays and `D` would move: `D` stays, in its own opening.
+/// - The class named, `M`, would move: the ladders serve the name by an alias
+///   (WP-511), and `M` moves; without aliases it stays too.
 ///
 /// A static member has no implicit `this` and is respelled. When Kiln tells the
 /// non-static member from a name after `.` or `->`, `D` and `M` move and these
-/// expectations change. (`this->B::m()` is held on purpose:
-/// [`wp567_member_qualifier_is_held_in_every_kind_of_template`].)
+/// expectations change. (`this->B::m()` keeps its spelling on purpose:
+/// [`wp567_member_qualifier_moves_as_written_in_every_kind_of_template`].)
 #[test]
 fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
     let user = |member: &str| {
@@ -754,9 +771,14 @@ fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
     };
     for (tag, member, result) in [("function", "B::m()", 3), ("data", "B::d", 9)] {
         let body = user(member);
-        held(&format!("limit-base-{tag}"), &body, result, 1);
+        conflicts(
+            &format!("limit-base-{tag}"),
+            &body,
+            result,
+            &["sema_undeclared_var_use a.cpp:2"],
+        );
         let ladders = format!("limit-base-{tag}-ladders");
-        let (lines, _) = migrated(&ladders, &body, result, MODES[1].1);
+        let lines = migrated(&ladders, &body, result, MANY_ROUNDS);
         let wrapped = format!(
             "namespace acme {{ }} namespace legacy {{  template <class T> struct D : T \
              {{ int g() {{ return {member}; }} }}; }} namespace acme {{  }}"
@@ -785,14 +807,14 @@ fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
         )
     };
     let main_after = "int main() { app::D<acme::M> d; return d.g(); }";
-    let no_aliases = [MODES[1].1, &["--no-old-spelling-aliases"]].concat();
+    let no_aliases = [MANY_ROUNDS, &["--no-old-spelling-aliases"]].concat();
     for (tag, member, result) in [("function", "m()", 3), ("data", "d", 9)] {
         let (tag, body) = (format!("limit-base-mover-{tag}"), user_of_mover(member));
-        held(&tag, &body, result, 1);
-        let (lines, _) = migrated(&format!("{tag}-ladders"), &body, result, MODES[1].1);
+        conflicts(&tag, &body, result, &["sema_no_member a.cpp:5"]);
+        let lines = migrated(&format!("{tag}-ladders"), &body, result, MANY_ROUNDS);
         let served = format!("namespace acme {class}  namespace legacy {{ using ::acme::M; }} ");
         assert_eq!(lines, [&served, main_after], "{tag}");
-        let (lines, _) = migrated(&format!("{tag}-no-aliases"), &body, result, &no_aliases);
+        let lines = migrated(&format!("{tag}-no-aliases"), &body, result, &no_aliases);
         assert_eq!(lines, [] as [&str; 0], "{tag}");
     }
     respelled(
@@ -807,22 +829,13 @@ fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
         ],
     );
 
-    // With nothing else to move the ordinary mode publishes nothing.
-    let body = user("B::m()");
-    let source = format!("#include \"dep/dep.h\"\n{body}\n");
-    let end = end_state("limit-base-alone", DEP, &source, &[]);
-    assert_eq!(end.results, (3, 3));
-    assert_eq!(end.lines, [] as [&str; 0]);
-    assert_eq!(get_field(&end.summary, "overlay"), Some(&Value::Null), "{:?}", end.summary);
-
     // The move that is lost is a valid program with the same result.
     let root = test_root("wp567-limit-base-moved");
     fs::create_dir_all(root.join("dep")).unwrap();
     fs::write(root.join("dep/dep.h"), DEP).unwrap();
-    let moved = source
+    let moved = format!("#include \"dep/dep.h\"\n{}\n", user("::legacy::B::m()"))
         .replace("namespace legacy {", "namespace acme {")
-        .replace("legacy::D", "acme::D")
-        .replace("return B::m()", "return ::legacy::B::m()");
+        .replace("legacy::D", "acme::D");
     let main = root.join("a.cpp");
     fs::write(&main, moved).unwrap();
     assert_eq!(clang_runs_fixture(&main, &root.join("program"), None), 3);
@@ -850,7 +863,7 @@ fn wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases() {
     fs::create_dir_all(&scratch).unwrap();
     let policy = scratch.join("policy");
     fs::write(&policy, "stay legacy::h(long)\n").unwrap();
-    let ladders = MODES[1].1;
+    let ladders = MANY_ROUNDS;
     let by_policy = [ladders, &["--policy", policy.to_str().unwrap()]].concat();
     let served = "namespace acme { inline int h(int) { return 1; } using other::h; }  \
                   namespace legacy { using ::acme::h; } ";

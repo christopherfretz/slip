@@ -703,8 +703,9 @@ int main() { llvm::Big b{0}; return pick(b); }
 fn wp819_without_the_judged_engine_the_switch_does_nothing() {
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
     for standard in STANDARDS {
-        let [on, off] = [Some("1"), None]
-            .map(|switch| run_with(LLVM, "plain", &files, STAY_HASH, switch, &[], standard));
+        let [on, off] = [Some("1"), None].map(|switch| {
+            run_with(LLVM, "plain", &files, STAY_HASH, switch, &["--site-ladders"], standard)
+        });
         let end = |ran: &Ran| {
             let census = get_field(&ran.summary, "stayer_census").unwrap();
             let stop = get_str(&ran.summary, "stop_reason").unwrap().to_owned();

@@ -6,7 +6,7 @@
 //! the rest could move. The engine and the ladders publish nothing. Each program
 //! returns 3, built with Clang and with GCC.
 use super::back_out;
-use super::refused_openings::{ENGINE, FN, Files, LADDERS, ORDINARY, STANDARDS, header, run};
+use super::refused_openings::{ENGINE, FN, Files, LADDERS, STANDARDS, header, run};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
 
@@ -42,11 +42,9 @@ fn program(function: &str, main: &str, table_first: bool) -> Files {
     files
 }
 
-/// The engine and the ladders publish nothing. The ordinary mode keeps the type
-/// with `function` and publishes the rest: `kind.h`, and the caller `first`. The
-/// engine makes `first` stay, if there is one, for a diagnostic, and then all
+/// The engine and the ladders publish nothing. The engine makes `first` stay, if there is one, for a diagnostic, and then all
 /// that `m.cpp` reads, `function` and the type with it.
-fn only_the_ordinary_mode_publishes(tag: &str, files: &Files, first: Option<&str>, function: &str) {
+fn nothing_is_published(tag: &str, files: &Files, first: Option<&str>, function: &str) {
     let gcc = both_gcc();
     for standard in STANDARDS {
         let ran = run(tag, files, standard, ENGINE, &gcc);
@@ -62,9 +60,6 @@ fn only_the_ordinary_mode_publishes(tag: &str, files: &Files, first: Option<&str
         assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
         let ran = run(tag, files, standard, LADDERS, &gcc);
         assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
-        let ran = run(tag, files, standard, ORDINARY, &gcc);
-        let rest = if first.is_some() { &["kind.h", "m.cpp", "u.h"][..] } else { &["kind.h"] };
-        assert_eq!(ran.published(files), rest, "{tag} {standard}");
     }
 }
 
@@ -88,7 +83,7 @@ const OPERATOR: &str = "legacy::operator==(const legacy::Frag &, const legacy::F
 #[test]
 fn known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_file() {
     let _back_out = back_out::back_out();
-    only_the_ordinary_mode_publishes("reach-equal", &program(EQUAL, COMPARE, true), None, OPERATOR);
+    nothing_is_published("reach-equal", &program(EQUAL, COMPARE, true), None, OPERATOR);
 }
 
 /// With `Frag` moved the call finds another function. The image compiles, and
@@ -98,7 +93,7 @@ fn known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_fil
 fn known_loss_a_function_that_another_would_replace_holds_back_the_file() {
     let _back_out = back_out::back_out();
     let pick = "legacy::pick(const legacy::Frag &)";
-    only_the_ordinary_mode_publishes("reach-other", &program(PICK, ASK, true), None, pick);
+    nothing_is_published("reach-other", &program(PICK, ASK, true), None, pick);
 }
 
 /// A class that moves makes the call. The error is in its member.
@@ -122,7 +117,7 @@ public:
 ";
     let main = "#include \"u.h\"\nint main() { return legacy::User().same() ? 3 : 1; }\n";
     files.extend([("u.h", user.into()), ("m.cpp", main.into())]);
-    only_the_ordinary_mode_publishes("reach-caller", &files, Some("legacy::User"), OPERATOR);
+    nothing_is_published("reach-caller", &files, Some("legacy::User"), OPERATOR);
 }
 
 /// The table comes after the opening, which is cut. All of it moves.

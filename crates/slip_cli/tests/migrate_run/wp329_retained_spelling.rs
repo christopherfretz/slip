@@ -66,6 +66,8 @@ fn wrong_binding(
                 post_hi: file.post.size,
             }];
         }
+        // A role has a place in the spans of the planned image, which are not these.
+        overlay.spelling_roles.clear();
         store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap()
     };
     assert_eq!(clang_runs_fixture(&wrong.join("main.cpp"), &root.join("bad"), None), 0);
@@ -154,6 +156,7 @@ fn check_retained(tag: &str, definition: &str, test_wrong_binding: bool) {
             ("--summary", &root.join("summary.json")),
         ],
     );
+    args.extend(os(&ONE_PASS));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
@@ -217,10 +220,11 @@ fn wp329_retained_c_linkage_in_cpp_linkage() {
     );
 }
 
-/// Recheck each published image independently. Default migration counts
-/// unverified readers but does not put their verify reasons in its JSON.
-fn unfit_keep(ladders: bool) -> (Vec<u8>, String) {
-    let root = test_root(if ladders { "wp463-unfit-ladders" } else { "wp463-unfit-default" });
+/// The published image is checked again on its own, and the site ladders give
+/// the same verify reason in their JSON.
+#[test]
+fn wp463_unfit_c_linkage_keep_is_evidence_of_the_site_ladders() {
+    let root = test_root("wp463-unfit-ladders");
     let header = r#"namespace legacy {
 int outside() { return 0; }
 namespace sys {
@@ -239,10 +243,7 @@ extern "C" int c_fn(int x) { return x; }
 int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::moving2(); }
 "#;
     let declared = root.join("declared.decl");
-    let mut flags = vec!["--declared", declared.to_str().unwrap()];
-    if ladders {
-        flags.push("--site-ladders");
-    }
+    let flags = ["--declared", declared.to_str().unwrap(), "--site-ladders"];
     let summary = wp438_judge::run_with_options(
         &root,
         "3",
@@ -257,8 +258,7 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
     let gate = round.get("publication").unwrap();
     assert_eq!(get_u64(gate, "unverified"), Some(1));
     assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
-    let patch = fs::read(root.join("final.patch")).unwrap();
-    assert!(!patch.is_empty());
+    assert!(!fs::read(root.join("final.patch")).unwrap().is_empty());
     let src = root.join("src");
     assert_eq!(
         clang_runs_fixture(&src.join("m.cpp"), &root.join("post"), Some(&root.join("vfs.json"))),
@@ -286,31 +286,23 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
     let unfit: Vec<_> = kept.iter().filter(|k| get_u64(k, "unfit") == Some(1)).collect();
     assert_eq!(unfit.len(), 1, "{kept:?}");
     let key = get_str(unfit[0], "key").unwrap();
-    if ladders {
-        let sweep = round.get("site_ladders").unwrap();
-        assert_eq!(get_u64(sweep, "step_back_rounds"), Some(0));
-        let blame = sweep.get("blame").unwrap().as_array().unwrap();
-        assert_eq!(blame.len(), 1);
-        assert!(blame[0].get("refutations").unwrap().as_array().unwrap().is_empty());
-        assert!(
-            sweep.get("sites").unwrap().as_array().unwrap().iter().all(|s| s
-                .get("refutations")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .is_empty())
-        );
-        let wide = blame[0].get("run_wide").unwrap();
-        assert_eq!(wide.get("reasons"), Some(&Value::Array(vec![Value::Str("stale".into())])));
-        let keys = wide.get("kept").unwrap().as_array().unwrap();
-        assert_eq!(keys.len(), 1);
-        assert_eq!(get_str(&keys[0], "key"), Some(key));
-        assert_eq!(get_u64(&keys[0], "unfit"), Some(1));
-    }
-    (patch, key.to_owned())
-}
-
-#[test]
-fn wp463_unfit_c_linkage_keep_is_evidence_in_both_modes() {
-    assert_eq!(unfit_keep(false), unfit_keep(true));
+    let sweep = round.get("site_ladders").unwrap();
+    assert_eq!(get_u64(sweep, "step_back_rounds"), Some(0));
+    let blame = sweep.get("blame").unwrap().as_array().unwrap();
+    assert_eq!(blame.len(), 1);
+    assert!(blame[0].get("refutations").unwrap().as_array().unwrap().is_empty());
+    assert!(
+        sweep.get("sites").unwrap().as_array().unwrap().iter().all(|s| s
+            .get("refutations")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty())
+    );
+    let wide = blame[0].get("run_wide").unwrap();
+    assert_eq!(wide.get("reasons"), Some(&Value::Array(vec![Value::Str("stale".into())])));
+    let keys = wide.get("kept").unwrap().as_array().unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(get_str(&keys[0], "key"), Some(key));
+    assert_eq!(get_u64(&keys[0], "unfit"), Some(1));
 }

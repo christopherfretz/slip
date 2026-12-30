@@ -356,7 +356,10 @@ int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }
 #[test]
 fn wp985_the_option_needs_the_judged_control() {
     for (options, said) in [
-        (&["--spelling-query", "ask"][..], "`--spelling-query ask` requires `--judged-control`"),
+        (
+            &["--site-ladders", "--spelling-query", "ask"][..],
+            "`--spelling-query ask` requires `--judged-control`",
+        ),
         (
             &["--judged-control", "--spelling-query", "x"],
             "`--spelling-query` takes `off`, `ask` or `use`",

@@ -43,8 +43,8 @@ fn rounds(summary: &Value) -> &[Value] {
 
 /// The `ms_demangle` shape: the nested movers' opening precedes the directive and
 /// nothing of `legacy` is declared directly before it. Kiln's witnesses find
-/// only movers, so `using namespace legacy;` names `acme`, everything moves in
-/// one round, Clang accepts the image and verify accepts it.
+/// only movers, so `using namespace legacy;` names `acme`, everything moves,
+/// Clang accepts the image and verify accepts it.
 #[test]
 fn wp269_nested_mover_opening_before_the_directive_retargets() {
     let tag = "wp269-nested-before";
@@ -53,9 +53,6 @@ fn wp269_nested_mover_opening_before_the_directive_retargets() {
     assert!(patch.contains("\n-using namespace legacy;\n+using namespace acme;\n"), "{patch}");
     assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n"), "{patch}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = rounds(&summary);
-    assert_eq!(rounds.len(), 1, "{summary:?}");
-    assert_eq!(visibility_refusals(&rounds[0]), None, "{summary:?}");
     wp343_verified(tag, &report, &patch);
 }
 
@@ -96,6 +93,7 @@ fn run_flagged(tag: &str, files: &[(&str, &str)], tus: &[(&str, &str)]) -> (Valu
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    args.extend(one_pass(&[ORDINARY]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
@@ -161,10 +159,9 @@ fn wp269_nested_mover_opening_in_a_command_varying_arm_is_refused() {
 /// NEGATIVE (a): one directive in a header, read by two commands. The first
 /// declares the nested mover before it; the second only a nested member that
 /// stays, whose opening the plan leaves in `legacy`. The second has no opening
-/// of the new root before the directive, so it is refused.
+/// of the new root before the directive, so no text of it is right in both.
 #[test]
 fn wp269_nested_stayer_opening_is_no_evidence() {
-    let tag = "nested-stayer";
     let stayer = "#pragma once\nnamespace legacy {\nnamespace st {\nint stays();\n}\n}\n";
     let own = "#pragma once\nnamespace legacy {\nnamespace ms {\nstruct Node {\n  int toString() const;\n};\n\
         } // namespace ms\n} // namespace legacy\n";
@@ -179,6 +176,8 @@ fn wp269_nested_stayer_opening_is_no_evidence() {
         ("a.cpp", a),
         ("b.cpp", b),
     ];
-    let (summary, patch) = run_flagged(tag, &files, &[("a.cpp", "-w"), ("b.cpp", "-w")]);
-    refused(tag, &summary, &patch);
+    assert_eq!(
+        wp343_refused("wp269-nested-stayer", &files, &["a.cpp", "b.cpp"]),
+        ["parse_expected_namespace_name dir.h:2"]
+    );
 }

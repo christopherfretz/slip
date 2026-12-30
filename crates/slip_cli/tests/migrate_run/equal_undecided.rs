@@ -15,7 +15,6 @@ use super::*;
 pub(super) const ENGINE: &str = "--judged-control";
 pub(super) const LADDERS: &str = "--site-ladders";
 /// No option: the records alone decide, as before WP-713.
-const ORDINARY: &str = "";
 pub(super) const OTHER: &str = "the compiler emits something else";
 /// Why no comparison decides a reader without `--closed-world`.
 pub(super) const NOT_CLOSED: &str = "the plan is not of a closed world, and another build may use what \
@@ -1187,13 +1186,9 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
     only_gcc_13(&root);
     for (tag, more) in [("plain", ""), ("rows", UNDECIDED), ("library", STD)] {
         let case = kept(tag, &dep, more, "old()");
-        for (standard, mode) in [
-            ("c++17", LADDERS),
-            ("c++20", ENGINE),
-            ("c++23", ENGINE),
-            ("c++23", LADDERS),
-            ("c++23", ORDINARY),
-        ] {
+        for (standard, mode) in
+            [("c++17", LADDERS), ("c++20", ENGINE), ("c++23", ENGINE), ("c++23", LADDERS)]
+        {
             // The library has undecided rows from C++20 on. A run with it takes
             // long, so each standard has a mode of its own.
             if tag == "library"
@@ -1208,7 +1203,7 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
                 let both = "+using namespace legacy; using namespace ::acme;";
                 assert!(ran.patch.contains(both), "{}: {}", ran.at, ran.said);
                 moved(&ran, compiler, standard, [5, 5]);
-                if tag != "plain" && mode != ORDINARY {
+                if tag != "plain" {
                     decided(&ran);
                 }
             }

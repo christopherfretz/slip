@@ -21,23 +21,16 @@ int f(S) { return 1; }
 int CAT(marker_,__LINE__);
 ";
 
-fn migrate(
-    root: &Path,
-    body: &str,
-    policy: &str,
-    files: &[(&str, &str)],
-    options: &[&str],
-) -> Value {
+fn migrate(root: &Path, body: &str, policy: &str, files: &[(&str, &str)]) -> Value {
     let files: Vec<_> =
         std::iter::once(("dep/lookup.h", LOOKUP)).chain(files.iter().copied()).collect();
-    run_with_options(root, "0", &format!("{MOVE}{body}"), policy, &files, options)
+    run_with_options(root, "40", &format!("{MOVE}{body}"), policy, &files, &ONE_PASS)
 }
 
 #[test]
 fn wp218_uses_the_exact_opening_for_nominal_lookup_refusals() {
     let root = test_root("wp218-exact-opening");
-    let summary =
-        migrate(&root, "int main() { return detail::f(S{}) - 1 + marker_8; }\n", "", &[], &[]);
+    let summary = migrate(&root, "int main() { return detail::f(S{}) - 1 + marker_8; }\n", "", &[]);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme::detail"), "{patch}");
@@ -51,28 +44,21 @@ fn wp218_uses_the_exact_opening_for_nominal_lookup_refusals() {
     );
 }
 
+/// Two readers find another `f` for one text, so no spelling is right for both.
 #[test]
-fn wp218_reader_disagreement_keeps_the_shared_reference_pinned() {
-    let root = test_root("wp218-disagree");
-    let summary = migrate(
-        &root,
-        "#include \"shared.h\"\nint main() { return call() - 1 + marker_8; }\n",
-        "",
-        &[
-            ("shared.h", "inline int call() { return detail::f(S{}); }\n"),
-            (
-                "other.cpp",
-                "namespace other {\nnamespace detail {\nstruct S {};\nint f(S) { return 2; }\n}\nusing namespace detail;\n#include \"shared.h\"\n}\n",
-            ),
-        ],
-        &[],
-    );
-    assert!(get_u64(&summary, "pins_added").is_some_and(|n| n > 0), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(
-        !patch.contains("+namespace acme::detail") && !patch.contains("+++ b/shared.h"),
-        "{patch}"
-    );
+fn wp218_readers_that_disagree_on_a_shared_reference_are_a_conflict() {
+    let shared = "inline int call() { return detail::f(S{}); }\n";
+    let main = "#include \"shared.h\"\nint main() { return call() - 1 + marker_8; }\n";
+    let other = "namespace other {\nnamespace detail {\nstruct S {};\nint f(S) { return 2; }\n}\n\
+                 using namespace detail;\n#include \"shared.h\"\n}\n";
+    let files = [
+        ("m.cpp", &*format!("{MOVE}{main}")),
+        ("dep/lookup.h", LOOKUP),
+        ("shared.h", shared),
+        ("other.cpp", other),
+    ];
+    let causes = wp343_refused("wp218-disagree", &files, &["m.cpp", "other.cpp"]);
+    assert_eq!(causes, ["sema_no_member shared.h:1"]);
 }
 
 #[test]
@@ -83,10 +69,14 @@ fn wp218_certifies_a_stringized_argument_in_the_exact_split() {
          #define EXPECT(expr) EXPECT_IMPL(expr, #expr)\n\
          int main() {{ return EXPECT(detail::f(S{{}})) - 1 + marker_8; }}\n",
     );
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report, summary) = wp343_run_image(
         "wp218-stringized",
         &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
         &["m.cpp"],
+        true,
+        None,
+        &ONE_PASS,
+        &|_, _| (),
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(patch.contains("EXPECT(::acme::detail::f(::acme::detail::S{}))"), "{patch}");
@@ -229,23 +219,16 @@ fn wp585_result(src: &Path, text: &str) -> i32 {
     results.pop_first().unwrap()
 }
 
-/// The modes and standards of a run.
-const WP585_RUNS: [(&str, &[&str], &str); 4] = [
-    ("ordinary-20", &[], "c++20"),
-    ("ordinary-23", &[], "c++23"),
-    ("ladders-20", &["--site-ladders"], "c++20"),
-    ("ladders-23", &["--site-ladders"], "c++23"),
-];
-
-/// Migrates [`wp585_program`] of `kinds`. The source returns 0, the source with
-/// every argument respelled `by_hand`, the image `after`. Gives the image's
-/// changed lines, verify's report and the summary; `root` keeps the files.
+/// Migrates [`wp585_program`] of `kinds` with the site ladders. The source returns
+/// 0, and `after` is what the source with every argument respelled by hand
+/// returns, and the image. Gives the image's changed lines, verify's report and the
+/// summary; `root` keeps the files.
 fn wp585_run(
     root: &Path,
     tag: &str,
     kinds: &[&str],
-    (by_hand, after): (i32, i32),
-    (options, standard): (&[&str], &str),
+    after: i32,
+    standard: &str,
 ) -> (Vec<String>, Value, Value) {
     let (source, respelled) = wp585_program(&wp585_uses(kinds), "main");
     let (patch, report, summary) = wp343_run_in(
@@ -255,14 +238,14 @@ fn wp585_run(
         &["m.cpp"],
         true,
         None,
-        options,
+        &["--site-ladders"],
         standard,
         &|src, vfs| {
             let overlay = fs::read_to_string(vfs).unwrap();
             let image = overlay.split("\"external-contents\": \"").nth(1).expect("one file");
             let image = fs::read_to_string(image.split('"').next().unwrap()).unwrap();
             assert_eq!(wp585_result(src, &source), 0, "{tag}: before");
-            assert_eq!(wp585_result(src, &respelled), by_hand, "{tag}: by hand");
+            assert_eq!(wp585_result(src, &respelled), after, "{tag}: by hand");
             assert_eq!(wp585_result(src, &image), after, "{tag}: after\n{image}");
         },
     );
@@ -288,14 +271,12 @@ fn wp585_run(
 #[test]
 fn wp585_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let kinds = ["unread", "text"];
-    for (mode, options, standard) in WP585_RUNS {
-        let tag = format!("wp585-text-{mode}");
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp585-text-{standard}");
         let root = test_root(&tag);
         // Six shapes read the text, and each counts one.
-        let (lines, report, summary) = wp585_run(&root, &tag, &kinds, (6, 6), (options, standard));
-        if !options.is_empty() {
-            assert_eq!(listed_texts(&summary).len(), 12, "{tag}");
-        }
+        let (lines, report, summary) = wp585_run(&root, &tag, &kinds, 6, standard);
+        assert_eq!(listed_texts(&summary).len(), 12, "{tag}");
         let strings = get_field(&report, "strings").unwrap();
         assert_eq!(get_u64(strings, "changed"), Some(12), "{tag}: {strings:?}");
         let Some(Value::Array(listed)) = get_field(strings, "listed") else { panic!("{tag}") };
@@ -327,31 +308,34 @@ fn wp585_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     }
 }
 
-/// WP-585 (C++20 and C++23): in the same shapes the argument stays where the
+/// WP-585 (C++20 and C++23): in the same shapes nothing is published where the
 /// literal's array type reaches the value: `sizeof` beside the call and inside its
 /// argument, an overload that takes the array by reference and one that deduces
 /// its bound. Respelled by hand, each of the 24 functions returns 1 for its 0.
 #[test]
-fn wp585_length_of_the_literal_keeps_the_argument_in_every_shape() {
+fn wp585_length_of_the_literal_is_a_conflict_in_every_shape() {
+    let (source, respelled) = wp585_program(&wp585_uses(&WP585_LENGTH), "main");
     for standard in ["c++20", "c++23"] {
-        let tag = format!("wp585-length-{standard}");
-        let (lines, report, summary) =
-            wp585_run(&test_root(&tag), &tag, &WP585_LENGTH, (24, 0), (&[], standard));
-        assert!(!lines.iter().any(|l| l.contains("(e)") || l.contains(" E")), "{tag}: {lines:#?}");
-        assert!(get_field(&report, "strings").is_none(), "{tag}: {report:?}");
-        // Two names in each of 24 arguments.
-        let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap();
-        assert_eq!(
-            get_u64(sites, "spell_rejected:admit_image_lookup_failed"),
-            Some(48),
-            "{tag}: {sites:?}"
-        );
+        let root = test_root(&format!("wp585-length-{standard}"));
+        let rounds = root.join("rounds");
+        let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+        let files = [("m.cpp", &*source), ("dep/lookup.h", LOOKUP)];
+        let ended = wp343_migrate(&root, standard, &files, &["m.cpp"], None, &options);
+        // The line of each call, and nothing else.
+        let calls = source.lines().zip(1..).filter(|(line, _)| line.contains("(detail::"));
+        let calls: BTreeSet<_> = calls.map(|(_, n)| format!("Changed m.cpp:{n}")).collect();
+        let causes = causes_of(&root, &ended);
+        assert_eq!(causes.len(), 24, "{standard}: {causes:?}");
+        assert_eq!(BTreeSet::from_iter(causes), calls, "{standard}");
+        let src = root.join("src");
+        assert_eq!(wp585_result(&src, &source), 0, "{standard}: before");
+        assert_eq!(wp585_result(&src, &respelled), 24, "{standard}: by hand");
     }
 }
 
 /// WP-585 (C++20 and C++23): Kiln WP-5520 also proves the calls in these
 /// init-statements and conditions of ordinary `if`, `switch`, `for` and `while`
-/// statements, so the ordinary run respells them too. The next test has forms
+/// statements, so the run respells them too. The next test has forms
 /// that it does not prove. Each program reads the text at run
 /// time and changes its value: the known limit of the first test.
 #[test]
@@ -367,7 +351,7 @@ fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
         ("while_condition_declaration", "while (int r = @) return r; return 0;"),
     ] {
         let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
-        wp585_one_use(name, callee, statement, (1, 6));
+        wp585_one_use(name, callee, statement, (1, 6), &ONE_PASS);
     }
 }
 
@@ -377,6 +361,18 @@ fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
 /// the others of its file too.
 #[test]
 fn wp585_positions_the_front_end_does_not_prove_keep_the_argument() {
+    wp585_unproved_positions("", 1, &[ORDINARY]);
+}
+
+/// The same positions in one pass that the outcome digest decides: the argument is
+/// respelled, and a callee that reads the text at run time returns another value. A
+/// stated limit (`spec/landed/migrate/WP-982.md` §3); the report names the text.
+#[test]
+fn limit_an_argument_in_a_position_that_is_not_proved_is_respelled_in_one_pass() {
+    wp585_unproved_positions("-one-pass", 6, &ONE_PASS);
+}
+
+fn wp585_unproved_positions(tag: &str, after: i32, options: &[&str]) {
     let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
     for (name, statement) in [
         ("range_for_init", "int a[1] = {0}; for (int r = @; int x : a) return r + x; return 0;"),
@@ -393,18 +389,19 @@ fn wp585_positions_the_front_end_does_not_prove_keep_the_argument() {
         ("static_local", "static int r = @; return r;"),
         ("compound_assignment", "int g = 0; g += @; return g;"),
     ] {
-        wp585_one_use(name, callee, statement, (1, 1));
+        wp585_one_use(&format!("{name}{tag}"), callee, statement, (1, after), options);
     }
     wp585_one_use(
-        "constexpr_callee",
+        &format!("constexpr_callee{tag}"),
         &format!("constexpr {callee}"),
         "int r = @; return r;",
-        (1, 1),
+        (1, after),
+        options,
     );
 }
 
 /// WP-585 (C++20 and C++23): forms near the kept ones that the front end does
-/// prove, so the ordinary run respells the argument: `W(E(...))`, a call that
+/// prove, so the run respells the argument: `W(E(...))`, a call that
 /// returns the class or the aggregate itself, and `+=` of a class. Each program
 /// reads the text at run time and changes its value: the known limit of the
 /// first test.
@@ -435,7 +432,7 @@ fn wp585_classes_and_a_class_compound_assignment_are_respelled() {
             "G g; g += @; return g.v;",
         ),
     ] {
-        wp585_one_use(name, &callee, statement, (1, 6));
+        wp585_one_use(name, &callee, statement, (1, 6), &ONE_PASS);
     }
 }
 
@@ -446,13 +443,19 @@ fn wp585_classes_and_a_class_compound_assignment_are_respelled() {
 fn wp585_callee_that_measures_the_text_sees_its_new_length() {
     let callee = "int check(int v, const char *s) { return v + int(__builtin_strlen(s)) - 14; }";
     // `::acme::detail::f(::acme::detail::S{})` has 24 characters more.
-    wp585_one_use("strlen", callee, "int r = @; return r;", (1, 25));
+    wp585_one_use("strlen", callee, "int r = @; return r;", (1, 25), &ONE_PASS);
 }
 
 /// One use `@` of the literal in `statement`; the program returns `before`, then
-/// `after`. Where they differ, the ordinary run respells the argument and verify
+/// `after`. Where they differ, the run respells the argument and verify
 /// lists it. Where they are equal, the run keeps the argument.
-fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i32, i32)) {
+fn wp585_one_use(
+    name: &str,
+    callee: &str,
+    statement: &str,
+    (before, after): (i32, i32),
+    options: &[&str],
+) {
     let statement = statement.replace('@', "E(detail::f(S{}))");
     let source = format!(
         "{MOVE}{callee}\n#define E(e) check((e), #e)\nint use() {{ {statement} }}\n\
@@ -467,7 +470,7 @@ fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i3
             &["m.cpp"],
             true,
             None,
-            &[],
+            options,
             standard,
             &|src, vfs| {
                 let overlay = fs::read_to_string(vfs).unwrap();
@@ -539,26 +542,26 @@ fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
 }
 
 #[test]
-fn wp218_sizeof_stringized_argument_keeps_its_original_length() {
+fn wp218_sizeof_a_stringized_argument_is_a_conflict() {
     assert_length_sensitive_argument(
-        "wp218-str-sizeof",
+        ("wp218-str-sizeof", "Changed m.cpp:10"),
         "#define EXPECT(expr) ((expr) + int(sizeof(#expr)))\n",
     );
 }
 
 #[test]
-fn wp218_stringized_argument_keeps_deduced_array_bound() {
+fn wp218_array_bound_deduced_from_a_stringized_argument_is_a_conflict() {
     assert_length_sensitive_argument(
-        "wp218-str-deduction",
+        ("wp218-str-deduction", "Changed m.cpp:11"),
         "template <unsigned long N> int size_of(const char (&)[N]) { return int(N); }\n\
          #define EXPECT(expr) ((expr) + size_of(#expr))\n",
     );
 }
 
 #[test]
-fn wp218_stringized_argument_keeps_selected_overload() {
+fn wp218_overload_selected_by_a_stringized_argument_is_a_conflict() {
     assert_length_sensitive_argument(
-        "wp218-str-overload",
+        ("wp218-str-overload", "Changed m.cpp:12"),
         "int sel(const char (&)[15]) { return 15; }\n\
          template <unsigned long N> int sel(const char (&)[N]) { return 99; }\n\
          #define EXPECT(expr) ((expr) + sel(#expr))\n",
@@ -566,38 +569,24 @@ fn wp218_stringized_argument_keeps_selected_overload() {
 }
 
 #[test]
-fn wp218_nested_stringization_keeps_its_original_length() {
+fn wp218_sizeof_a_nested_stringization_is_a_conflict() {
     assert_length_sensitive_argument(
-        "wp218-str-nested-sizeof",
+        ("wp218-str-nested-sizeof", "Changed m.cpp:12"),
         "#define STR(x) #x\n#define XSTR(x) STR(x)\n\
          #define EXPECT(expr) ((expr) + int(sizeof(XSTR(expr))))\n",
     );
 }
 
-fn assert_length_sensitive_argument(tag: &str, prelude: &str) {
-    let unrelated = "namespace legacy { int unrelated() { return 0; } }\n";
+/// The new name is longer, so an image with it returns another value. Kiln WP-5379
+/// proves runtime pointer decay at plan time and rejects these copies before the
+/// judge runs.
+fn assert_length_sensitive_argument((tag, cause): (&str, &str), prelude: &str) {
     let source = format!(
         "{MOVE}{prelude}int main() {{ return EXPECT(detail::f(S{{}})) - 16 + marker_8; }}\n\
-         {unrelated}",
+         namespace legacy {{ int unrelated() {{ return 0; }} }}\n",
     );
-    let (patch, report, summary) =
-        wp343_run_edited(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"], false);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let classes =
-        get_field(get_field(&summary, "stayer_census").unwrap(), "pinned_by_class").unwrap();
-    // Kiln WP-5379 proves runtime pointer decay at plan time and rejects
-    // length-observed / non-decaying stringized copies before the judge runs.
-    assert_eq!(
-        get_u64(classes, "spell_rejected:admit_image_lookup_failed"),
-        Some(2),
-        "{summary:?}"
-    );
-    assert!(
-        !patch.lines().any(|line| line.starts_with('+') && line.contains("EXPECT(")),
-        "{patch}"
-    );
-    assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
-    wp343_verified(tag, &report, &patch);
+    let causes = wp343_refused(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"]);
+    assert_eq!(causes, [cause], "{tag}");
 }
 
 const MIXED: &str = "struct Opaque;
@@ -611,30 +600,26 @@ CONVERSIONS(Buffer)
 ";
 
 #[test]
-fn wp218_reasks_the_lookup_after_the_openings_pin() {
-    let root = test_root("wp218-opening-retry");
+fn wp218_moves_the_lookup_beside_an_opening_that_cannot_be_cut() {
+    let root = test_root("wp218-opening-uncut");
     let summary = migrate(
         &root,
         "#include \"memory.h\"\nint main() { return detail::f(S{}) - 1 + marker_8; }\n",
         "stay legacy::Buffer\n",
         &[("memory.h", MIXED)],
-        &[],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(get_u64(&summary, "rounds_run").is_some_and(|n| n > 1), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("::acme::detail::f(::acme::detail::S{})"), "{patch}");
-    assert!(!patch.contains("+++ b/memory.h"), "{patch}");
+    assert!(patch.contains("+int main() { return acme::detail::f(acme::detail::S{})"), "{patch}");
+    assert_eq!(patch.matches("\n+++ ").count(), 1, "{patch}");
+    let (src, vfs) = (root.join("src"), root.join("vfs.json"));
+    wp343_compile_image("wp218-opening-uncut", &src, &vfs, &["m.cpp"], &patch);
 }
 
 #[test]
-fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
-    // Place `#include "memory.h"` before `MOVE`'s `CAT(marker_, __LINE__)` paste
-    // so Kiln's A7 paste check does not refuse `memory.h` at the opening on
-    // round 1. Round 1 refuses the opening on the first `#if 1` conditional
-    // envelope (`hold()` stays, pinning only `Tag`), which makes `adl_on_tag(Tag)`
-    // stay by ADL in round 2 and turns the second `#if 1` envelope mixed in the
-    // SAME opening, exercising the per-opening one-retry cap.
+fn wp218_moves_the_lookup_beside_an_opening_with_two_mixed_conditionals() {
+    // `hold()` stays in the first `#if 1` of the opening. `adl_on_tag(Tag)` is
+    // in the second one, beside `move_me()`.
     const HEADER: &str = "#pragma once\n\
 namespace legacy {\n\
 #if 1\n\
@@ -647,30 +632,29 @@ int adl_on_tag(Tag) { return 2; }\n\
 int move_me() { return 3; }\n\
 #endif\n\
 }\n";
-    let root = test_root("wp218-opening-retry-once");
+    let root = test_root("wp218-opening-mixed");
     let main_src = format!(
         "#include \"memory.h\"\n{MOVE}int main() {{ return detail::f(S{{}}) - 1 + marker_9; }}\n"
     );
     let summary = run_with_options(
         &root,
-        "0",
+        "40",
         &main_src,
         "stay legacy::hold()\nstay legacy::later_hold()\n",
         &[("dep/lookup.h", LOOKUP), ("memory.h", HEADER)],
-        &[],
+        &ONE_PASS,
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("+int main() { return acme::detail::f(acme::detail::S{})"), "{patch}");
+    assert_eq!(patch.matches("\n+++ ").count(), 1, "{patch}");
+    let (src, vfs) = (root.join("src"), root.join("vfs.json"));
+    wp343_compile_image("wp218-opening-mixed", &src, &vfs, &["m.cpp"], &patch);
 }
 
-/// WP-450: a failed post-image parse has no digest mismatch to attribute.
+/// WP-450: an image with the new name does not parse.
 #[test]
-fn wp218_stringized_static_assert_pins_the_argument_and_keeps_the_other_move() {
+fn wp218_static_assert_of_a_stringized_length_is_a_conflict() {
     let source = format!(
         "{MOVE}template <unsigned long N> constexpr int len_is_15() {{ static_assert(N == 15); return 0; }}\n\
          #define EXPECT(expr) ((expr) + len_is_15<sizeof(#expr)>())\n\
@@ -678,13 +662,8 @@ fn wp218_stringized_static_assert_pins_the_argument_and_keeps_the_other_move() {
          namespace legacy {{ int unrelated() {{ return 0; }} }}\n"
     );
     let tag = "wp218-stringized-static-assert";
-    let (patch, report, summary) =
-        wp343_run_edited(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"], false);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "pins_added"), Some(2), "{summary:?}");
-    assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
-    assert!(!patch.lines().any(|l| l.starts_with('+') && l.contains("EXPECT(")), "{patch}");
-    wp343_verified(tag, &report, &patch);
+    let causes = wp343_refused(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"]);
+    assert_eq!(causes, ["sema_static_assert_requirement_failed m.cpp:9"]);
 }
 
 const DIAGNOSTIC: &str = "int check(int value, const char *) { return value; }\n\
@@ -693,54 +672,13 @@ const DIAGNOSTIC: &str = "int check(int value, const char *) { return value; }\n
     int main() { return EXPECT(detail::f(S{})) - 1 + marker_8; }\n\
     namespace legacy { int unrelated() { return 0; } }\n";
 
-/// WP-450: no judge means no certificate, even for a harmless literal.
+/// One reader's image finds another overload, and nothing is published. The
+/// other reader has a stringized argument that moves alone
+/// (`wp218_certifies_a_stringized_argument_in_the_exact_split`).
 #[test]
-fn wp218_judge_disabled_stringized_takes_the_ordinary_refusal() {
-    let root = test_root("wp218-stringized-disabled");
-    let summary = migrate(&root, DIAGNOSTIC, "", &[], &[]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let classes =
-        get_field(get_field(&summary, "stayer_census").unwrap(), "pinned_by_class").unwrap();
-    assert_eq!(
-        get_u64(classes, "spell_rejected:admit_image_lookup_failed"),
-        Some(2),
-        "{classes:?}"
-    );
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
-    assert!(!patch.lines().any(|l| l.starts_with('+') && l.contains("EXPECT(")), "{patch}");
-}
-
-/// WP-450: at the round cap neither the failed edit nor the rest of the image is published.
-#[test]
-fn wp218_stringized_last_round_withholds_the_whole_image() {
-    let root = test_root("wp218-stringized-last");
-    let source = format!(
-        "{MOVE}#define EXPECT(expr) ((expr) + int(sizeof(#expr)))\n\
-         int main() {{ return EXPECT(detail::f(S{{}})) - 16 + marker_8; }}\n\
-         namespace legacy {{ int unrelated() {{ return 0; }} }}\n"
-    );
-    let summary = run_with_options(
-        &root,
-        "1",
-        &source,
-        "",
-        &[("dep/lookup.h", LOOKUP)],
-        &["--max-rounds", "1"],
-    );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_rounds"), "{summary:?}");
-    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
-    assert!(fs::read_to_string(root.join("final.patch")).unwrap_or_default().is_empty());
-}
-
-/// The first reader fails its guard in the judge, spending the single run-wide
-/// Verify pass. The next fold still has an independent stringized edit in
-/// `other.cpp`, which must pin because the judge budget is spent.
-#[test]
-fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
-    let root = test_root("wp218-stringized-spent");
+fn wp218_a_refuted_overload_beside_a_stringized_argument_is_a_conflict() {
     // Dependent overload set whose move collides with an existing `acme::pick(long)`:
-    // round 1 reaches the judge and is refuted there, spending the 1-pass budget.
+    // the judge refutes it.
     let first = "namespace acme { int pick(long) { return 99; } }\n\
                  namespace legacy {\n\
                  template <class T> int pick(T t) { return int(t); }\n\
@@ -754,38 +692,12 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
         .replace("marker_", "other_")
         .replace("main()", "helper()");
     let header = LOOKUP.replace("detail", "second");
-    let summary = run_with_options(
-        &root,
-        "1",
-        first,
-        "",
-        &[("dep/lookup.h", LOOKUP), ("dep/other.h", &header), ("other.cpp", &other)],
-        &[],
-    );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let pins: Vec<_> = rounds.iter().map(|r| get_u64(r, "pins_added").unwrap()).collect();
-    assert_eq!(pins, [2, 2, 0], "{summary:?}");
-    assert_eq!(get_u64(&rounds[0], "m4.rq.judge.passes"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "m4.rq.judge.passes"), Some(0), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
-    assert!(!patch.contains("acme::pick(t)"), "{patch}");
-    assert!(!patch.contains("EXPECT(::acme::second::f"), "{patch}");
-    // WP-266 review (F3): the second round's pins are the stringized argument's
-    // subjects, each with an `adopted` line of that source (`spec/harness.md` §6.6).
-    let explain = fs::read_to_string(root.join("store/pins-explain.2")).unwrap();
-    let rows = pin_adoption::adopted(&[explain]);
-    let keys: BTreeSet<&str> = rows.iter().map(|r| r[1].as_str()).collect();
-    assert_eq!(keys.len(), 2, "{rows:?}");
-    for key in keys {
-        let mine: Vec<_> = rows.iter().filter(|r| r[1] == key).collect();
-        assert!(
-            mine.iter().any(|r| r[2] == "stringized_argument_mismatch"
-                && r[3] == "source=stringized"
-                && r[4] == format!("subject={key}")),
-            "{rows:?}"
-        );
-        assert!(!mine.iter().any(|r| r[3] == "source=none"), "{rows:?}");
-    }
+    let files = [
+        ("m.cpp", first),
+        ("dep/lookup.h", LOOKUP),
+        ("dep/other.h", &header),
+        ("other.cpp", &other),
+    ];
+    let causes = wp343_refused("wp218-stringized-refuted", &files, &["m.cpp", "other.cpp"]);
+    assert_eq!(causes, ["denotes_other m.cpp:6"]);
 }

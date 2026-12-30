@@ -25,11 +25,11 @@ const FORMS: [(&str, &str); 10] = [
 
 /// `E` is a class of the block, and `pick` of it is the template, 5. The destination has an
 /// `E` too, so where `f` moves, `struct E` names that one, and `pick` is the other overload, 3.
-/// The ordinary mode published that image until the function had a digest (WP-652). Now verify
+/// Slip published that image until the function had a digest (WP-652). Now verify
 /// refuses it, `f` stays, and each mode publishes an image that returns 5. The site ladders
 /// publish nothing for `handler`.
 ///
-/// Where the destination has no `E`, all three modes publish, 5.
+/// Where the destination has no `E`, both modes publish, 5.
 #[test]
 fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
     let _back_out = back_out::back_out();
@@ -56,7 +56,7 @@ fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
             "handler" => "CXXCatchStmt",
             _ => "DeclStmt",
         };
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS), ("engine", ENGINE)] {
+        for (mode, options) in [("ladders", LADDERS), ("engine", ENGINE)] {
             let stop = match (form, mode) {
                 ("handler", "ladders") => "base_verified",
                 _ => "refusal_free",
@@ -72,12 +72,11 @@ fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
                 // A mode that publishes nothing can leave an image, the program as it was.
                 assert!(values.iter().all(|value| *value == five), "{tag}: {values:?}");
-                // Refused where it moves, so it stays: another round, with it as a pin.
+                // Refused where it moves, so it stays, as a pin.
                 let ended = (get_u64(&summary, "rounds_run"), get_u64(&summary, "pins_added"));
                 let (rounds, pins) = match (form, mode) {
                     ("free", _) => (1, 0),
                     ("handler", "ladders") => (1, 3),
-                    (_, "ordinary") => (2, 1),
                     (_, "ladders") => (1, 2),
                     _ => (1, 1),
                 };

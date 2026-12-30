@@ -95,7 +95,7 @@ pub(super) fn first_rejected<'a>(tag: &str, summary: &'a Value) -> Vec<(&'a str,
     rows
 }
 
-pub(super) fn refused(summary: &Value, reason: &str) -> Option<u64> {
+fn refused(summary: &Value, reason: &str) -> Option<u64> {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
     get_field(&rounds[0], "sites_by_reason").and_then(|sites| get_u64(sites, reason))
 }
@@ -111,19 +111,14 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Known loss (Kiln WP-5523), in ordinary mode the file and with ladders the verdict. The namespace qualifier in
+/// Known loss (Kiln WP-5523), with ladders the verdict. The namespace qualifier in
 /// `x.In::Base::m()` is looked up in the class of `x` too, which is not known
 /// before the template is instantiated. Kiln now records no lookup route for it
-/// (`NotInScope`), as for every other name of that kind. Slip does not write or
-/// keep a name without a route: it refuses it with `route_unseen`. It refuses it
-/// again when what the name finds stays, so no pin helps, and the whole file stays,
-/// also `k`, which has nothing to do with the name.
+/// (`NotInScope`), as for every other name of that kind.
 ///
 /// The judged engine moves the first program. In the three others it cannot respell
-/// the name (WP-671): what the name finds stays, and `k` moves (WP-884).
-///
-/// At the pin before, the first program moved and returned 4. Of the three others
-/// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
+/// the name (WP-671): what the name finds stays, and `k`, which has nothing to do with
+/// it, moves (WP-884). At the pin before it was the same.
 ///
 /// With `--site-ladders`, which judges the image, all of them are published, and the
 /// value stays. The first moves as a whole and is verified. In the others the name is
@@ -135,7 +130,7 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// give the rows at instantiation. With the pin that has them the three are
 /// `verified` again, as they were at the pin before this one.
 #[test]
-fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file() {
+fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_its_class() {
     let _back_out = back_out::back_out();
     let outside = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n\
                    struct D : legacy::In::Base {};\n";
@@ -180,16 +175,7 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
              int main() {{ return {result} + legacy::k(); }}\n"
         );
         for standard in standards {
-            let tag = format!("dependent-{name}-{standard}");
-            let (patch, _, summary) = run(&tag, standard, &[], &source, "");
-            assert_eq!(patch, "", "{tag}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
-            assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}: {summary:?}");
-            let frozen = get_field(&summary, "frozen_observers").and_then(Value::as_array);
-            let cause = frozen.and_then(|f| f.first()).and_then(|f| get_str(f, "cause"));
-            assert_eq!(cause, Some("route_unseen"), "{tag}: {summary:?}");
-
-            let tag = format!("{tag}-ladders");
+            let tag = format!("dependent-{name}-{standard}-ladders");
             let (patch, report, summary) = run(&tag, standard, LADDERS, &source, "");
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {patch}");
             if name == "inside" {
@@ -228,28 +214,19 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
     }
 }
 
-/// Known loss of the ordinary mode (Kiln WP-5580). `E(detail::f(S{}))` also makes a
-/// string of its argument, so the ordinary mode respells the argument only where
-/// Kiln proves that the call uses the literal as a plain `const char *`. Kiln no
-/// longer proves it for a static member function, a call operator or a constructor
-/// when a friend declaration names the callee, or names a member of the callee's
-/// name (for a constructor call any constructor) of a class template without fixing
-/// its arguments, whatever that class is: `other-template`. Kiln does not record what
-/// such a declaration adds. The argument stays, and with it what it names.
+/// `E(detail::f(S{}))` also makes a string of its argument. For a static member function, a
+/// call operator or a constructor Kiln does not prove that the call uses the literal as a
+/// plain `const char *` (Kiln WP-5580) when a friend declaration names the callee, or names
+/// a member of the callee's name (for a constructor call any constructor) of a class
+/// template without fixing its arguments, whatever that class is: `other-template`. Kiln
+/// does not record what such a declaration adds. `unproven` marks these programs.
 ///
-/// Slip asks for that proof only where the ordinary check of the new path has no
-/// answer and it checks the edited file itself (WP-450). Here a `__LINE__` causes
-/// that, or a directive inside the namespace that moves. Neither has to do with
-/// the call.
-///
-/// At the pin before, the argument was respelled in all six programs that `kept`
-/// marks. The controls have no such friend declaration, or neither of the two causes,
-/// and the ordinary mode still respells them.
-///
-/// The right twin is the same program with `--site-ladders` or in the judged engine:
-/// the argument is respelled, everything moves, and the image returns the same 4.
+/// A run that judges its image needs no such proof: the argument is respelled in each
+/// program, everything moves, and the image returns the same 4. A `__LINE__`, or a
+/// directive inside the namespace that moves, makes Slip check the edited file itself
+/// (WP-450), which is where the proof was asked for.
 #[test]
-fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
+fn wp630_a_friend_of_the_callee_does_not_keep_a_stringized_argument() {
     let member = "struct R { static int F(int v, const char *) { return v; } };";
     let operator = "struct R { int operator()(int v, const char *) const { return v; } };";
     let constructor = "struct R { int v; R(int a, const char *) : v(a) {} };";
@@ -326,13 +303,12 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
     ];
     let dependency = "namespace legacy::detail { inline int fixed() { return 0; } }\n\
                       using namespace legacy;\nusing namespace detail;\n";
-    for (name, callee, friend, call, kept) in programs {
+    for (name, callee, friend, call, unproven) in programs {
         let source = stringizing(name, callee, friend, call);
-        // The controls once, in the mode that loses the others.
-        let ordinary = ("ordinary", &[][..]);
-        let mut runs = vec![("c++23", ordinary)];
-        if kept {
-            runs.push(("c++17", ordinary));
+        let one_pass = ("one-pass", &[][..]);
+        let mut runs = vec![("c++23", one_pass)];
+        if unproven {
+            runs.push(("c++17", one_pass));
             runs.push(("c++23", ("ladders", LADDERS)));
         }
         if ["member-friend", "other-template", "operator-friend", "constructor-friend"]
@@ -344,7 +320,7 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
             let tag = format!("friend-{name}-{standard}-{mode}");
             let (patch, report, summary) = run(&tag, standard, options, &source, dependency);
             wp343_verified(&tag, &report, &patch);
-            argument_is_kept(&tag, kept && mode == "ordinary", &patch, &summary);
+            argument_is_respelled(&tag, &patch, &summary);
         }
     }
 }
@@ -365,21 +341,18 @@ fn stringizing(name: &str, callee: &str, friend: &str, call: &str) -> String {
     )
 }
 
-/// The run ends well, and `g` keeps its argument as written or gets a respelled one.
-fn argument_is_kept(tag: &str, kept: bool, patch: &str, summary: &Value) {
+/// The run ends well, and `g` gets a respelled argument.
+fn argument_is_respelled(tag: &str, patch: &str, summary: &Value) {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{tag}");
     assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
-    assert_eq!(patch.contains("+namespace acme::detail {"), !kept, "{tag}: {patch}");
+    assert!(patch.contains("+namespace acme::detail {"), "{tag}: {patch}");
     let respelled = "+int g() { return E(::acme::detail::f(::acme::detail::S{}))";
-    assert_eq!(patch.contains(respelled), !kept, "{tag}: {patch}");
-    // The patch can show the kept line as context, but never as a changed one.
-    let changed = patch.contains("\n+int g()") || patch.contains("\n-int g()");
-    assert_eq!(changed, !kept, "{tag}: {patch}");
+    assert!(patch.contains(respelled), "{tag}: {patch}");
     let held = refused(summary, "spell_rejected:admit_image_lookup_failed");
-    assert_eq!(held.unwrap_or(0), if kept { 2 } else { 0 }, "{tag}: {summary:?}");
+    assert_eq!(held.unwrap_or(0), 0, "{tag}: {summary:?}");
 }
 
-/// Known loss of the ordinary mode (Kiln WP-5578). `legacy::a` finds an enumerator
+/// Known loss with site ladders (Kiln WP-5578). `legacy::a` finds an enumerator
 /// through a using-declaration, and the destination already has a variable or a
 /// function `a`. Kiln now gives such a name its owner, so it is respelled and the
 /// using-declaration moves. There it collides with `acme::a`. Verify rejects the
@@ -388,7 +361,7 @@ fn argument_is_kept(tag: &str, kept: bool, patch: &str, summary: &Value) {
 ///
 /// At the pin before, the name was held. The using-declaration stayed in `legacy` as
 /// `using ::acme::E::a;`, the enumeration and `k` moved, and the image was right and
-/// `verified`. With `--site-ladders` nothing was published then either.
+/// `verified`, but with `--site-ladders` nothing was published then either.
 ///
 /// The judged engine rejects the image for the same collision and then lets the
 /// enumeration and the using-declaration stay (WP-636). So `k` moves, and the value
@@ -414,8 +387,6 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
             );
             // GCC takes a using-declaration of such an enumerator from C++20 on.
             for (standard, mode, options) in [
-                ("c++20", "ordinary", &[][..]),
-                ("c++23", "ordinary", &[]),
                 ("c++23", "ladders", LADDERS),
                 ("c++20", "engine", ENGINE),
                 ("c++23", "engine", ENGINE),
@@ -465,21 +436,20 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
     }
 }
 
-/// The same loss by two more routes, for a user `u` that stays and names the enumerator
-/// without a qualifier. The unrelated `k` of its file stays too, and it moved at the pin
-/// before, where the name was held.
+/// Two more routes, for a user `u` that stays and names the enumerator without a
+/// qualifier. The unrelated `k` of its file moves.
 /// - `using enum E;`, and the destination has an `a` (Kiln WP-5587). Without one
 ///   everything moves (`wp580_a_user_that_stays_names_the_moved_declaration`).
 /// - A using-directive beside `u` for the namespace that has the declaration (Kiln
-///   WP-5578). Nothing collides here. A variable in place of the enumerator ends this way
-///   at both pins, and with the directive in a block of its own everything moves.
+///   WP-5578), or in a block of its own. Nothing collides here. A variable in place of the
+///   enumerator ends the same.
 ///
 /// The engine rejects the first image of the first at both pins and then lets `E` stay
 /// too (WP-636), so `k` moves. It publishes the second at both. With `--site-ladders`
 /// `k` moves in all of them, as before. Each published image returns 4 as the source
 /// does, with g++ 13, g++ 14 and clang++ 19.
 #[test]
-fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
+fn wp630_a_staying_user_of_an_enumerator_does_not_keep_its_file() {
     let _back_out = back_out::back_out();
     let using = "enum class E { a = 4 }; using enum E;";
     let inner = "enum class E { a = 4 }; namespace x { using enum E; }";
@@ -494,13 +464,13 @@ fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
     let conflict = "target of using declaration conflicts with declaration already in scope";
     let gcc = both_gcc();
     let right = vec![vec![4; gcc.len() + 1]; 2];
-    for (name, declared, user, dependency, ordinary, engine) in [
-        ("variable", using, user, has_variable, false, false),
-        ("function", using, user, has_function, false, false),
-        ("directive", inner, &beside, "", false, true),
-        ("directive-written", written, &beside, "", false, true),
-        ("directive-plain", variable, &beside, "", false, true),
-        ("directive-apart", inner, &apart, "", true, true),
+    for (name, declared, user, dependency, engine) in [
+        ("variable", using, user, has_variable, false),
+        ("function", using, user, has_function, false),
+        ("directive", inner, &beside, "", true),
+        ("directive-written", written, &beside, "", true),
+        ("directive-plain", variable, &beside, "", true),
+        ("directive-apart", inner, &apart, "", true),
     ] {
         let source = format!(
             "#include \"dep/dep.h\"\nnamespace legacy {{ {declared} }}\n// apart\n// apart\n\
@@ -509,11 +479,7 @@ fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
              int main() {{ return legacy::u() + legacy::k(); }}\n"
         );
         for standard in ["c++20", "c++23"] {
-            for (mode, options, moves) in [
-                ("ordinary", &[][..], ordinary),
-                ("ladders", LADDERS, true),
-                ("engine", ENGINE, engine),
-            ] {
+            for (mode, options, moves) in [("ladders", LADDERS, true), ("engine", ENGINE, engine)] {
                 let tag = format!("staying-{name}-{standard}-{mode}");
                 let policies = test_root(&format!("wp630-policy-{tag}"));
                 let policy = policies.join("policy");
@@ -529,7 +495,7 @@ fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
                         assert!(patch.contains("(::acme::x::a)"), "{tag}: {patch}");
                         wp343_verified(&tag, &report, &patch);
                     }
-                } else if mode == "engine" {
+                } else {
                     let rows = first_rejected(&tag, &summary);
                     assert!(rows.contains(&("diagnostic", conflict)), "{tag}: {rows:?}");
                     let stays = stays(&summary);
@@ -543,12 +509,6 @@ fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
                     assert_eq!(stale(&report), ["legacy::E", "legacy::a"], "{tag}: {report:?}");
                     let found = get_field(&report, "findings").unwrap();
                     assert_eq!(get_u64(found, "total"), Some(0), "{tag}: {report:?}");
-                } else {
-                    assert_eq!(patch, "", "{tag}");
-                    let [frozen] = rows(&summary, "frozen_observers") else {
-                        panic!("{tag}: {summary:?}")
-                    };
-                    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{tag}");
                 }
             }
         }

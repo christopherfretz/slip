@@ -180,7 +180,6 @@ fn wp1007_a_run_without_a_list_ends_as_before() {
         assert!(said.contains(&format!("has errors: {SAID}\n")), "{tag}: {said}");
         assert!(!said.contains("plan gaps") && !said.contains("refused unit"), "{tag}: {said}");
     };
-    end("ordinary", &[]);
     end("ladders", &["--site-ladders"]);
     end("back-out", &["--judged-control", "--back-out"]);
 }
