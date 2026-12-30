@@ -32,7 +32,7 @@ use crate::kiln::ast::Ast;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
 use crate::kiln::pp::PpRecord;
-use crate::kiln::source::fx::FxHashSet;
+use crate::kiln::source::fx::{FxHashMap, FxHashSet};
 use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
@@ -162,8 +162,40 @@ pub struct PlacementDiscovery {
     pub hazards: crate::placement_checks::Hazards,
     /// `hazards` while the unit collects them.
     hazard_lines: crate::placement_checks::HazardLines,
+    /// The A8 answers a checked plan admitted at direct cuts.
+    answers: Answers,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
+}
+
+/// Kiln's admitted A8 answers at direct cuts, by the options and the cut that
+/// were asked. A command's options are one or two sets.
+#[derive(Debug, Default)]
+struct Answers(Vec<(PlacementOptions, FxHashMap<(FileId, u32), kiln_driver::PlacementEvidence>)>);
+
+impl Answers {
+    fn of(
+        &self,
+        options: &PlacementOptions,
+        file: FileId,
+        offset: u32,
+    ) -> Option<&kiln_driver::PlacementEvidence> {
+        self.0.iter().find(|(asked, _)| asked == options)?.1.get(&(file, offset))
+    }
+
+    fn keep(
+        &mut self,
+        options: &PlacementOptions,
+        file: FileId,
+        offset: u32,
+        answer: &kiln_driver::PlacementEvidence,
+    ) {
+        let at = self.0.iter().position(|(asked, _)| asked == options).unwrap_or_else(|| {
+            self.0.push((options.clone(), FxHashMap::default()));
+            self.0.len() - 1
+        });
+        self.0[at].1.entry((file, offset)).or_insert_with(|| answer.clone());
+    }
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -948,6 +980,11 @@ impl<'r> Unit<'r> {
     /// it: discovery records the cut and its witness; a checked plan admits
     /// only a key the database closed with this witness, and collects the
     /// waived step-7 findings of the answer once per key.
+    ///
+    /// A checked plan asks Kiln one question for both, the cut of the unit's
+    /// hazard table: its verdict is the answer, exactly that of
+    /// `placement_admissible_with_options` (Kiln WP-5294). An answer given
+    /// before with the same options is not asked for again.
     fn observed_at(
         &self,
         pp: &PpRecord,
@@ -959,48 +996,52 @@ impl<'r> Unit<'r> {
         use crate::placement_checks::{Cut, Policy, Witness};
 
         let options = options.clone().with_observed_unit_scope();
-        let answer = kiln_driver::placement_admissible_with_options(
-            self.ast, self.sm, pp, file, offset, &options,
-        )
-        .ok()?;
-        let cut = Cut::of(self, file, offset)?;
-        let witness = Witness::of(answer.observed.as_ref()?);
-        if answer.observed.as_ref()?.witness.offset != offset {
-            return None;
-        }
-        let key = cut.key();
-        let mut evidence =
-            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let admissible = || {
+            kiln_driver::placement_admissible_with_options(
+                self.ast, self.sm, pp, file, offset, &options,
+            )
+            .ok()
+        };
+        let witness_of = |answer: &kiln_driver::PlacementEvidence| {
+            let observed = answer.observed.as_ref()?;
+            (observed.witness.offset == offset).then(|| Witness::of(observed))
+        };
         if checks == Some(&Policy::Discover) {
+            let answer = admissible()?;
+            let cut = Cut::of(self, file, offset)?;
+            let witness = witness_of(&answer)?;
+            let mut evidence =
+                self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             crate::placement_checks::record_observed(&mut evidence.checks, cut, witness);
             return Some(answer);
         }
-        if !crate::placement_checks::admit_observed(checks, &key, &witness) {
+        let key = Cut::of(self, file, offset)?.key();
+        if !crate::placement_checks::closes_observed(checks, &key) {
             return None;
         }
-        if evidence.hazard_keys.insert(key) {
-            let report =
-                kiln_driver::placement_hazards(self.ast, self.sm, pp, file, offset, &options);
-            // Every waived finding of an admitted A8 answer carries Kiln's
-            // observed record (P3); one without it is not a record Slip can
-            // write.
-            if report.verdict.as_ref().ok() != Some(&answer)
-                || report.blocking_hazards().next().is_some()
-                || report.waived_hazards().any(|hazard| hazard.observed.is_none())
-            {
-                // Not checked: the next query of the key asks again.
-                evidence.hazard_keys.remove(&key);
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut found = None;
+        let answer = if let Some(answer) = evidence.answers.of(&options, file, offset) {
+            answer.clone()
+        } else if evidence.hazard_keys.contains(&key) {
+            admissible()?
+        } else {
+            let cut =
+                kiln_driver::placement_hazard_cut(self.ast, self.sm, pp, file, offset, &options);
+            found.insert(cut).verdict.clone().ok()?
+        };
+        if !crate::placement_checks::admit_observed(checks, &key, &witness_of(&answer)?) {
+            return None;
+        }
+        if let Some(cut) = found {
+            // Not checked: the next query of the key asks again.
+            if !evidence.hazard_lines.record(self, &cut, key) {
                 return None;
             }
-            for hazard in report.waived_hazards() {
-                crate::placement_checks::record_hazard(
-                    &mut evidence.hazard_lines,
-                    self,
-                    hazard,
-                    key,
-                );
-            }
+            evidence.hazard_keys.insert(key);
         }
+        evidence.answers.keep(&options, file, offset, &answer);
         Some(answer)
     }
 
@@ -1086,23 +1127,12 @@ impl<'r> Unit<'r> {
                 if !crate::placement_checks::admit_observed(policy, key, witness) {
                     return false;
                 }
-                if evidence.hazard_keys.insert(*key) {
-                    let report = session.placement_hazards(*file, *offset);
-                    if report.verdict.is_err()
-                        || report.blocking_hazards().next().is_some()
-                        || report.waived_hazards().any(|hazard| hazard.observed.is_none())
-                    {
-                        evidence.hazard_keys.remove(key);
+                if !evidence.hazard_keys.contains(key) {
+                    let cut = session.placement_hazard_cut(*file, *offset);
+                    if cut.verdict.is_err() || !evidence.hazard_lines.record(self, &cut, *key) {
                         return false;
                     }
-                    for hazard in report.waived_hazards() {
-                        crate::placement_checks::record_hazard(
-                            &mut evidence.hazard_lines,
-                            self,
-                            hazard,
-                            *key,
-                        );
-                    }
+                    evidence.hazard_keys.insert(*key);
                 }
             }
         }

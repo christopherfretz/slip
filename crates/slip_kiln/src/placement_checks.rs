@@ -11,16 +11,16 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
-use std::hash::{Hash, Hasher};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::ops::Range;
 
 pub use kiln_driver::WitnessOpening;
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, InstanceKey, ObservedHazard, ObservedObligation,
-    ObservedPlacement, PlacementAssumptions, PlacementHazard, PlacementHazardArm,
-    PlacementHazardRule, PlacementReason, PlacementSite,
+    AssumedExternalMacros, AssumedObservedArms, InstanceKey, ObservedObligation, ObservedPlacement,
+    PlacementHazard, PlacementHazardArm, PlacementHazardCut, PlacementHazardTableId,
+    PlacementHazardVariant, PlacementSite,
 };
-use kiln_source::fx::{FxHashMap, FxHasher};
+use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -212,6 +212,12 @@ pub(crate) fn admit_observed(policy: Option<&Policy<'_>>, key: &Digest, witness:
     }
 }
 
+/// Whether the database closed the A8 answer at `key` for a checked plan,
+/// with any witness: without that no answer can be admitted there.
+pub(crate) fn closes_observed(policy: Option<&Policy<'_>>, key: &Digest) -> bool {
+    matches!(policy, Some(Policy::Checked(closed)) if closed.observed.contains_key(key))
+}
+
 /// Discovery records an edit's cuts. A checked plan admits an edit that used
 /// an A8 answer only when the database closed all its cuts together.
 pub(crate) fn admit_group(
@@ -327,102 +333,159 @@ impl FileNames {
     }
 }
 
-/// The parts of a finding that its line is written from, and nothing else
-/// of it: Kiln gives a finding no identity, so equal parts are what makes
-/// two findings one line. [`hazard_record`] reads the finding only through
-/// this type.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Finding<'a> {
-    reason: PlacementReason,
-    rule: PlacementHazardRule,
-    waived_by: PlacementAssumptions,
-    raising_site: Option<&'a PlacementSite>,
-    chain_opener: Option<&'a PlacementSite>,
-    arms: &'a [PlacementHazardArm],
-    observed: Option<&'a ObservedHazard>,
-}
-
-impl<'a> Finding<'a> {
-    fn of(hazard: &'a PlacementHazard) -> Finding<'a> {
-        Finding {
-            reason: hazard.reason,
-            rule: hazard.rule,
-            waived_by: hazard.waived_by,
-            raising_site: hazard.raising_site.as_ref(),
-            chain_opener: hazard.chain_opener.as_ref(),
-            arms: &hazard.arms,
-            observed: hazard.observed.as_ref(),
-        }
-    }
-
-    /// Narrows the search only; `==` decides. `reason` has no `Hash`.
-    fn hash(&self) -> u64 {
-        let mut hasher = FxHasher::default();
-        (self.rule, self.waived_by, self.raising_site, self.chain_opener).hash(&mut hasher);
-        (self.arms, self.observed).hash(&mut hasher);
-        hasher.finish()
-    }
-}
-
-/// The waived findings of one command as they are collected: each is
-/// written as a line once, however many cuts carry it.
-/// [`HazardLines::fold`] gives the [`Hazards`].
+/// The waived findings of one command as they are collected. Kiln keeps the
+/// findings of a unit in a table and answers a cut with ranges of its rows
+/// ([`PlacementHazardCut`]); a (table, row, variant) is one finding, whichever
+/// cut names it. So each is read, checked and written as a line once, a cut
+/// adds its key to its ranges, and [`HazardLines::fold`] gives each line the
+/// keys of the ranges that hold its row. The table ids and variants mean
+/// nothing outside this process: only the lines are published.
 #[derive(Debug, Default)]
 pub(crate) struct HazardLines {
-    lines: Vec<HazardLine>,
-    /// [`Finding::hash`] -> the lines, by index, that still hold.
-    found: FxHashMap<u64, Vec<usize>>,
-    /// [`FileNames::changed`] when the lines in `found` were written.
+    rows: FxHashMap<(PlacementHazardTableId, PlacementHazardVariant), HazardRows>,
+    /// Rows whose lines were written before a file name changed its answer.
+    before: Vec<HazardRows>,
+    /// [`FileNames::changed`] when the lines in `rows` were written.
     names: u64,
 }
 
-#[derive(Debug)]
-struct HazardLine {
-    hazard: PlacementHazard,
-    text: HazardRecord,
-    keys: BTreeSet<Digest>,
+/// The lines of one variant of one table's rows, and the cuts that name them.
+#[derive(Debug, Default)]
+struct HazardRows {
+    lines: BTreeMap<usize, HazardRecord>,
+    /// The rows in `lines`, as disjoint ranges: start -> end.
+    known: BTreeMap<usize, usize>,
+    /// A range of rows (start, end) as Kiln gave it -> the keys of its cuts.
+    cuts: BTreeMap<(usize, usize), BTreeSet<Digest>>,
+}
+
+impl HazardRows {
+    /// The parts of `rows` that have no line yet.
+    fn unknown(&self, rows: Range<usize>) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut from = rows.start;
+        // The last known range that starts at or before `rows`, then those in it.
+        let first = self.known.range(..=rows.start).next_back().map_or(rows.start, |(&at, _)| at);
+        for (&start, &end) in self.known.range(first..rows.end.max(first)) {
+            if from < start {
+                out.push(from..start);
+            }
+            from = from.max(end);
+        }
+        if from < rows.end {
+            out.push(from..rows.end);
+        }
+        out
+    }
+
+    /// Marks `rows` as written, and joins it with the known ranges it meets.
+    fn learn(&mut self, rows: Range<usize>) {
+        let (mut start, mut end) = (rows.start, rows.end);
+        while let Some((&at, &to)) = self.known.range(..=end).next_back().filter(|r| *r.1 >= start)
+        {
+            self.known.remove(&at);
+            (start, end) = (start.min(at), end.max(to));
+        }
+        self.known.insert(start, end);
+    }
+
+    /// Adds each line with the keys of the cuts whose ranges hold its row.
+    fn fold(self, hazards: &mut Hazards) {
+        let mut edges: BTreeMap<usize, Vec<(bool, &BTreeSet<Digest>)>> = BTreeMap::new();
+        for (&(start, end), keys) in &self.cuts {
+            edges.entry(start).or_default().push((true, keys));
+            edges.entry(end).or_default().push((false, keys));
+        }
+        // Kiln may name a row twice in one cut, so a key is counted.
+        let mut open: BTreeMap<Digest, usize> = BTreeMap::new();
+        let mut keys = BTreeSet::new();
+        for (row, HazardRecord { record, instance }) in self.lines {
+            let mut changed = false;
+            while let Some(edge) = edges.first_entry().filter(|edge| *edge.key() <= row) {
+                changed = true;
+                for (opens, cuts) in edge.remove() {
+                    for &key in cuts {
+                        let count = open.entry(key).or_default();
+                        *count = if opens { *count + 1 } else { count.saturating_sub(1) };
+                    }
+                }
+            }
+            if changed {
+                open.retain(|_, count| *count > 0);
+                keys = open.keys().copied().collect();
+            }
+            match hazards.entry(record) {
+                btree_map::Entry::Vacant(entry) => {
+                    entry.insert((keys.clone(), BTreeSet::from([instance])));
+                }
+                btree_map::Entry::Occupied(mut entry) => {
+                    let (all, instances) = entry.get_mut();
+                    all.extend(keys.iter().copied());
+                    instances.insert(instance);
+                }
+            }
+        }
+    }
 }
 
 impl HazardLines {
     /// Adds the lines to `hazards`: findings with one record become one.
     pub(crate) fn fold(self, hazards: &mut Hazards) {
-        for HazardLine { text: HazardRecord { record, instance }, keys, .. } in self.lines {
-            let entry = hazards.entry(record).or_default();
-            entry.0.extend(keys);
-            entry.1.insert(instance);
+        for rows in self.before.into_iter().chain(self.rows.into_values()) {
+            rows.fold(hazards);
         }
     }
+
+    /// Records the waived findings of the admitted A8 answer `cut` at `key`.
+    /// `false`, with nothing recorded, when the answer blocks or a finding of
+    /// it has no observed record: every waived finding of an admitted A8
+    /// answer carries Kiln's (P3), and one without it is not a record Slip
+    /// can write.
+    pub(crate) fn record(
+        &mut self,
+        unit: &Unit<'_>,
+        cut: &PlacementHazardCut,
+        key: Digest,
+    ) -> bool {
+        if cut.has_blocking {
+            return false;
+        }
+        let mut names = unit.file_names();
+        names.update(unit.sm());
+        if self.names != names.changed {
+            self.names = names.changed;
+            self.before.extend(self.rows.drain().map(|(_, rows)| rows));
+        }
+        let table = cut.table();
+        let mut fresh = Vec::new();
+        for range in &cut.ranges {
+            let unknown = match self.rows.get(&(table, range.variant)) {
+                Some(rows) => rows.unknown(range.rows.clone()),
+                None => vec![range.rows.clone()],
+            };
+            for row in unknown.into_iter().flatten() {
+                match cut.finding(row, range.variant) {
+                    Some(finding) if finding.observed.is_some() => {
+                        fresh.push((range.variant, row, finding));
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        for (variant, row, finding) in fresh {
+            let line = hazard_record(unit, &mut names, &finding);
+            self.rows.entry((table, variant)).or_default().lines.insert(row, line);
+        }
+        for range in &cut.ranges {
+            let rows = self.rows.entry((table, range.variant)).or_default();
+            rows.learn(range.rows.clone());
+            rows.cuts.entry((range.rows.start, range.rows.end)).or_default().insert(key);
+        }
+        true
+    }
 }
 
-/// Records one waived finding of the admitted A8 answer at `key`.
-pub(crate) fn record_hazard(
-    hazards: &mut HazardLines,
-    unit: &Unit<'_>,
-    hazard: &PlacementHazard,
-    key: Digest,
-) {
-    let mut names = unit.file_names();
-    names.update(unit.sm());
-    if hazards.names != names.changed {
-        hazards.names = names.changed;
-        hazards.found.clear();
-    }
-    let finding = Finding::of(hazard);
-    let HazardLines { lines, found, .. } = hazards;
-    let same = found.entry(finding.hash()).or_default();
-    if let Some(&at) = same.iter().find(|&&at| Finding::of(&lines[at].hazard) == finding) {
-        lines[at].keys.insert(key);
-        return;
-    }
-    same.push(lines.len());
-    lines.push(HazardLine {
-        hazard: hazard.clone(),
-        text: hazard_record(unit, &mut names, finding),
-        keys: BTreeSet::from([key]),
-    });
-}
-
-fn hazard_record(unit: &Unit<'_>, names: &mut FileNames, hazard: Finding<'_>) -> HazardRecord {
+fn hazard_record(unit: &Unit<'_>, names: &mut FileNames, hazard: &PlacementHazard) -> HazardRecord {
     let names = RefCell::new(names);
     let path = |name: &str| names.borrow_mut().path(unit, name);
     let site_of = |s: &PlacementSite| {
@@ -452,7 +515,7 @@ fn hazard_record(unit: &Unit<'_>, names: &mut FileNames, hazard: Finding<'_>) ->
     let arms = |arms: &[PlacementHazardArm]| arms.iter().map(arm).collect::<Vec<_>>().join(" ");
     let maybe = |key: Option<&InstanceKey>| key.map_or_else(|| "-".to_owned(), instance);
     // Kiln's A8 part of the finding (P3), as Kiln states it.
-    let (observed, instances) = hazard.observed.map_or_else(
+    let (observed, instances) = hazard.observed.as_ref().map_or_else(
         || ("-".to_owned(), "-".to_owned()),
         |o| {
             let (obligation, of) = match &o.obligation {
@@ -486,9 +549,9 @@ fn hazard_record(unit: &Unit<'_>, names: &mut FileNames, hazard: Finding<'_>) ->
             hazard.rule,
             hazard.reason,
             hazard.waived_by.tags().join("+"),
-            site(hazard.raising_site),
-            site(hazard.chain_opener),
-            arms(hazard.arms),
+            site(hazard.raising_site.as_ref()),
+            site(hazard.chain_opener.as_ref()),
+            arms(&hazard.arms),
         ),
         instance: instances,
     }
@@ -828,27 +891,32 @@ mod tests {
                 let at = u32::try_from(header.find(text).unwrap()).unwrap();
                 let report = kiln_driver::placement_hazards(unit.ast(), sm, record, file, at, &a8);
                 assert!(report.verdict.is_ok(), "{text}: {:?}", report.verdict);
-                (direct(unit, file, at).unwrap(), report)
+                let cut = kiln_driver::placement_hazard_cut(unit.ast(), sm, record, file, at, &a8);
+                (direct(unit, file, at).unwrap(), cut, report)
             });
-            let count = cuts[0].1.waived_hazards().count();
+            let count = cuts[0].2.waived_hazards().count();
             assert!(count > 0, "the program has a waived finding");
             let (mut lines, mut again) = (HazardLines::default(), Hazards::new());
-            for (n, (key, report)) in cuts.iter().enumerate() {
+            let written = |lines: &HazardLines| {
+                let rows = lines.before.iter().chain(lines.rows.values());
+                rows.map(|rows| rows.lines.len()).sum::<usize>()
+            };
+            for (n, (key, cut, report)) in cuts.iter().enumerate() {
                 if n == 3 {
                     sm.add_virtual(sm.file_name(file), String::new()).unwrap();
                 }
                 assert_eq!(report.waived_hazards().count(), count);
+                assert!(lines.record(unit, cut, *key));
                 for hazard in report.waived_hazards() {
-                    record_hazard(&mut lines, unit, hazard, *key);
                     let mut names = FileNames::default();
                     names.update(sm);
-                    let text = hazard_record(unit, &mut names, Finding::of(hazard));
+                    let text = hazard_record(unit, &mut names, hazard);
                     let entry = again.entry(text.record).or_default();
                     entry.0.insert(*key);
                     entry.1.insert(text.instance);
                 }
                 // Once for the first three cuts, once more under the changed name.
-                assert_eq!(lines.lines.len(), if n < 3 { count } else { 2 * count });
+                assert_eq!(written(&lines), if n < 3 { count } else { 2 * count });
             }
 
             let mut folded = Hazards::new();
