@@ -139,20 +139,22 @@ impl Declared {
     }
 
     /// The error for the first of `steps` that was not done, or of which the records
-    /// of all the `readers` do not tell.
+    /// of all the `readers` do not tell. `unread` of these are listed as refused by the
+    /// extract (WP-1007): a step is checked for the others, and what none of them declares
+    /// can be a name of a refused one.
     pub fn check(
         &self,
         steps: &[RenameStep],
-        readers: usize,
+        (readers, unread): (usize, usize),
         rule: &MigrateRule,
         a: &MigrateRunArgs,
     ) -> Result<()> {
         for step in steps {
-            let why = if self.read < readers {
-                let lost = readers - self.read;
+            let why = if self.read + unread < readers {
+                let lost = readers - unread - self.read;
                 Err(format!("not checkable: no declaration of {lost} reader(s) is recorded"))
             } else {
-                self.done(step, rule, a)
+                self.done(step, unread > 0, rule, a)
             };
             why.map_err(|why| {
                 let line = step.line;
@@ -167,6 +169,7 @@ impl Declared {
     fn done(
         &self,
         step: &RenameStep,
+        unread: bool,
         rule: &MigrateRule,
         a: &MigrateRunArgs,
     ) -> std::result::Result<(), String> {
@@ -211,7 +214,7 @@ impl Declared {
             ));
         }
         let is_new = |kind: Option<KeyKind>| asked(kind) && !kind.is_some_and(follows);
-        if self.find(&new).any(|(_, kind)| is_new(kind)) {
+        if unread || self.find(&new).any(|(_, kind)| is_new(kind)) {
             return Ok(());
         }
         let kind = step.kind.map(RenameKind::name);

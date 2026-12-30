@@ -497,7 +497,7 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
             };
             judged
                 .item(
-                    (item, false, &LeftOut::default()),
+                    (item, false, &LeftOut::default(), false),
                     &name,
                     &BTreeMap::new(),
                     &mut texts,
@@ -558,7 +558,13 @@ fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
             cxx20: false,
         };
         judged
-            .item((&item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
+            .item(
+                (&item, false, &LeftOut::default(), false),
+                &name,
+                &BTreeMap::new(),
+                &mut texts,
+                &rules,
+            )
             .0
     });
     (item, fields)
@@ -647,7 +653,13 @@ fn wp945_a_bucket_names_its_witness() {
             cxx20: false,
         };
         judged
-            .item((item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
+            .item(
+                (item, false, &LeftOut::default(), false),
+                &name,
+                &BTreeMap::new(),
+                &mut texts,
+                &rules,
+            )
             .0
     });
     let readers = list.get("readers").unwrap();
@@ -794,7 +806,9 @@ fn wp974_an_item_has_the_equal_rows_of_its_witness() {
                 root: "old",
                 cxx20: false,
             };
-            judged.item((item, false, &left_out), &name, &BTreeMap::new(), &mut texts, &rules).0
+            judged
+                .item((item, false, &left_out, false), &name, &BTreeMap::new(), &mut texts, &rules)
+                .0
         });
         value.get("equal_uncertified_rows").and_then(Value::as_u64)
     };

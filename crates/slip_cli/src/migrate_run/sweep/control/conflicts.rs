@@ -43,9 +43,13 @@ const TEXT: &str = "conflicts.txt";
 /// only around it.
 const NAMED: usize = 5;
 const AROUND: usize = 12;
-/// The class and the kind of what the plan was made without (WP-992).
+/// The class of what the plan was made without (WP-992), and the kind of a unit without a
+/// place. Another kind is the first word of what the extract said (WP-1007).
 const PLAN: &str = "plan";
 const PLAN_KIND: &str = "unit_unknown";
+/// What such an item says of the lines of the steps file that ask for what only its reader
+/// may declare.
+const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -1427,8 +1431,11 @@ impl Judged<'_> {
     /// survey was refused has it instead of the row that says it has no plan.
     fn add_plan_gaps(&self, rows: &mut Vec<Row>) {
         for gap in self.basis.plan_gaps {
-            let mut row = Row::new(None, Class::Plan, PLAN_KIND);
-            row.at = gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec()));
+            let mut row = Row::new(None, Class::Plan, gap.word());
+            row.at = match &gap.place {
+                Some((path, offset)) => Some(self.at(path, *offset)),
+                None => gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec())),
+            };
             row.message = self.root.without(&gap.words);
             if gap.kind == PlanGapKind::Observer {
                 row.reader = self.refused().contains(&gap.what).then_some(gap.what);
@@ -1442,9 +1449,8 @@ impl Judged<'_> {
 
     /// How many readers are known to read the file of a unit without a plan.
     fn file_readers(&self, row: &Row) -> Option<(&'static str, Value)> {
-        let Some(At::File(path)) = row.at.as_ref().filter(|_| row.class == Class::Plan) else {
-            return None;
-        };
+        let at = row.at.as_ref().filter(|_| row.class == Class::Plan);
+        let Some(At::File(path) | At::Offset(path, _)) = at else { return None };
         let path = self.root.whole(path);
         let readers = self.basis.tracks.iter().filter(|t| t.inputs.contains(&path));
         Some(("file_readers", json_u64(readers.count() as u64)))
@@ -1634,7 +1640,8 @@ impl Judged<'_> {
 
     /// The spellings that the search judged at the place of an item.
     fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
-        let Some(At::Offset(path, lo)) = &item.row.at else { return Vec::new() };
+        let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
+        let Some(At::Offset(path, lo)) = at else { return Vec::new() };
         let path = self.root.whole(path);
         let mut out = Vec::new();
         for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
@@ -1744,7 +1751,7 @@ impl Judged<'_> {
     /// The item, and what can be done about it.
     fn item(
         &self,
-        (item, waived, left_out): (&Item, bool, &LeftOut),
+        (item, waived, left_out, unchecked): (&Item, bool, &LeftOut, bool),
         name: &dyn Fn(&Digest) -> String,
         told: &BTreeMap<Digest, Told>,
         texts: &mut Texts<'_>,
@@ -1804,7 +1811,8 @@ impl Judged<'_> {
             ("order", json_u64(if item.after.is_some() { 2 } else { 1 })),
         ];
         fields.extend(item.after.clone().map(|id| ("after", Value::Str(id))));
-        let report = resolutions::to_file(class).then(|| {
+        let step = no_step(item.row.class, &item.row.kind);
+        let report = (resolutions::to_file(class) || step.is_some()).then(|| {
             let at = item.row.at.is_some().then_some(&at);
             report(item, at, witness.as_deref(), &tried)
         });
@@ -1834,6 +1842,8 @@ impl Judged<'_> {
         } else {
             ("message", Value::Str(item.row.message.clone()))
         });
+        let unchecked = unchecked && item.row.class == Class::Plan && !item.readers.is_empty();
+        fields.extend(unchecked.then(|| ("steps_file", Value::Str(UNCHECKED.into()))));
         fields.extend([
             ("entities", Value::Array(entities)),
             ("entities_omitted", json_u64(omitted as u64)),
@@ -1994,6 +2004,7 @@ impl Judged<'_> {
                 all: BTreeMap::new(),
                 over: Overruled::default(),
                 by_rule: waive::Accepted::default(),
+                unchecked: false,
             })
         };
         let mut all = BTreeMap::new();
@@ -2007,7 +2018,9 @@ impl Judged<'_> {
             }
             causes = group_all(&all)?;
         }
-        Ok(Causes { all, over, by_rule, ..causes })
+        let told = self.can_be_told(waivers, &causes.items).count() == waivers.len();
+        let unchecked = self.basis.steps_unchecked || !told;
+        Ok(Causes { all, over, by_rule, unchecked, ..causes })
     }
 
     fn all(&self, id: Digest) -> Result<All> {
@@ -2052,6 +2065,21 @@ impl Judged<'_> {
         }
     }
 
+    /// The lines of `waivers` that are about `items` as they are. A line that is not is an
+    /// error of the steps file, unless a refused reader has no record (WP-1007): what it was
+    /// about can be of that reader.
+    fn can_be_told<'w>(
+        &self,
+        waivers: &'w [WaiverStep],
+        items: &[Item],
+    ) -> impl Iterator<Item = &'w WaiverStep> {
+        let is_of = |line: &WaiverStep, item: &Item| {
+            line.id == item.id && item.evidence().starts_with(&line.evidence)
+        };
+        let whole = self.basis.refused_surveys.is_empty();
+        waivers.iter().filter(move |line| whole || items.iter().any(|item| is_of(line, item)))
+    }
+
     /// The items for the waivers.
     fn for_waivers(&self, causes: &Causes) -> Vec<waive::Cause> {
         let mut texts = self.texts();
@@ -2078,7 +2106,7 @@ impl Judged<'_> {
     /// The list of `causes`, of which the steps file waives the items `waived`.
     fn list(&self, causes: &Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         let name = |id: &Digest| self.main(id);
-        let Causes { items, left_out, told, .. } = causes;
+        let Causes { items, left_out, told, unchecked, .. } = causes;
         let collisions = items.iter().filter(|item| item.row.class == Class::Declaration);
         let collisions = collisions.map(|item| (item.id.clone(), item.subjects.clone())).collect();
         let mut texts = self.texts();
@@ -2100,7 +2128,7 @@ impl Judged<'_> {
         let listed = causes.listed.as_ref().unwrap_or(items);
         let listed = listed.iter().filter(|item| left_out.lists(item));
         let one = |item: &Item| {
-            let item = (item, waived.contains(&item.id), left_out);
+            let item = (item, waived.contains(&item.id), left_out, *unchecked);
             self.item(item, &name, told, &mut texts, &rules)
         };
         let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
@@ -2155,6 +2183,7 @@ impl Judged<'_> {
             }
             return Ok(Applied::Accepted(causes.by_rule, causes.over));
         }
+        let waivers: Vec<_> = self.can_be_told(waivers, &causes.items).cloned().collect();
         if waivers.is_empty() && class.is_none() {
             return self.left(causes, &BTreeSet::new());
         }
@@ -2167,7 +2196,7 @@ impl Judged<'_> {
         let name = |id: &Digest| self.main(id);
         Ok(
             match waive::decide(
-                (waivers, class),
+                (&waivers, class),
                 &items,
                 &self.said(&causes),
                 but_for.as_ref(),
@@ -2336,6 +2365,23 @@ struct Causes {
     over: Overruled,
     /// Those that are accepted for the spelled texts that differ in them (WP-982).
     by_rule: waive::Accepted,
+    /// Whether a line of the steps file is about something that only a refused reader may
+    /// have (WP-1007).
+    unchecked: bool,
+}
+
+/// What lifts a gap of the plan, in place of a step: none does. None if the item says
+/// nothing of it.
+fn no_step(class: Class, kind: &str) -> Option<&'static str> {
+    if class != Class::Plan || kind == PLAN_KIND {
+        return None;
+    }
+    Some(if kind.ends_with("lookup_unknown") {
+        "no step lifts it: qualify the name at the item's place by hand, as in `::f(x)`, then \
+         run again; report it with the item's words"
+    } else {
+        "no step lifts it: it is a defect of the tool; report it with the item's words"
+    })
 }
 
 /// Every finding of one reader.
@@ -2409,6 +2455,10 @@ fn report(
     }
     let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
     let _ = write!(out, "\nsaid: {}", item.row.message);
+    if let Some(step) = no_step(item.row.class, &item.row.kind) {
+        let _ = write!(out, "\n{step}");
+        return out;
+    }
     for (text, kinds) in tried {
         let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
     }
@@ -2534,6 +2584,12 @@ fn words(list: &Value) -> String {
             lines.extend(said.map(|(main, said)| format!("{main}: {said}")));
         } else {
             lines.push(word(item, "message"));
+        }
+        if item.get("steps_file").is_some() {
+            lines.push(word(item, "steps_file"));
+        }
+        if word(item, "class") == PLAN {
+            lines.extend(no_step(Class::Plan, &word(item, "kind")).map(Into::into));
         }
         let entities = item.get("entities").and_then(Value::as_array).unwrap_or_default();
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();

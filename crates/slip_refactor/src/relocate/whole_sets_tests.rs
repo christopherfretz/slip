@@ -9,6 +9,7 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
 use slip_model::migrate::{AdlUseEntry, MigrateRule};
 use slip_model::migrate_survey::FACT_KIND_ADL_USES;
+use slip_model::refused_unit;
 use slip_model::transform::Ownership;
 
 use super::{FileCache, FriendTies, NsCache, holds, keyless, survey_adl, survey_owned_refs};
@@ -150,10 +151,14 @@ fn a_marked_definition_set_is_refused() {
         assert!(whole.holds.is_ok() && whole.ties.is_ok() && !whole.owned_incomplete, "{std}");
         let marked = read(src, std, |ast| mark_lookup_sets(ast, FOUND_INCOMPLETE_UNMAPPED));
         let holds = marked.holds.expect_err("holds");
+        let said = refused_unit::words(&holds);
         assert!(
-            holds.starts_with("ordinary_lookup_unknown: ") && holds.ends_with("candidate-unmapped"),
+            said.starts_with("ordinary_lookup_unknown: ") && said.ends_with("candidate-unmapped"),
             "{std}: {holds}"
         );
+        // WP-1007 §1: the refusal has the place of the call.
+        let call = format!("\nrefused unit at {} ", src.find("fn(t)").unwrap());
+        assert!(holds.contains(&call), "{std}: {holds}");
         let ties = marked.ties.expect_err("ties");
         assert!(
             ties.starts_with("unit_unknown: ") && ties.contains("candidate-unmapped"),

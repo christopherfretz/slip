@@ -32,6 +32,7 @@ use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::owned_lists::{OwnedList, OwnedLists, encode as encode_owned_list};
+use slip_model::refused_unit;
 use slip_model::transform::{Ownership, TransformKind};
 use slip_model::{
     Counter, Digest, ImageObject, Observer, Overlay, Phase, Shard, Status, Transform,
@@ -1107,7 +1108,8 @@ fn finish_survey(
 ) -> Result<Shard, String> {
     let (output, obs_facts, cover_records) = match walked {
         Some(Ok(pair)) => pair,
-        Some(Err(e)) => return Err(e),
+        // Without its mark this would be read as the end of a worker (WP-1007).
+        Some(Err(e)) => return Err(refused_unit::message(&e, None)),
         None => return Ok(shard),
     };
     if shard.outcome.status == Status::Ok {
@@ -1183,8 +1185,8 @@ impl Observation<'_> {
         shard.round = 0;
         shard.binding = None;
         let files_id = content_digest(&ownership.to_bytes());
-        let survey =
-            finish_survey(shard, self.walked.take(), files_id, store, &mut HashSet::new())?;
+        let survey = finish_survey(shard, self.walked.take(), files_id, store, &mut HashSet::new())
+            .map_err(|e| refused_unit::words(&e).to_owned())?;
         survey.validate()?;
         let path = self.dir.join(survey.observer.to_string());
         std::fs::write(&path, survey.to_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;

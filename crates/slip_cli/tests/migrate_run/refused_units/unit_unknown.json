@@ -1,0 +1,29 @@
+{
+  "id": "ID",
+  "class": "plan",
+  "kind": "unit_unknown",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "refused",
+  "readers": {
+    "count": 1,
+    "first": [
+      "MAIN"
+    ],
+    "witness": "MAIN"
+  },
+  "place": {
+    "file": "MAIN",
+    "line": null,
+    "column": null
+  },
+  "file_readers": 1,
+  "symbol": null,
+  "message": "unit_unknown: unit legacy::Y under --from is declared in owned file m.cpp but is recorded as no member of any opening and not as outside one; its text could not be moved or kept (spec/migrate.md §2.2, kind 3)",
+  "entities": [],
+  "entities_omitted": 0,
+  "evidence": "EVIDENCE",
+  "tried": [],
+  "resolutions": []
+}
