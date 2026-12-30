@@ -295,6 +295,18 @@ effects model. This survey did not compare generated code.
 
 ## Final revision
 
+**The equivalence fails.** There were **111 units with a definition at
+the end but no change to `order.sequence`**. The reverse exception count
+was **zero**. All five units whose sequence changed against the original
+pin had at least one such definition. The other 52 had neither event.
+
+For example, `FormatToken.cpp` and `UnwrappedLineParser.cpp` each had
+exactly one queued body, defined at the end of the unit in both cases.
+Both traces named `std::shared_ptr<clang::format_clang::TokenRole>::shared_ptr`
+at `src/clang/lib/Format/FormatToken.h:299:3`. Only `UnwrappedLineParser.cpp`
+changed sequence. The [per-unit trace](#per-unit-trace) lists the 111
+counterexamples first.
+
 The final unreviewed Kiln revision is `68fb505c34143edb477a5af31621955116597cc5`.
 The base is Slip's original pin `60cbf58e9be4cb9ad4a82b07219b06ce325ab222`,
 four commits earlier. Slip source stayed at
@@ -394,3 +406,228 @@ and `std::_Optional_payload_base<clang::format_clang::FormatStyle>::_M_engaged`
 in `BracesInserterTest.cpp`, `BracesRemoverTest.cpp`,
 `FormatTestMacroExpansion.cpp`, `IntegerLiteralSeparatorTest.cpp` and
 `ObjCPropertyAttributeOrderFixerTest.cpp`. All six also existed at base.
+
+### Held constexpr bodies
+
+The optimized assertion build ran the same round-zero survey at
+`68fb505c3414` with `KILN_TRACE_HELD_CONSTEXPR=1`. Two local changes
+passed the switch through Slip's worker environment filter and retained
+standard error for successful workers. No assertion fired. All 168
+captured outcomes, including their configuration headers, matched the
+final release build byte for byte.
+
+All 416 queued requests in 116 units had corresponding definitions
+at the end of their unit. Each definition matched an earlier request
+by declaration ID, qualified name and first reference in the same
+worker log. The sequence comparison uses the original pin as its base.
+
+#### Body and first reference
+
+Each number identifies a name and first reference as printed by the
+trace. Source paths are relative to the stand-in root. Library paths
+use `libstdc++/13` for the system include directory. Different include
+spellings of `FormatToken.h` are preserved.
+
+| No. | Qualified name | First reference | Units | Of those, sequence changed |
+|---:|---|---|---:|---:|
+| 1 | `std::_Vector_base<std::function<void (llvm::PassBuilder &)>, std::allocator<std::function<void (llvm::PassBuilder &)>>>::_Vector_impl::_Vector_impl` | `libstdc++/13/bits/stl_vector.h:315:7` | 1 | 1 |
+| 2 | `std::_Vector_base<std::function<void (llvm::PassBuilder &)>, std::allocator<std::function<void (llvm::PassBuilder &)>>>::~_Vector_base` | `libstdc++/13/bits/stl_vector.h:531:7` | 1 | 1 |
+| 3 | `std::__uniq_ptr_impl<clang::DiagnosticConsumer, std::default_delete<clang::DiagnosticConsumer>>::__uniq_ptr_impl` | `libstdc++/13/bits/unique_ptr.h:242:7` | 83 | 3 |
+| 4 | `std::allocator<std::function<void (llvm::PassBuilder &)>>::~allocator` | `libstdc++/13/bits/stl_vector.h:133:14` | 1 | 1 |
+| 5 | `std::operator==<APFloat[], default_delete<llvm::APFloat[]>>` | `src/llvm/include/llvm/ADT/APFloat.h:734:45` | 43 | 0 |
+| 6 | `std::operator==<DiagnosticConsumer, default_delete<clang::DiagnosticConsumer>>` | `src/clang/include/clang/Basic/Diagnostic.h:576:42` | 83 | 3 |
+| 7 | `std::operator==<LineTableInfo, default_delete<clang::LineTableInfo>>` | `src/clang/include/clang/Basic/SourceManager.h:1596:48` | 66 | 3 |
+| 8 | `std::shared_ptr<clang::format_clang::TokenRole>::shared_ptr` | `src/clang/include/../lib/Format/FormatToken.h:299:3` | 2 | 0 |
+| 9 | `std::shared_ptr<clang::format_clang::TokenRole>::shared_ptr` | `src/clang/lib/Format/FormatToken.h:299:3` | 20 | 4 |
+| 10 | `std::shared_ptr<clang::format_clang::TokenRole>::shared_ptr` | `src/clang/unittests/Format/../../lib/Format/FormatToken.h:299:3` | 4 | 0 |
+| 11 | `std::shared_ptr<llvm::MemoryBuffer>::shared_ptr` | `src/llvm/include/llvm/Target/TargetOptions.h:137:5` | 36 | 1 |
+| 12 | `std::shared_ptr<std::chrono::tzdb_list::_Node>::shared_ptr` | `libstdc++/13/chrono:2760:12` | 75 | 3 |
+| 13 | `std::vector<std::function<void (llvm::PassBuilder &)>>::~vector` | `src/clang/lib/Basic/CodeGenOptions.cpp:14:17` | 1 | 1 |
+
+#### Per-unit trace
+
+The last column lists body numbers in `defined-at-end` log order.
+A dash means the unit had no such definition.
+
+##### Unchanged sequence with definitions at the end (111)
+
+| Unit | Queued | Defined at end |
+|---|---:|---|
+| `src/clang/lib/Basic/Attributes.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Builtins.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/DarwinSDKInfo.cpp` | 1 | 12 |
+| `src/clang/lib/Basic/Diagnostic.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Basic/DiagnosticIDs.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Basic/FileEntry.cpp` | 1 | 12 |
+| `src/clang/lib/Basic/FileManager.cpp` | 1 | 12 |
+| `src/clang/lib/Basic/FileSystemStatCache.cpp` | 1 | 12 |
+| `src/clang/lib/Basic/IdentifierTable.cpp` | 2 | 6, 3 |
+| `src/clang/lib/Basic/Module.cpp` | 2 | 12, 5 |
+| `src/clang/lib/Basic/NoSanitizeList.cpp` | 4 | 12, 6, 3, 7 |
+| `src/clang/lib/Basic/OpenCLOptions.cpp` | 4 | 6, 3, 11, 5 |
+| `src/clang/lib/Basic/ProfileList.cpp` | 5 | 11, 12, 6, 3, 7 |
+| `src/clang/lib/Basic/Sarif.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Basic/SourceLocation.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Basic/SourceManager.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Basic/SourceMgrAdapter.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Basic/TargetInfo.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/AArch64.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/AMDGPU.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/ARC.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/ARM.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/AVR.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/BPF.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/CSKY.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/DirectX.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/Hexagon.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/Lanai.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/Le64.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/LoongArch.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/M68k.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/MSP430.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/Mips.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/NVPTX.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/OSTargets.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/PNaCl.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/PPC.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/RISCV.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/SPIR.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/Sparc.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/SystemZ.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/TCE.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/VE.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Targets/WebAssembly.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/X86.cpp` | 4 | 11, 5, 6, 3 |
+| `src/clang/lib/Basic/Targets/XCore.cpp` | 2 | 11, 5 |
+| `src/clang/lib/Basic/Warnings.cpp` | 2 | 6, 3 |
+| `src/clang/lib/Basic/XRayLists.cpp` | 4 | 12, 6, 3, 7 |
+| `src/clang/lib/Format/AffectedRangeManager.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/BreakableToken.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Format/ContinuationIndenter.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Format/DefinitionBlockSeparator.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/Format.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/FormatToken.cpp` | 1 | 9 |
+| `src/clang/lib/Format/IntegerLiteralSeparatorFixer.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/MacroCallReconstructor.cpp` | 1 | 9 |
+| `src/clang/lib/Format/NamespaceEndCommentsFixer.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/QualifierAlignmentFixer.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/TokenAnalyzer.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/TokenAnnotator.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Format/UnwrappedLineFormatter.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Format/UsingDeclarationsSorter.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/WhitespaceManager.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Lex/DependencyDirectivesScanner.cpp` | 2 | 6, 3 |
+| `src/clang/lib/Lex/HeaderMap.cpp` | 1 | 12 |
+| `src/clang/lib/Lex/HeaderSearch.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/InitHeaderSearch.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/Lexer.cpp` | 5 | 6, 3, 12, 7, 5 |
+| `src/clang/lib/Lex/LiteralSupport.cpp` | 6 | 5, 11, 6, 3, 12, 7 |
+| `src/clang/lib/Lex/MacroArgs.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/MacroInfo.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/ModuleMap.cpp` | 5 | 6, 3, 12, 7, 5 |
+| `src/clang/lib/Lex/PPCaching.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/PPCallbacks.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/PPDirectives.cpp` | 5 | 12, 6, 3, 7, 5 |
+| `src/clang/lib/Lex/PPExpressions.cpp` | 5 | 6, 3, 12, 7, 5 |
+| `src/clang/lib/Lex/PPLexerChange.cpp` | 4 | 12, 6, 3, 7 |
+| `src/clang/lib/Lex/PPMacroExpansion.cpp` | 5 | 12, 5, 6, 3, 7 |
+| `src/clang/lib/Lex/Pragma.cpp` | 5 | 6, 3, 12, 7, 5 |
+| `src/clang/lib/Lex/PreprocessingRecord.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/Preprocessor.cpp` | 5 | 6, 3, 12, 7, 5 |
+| `src/clang/lib/Lex/PreprocessorLexer.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/ScratchBuffer.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/TokenConcatenation.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Lex/TokenLexer.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Rewrite/HTMLRewrite.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Rewrite/Rewriter.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Rewrite/TokenRewriter.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Tooling/Core/Diagnostic.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Tooling/Core/Replacement.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Tooling/Inclusions/HeaderAnalysis.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/lib/Tooling/Inclusions/HeaderIncludes.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/unittests/Basic/DarwinSDKInfoTest.cpp` | 1 | 12 |
+| `src/clang/unittests/Basic/DiagnosticTest.cpp` | 2 | 6, 3 |
+| `src/clang/unittests/Basic/FileManagerTest.cpp` | 1 | 12 |
+| `src/clang/unittests/Basic/LineOffsetMappingTest.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/unittests/Basic/SarifTest.cpp` | 4 | 12, 6, 3, 7 |
+| `src/clang/unittests/Basic/SourceManagerTest.cpp` | 5 | 6, 3, 12, 7, 5 |
+| `src/clang/unittests/Format/CleanupTest.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/unittests/Format/ConfigParseTest.cpp` | 1 | 12 |
+| `src/clang/unittests/Format/FormatReplacementTest.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/unittests/Format/FormatTestRawStrings.cpp` | 4 | 6, 3, 12, 7 |
+| `src/clang/unittests/Format/FormatTokenSourceTest.cpp` | 5 | 10, 6, 3, 12, 7 |
+| `src/clang/unittests/Format/MacroCallReconstructorTest.cpp` | 5 | 10, 6, 3, 12, 7 |
+| `src/clang/unittests/Format/MacroExpanderTest.cpp` | 5 | 10, 6, 3, 12, 7 |
+| `src/clang/unittests/Format/ObjCPropertyAttributeOrderFixerTest.cpp` | 5 | 6, 3, 12, 7, 8 |
+| `src/clang/unittests/Format/QualifierFixerTest.cpp` | 5 | 6, 3, 12, 7, 8 |
+| `src/clang/unittests/Format/TokenAnnotatorTest.cpp` | 5 | 10, 6, 3, 12, 7 |
+
+##### Changed sequence with definitions at the end (5)
+
+| Unit | Queued | Defined at end |
+|---|---:|---|
+| `src/clang/lib/Basic/CodeGenOptions.cpp` | 5 | 11, 1, 4, 2, 13 |
+| `src/clang/lib/Format/FormatTokenLexer.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Format/MacroExpander.cpp` | 5 | 9, 6, 3, 12, 7 |
+| `src/clang/lib/Format/SortJavaScriptImports.cpp` | 5 | 6, 3, 12, 7, 9 |
+| `src/clang/lib/Format/UnwrappedLineParser.cpp` | 1 | 9 |
+
+##### Unchanged sequence with no definitions at the end (52)
+
+| Unit | Queued | Defined at end |
+|---|---:|---|
+| `src/clang/lib/Basic/ASTSourceDescriptor.cpp` | 0 | — |
+| `src/clang/lib/Basic/CLWarnings.cpp` | 0 | — |
+| `src/clang/lib/Basic/CharInfo.cpp` | 0 | — |
+| `src/clang/lib/Basic/Cuda.cpp` | 0 | — |
+| `src/clang/lib/Basic/DiagnosticOptions.cpp` | 0 | — |
+| `src/clang/lib/Basic/ExpressionTraits.cpp` | 0 | — |
+| `src/clang/lib/Basic/LangOptions.cpp` | 0 | — |
+| `src/clang/lib/Basic/LangStandards.cpp` | 0 | — |
+| `src/clang/lib/Basic/MakeSupport.cpp` | 0 | — |
+| `src/clang/lib/Basic/ObjCRuntime.cpp` | 0 | — |
+| `src/clang/lib/Basic/OpenMPKinds.cpp` | 0 | — |
+| `src/clang/lib/Basic/OperatorPrecedence.cpp` | 0 | — |
+| `src/clang/lib/Basic/ParsedAttrInfo.cpp` | 0 | — |
+| `src/clang/lib/Basic/SanitizerSpecialCaseList.cpp` | 0 | — |
+| `src/clang/lib/Basic/Sanitizers.cpp` | 0 | — |
+| `src/clang/lib/Basic/Stack.cpp` | 0 | — |
+| `src/clang/lib/Basic/TargetID.cpp` | 0 | — |
+| `src/clang/lib/Basic/TokenKinds.cpp` | 0 | — |
+| `src/clang/lib/Basic/TypeTraits.cpp` | 0 | — |
+| `src/clang/lib/Basic/Version.cpp` | 0 | — |
+| `src/clang/lib/Basic/XRayInstr.cpp` | 0 | — |
+| `src/clang/lib/Format/MatchFilePath.cpp` | 0 | — |
+| `src/clang/lib/Rewrite/DeltaTree.cpp` | 0 | — |
+| `src/clang/lib/Rewrite/RewriteRope.cpp` | 0 | — |
+| `src/clang/lib/Support/RISCVVIntrinsicUtils.cpp` | 0 | — |
+| `src/clang/lib/Tooling/Inclusions/IncludeStyle.cpp` | 0 | — |
+| `src/clang/unittests/Basic/CharInfoTest.cpp` | 0 | — |
+| `src/clang/unittests/Basic/FileEntryTest.cpp` | 0 | — |
+| `src/clang/unittests/Basic/SanitizersTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/BracesInserterTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/BracesRemoverTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/DefinitionBlockSeparatorTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestCSharp.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestComments.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestJS.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestJava.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestJson.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestMacroExpansion.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestObjC.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestProto.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestSelective.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestTableGen.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestTextProto.cpp` | 0 | — |
+| `src/clang/unittests/Format/FormatTestVerilog.cpp` | 0 | — |
+| `src/clang/unittests/Format/IntegerLiteralSeparatorTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/MatchFilePathTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/NamespaceEndCommentsFixerTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/SortImportsTestJS.cpp` | 0 | — |
+| `src/clang/unittests/Format/SortImportsTestJava.cpp` | 0 | — |
+| `src/clang/unittests/Format/SortIncludesTest.cpp` | 0 | — |
+| `src/clang/unittests/Format/UsingDeclarationsSorterTest.cpp` | 0 | — |
