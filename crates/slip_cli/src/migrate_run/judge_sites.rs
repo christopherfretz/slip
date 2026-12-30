@@ -1264,6 +1264,7 @@ pub(super) mod tests {
             let (offers, site) = read(stance, &[same, same, same]);
             let held = offers.held();
             assert_eq!((held.sites, held.offers, held.bodies), (1, 3, 1), "{stance:?}");
+            assert!(matches!(offers.by_site[&site].bodies, Given::One(_)));
             assert_eq!(held.path_bytes, site.file.path.len() as u64);
             assert_eq!(held.replacement_bytes, (b"to::x".len() + b"::to::x".len()) as u64);
             let apart = offers.apart();
@@ -1280,12 +1281,13 @@ pub(super) mod tests {
     }
 
     /// WP-1024 ("What is held once"). The whole body is compared: a certificate or one
-    /// byte of a text makes another, and its reader is asked with its own.
+    /// byte of a text makes another, and its reader is asked with its own, also when the
+    /// other reader is withheld.
     #[test]
     fn wp1024_readers_whose_offers_differ_keep_two_bodies() {
         let first: (&[u8], _, _) = (b"to::x", false, T0);
         for second in [(&b"to::x"[..], true, T0), (b"to::y", false, T0)] {
-            let (offers, site) = read(Stance::Refuse, &[first, second]);
+            let (mut offers, site) = read(Stance::Refuse, &[first, second]);
             assert_eq!(offers.held().bodies, 2);
             let observed = BTreeSet::from([Digest([1; 32]), Digest([2; 32])]);
             let ordinary = ordinary();
@@ -1306,6 +1308,10 @@ pub(super) mod tests {
                 offers.answers(&observed, &ordinary),
                 offers.apart().answers(&observed, &ordinary)
             );
+            offers.withhold(&BTreeSet::from([Digest([1; 32])]));
+            let left = &offers.by_site[&site].get(&Digest([2; 32])).unwrap().candidates[0];
+            assert_eq!((&left.action, left.certified), (&text(second.0), second.1));
+            assert_eq!(offers.held().bodies, 1);
         }
     }
 
@@ -1316,9 +1322,10 @@ pub(super) mod tests {
         use slip_reduce::ladder::{Base, Proposals};
         let same: &[u8] = b"to::x";
         let (mut offers, site) =
-            read(Stance::Refuse, &[(same, false, tiers::T1), (same, false, T0)]);
+            read(Stance::Refuse, &[(same, false, T0), (same, false, tiers::T1)]);
         assert_eq!(offers.held().bodies, 1);
-        assert_eq!(offers.arguments, BTreeSet::from([(site.clone(), Digest([1; 32]))]));
+        assert_eq!(offers.arguments, BTreeSet::from([(site.clone(), Digest([2; 32]))]));
+        // The site is held as the first reader gave it, the argument as the second did.
         assert!(Arc::ptr_eq(
             &offers.arguments.first().unwrap().0.file,
             &offers.by_site.first_key_value().unwrap().0.file
@@ -1343,7 +1350,7 @@ pub(super) mod tests {
             );
         }
         // Where it is an argument for both, a paste leaves no text.
-        offers.arguments.insert((site.clone(), Digest([2; 32])));
+        offers.arguments.insert((site.clone(), Digest([1; 32])));
         assert!(rungs(&offers) < free);
     }
 
@@ -1363,12 +1370,13 @@ pub(super) mod tests {
             offers.adopt(Rechecked { keys: keys_read });
             assert_eq!((keys(&offers), offers.held().bodies), (want.to_vec(), bodies));
         }
+        assert!(matches!(offers.by_site[&site].bodies, Given::One(_)));
         // A copy made before the change is not written to.
         assert_eq!(keys(&before), [9, 9, 9]);
     }
 
     /// WP-1024 ("What is held once"). The sites that the same readers offer at hold one
-    /// list of them, also when a reader is withheld.
+    /// list of them, also when a reader is withheld, and equal bodies of two sites are one.
     #[test]
     fn wp1024_sites_with_the_same_readers_hold_one_list() {
         let body = |site: &Site| {
@@ -1397,6 +1405,7 @@ pub(super) mod tests {
             (Arc::ptr_eq(&a, &b), Arc::ptr_eq(&a, &c), ids(&a), ids(&c))
         };
         assert_eq!(lists(&offers), (true, false, vec![1, 2, 3], vec![1, 2]));
+        assert_eq!((offers.held().offers, offers.held().bodies), (8, 1));
         offers.withhold(&BTreeSet::from([Digest([2; 32])]));
         assert_eq!(lists(&offers), (true, false, vec![1, 3], vec![1]));
     }
