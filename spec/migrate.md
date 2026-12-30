@@ -3749,8 +3749,7 @@ and this observer writes nothing else of the root: no rename and no half
 
 Design 09 §5.3's wrap reasons are these notes. The edit set's refusals carry
 no notes, so the map also writes each one as a `note` report at the root's
-anchor, with the message `stay_not_honoured: <note>`; the census counts them
-by note (`wrap_causes`, `spec/harness.md` §6.6). A refusal by the fold (H-F,
+anchor, with the message `stay_not_honoured: <note>`. A refusal by the fold (H-F,
 §4.4) has no cause note.
 
 Counters (registered per `spec/model.md` §8; written only when nonzero, so a

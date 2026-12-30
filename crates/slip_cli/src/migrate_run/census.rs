@@ -607,8 +607,8 @@ mod tests {
     }
 
     #[test]
-    fn wp496_stuck() {
-        withheld("stuck");
+    fn wp496_conflicts() {
+        withheld("conflicts");
     }
     #[test]
     fn wp496_verify_rejected() {
