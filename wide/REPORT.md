@@ -1,6 +1,6 @@
 # The wide stand-in, step 0: report
 
-**State at 10:50 UTC, 2026-12-30: the section run is still going. No judgment has ended yet.**
+**State at 11:15 UTC, 2026-12-30: the section run is still going. No judgment has ended yet.**
 
 wide database: 3,945 units (LLVM 2,702, clang 1,243); sections: 11 (clang 4, LLVM 7), largest 459 units; set-up on this machine: 6 minutes, 2.3 GiB; headers missing after item 3: 0 units; section run `clang-analysis`, first 150 of its 305 units by name order: not ended; survey 5.4 minutes; units that did not parse: 0; the rest of this line follows when the run has ended.
 
@@ -33,9 +33,19 @@ Each row is one phase as the store records it. "Per unit" is CPU time.
 | map before the plan's image | 150 | 592 | 4,584 | 30.6 | 15.2 |
 | fourth map | 150 | 960 | 7,430 | 49.5 | 9.4 |
 | fifth map | 150 | 150 | 1,162 | 7.7 | 60.0 |
-| map of the edited image | 150 | running since 10:09 UTC | | | about 2.6 |
+| map of the edited image | 150 | 3,474 | 26,885 | 179.2 | 2.6 |
 
-All eight workers are busy the whole time, so nothing waits for memory, disk or a job slot. The time is in the front end's reading of the units. The map of the edited image is the slow part.
+The map of the edited image kept the 8 CPUs 97 % busy, so the time is CPU time of the workers and not waiting for memory, disk or a job slot.
+
+**The map of the edited image is the slow part: 179 s of CPU per unit, against 29 s for the first map of the same units' source.** The slowdown is not even. Of the 149 units that need more than 1 s in the source map:
+
+| Units | Number | Image map against source map |
+|---|---|---|
+| more than 3 times slower | 91 | all 88 of `lib/StaticAnalyzer/Checkers` (median 8.3, largest 12.1) and 3 analyzer plugins under `lib/Analysis/plugins` |
+| less than 1.5 times | 55 | the rest of `lib/Analysis`, `lib/Index`, `lib/IndexSerialization` |
+| between | 3 | |
+
+The slowest is `MallocChecker.cpp`: 532 s, 44 s in the source map. By `g++-13 -M`, all 91 slow units and none of the 55 others include `clang/StaticAnalyzer/Core/PathSensitive/ProgramState.h` with the headers around it (`SVals.h`, `MemRegion.h`, `SymbolManager.h`, `Store.h`) and `llvm/ADT/ImmutableList.h`. That is where to look. Which construct in them costs the time was not found.
 
 ## Findings on `up-front.md` and its kit
 
