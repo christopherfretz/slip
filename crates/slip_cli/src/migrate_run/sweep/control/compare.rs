@@ -52,11 +52,18 @@ pub(super) struct Measured {
     pub unverified: Vec<(Digest, String, bool)>,
     /// The readers of no edited file, whatever verify said of them.
     pub unchanged: slip_verify::run::IdenticalFold,
-    /// The image, and which of its edits reach which reader.
-    pub image: Arc<Overlay>,
+    /// The files of the image, without what verify was asked of them: every judgment of
+    /// the search keeps this. Which of the edits reach which reader.
+    pub image: Overlay,
     pub reach: slip_verify::run::EditReach,
     /// What the front end says of the refuted names, with `--spelling-query use`.
     pub front_end: front_end::Said,
+}
+
+/// An image of these files that asks verify for nothing.
+fn image_of(edits: Digest, files: Vec<OverlayFile>) -> Overlay {
+    let (spellings, heads) = (Vec::new(), Vec::new());
+    Overlay { edits, files, spellings, heads, spelling_roles: Vec::new(), residue: Vec::new() }
 }
 
 /// How many rows of one unchanged reader the report lists.
@@ -211,9 +218,6 @@ impl Basis<'_> {
 impl Measured {
     /// What is known if there is no image to judge.
     pub fn nothing(frame: Frame) -> Self {
-        let (edits, files, spellings) = (Digest([0; 32]), Vec::new(), Vec::new());
-        let (heads, spelling_roles, residue) = (Vec::new(), Vec::new(), Vec::new());
-        let image = Overlay { edits, files, spellings, heads, spelling_roles, residue };
         Self {
             frame,
             failures: BTreeSet::new(),
@@ -235,7 +239,7 @@ impl Measured {
             by_rows: BTreeSet::new(),
             unverified: Vec::new(),
             unchanged: slip_verify::run::IdenticalFold::default(),
-            image: Arc::new(image),
+            image: image_of(Digest([0; 32]), Vec::new()),
             reach: slip_verify::run::EditReach::default(),
             front_end: front_end::Said::default(),
         }
@@ -430,7 +434,7 @@ impl Engine<'_, '_> {
         let evidence = Measured {
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows: report.migration_refused_by_rows(),
-            frame: Frame::capture(self.p),
+            frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
             units: judged.blame.units,
@@ -449,7 +453,7 @@ impl Engine<'_, '_> {
             publishes,
             unverified,
             unchanged: report.identical().clone(),
-            image: Arc::clone(&image.overlay),
+            image: image_of(image.overlay.edits, image.overlay.files.clone()),
             reach: report.edit_reach(),
             front_end,
         };

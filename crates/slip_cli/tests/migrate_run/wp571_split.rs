@@ -90,7 +90,7 @@ pub(super) struct Run {
     pub(super) patch: String,
     /// What both programs return.
     pub(super) code: i32,
-    /// Not written by an ordinary run which publishes nothing.
+    /// Not written by a run which publishes nothing.
     pub(super) declared: Option<Declared>,
 }
 
@@ -408,25 +408,18 @@ pub(super) fn programs(mut each: impl FnMut(&str, &str, &[(&str, &str)], Option<
 #[test]
 fn wp571_no_image_splits_an_entity() {
     programs(|name, main, extra, define, planned| {
-        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
-            let run = migrate(&format!("wp571-{name}-{mode}"), main, extra, "", options, define);
-            assert!(run.patch.is_empty(), "{name} {mode}: {}", run.patch);
-            assert!(run.side("movers").is_empty(), "{name} {mode}: {:?}", run.summary);
-            run.sides_agree();
-            if options.is_empty() {
-                continue;
-            }
-            // The rows planning reads settle f before any edit. For the
-            // others the judge has to refute the first image.
-            assert_eq!(run.stop(), "base_verified", "{name}");
-            if planned {
-                assert!(run.splits("direct").is_empty(), "{name}: {:?}", run.summary);
-            } else {
-                let [(entity, Some(_))] = run.splits("direct")[..] else {
-                    panic!("{:?}", run.summary)
-                };
-                assert_eq!(entity, "legacy::f()", "{name}");
-            }
+        let run = migrate(&format!("wp571-{name}-ladders"), main, extra, "", LADDERS, define);
+        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+        assert!(run.side("movers").is_empty(), "{name}: {:?}", run.summary);
+        run.sides_agree();
+        // The rows planning reads settle f before any edit. For the
+        // others the judge has to refute the first image.
+        assert_eq!(run.stop(), "base_verified", "{name}");
+        if planned {
+            assert!(run.splits("direct").is_empty(), "{name}: {:?}", run.summary);
+        } else {
+            let [(entity, Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
+            assert_eq!(entity, "legacy::f()", "{name}");
         }
     });
 }
@@ -520,10 +513,6 @@ fn wp571_a_definition_named_by_an_argument() {
         let tag = format!("wp571-argument-{name}");
         let kept = if name == "function" { "legacy::f()" } else { "legacy::v" };
         with_one_pass(&tag, main, extra, "stay legacy::keep\n", &[kept], (&[], [0, 2], 3));
-        // Planning holds both without ladders.
-        let run = migrate(&format!("{tag}-plain"), main, extra, "stay legacy::keep\n", &[], None);
-        assert!(run.patch.is_empty() && run.side("movers").is_empty(), "{name}");
-        assert!(run.splits("kept_via").is_empty(), "{name}: {:?}", run.summary);
     });
 }
 

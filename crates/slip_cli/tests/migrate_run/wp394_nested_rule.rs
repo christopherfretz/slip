@@ -36,10 +36,10 @@ fn nested_run(
     tus: &[&str],
     policy: &str,
 ) -> NestedRun {
-    nested_run_with(tag, to, files, tus, policy, &[])
+    nested_run_with(tag, to, files, tus, policy, &ONE_PASS)
 }
 
-/// [`nested_run`] with `options` added to the command.
+/// [`nested_run`] with `options` for the search.
 fn nested_run_with(
     tag: &str,
     to: &str,
@@ -119,13 +119,13 @@ impl NestedRun {
         }
     }
 
-    /// The run is refusal free, every TU is edited and compiles, every image is
-    /// as `expect` says (the unlisted files are unchanged), and `slip verify`
-    /// verifies every observer.
-    fn assert_verified(&self, tag: &str, tus: &[&str], expect: &[(&str, &str)]) {
+    /// The run is refusal free with `plan_state` for its plan, every TU is
+    /// edited and compiles, every image is as `expect` says (the unlisted
+    /// files are unchanged), and `slip verify` verifies every observer.
+    fn assert_verified(&self, tag: &str, plan_state: &str, tus: &[&str], expect: &[(&str, &str)]) {
         assert_eq!(self.status, 0, "{tag}: {}", self.stderr);
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("refusal_free"), "{tag}");
-        assert_eq!(get_str(&self.summary, "plan_state"), Some("complete"), "{tag}");
+        assert_eq!(get_str(&self.summary, "plan_state"), Some(plan_state), "{tag}");
         for (file, text) in expect {
             assert_eq!(self.image(file), *text, "{tag}: {file}\n{}", self.patch);
         }
@@ -337,7 +337,7 @@ fn wp394_nested_rule_shapes_move_and_verify() {
     let run = nested_run("shapes", TO, &files, &tus, "");
     let (a, b) = (unit_text("a", true), unit_text("b", true));
     let expect = [("shared.h", SHARED_H_POST), ("a.cpp", a.as_str()), ("b.cpp", b.as_str())];
-    run.assert_verified("shapes", &tus, &expect);
+    run.assert_verified("shapes", "complete", &tus, &expect);
 }
 
 /// The unit of the second run: stayers named by the policy (wrapped out in
@@ -381,7 +381,8 @@ fn wp394_nested_rule_stayers_aliases_and_read_only_parts_stay() {
     let policy =
         "stay outer::legacy::k16()\nstay outer::legacy::k17()\nstay outer::legacy::deep18::k18()\n";
     let run = nested_run("stayers", TO, &files, &["a.cpp"], policy);
-    run.assert_verified("stayers", &["a.cpp"], &[("dep/keep.h", DEP_KEEP), ("a.cpp", STAYERS.1)]);
+    let expect = [("dep/keep.h", DEP_KEEP), ("a.cpp", STAYERS.1)];
+    run.assert_verified("stayers", "declared_partial", &["a.cpp"], &expect);
 }
 
 /// WP-394 (`spec/migrate.md` §4.6): a `--to` that leaves the parent of a
@@ -448,7 +449,7 @@ fn wp568_ladders_hold_what_a_nested_name_opening_keeps() {
     let policy = "stay outer::legacy::x\nstay outer::legacy::a\n";
     let run =
         nested_run_with("ladders", TO, &[("a.cpp", pre)], &["a.cpp"], policy, &["--site-ladders"]);
-    run.assert_verified("ladders", &["a.cpp"], &[("a.cpp", post)]);
+    run.assert_verified("ladders", "complete", &["a.cpp"], &[("a.cpp", post)]);
     assert_sides(&run, 3, 1);
     let causes = stay_causes(&run);
     for (arm, name) in [("stay_not_honoured", "y"), ("policy", "x"), ("policy", "a")] {
@@ -470,7 +471,7 @@ fn wp568_a_nested_name_hold_cites_the_component_the_rule_names() {
     let files = [("a.cpp", source)];
     let run = nested_run_with("cited", TO, &files, &["a.cpp"], policy, &["--site-ladders"]);
     let post = source.replace("legacy { int spare", "acme { int spare");
-    run.assert_verified("cited", &["a.cpp"], &[("a.cpp", &post)]);
+    run.assert_verified("cited", "complete", &["a.cpp"], &[("a.cpp", &post)]);
     assert_sides(&run, 5, 1);
     let first = source.find("legacy").unwrap().to_string();
     let cited = ("stay_not_honoured".to_owned(), "outer::legacy::T".to_owned(), first);

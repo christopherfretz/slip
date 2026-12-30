@@ -6,18 +6,17 @@ twins it is the better one, and the value changes from 1 to 2
 (in `never_called` only the function does). Main before
 WP-800 refused the right ones as well where the call is in a declaration without
 a unit of its own (a local variable, a lambda, a member of a local class).
-`right_concept_lambda` has the call in a concept: it is published in the ordinary
-run, but verify decides nothing about that part of a concept, so the two modes that
-ask it hold it back. In `callee_stays` the owned `pick` stays and the call is
+`right_concept_lambda` has the call in a concept: verify decides nothing about that
+part of a concept, so it is held. In `callee_stays` the owned `pick` stays and the call is
 written qualified, so the read-only template is never found. The site ladders do
 the same for the `wrong_` twins `bit_field` and `member_init_lambda`.
-The ordinary run and the ladders keep `wrong_binding` by a pin and give up no
-reader, so its row is the engine's.
+The ladders keep `wrong_binding` by a pin and give up no reader, so its row is the
+engine's.
 Of most `wrong_` programs the engine publishes a rest beside what stays (`-+1`), with
 the old value.
 The `right_list_` programs vary what the destination has, what moves and how the
-call is written. In `right_list_only_pick` only the callee moves: the ordinary run
-keeps it, because the call finds it by its argument, and the judged runs move it.
+call is written. In `right_list_only_pick` only the callee moves, which the call finds
+by its argument.
 //== control_places c++17 7 7
 namespace llvm::sys { namespace control_places { inline int f() { return 7; } } }
 int main() { return llvm::sys::control_places::f(); }
@@ -237,7 +236,7 @@ template <class T> struct S { int g() { int x = pick(T{}, 1); return x; } };
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_template_member_17::f(); }
-//== wrong_member_init_lambda_17 c++17 1 -/1/-+1 changed llvm::sys::wrong_member_init_lambda_17::S::m
+//== wrong_member_init_lambda_17 c++17 1 1/-+1
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_init_lambda_17 {
 template <bool> struct when { };
@@ -315,7 +314,7 @@ struct W { int v; template <class U, class = typename llvm::msys::wrong_converti
 inline int f() { W w = A{}; return w.v; }
 } }
 int main() { return llvm::sys::wrong_converting_17::f(); }
-//== wrong_bit_field_17 c++17 1 -/1/-+1 changed llvm::sys::wrong_bit_field_17::S::b
+//== wrong_bit_field_17 c++17 1 1/-+1
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_bit_field_17 {
 template <bool> struct when { };
@@ -1082,7 +1081,7 @@ template <class T> struct S { int g() { int x = pick(T{}, 1); return x; } };
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_template_member_20::f(); }
-//== wrong_member_init_lambda_20 c++20 1 -/1/-+1 changed llvm::sys::wrong_member_init_lambda_20::S::m
+//== wrong_member_init_lambda_20 c++20 1 1/-+1
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_init_lambda_20 {
 template <bool> struct when { };
@@ -1160,7 +1159,7 @@ struct W { int v; template <class U, class = typename llvm::msys::wrong_converti
 inline int f() { W w = A{}; return w.v; }
 } }
 int main() { return llvm::sys::wrong_converting_20::f(); }
-//== wrong_bit_field_20 c++20 1 -/1/-+1 changed llvm::sys::wrong_bit_field_20::S::b
+//== wrong_bit_field_20 c++20 1 1/-+1
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_bit_field_20 {
 template <bool> struct when { };
@@ -1697,7 +1696,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::right_static_lambda_20::f(); }
-//== right_concept_lambda_20 c++20 1 1/held/held
+//== right_concept_lambda_20 c++20 1 held
 //-- ../dep.h
 namespace llvm::msys { namespace right_concept_lambda_20 {
 template <bool> struct when { };
@@ -1991,7 +1990,7 @@ template <class T> struct S { int g() { int x = pick(T{}, 1); return x; } };
 inline int f() { return S<A>{}.g(); }
 } }
 int main() { return llvm::sys::wrong_template_member_23::f(); }
-//== wrong_member_init_lambda_23 c++23 1 -/1/-+1 changed llvm::sys::wrong_member_init_lambda_23::S::m
+//== wrong_member_init_lambda_23 c++23 1 1/-+1
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_member_init_lambda_23 {
 template <bool> struct when { };
@@ -2069,7 +2068,7 @@ struct W { int v; template <class U, class = typename llvm::msys::wrong_converti
 inline int f() { W w = A{}; return w.v; }
 } }
 int main() { return llvm::sys::wrong_converting_23::f(); }
-//== wrong_bit_field_23 c++23 1 -/1/-+1 changed llvm::sys::wrong_bit_field_23::S::b
+//== wrong_bit_field_23 c++23 1 1/-+1
 //-- ../dep.h
 namespace llvm::msys { namespace wrong_bit_field_23 {
 template <bool> struct when { };
@@ -2606,7 +2605,7 @@ struct S { static constexpr int m = pick(A{}, 1); };
 inline int f() { return S::m; }
 } }
 int main() { return llvm::sys::right_static_lambda_23::f(); }
-//== right_concept_lambda_23 c++23 1 1/held/held
+//== right_concept_lambda_23 c++23 1 held
 //-- ../dep.h
 namespace llvm::msys { namespace right_concept_lambda_23 {
 template <bool> struct when { };
@@ -2885,7 +2884,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::right_list_empty_17::f(); }
-//== right_list_only_pick_17 c++17 1 -/1/1 (no reader)
+//== right_list_only_pick_17 c++17 1 1
 //stay llvm::sys::right_list_only_pick_17::A
 //stay llvm::sys::right_list_only_pick_17::f
 //-- ../dep.h
@@ -3103,7 +3102,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::right_list_empty_20::f(); }
-//== right_list_only_pick_20 c++20 1 -/1/1 (no reader)
+//== right_list_only_pick_20 c++20 1 1
 //stay llvm::sys::right_list_only_pick_20::A
 //stay llvm::sys::right_list_only_pick_20::f
 //-- ../dep.h
@@ -3321,7 +3320,7 @@ constexpr int pick(const A &, long) { return 1; }
 inline int f() { int x = pick(A{}, 1); return x; }
 } }
 int main() { return llvm::sys::right_list_empty_23::f(); }
-//== right_list_only_pick_23 c++23 1 -/1/1 (no reader)
+//== right_list_only_pick_23 c++23 1 1
 //stay llvm::sys::right_list_only_pick_23::A
 //stay llvm::sys::right_list_only_pick_23::f
 //-- ../dep.h

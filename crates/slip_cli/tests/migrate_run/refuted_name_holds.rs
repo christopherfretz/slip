@@ -12,7 +12,7 @@
 //! Clang 19, GCC 14, and GCC 13 where it is installed. All go from `app` to
 //! `lib`, which a read-only header has already.
 use super::emitted_images::{clang, gccs};
-use super::reach_holds::{End, JUDGED, Ran, run_as, run_between, run_with};
+use super::judged_runs::{End, JUDGED, Ran, run_as, run_between, run_with};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::control;
 use super::*;
@@ -706,7 +706,7 @@ fn wp885_only_the_judged_engine_offers_the_path_of_an_argument() {
         let policy = format!("{stay}{UNSPLIT_STAYS}");
         for mode in [&JUDGED[..], &ladders, &[]] {
             let at = format!("wp885-mode-{tag}");
-            let ran = run_with(["app", "lib"], &at, &texts, &policy, None, mode, "c++17");
+            let ran = run_with(["app", "lib"], &at, &texts, &policy, mode, "c++17");
             assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.out);
             let (judged, patch) = (mode == JUDGED, ran.patch());
             let tier = if tag == "argument" { tiers::T1 } else { tiers::T0 };
@@ -757,7 +757,7 @@ fn run_by([tag, text, value, stays, _]: [&str; 5], compiler: &Path, standard: &s
     let policy = format!("stay {stays}\n{UNSPLIT_STAYS}");
     let word = compiler.file_name().unwrap().to_str().unwrap();
     let tag = format!("wp885-by-{tag}-{word}");
-    run_as(compiler, ["app", "lib"], &tag, &files, &policy, None, &JUDGED, standard)
+    run_as(compiler, ["app", "lib"], &tag, &files, &policy, &JUDGED, standard)
 }
 
 /// The comparison of the compiled programs has to name the type descriptor of a class

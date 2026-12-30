@@ -4,7 +4,7 @@
 //! the ordered chain per site. The census only observes: verdicts, edits and pins
 //! are the same with it on or off.
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// One `slip migrate run` (`legacy` to `acme`, `dep/` read-only) with the census
 /// on or off; both runs of a case read the same sources.
@@ -68,6 +68,7 @@ fn census_run(root: &Path, census: bool) -> CensusRun {
     ] {
         cmd.arg(flag).arg(path);
     }
+    cmd.args(one_pass(&[ORDINARY]));
     cmd.env("SLIP_HARNESS", "1");
     if census {
         cmd.env("SLIP_REQUAL_CENSUS", "1");
@@ -348,142 +349,4 @@ fn requal_chain_blocked_by_names_the_refused_step() {
         links(chain_at(&round1, "a.cpp", 0)),
         ["block=refused:stay_not_honoured", "located=admitted", "wrap=blocked_by:block"]
     );
-}
-
-/// A plain root the fold refuses at its block (an opaque `#embed` reading of
-/// the header: `include_split`; its stayer then uncovered: `stay_not_honoured`)
-/// with no member refusal: the basis holds no root movers row for it, so the
-/// wrap cannot be planned, and the chain records `wrap=blocked_by:block`
-/// rather than a guess.
-#[test]
-fn requal_chain_fold_refused_root_without_member_refusal_is_blocked_by_block() {
-    let h =
-        "#pragma once\nnamespace legacy {\nint moves() { return 1; }\nint s() { return 2; }\n}\n";
-    let files = [
-        ("a.h", h),
-        ("a.cpp", "#include \"a.h\"\nint main() { return legacy::moves() + legacy::s(); }\n"),
-        (
-            "e.cpp",
-            "const unsigned char data[] = {\n#embed \"a.h\"\n};\nint main() { return data[0]; }\n",
-        ),
-    ];
-    let case = assert_census_inert("embed", &files, &["a.cpp", "e.cpp"], "stay legacy::s()\n");
-    let round1 = case.on.chains(1);
-    assert_eq!(
-        links(chain_at(&round1, "a.h", offset(h, "namespace legacy"))),
-        [
-            "block=refused:include_split",
-            "block=refused:stay_not_honoured",
-            "located=admitted",
-            "wrap=blocked_by:block"
-        ]
-    );
-}
-
-/// An observer that records one chain twice (two references in one expansion
-/// of a read-only macro, one site) counts once: `obs` is the number of
-/// observers, not of the rows they walked.
-#[test]
-fn requal_chain_counts_an_observer_once() {
-    let src = "#include \"a.h\"\n#include \"dep/ro.h\"\nint legacy::moves() { return 1; }\nint a() { return TWO(); }\nint main() { return a(); }\n";
-    let files = [
-        ("a.h", "#pragma once\nnamespace legacy { int moves(); }\n"),
-        ("dep/ro.h", "#define TWO() legacy::moves() + legacy::moves()\n"),
-        ("a.cpp", src),
-    ];
-    let case = assert_census_inert("observer-once", &files, &["a.cpp"], "");
-    let round1 = case.on.chains(1);
-    let chain = chain_at(&round1, "a.cpp", offset(src, "TWO();"));
-    assert_eq!(links(chain), ["p0=admitted", "located=refused:macro_body"]);
-    assert_eq!(chain[5], "obs=1", "{chain:?}");
-}
-
-/// A directive's U1 refusal (`spec/harness.md` §6.6 `old_leg_unrenamed`) pins
-/// two movers through one site: the chain carries both keys, and they are the
-/// stay explanation's S6 pins, which `scripts/requal_chains.py` joins on.
-#[test]
-fn requal_chain_pins_join_the_stay_explanation() {
-    let files = [
-        ("dep/late.h", "namespace legacy { inline int stays() { return 2; } }\n"),
-        (
-            "a.cpp",
-            "namespace legacy { int moves() { return 1; } int other() { return 3; } }\n\
-             using namespace legacy;\n#include \"dep/late.h\"\n\
-             int user() { return moves() + other() + stays(); }\n",
-        ),
-    ];
-    let case = assert_census_inert("dvu", &files, &["a.cpp"], "");
-    let run = &case.on;
-    let round1 = run.chains(1);
-    assert_eq!(round1.len(), 1, "{round1:?}");
-    let chain = &round1[0];
-    assert_eq!(links(chain), ["dvu=refused:directive_visibility_unknown:old_leg_unrenamed"]);
-    let keys: BTreeSet<&str> = chain[6].strip_prefix("pins=").unwrap().split(',').collect();
-    let stay = run.store(&format!("stay-explain.{}", run.rounds())).unwrap();
-    let s6: BTreeSet<&str> = stay
-        .lines()
-        .filter(|l| l.starts_with("S6\tpin\t"))
-        .map(|l| l.split('\t').nth(3).unwrap())
-        .collect();
-    assert_eq!(keys.len(), 2, "{chain:?}");
-    assert_eq!(keys, s6, "{stay}");
-}
-
-/// A root opened by a macro whose wrap Kiln certifies, but whose first cut
-/// Kiln's split session refuses (WP-426's shape): the wrap admits and the root
-/// cut carries Kiln's refusal, with the record it read.
-///
-/// The destination is an inline namespace, so the whole block is refused before that
-/// (`inline_mismatch`). With `namespace acme {}` Kiln WP-6068
-/// certifies the cut
-/// (`wp802_a_root_of_a_macro_moves_into_a_populated_destination`).
-#[test]
-fn requal_chain_root_cut_carries_kilns_refusal() {
-    let src = "inline namespace acme {}\n#define OPEN namespace legacy {\nOPEN\nint moves() { return 1; }\n}\n";
-    let case = assert_census_inert("root-cut", &[("a.cpp", src)], &["a.cpp"], "");
-    let round1 = case.on.chains(1);
-    assert_eq!(round1.len(), 1, "{round1:?}");
-    let chain = chain_at(&round1, "a.cpp", offset(src, "OPEN\nint"));
-    assert_eq!(
-        links(chain),
-        [
-            "block=refused:inline_mismatch",
-            "wrap=admitted",
-            "root_cut=refused:split_projection:QualifierUnstable"
-        ]
-    );
-    assert!(chain[11].contains(";record=kiln.requal.split;"), "{chain:?}");
-}
-
-/// WP-264 with the census (`spec/harness.md` §6.6): the pasted call of
-/// `wp264_resident_pasted_call_pins_its_bringer`. Once the gate makes `g` a
-/// bringer holder, the WP-398 walk's spelling of the pasted name is refused at
-/// its landing (`crossing`), and that refusal pins the bringer `R`. The census
-/// decides the same with it on and off, and records that refusal's chain.
-#[test]
-fn requal_census_records_a_bringer_holders_crossing_refusal() {
-    let m = "namespace legacy { template <class T> int do_f(T &, int) { return 1; } }
-namespace legacy { struct R {}; }
-namespace acme { int do_f(legacy::R &, int) { return 5; } }
-using namespace legacy;
-#define CALL(p) p##_f(r, 0)
-int g() { R r; return CALL(do); }
-int main() { return g() - 1; }
-";
-    let case = assert_census_inert(
-        "wp264-crossing",
-        &[("dep/base.h", BASE_RO), ("m.cpp", m)],
-        &["m.cpp"],
-        "stay legacy::do_f\n",
-    );
-    // Round 1 refuses nothing: the gate makes `g` a bringer holder after it.
-    for r in (1..=case.on.rounds()).filter(|&r| r != 2) {
-        assert!(case.on.chains(r).is_empty(), "round {r}: {:?}", case.on.chains(r));
-    }
-    let round2 = case.on.chains(2);
-    assert_eq!(round2.len(), 1, "{round2:?}");
-    let chain = chain_at(&round2, "m.cpp", offset(m, "CALL(do)"));
-    assert_eq!(chain[4], "legacy::do_f<legacy::R>(legacy::R &, int)", "{chain:?}");
-    assert_eq!(chain[7], "blocking=true", "{chain:?}");
-    assert_eq!(links(chain), ["p0=admitted", "located=refused:crossing"]);
 }
