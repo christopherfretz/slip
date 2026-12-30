@@ -67,6 +67,7 @@ fn ask_with(
         .unwrap();
     let (text, marks) = unmark(text);
     std::fs::write(dir.join("m.cpp"), &text).unwrap();
+    std::fs::write(dir.join("front.inc"), "lib::\n").unwrap();
     let words = ["clang++", "-std=c++20", "-c", "m.cpp"];
     let observer = Observer {
         id: Digest([5; 32]),
@@ -111,7 +112,7 @@ fn ask_with(
                 })
                 .collect();
             let (said, heads, refuted) =
-                check_and_ask(unit, input, &walk, &obligations, &[], requirements);
+                check_and_ask(unit, input, &walk, &obligations, &[], requirements, true);
             assert!(heads.is_empty());
             if unit.errors() == 0 {
                 let (plain, _) = check_spellings_and_heads_with_requirements(
@@ -311,4 +312,91 @@ namespace a { int f(const char *); int g() { return «f»(1); } }\n";
     let list = listed(of.answer.clone());
     assert!(list.site.unit_has_errors);
     assert_eq!(binding(&list), ["::"]);
+}
+
+/// WP-987, `spec/model.md` §8.17: a list has the bytes that its texts replace, from
+/// the start of the whole written name to the start of its last component. They are
+/// the front end's: what is between the components is not read.
+#[test]
+fn wp987_a_list_has_the_range_in_front_of_the_name() {
+    const HEAD: &str = "namespace lib { int f(int); } int f(int);
+namespace a { namespace lib { int f(int); } int f(int); }
+#define SAME(x) x
+";
+    for (before, inside, wanted) in [
+        ("", "«f»(1)", "f(int)"),
+        ("lib::", "lib::«f»(1)", "lib::f(int)"),
+        ("a::lib::", "a::lib::«f»(1)", "lib::f(int)"),
+        ("::a::lib :: ", "::a::lib :: «f»(1)", "lib::f(int)"),
+        ("a /* :: */ :: ", "a /* :: */ :: «f»(1)", "f(int)"),
+        ("lib::", "SAME(lib::«f»(1))", "lib::f(int)"),
+        ("", "SAME(«f»)(1)", "f(int)"),
+    ] {
+        let text = format!("{HEAD}namespace a {{ int g() {{ return {inside}; }} }}\n");
+        let list = listed_at_the_last(&text, wanted);
+        let (lo, hi) = list.written.unwrap_or_else(|| panic!("{inside}: {list:?}"));
+        let (text, _) = unmark(&text);
+        assert_eq!(&text[lo as usize..hi as usize], before, "{inside}");
+        assert!(text[hi as usize..].starts_with('f'), "{inside}");
+        assert_eq!(list.site.written_components > 0, lo < hi, "{inside}");
+    }
+}
+
+/// The qualifier is the text of an included file, and the name is not. No bytes of the
+/// file of the name are what a text would replace.
+#[test]
+fn wp987_a_qualifier_of_another_file_has_no_range() {
+    let text = "namespace lib { int f(int); }
+namespace a { namespace lib { int f(int); } int g() { return
+#include \"front.inc\"
+«f»(1); } }\n";
+    let list = listed_at_the_last(text, "lib::f(int)");
+    assert_eq!((list.site.written_components, list.written), (1, None));
+}
+
+/// The list of the one name of `text`, which may have an error.
+fn listed_at_the_last(text: &str, wanted: &str) -> SpellingList {
+    let asked = ask_with(text, &[wanted], &[], recording());
+    let [of] = &asked.refuted[..] else { panic!("{text}: {:?}", asked.said) };
+    listed(of.answer.clone())
+}
+
+/// F2 of WP-987. The qualifier is an argument, and what it qualifies is of the
+/// macro's body. The row of the argument's name answers, and the front end is asked
+/// at it. It gives the texts of a name at its last component, so it refuses this one.
+#[test]
+fn wp987_a_qualifier_in_a_macro_argument_is_asked() {
+    let text = "namespace lib { int f(); } namespace a { namespace lib { int f(); } }
+#define CALL(n) n::f()
+namespace a { int g() { return CALL(«lib»); } }\n";
+    assert_eq!(refused(&ask(text, "lib")), "NotLeader");
+}
+
+/// F3 of WP-987. The text of neither name is the identifier that the front end has.
+#[test]
+fn wp987_an_operator_and_a_universal_character_name_are_asked() {
+    let text = "struct T {}; int operator+(T, long);
+namespace a { int operator+(T, int); int g(T t) { return «operator+»(t, 1); } }\n";
+    let list = listed_at_the_last(text, "operator+(T, long)");
+    assert_eq!(binding(&list), ["::"]);
+    let text = "int \\u00e9t(int);
+namespace a { int \\u00e9t(int); int g() { return «\\u00e9t»(1); } }\n";
+    let list = listed_at_the_last(text, "\u{e9}t(int)");
+    assert_eq!(binding(&list), ["::"]);
+}
+
+/// F4 of WP-987. The front end's tables have one declaration of the name with the
+/// key. The other one is of a block, which only the walk finds. It does not run on a
+/// unit with errors: there the one that the tables have is asked for.
+#[test]
+fn wp987_a_key_that_the_walk_finds_twice_is_not_asked() {
+    let text = "namespace legacy { int h() { extern int f(int); return f(1); } }
+namespace acme { int f(int); }
+namespace b { int f(int); int g() { return «f»(1); } }\n";
+    let asked =
+        ask_with(&format!("{text}int error = nothing;\n"), &["acme::f(int)"], &[], recording());
+    let [of] = &asked.refuted[..] else { panic!("{:?}", asked.said) };
+    assert_eq!(binding(&listed(of.answer.clone())), ["acme::", "::acme::"]);
+    let answer = ask(text, "acme::f(int)");
+    assert_eq!(answer, Answer::NotAsked(NotAsked::SeveralDeclarations));
 }

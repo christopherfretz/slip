@@ -213,6 +213,7 @@ fn with<R>(
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
+            front_end: None,
         })
     })
 }
@@ -858,6 +859,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 basis: &basis,
                 root: Root::default(),
                 tried: &Tried::new(),
+                front_end: None,
                 accepted: false,
                 for_texts: &[],
                 spaces: OnceCell::new(),
@@ -989,6 +991,7 @@ fn with_refused<R>(
             basis,
             root: Root::default(),
             tried: &Tried::new(),
+            front_end: None,
             accepted: false,
             for_texts: &[],
             spaces: OnceCell::new(),

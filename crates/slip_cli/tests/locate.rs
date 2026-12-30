@@ -97,7 +97,7 @@ impl Tree {
             image,
             moved: None,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: slip_cli::args::SpellingQuery::Off,
             symbols: None,
             limit: 64,
             locate: 16,

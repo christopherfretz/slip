@@ -170,7 +170,8 @@ fn every_form() -> SpellingAnswers {
             glues: at(j / 2),
             ..candidate(text(j as u8, j % 2 == 1, &["n"][..j % 2]))
         };
-        Answer::Listed(SpellingList { site, candidates: (i..=2 * i).map(of).collect() })
+        let written = [None, Some((i as u64, 300)), Some((7, 7))][i % 3];
+        Answer::Listed(SpellingList { site, written, candidates: (i..=2 * i).map(of).collect() })
     }));
     let mut all = names(answers);
     all.names[0].found = None;
@@ -203,8 +204,12 @@ fn payload(x: &SpellingAnswers) -> Vec<u8> {
             Answer::NotAsked(why) => {
                 e.u8(0).uv(code(*why));
             }
-            Answer::Listed(SpellingList { site: s, candidates }) => {
-                e.u8(1).uv(code(s.role)).uv(code(s.class)).uv(code(s.calibration));
+            Answer::Listed(SpellingList { site: s, written, candidates }) => {
+                match written {
+                    None => e.u8(1),
+                    Some((lo, hi)) => e.u8(4).uv(*lo).uv(*hi),
+                };
+                e.uv(code(s.role)).uv(code(s.class)).uv(code(s.calibration));
                 e.u8(s.written_rooted.into()).u8(s.written_components);
                 e.u8(s.in_macro_argument.into()).u8(s.selection_at_instantiation.into());
                 e.u8(s.unit_has_errors.into()).count(candidates.len());
@@ -262,10 +267,10 @@ fn json_text(x: &SpellingAnswers) -> String {
             let word = r.word.word();
             format!(r#"{{"refused":{{"word":"{word}","disproofs":[{}]}}}}"#, tried.join(","))
         }
-        Answer::Listed(SpellingList { site: s, candidates }) => {
+        Answer::Listed(SpellingList { site: s, written, candidates }) => {
             let all: Vec<_> = candidates.iter().map(candidate).collect();
-            format!(
-                r#"{{"listed":{{"role":"{}","class":"{}","calibration":"{}","written_rooted":{},"written_components":{},"in_macro_argument":{},"selection_at_instantiation":{},"unit_has_errors":{},"candidates":[{}]}}}}"#,
+            let list = format!(
+                r#"{{"role":"{}","class":"{}","calibration":"{}","written_rooted":{},"written_components":{},"in_macro_argument":{},"selection_at_instantiation":{},"unit_has_errors":{},"candidates":[{}]}}"#,
                 s.role.word(),
                 s.class.word(),
                 s.calibration.word(),
@@ -275,7 +280,13 @@ fn json_text(x: &SpellingAnswers) -> String {
                 s.selection_at_instantiation,
                 s.unit_has_errors,
                 all.join(",")
-            )
+            );
+            match written {
+                None => format!(r#"{{"listed":{list}}}"#),
+                Some((lo, hi)) => {
+                    format!(r#"{{"listed_at":{{"lo":{lo},"hi":{hi},"list":{list}}}}}"#)
+                }
+            }
         }
     };
     let name = |n: &RefutedName| {
@@ -397,8 +408,11 @@ fn wp985_what_does_not_fit_is_refused() {
     named.names[0].name.clone_from(&long);
     refused(&with(named), first, "longer than 4096");
     refused(&diagnosed(names(vec![not_asked()])), first, "exactly if the shard is");
-    let none = SpellingList { site: SITE, candidates: Vec::new() };
-    refused(&with(names(vec![Answer::Listed(none)])), first, "a list of no spelling");
+    let none = SpellingList { site: SITE, written: None, candidates: Vec::new() };
+    refused(&with(names(vec![Answer::Listed(none.clone())])), first, "a list of no spelling");
+    let candidates = vec![candidate(text(0, true, &[]))];
+    let back = SpellingList { written: Some((8, 7)), candidates, ..none };
+    refused(&with(names(vec![Answer::Listed(back)])), first, "ends before it starts");
     let tried = vec![(text(0, true, &[]), Disproof::FoundNothing)];
     let other = Refusal { word: RefusalWord::Ambiguous, disproofs: tried };
     refused(&with(names(vec![Answer::Refused(other)])), first, "another word than NoCandidate");
@@ -418,7 +432,7 @@ fn wp985_a_word_that_is_not_listed_is_refused() {
     let (bytes, form) = spliced(&s);
     let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
     let section = reader.section(61).unwrap();
-    for (last, what) in [([0, 4], "unlisted word"), ([4, 0], "unlisted kind")] {
+    for (last, what) in [([0, 4], "unlisted word"), ([5, 0], "unlisted kind")] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for id in reader.ids().filter(|&id| id != 61) {
             w.section(id, reader.section(id).unwrap());

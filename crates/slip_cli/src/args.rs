@@ -534,6 +534,28 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+/// `--spelling-query`: what is done with the spellings that the front end gives for
+/// the names that an image refutes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpellingQuery {
+    #[default]
+    Off,
+    /// They are stored and counted (WP-985).
+    Ask,
+    /// The judged control proposes them too (WP-987).
+    Use,
+}
+
+impl SpellingQuery {
+    pub fn asks(self) -> bool {
+        self != Self::Off
+    }
+
+    pub fn uses(self) -> bool {
+        self == Self::Use
+    }
+}
+
 /// What `migrate run --outcome-digest` asks the front end's digest for
 /// (`spec/landed/migrate/WP-953.md`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -595,9 +617,9 @@ pub struct MigrateRunArgs {
     /// `--outcome-digest`: whether the front end's digest of what a reader
     /// resolves to is asked before its compiler (WP-953).
     pub outcome_digest: DigestUse,
-    /// `--spelling-query ask`: the front end says, for each name that an image
+    /// `--spelling-query`: whether the front end says, for each name that an image
     /// refutes, which spellings reach the wanted declaration (WP-985).
-    pub spelling_query: bool,
+    pub spelling_query: SpellingQuery,
     /// `--cross-check-compiled`: the compiler is asked about every reader that
     /// it would be asked about without a digest, and another answer ends the run.
     pub cross_check_compiled: bool,
@@ -652,8 +674,9 @@ pub struct WorkerArgs {
     pub verify_ladders: bool,
     /// Compare the front end's outcome digests of each reader (WP-953).
     pub outcome_digest: bool,
-    /// `--verify-spelling-query`: `Params::spelling_query` of every verify job.
-    pub spelling_query: bool,
+    /// `--verify-spelling-query`, and `--verify-spelling-ranges` for `use`:
+    /// `Params::spelling_query` of every verify job.
+    pub spelling_query: SpellingQuery,
     pub migrate_pre: bool,
     /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
     pub symbols: Option<(String, String)>,
@@ -1920,12 +1943,15 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 /// `--spelling-query`. `judged`: the run has the judged control, whose images are
 /// parsed with the evidence that the query needs.
-fn parse_spelling_query(values: &Values, judged: bool) -> Result<bool, UsageError> {
+fn parse_spelling_query(values: &Values, judged: bool) -> Result<SpellingQuery, UsageError> {
     match values.one("--spelling-query").map(|v| v.to_str()) {
-        None | Some(Some("off")) => Ok(false),
-        Some(Some("ask")) if judged => Ok(true),
-        Some(Some("ask")) => usage("`--spelling-query ask` requires `--judged-control`"),
-        Some(_) => usage("`--spelling-query` takes `off` or `ask`"),
+        None | Some(Some("off")) => Ok(SpellingQuery::Off),
+        Some(Some("ask")) if judged => Ok(SpellingQuery::Ask),
+        Some(Some("use")) if judged => Ok(SpellingQuery::Use),
+        Some(Some(word @ ("ask" | "use"))) => {
+            usage(format!("`--spelling-query {word}` requires `--judged-control`"))
+        }
+        Some(_) => usage("`--spelling-query` takes `off`, `ask` or `use`"),
     }
 }
 
@@ -2071,6 +2097,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
+            "--verify-spelling-ranges",
             "--migrate-pre",
             "--closed-world",
             "--closed-world-declared",
@@ -2088,6 +2115,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
+            "--verify-spelling-ranges",
             "--migrate-pre",
             "--migrate-physical",
             "--migrate-judged",
@@ -2167,7 +2195,11 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),
         outcome_digest: values.flag("--verify-outcome-digest"),
-        spelling_query: values.flag("--verify-spelling-query"),
+        spelling_query: match values.flag("--verify-spelling-query") {
+            false => SpellingQuery::Off,
+            true if values.flag("--verify-spelling-ranges") => SpellingQuery::Use,
+            true => SpellingQuery::Ask,
+        },
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

@@ -69,6 +69,8 @@ struct Lab {
     asked: usize,
     /// After so many judgments the search goes back.
     back_after: usize,
+    /// The units that the image with these bits refutes by themselves.
+    names: fn(u32) -> Vec<u8>,
 }
 
 impl Lab {
@@ -89,6 +91,7 @@ impl Lab {
             reversed: false,
             asked: 0,
             back_after: usize::MAX,
+            names: |_| vec![],
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -142,6 +145,9 @@ impl Driver for Lab {
     }
     fn goes_back(&self, _: &TestControl, _: &[Unit]) -> bool {
         self.judged.len() >= self.back_after
+    }
+    fn refutes(&self, trial: &Judgment<u32>, _: &[Unit]) -> BTreeSet<UnitId> {
+        (self.names)(trial.evidence).into_iter().map(|bit| unit(bit).deltas).collect()
     }
     fn retry(
         &mut self,
@@ -1855,5 +1861,32 @@ fn wp896_the_search_goes_back_to_the_control_before_a_choice() {
         assert_eq!(control.accepted, BTreeSet::from([unit(0).deltas]));
         let gone = |(_, d): &&(UnitId, Decision)| *d == Decision::Withdrawn;
         assert!(out.ledger.history.iter().any(|row| gone(&row)));
+    }
+}
+
+/// WP-987. The image of a failed trial names the units that it refutes. They go at once
+/// and the rest is one trial, where a search for them would take many.
+#[test]
+fn wp987_what_a_trial_refutes_by_itself_is_not_searched_for() {
+    // Reader 0 wants the even bits. Any odd one harms reader 1.
+    let oracle = |bits: u32| {
+        BTreeMap::from([
+            (digest(0), reader(bits & 0x5555 == 0x5555, 0, 1)),
+            (digest(1), reader(bits & 0xaaaa == 0, 0, 2)),
+        ])
+    };
+    let run = |names| Lab { names, ..Lab::new(oracle, vec![(0..16).map(unit).collect()]) }.go();
+    let odd = |bits| (0..16).filter(|bit| bit % 2 == 1 && bits & (1 << bit) != 0).collect();
+    let out = run(odd);
+    assert_eq!((out.stop, out.judgments), (Stop::Published, 3));
+    assert_eq!(out.control.unwrap().image.bits, 0x5555);
+    let refuted = |(_, d): &&(UnitId, Decision)| matches!(d, Decision::Refuted { .. });
+    assert_eq!(out.ledger.history.iter().filter(refuted).count(), 8);
+    // One of them named: the others are found as before.
+    let first = |bits| if bits == 0xffff { vec![1] } else { vec![] };
+    for names in [first, |_| vec![]] {
+        let out = run(names);
+        assert_eq!(out.control.unwrap().image.bits, 0x5555);
+        assert!(out.judgments > 10, "{}", out.judgments);
     }
 }

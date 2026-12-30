@@ -51,15 +51,14 @@ impl Answers {
         unit: &Unit<'_>,
         input: &Input<'_>,
         walk: &WalkInputs<'_>,
-        loaded: &Loaded<'_>,
-        observer: &Observer,
+        (loaded, observer, ranges): (&Loaded<'_>, &Observer, bool),
     ) -> Self {
         let ask = || {
             let (obligations, mut indices) = loaded.obligations(unit.inputs())?;
             let (heads, head_indices) = loaded.heads(unit.inputs())?;
             let requirements = candidate_requirements(loaded.overlay(), observer.id, &indices)?;
             let (said, _, refuted) =
-                check_and_ask(unit, input, walk, &obligations, &heads, &requirements);
+                check_and_ask(unit, input, walk, &obligations, &heads, &requirements, ranges);
             let unanswered = said.iter().zip(&obligations).zip(&indices);
             let unanswered = unanswered
                 .filter(|((said, _), _)| matches!(said, Spelling::NotSeen))

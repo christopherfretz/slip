@@ -16,22 +16,29 @@ use slip_model::spelling_answers as model;
 /// The query of one unit, made once for all its names.
 #[allow(missing_debug_implementations, reason = "the front end's session has none")]
 pub struct SpellingQuery<'u> {
-    session: Result<kiln::SpellingSession<'u>, kiln::SpellingRefusal>,
+    /// Or the one answer of every name.
+    session: Result<kiln::SpellingSession<'u>, model::Answer>,
     interner: &'u Interner,
 }
 
 impl<'u> SpellingQuery<'u> {
+    /// The query with the session that `new` makes. If that panics, the answer of
+    /// every name says so, as for a panic of the question.
     pub(crate) fn of(
-        session: Result<kiln::SpellingSession<'u>, kiln::SpellingRefusal>,
+        new: impl FnOnce() -> Result<kiln::SpellingSession<'u>, kiln::SpellingRefusal>,
         interner: &'u Interner,
     ) -> Self {
+        let session = match catch_unwind(AssertUnwindSafe(new)) {
+            Ok(Ok(session)) => Ok(session),
+            Ok(Err(why)) => Err(model::Answer::Refused(refusal(&why, interner))),
+            Err(payload) => Err(model::Answer::Failed(panicked(&*payload))),
+        };
         Self { session, interner }
     }
 
-    /// The front end's refusal of the whole unit.
+    /// The answer of every name, if the front end refuses the whole unit.
     pub fn refused(&self) -> Option<model::Answer> {
-        let why = self.session.as_ref().err()?;
-        Some(model::Answer::Refused(refusal(why, self.interner)))
+        self.session.as_ref().err().cloned()
     }
 
     /// The declarations of the unit that `name` can denote, in the front end's
@@ -48,7 +55,7 @@ impl<'u> SpellingQuery<'u> {
         let site = kiln::Site { range, role: Some(role) };
         let session = match &self.session {
             Ok(session) => session,
-            Err(why) => return model::Answer::Refused(refusal(why, self.interner)),
+            Err(answer) => return answer.clone(),
         };
         match catch_unwind(AssertUnwindSafe(|| session.spellings_at(&site, wanted))) {
             Ok(Ok(of)) => model::Answer::Listed(list(&of, self.interner)),
@@ -75,6 +82,7 @@ fn list(of: &kiln::SpellingList, interner: &Interner) -> model::SpellingList {
     let kiln::SpellingList { site, candidates } = of;
     model::SpellingList {
         site: facts(site),
+        written: None,
         candidates: candidates.iter().map(|c| candidate(c, interner)).collect(),
     }
 }
@@ -286,6 +294,20 @@ mod tests {
         let words: Vec<_> = said.iter().map(|of| refusal(of, &interner).word.word()).collect();
         assert_eq!(words, said.iter().map(Said::word).collect::<Vec<_>>());
         assert_eq!(words.len(), model::RefusalWord::ALL.len());
+    }
+
+    /// WP-987. The session is made before any name is asked, so a panic there is the
+    /// answer of every name and no panic of the reader.
+    #[test]
+    fn wp987_a_session_that_cannot_be_made_is_the_answer_of_every_name() {
+        let interner = Interner::new();
+        let query = SpellingQuery::of(|| panic!("no scope"), &interner);
+        let failed = model::Answer::Failed("panicked: no scope".to_owned());
+        assert_eq!(query.refused(), Some(failed.clone()));
+        assert_eq!(query.ask(Span::default(), RefRole::Expr, DeclId::new(1)), failed);
+        let query = SpellingQuery::of(|| Err(kiln::SpellingRefusal::UnitNotUsable), &interner);
+        let Some(model::Answer::Refused(said)) = query.refused() else { panic!() };
+        assert_eq!(said.word, model::RefusalWord::UnitNotUsable);
     }
 
     #[test]

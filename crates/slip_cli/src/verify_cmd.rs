@@ -26,7 +26,7 @@ use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
 
-use crate::args::{self, VerifyArgs};
+use crate::args::{self, SpellingQuery, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::migrate_run::command_files::CommandFiles;
@@ -166,7 +166,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         verdicts: migration,
         moved: None,
         outcome_digest: false,
-        spelling_query: false,
+        spelling_query: SpellingQuery::Off,
     });
     let (summary, report) = verify_pass(
         a,
@@ -270,7 +270,7 @@ pub(crate) struct Migration<'a> {
     /// `moved`.
     pub outcome_digest: bool,
     /// Each reader is asked for the spellings of its refuted names (WP-985).
-    pub spelling_query: bool,
+    pub spelling_query: SpellingQuery,
 }
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
@@ -320,8 +320,11 @@ pub(crate) fn verify_pass(
     if migration.is_some_and(|m| m.outcome_digest) {
         worker.args.push("--verify-outcome-digest".into());
     }
-    if migration.is_some_and(|m| m.spelling_query) {
+    if migration.is_some_and(|m| m.spelling_query.asks()) {
         worker.args.push("--verify-spelling-query".into());
+    }
+    if migration.is_some_and(|m| m.spelling_query.uses()) {
+        worker.args.push("--verify-spelling-ranges".into());
     }
     let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {

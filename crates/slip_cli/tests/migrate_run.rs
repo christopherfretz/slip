@@ -3866,6 +3866,8 @@ mod list_equal_rows;
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
+#[path = "migrate_run/made_guide_unit.rs"]
+mod made_guide_unit;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
 #[path = "migrate_run/namespace_collision.rs"]
