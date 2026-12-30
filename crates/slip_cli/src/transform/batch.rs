@@ -8,7 +8,7 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt as _;
 
 use slip_exec::store::Store;
-use slip_model::edits::{Edits, Place};
+use slip_model::edits::Edits;
 use slip_model::editset::{Cause, EditSet, SetState, share_byte};
 use slip_model::result::{Residue, residue_reasons};
 use slip_model::transform::{Rename, Transform};
@@ -20,9 +20,11 @@ use super::lines::{printable, shown_path};
 use super::store::map_shard_of_round;
 use super::unjudged::Places;
 
-/// The sets of a batch with the unjudged edits of each rename, as one after
-/// the other would write them: a place that an earlier one edits is not in a
-/// later one's way, and is not its own. `None` when there is none.
+/// The sets of a batch with the unjudged edits of each rename, as it alone
+/// would write them. A rename whose old last name is another one's too gets
+/// none: no reader says which of the two entities such a place means, so what
+/// is written there would follow the order of the lines. The places stay, and
+/// are listed. `None` when there is no unjudged edit.
 pub(crate) fn unjudged(
     places: &[Places],
     lines: &[Transform],
@@ -31,27 +33,21 @@ pub(crate) fn unjudged(
     if sets.iter().any(|s| s.state != SetState::Accepted) {
         return None;
     }
-    let mut out: Vec<EditSet> = Vec::with_capacity(sets.len());
+    let last = |line: &Transform| line.rename.as_ref().and_then(|r| r.target.last().cloned());
+    let names: Vec<_> = lines.iter().map(last).collect();
+    let shared = |name| names.iter().filter(|&n| n == name).count() > 1;
     let mut some = false;
-    for ((places, line), set) in places.iter().zip(lines).zip(sets) {
-        let edited = |set: &EditSet, p: &Place| {
-            let path = &set.files[p.file as usize].path;
-            is_edited(&out, path, p.lo, p.hi)
-        };
-        let mut own = set.clone();
-        own.kept.retain(|p| !edited(set, p));
-        own.unresolved.retain(|p| !edited(set, p));
-        let with = places.unjudged(&own, line, &out);
+    let mut out = Vec::with_capacity(sets.len());
+    for (((places, line), set), name) in places.iter().zip(lines).zip(sets).zip(&names) {
+        let with = if shared(name) { None } else { places.unjudged(set, line) };
         some |= with.is_some();
-        // The places that stay are the set's: the join drops what another
-        // rename edits.
         out.push(with.unwrap_or_else(|| set.clone()));
     }
     some.then_some(out)
 }
 
 /// Whether one of `sets` edits a byte of `[lo, hi)` of the file at `path`.
-pub(crate) fn is_edited(sets: &[EditSet], path: &[u8], lo: u64, hi: u64) -> bool {
+fn is_edited(sets: &[EditSet], path: &[u8], lo: u64, hi: u64) -> bool {
     sets.iter().any(|s| {
         s.file_index(path)
             .is_some_and(|k| s.edits_of(k).iter().any(|e| share_byte((e.lo, e.hi), (lo, hi))))

@@ -174,14 +174,7 @@ impl Places {
     /// for anything but the renamed entity: no kept, unresolved or refused
     /// range, and none a reader received that no claim is about. `None`
     /// when there is no such place.
-    /// `earlier`: the sets of the earlier renames of a batch, whose edited
-    /// places are theirs.
-    pub(crate) fn unjudged(
-        &self,
-        set: &EditSet,
-        transform: &Transform,
-        earlier: &[EditSet],
-    ) -> Option<EditSet> {
+    pub(crate) fn unjudged(&self, set: &EditSet, transform: &Transform) -> Option<EditSet> {
         let new_name = &transform.rename.as_ref()?.new_name;
         // A rename makes sets of plain edits, indivisible: another kind is
         // not touched.
@@ -216,7 +209,6 @@ impl Places {
             for &(lo, hi) in f.places.keys() {
                 let meets = |a: u64, b: u64| a < hi && lo < b;
                 if self.class(path, lo, hi) != residue_reasons::DROPPED_ARGUMENT
-                    || super::batch::is_edited(earlier, path, lo, hi)
                     || set.edits.iter().any(|e| Some(e.file) == index && meets(e.lo, e.hi))
                     || set
                         .changed

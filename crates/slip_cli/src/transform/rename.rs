@@ -122,7 +122,7 @@ pub(crate) fn main(
             // asked for.
             if !a.options.write_unjudged {
             } else if numbers.is_empty() {
-                if let Some(set) = places[0].unjudged(&reduced.1, &request, &[]) {
+                if let Some(set) = places[0].unjudged(&reduced.1, &request) {
                     reduced = unjudged::publish(&store, set, &request)?;
                 }
             } else if reduced.1.state == SetState::Accepted
