@@ -398,7 +398,7 @@ pub(super) fn run(
                     if let Value::Object(fields) = &mut trace {
                         fields.push(("unpublished".into(), why));
                     }
-                    if accepted {
+                    if accepted && !basis.plan_gaps.is_empty() {
                         // Every reader accepts it, and the plan alone holds it back.
                         stop = crate::migrate_run::one_pass::CONFLICTS;
                         if let Value::Object(fields) = &mut trace

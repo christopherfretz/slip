@@ -161,6 +161,15 @@ fn wp992_a_plan_gap_and_a_cause_of_another_reader_are_in_one_list() {
         assert!(!ran.said.contains("plan gaps"), "{}", ran.said);
         assert!(get_field(&ran.summary, "plan_gaps").is_none());
         assert!(get_field(get_field(&ran.list(), "classes").unwrap(), "plan").is_none());
+        // The image that looks past it is accepted, and the record says so as before.
+        let round = fs::read(ran.root.join("rounds/round-1.json")).unwrap();
+        let round = json::parse(&round).unwrap();
+        let ladders = get_field(&round, "site_ladders").unwrap();
+        let past = rows(get_field(ladders, "judged_control").unwrap(), "look_past");
+        assert_eq!(
+            past.iter().map(|p| get_str(p, "stop")).collect::<Vec<_>>(),
+            [Some("published")]
+        );
     }
 }
 

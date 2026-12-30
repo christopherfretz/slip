@@ -42,9 +42,10 @@ const TEXT: &str = "conflicts.txt";
 /// only around it.
 const NAMED: usize = 5;
 const AROUND: usize = 12;
-/// What is said of an item whose readers can have several causes.
+/// The class and the kind of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
 const PLAN_KIND: &str = "unit_unknown";
+/// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
 /// makes from names (`spec/landed/migrate/WP-963.md`).
