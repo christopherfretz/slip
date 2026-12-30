@@ -3889,3 +3889,6 @@ mod unsearched_places;
 
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;
+
+#[path = "migrate_run/zz_c_linkage.rs"]
+mod zz_c_linkage;
