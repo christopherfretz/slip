@@ -1,13 +1,14 @@
 //! The readers that verify's records refuse and that the outcome digest is asked of
 //! all the same (`spec/landed/migrate/WP-979.md`): what it says of each, and what
-//! came of it for the image that the run ends on.
+//! came of it for the image that the run ends on. One that is accepted for the texts in its
+//! digest over such records is told here too (`spec/landed/migrate/WP-990.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 
 use super::super::{Value, json_obj, json_u64};
-use super::{Answer, Covered, Digested, NameText};
+use super::{Answer, Covered, Digested, TextRows};
 
 /// What the digest says of one reader that verify refuses. It accepts nobody by
 /// itself: the list of the image knows what refuses the reader, and decides.
@@ -22,16 +23,16 @@ pub struct Over {
     /// Why the cross-check does not confirm the reader, where its answer is no refusal;
     /// `None`: it does, or there is none ([`super::not_confirmed`]).
     pub unconfirmed: Option<String>,
-    /// The rows that the line `waive-class name-text` can accept.
-    pub name_text: NameText,
+    /// The rows for whose texts the reader can be accepted ([`super::by_texts`]).
+    pub texts: TextRows,
 }
 
 impl Over {
     /// Whether the compiled comparison is asked: as of any reader that the digest
     /// accepts, or does not. What it says matters for no other than these.
     pub fn asks_compiler(&self, uses: super::Use) -> bool {
-        let named = !self.digest.name_text.is_empty() && self.said.is_err();
-        self.said.is_ok() && uses.asks_compiler(true) || named && uses.asks_compiler(false)
+        let texts = !self.digest.texts.is_empty() && self.said.is_err();
+        self.said.is_ok() && uses.asks_compiler(true) || texts && uses.asks_compiler(false)
     }
 
     /// Why the reader stays refused though its digest is equal; `Ok`: the digest
@@ -66,6 +67,9 @@ pub struct Refusing {
 #[derive(Clone, Debug, Default)]
 pub struct Overruled {
     pub accepted: BTreeMap<Digest, (String, BTreeSet<Refusing>)>,
+    /// Those of them whose digest is equal but for texts, for which they are accepted
+    /// (WP-990). They are in the list of these texts too.
+    pub for_texts: BTreeSet<Digest>,
     /// And why.
     pub refused: BTreeMap<Digest, (String, String)>,
 }
@@ -103,13 +107,16 @@ impl Overruled {
 
     /// One line of the output for each of these readers.
     pub fn lines(&self) -> Vec<String> {
-        let mut accepted: Vec<_> = self.accepted.values().collect();
+        let texts = |id| self.for_texts.contains(id);
+        let mut accepted: Vec<_> = self.accepted.iter().map(|(id, of)| (of, texts(id))).collect();
         accepted.sort();
-        let accepted = accepted.into_iter().map(|(main, rows)| {
+        let accepted = accepted.into_iter().map(|((main, rows), texts)| {
+            let digest =
+                if texts { "outcome digest equal but for texts" } else { "equal outcome digest" };
             let rows: Vec<_> =
                 rows.iter().map(|row| format!("{} {}", row.kind, row.entity)).collect();
             format!(
-                "records overruled by an equal outcome digest: {main}: {} row(s): {}",
+                "records overruled by an {digest}: {main}: {} row(s): {}",
                 rows.len(),
                 rows.join("; ")
             )

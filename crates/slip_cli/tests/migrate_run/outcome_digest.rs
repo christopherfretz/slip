@@ -704,3 +704,15 @@ mod wp978;
 
 #[path = "outcome_digest/wp979.rs"]
 mod wp979;
+
+#[path = "outcome_digest/wp982.rs"]
+mod wp982;
+
+#[path = "outcome_digest/wp986.rs"]
+mod wp986;
+
+#[path = "outcome_digest/wp986_engine.rs"]
+mod wp986_engine;
+
+#[path = "outcome_digest/wp990.rs"]
+mod wp990;

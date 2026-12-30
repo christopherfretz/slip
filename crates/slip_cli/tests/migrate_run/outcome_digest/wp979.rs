@@ -107,7 +107,7 @@ fn of_clang(_: &Path) -> String {
 }
 
 /// The rows of each overruled reader, by its main file.
-fn overruled(ended: &Ended) -> Vec<(&str, Vec<String>)> {
+pub(super) fn overruled(ended: &Ended) -> Vec<(&str, Vec<String>)> {
     let row = |row: &Value| {
         format!("{} {}", get_str(row, "kind").unwrap(), get_str(row, "entity").unwrap())
     };
@@ -156,7 +156,7 @@ fn listed_kinds(ended: &Ended) -> Vec<String> {
     kinds
 }
 
-const PARTS: [&str; 4] =
+pub(super) const PARTS: [&str; 4] =
     ["decided_by_digest_over_records", "decided_by_records", "decided_by_digest", "not_decided"];
 
 /// Both programs are published without a compiler, and every refusing row is told. With
@@ -255,8 +255,11 @@ fn wp979_a_name_in_a_string_needs_the_line() {
             let ended = run.by(of_clang, &mode);
             run.published(&ended);
             let parts = PARTS.map(|key| ended.count(key).unwrap());
-            assert_eq!(parts, [0, 0, 0, 1], "{}", ended.out);
-            let first = "waived 0, waived_name_text 1 readers / 1 rows";
+            assert_eq!(parts, [1, 0, 0, 0], "{}", ended.out);
+            // The line accepts it for its text over the rows of the records (WP-990).
+            let [(main, told)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
+            assert_eq!((*main, &told[..]), ("m.cpp", &MESSAGE_ROWS.map(str::to_owned)[..]));
+            let first = "waived 0, records_overruled 1, waived_name_text 1 readers / 1 rows";
             assert!(ended.out.lines().next().unwrap().contains(first), "{}", ended.out);
             let alone = u64::from(mode == ONLY);
             assert_eq!(ended.count("front_end_reading_only"), Some(alone), "{}", ended.out);
@@ -269,8 +272,8 @@ fn wp979_a_name_in_a_string_needs_the_line() {
     }
 }
 
-/// The image that verify refuses is another program, or one whose strings differ, and the
-/// digest says so.
+/// The image that verify refuses is another program, or one with a place that differs, and
+/// the digest says so.
 #[test]
 fn wp979_what_differs_stays_refused() {
     let throws = |report: &str| {
@@ -286,6 +289,8 @@ void boom() { throw vend::Missing(); }
 int run() { CHECK_THROWS(boom(), vend::Missing); return 0; }
 }
 int main() { return legacy::run(); }\n";
+    // A place beside the text. The text alone is accepted (WP-982).
+    let places = checks.replace("return 0;", "return vend::Missing(), __builtin_COLUMN() * 0;");
     // The destination has a function that the moved caller finds, and its own stays.
     let another = "namespace legacy { inline int f(int) { return 1; } }
 namespace acme { inline int f(long) { return 2; } }
@@ -301,7 +306,7 @@ int main() { return legacy::run() - 1; }\n";
 namespace legacy { struct Ctx { METHOD(bool, blocked, (const vend::Handle &)) }; }
 int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) + legacy::Ctx::size - 22; }\n";
     let cases = [
-        ("text", throws("inline void report(const char *) {}\n"), checks, "equal_in_core"),
+        ("text", throws("inline void report(const char *) {}\n"), &*places, "equal_in_core"),
         ("length", throws("template <class T> void report(const T &) {}\n"), checks, "different"),
         ("another", another.to_owned(), calls, "different"),
         ("constant", format!("{TEXT}{size}{STAYS}"), sized, "different"),
@@ -343,11 +348,11 @@ fn wp979_an_open_world_and_a_held_row_keep_the_refusal() {
 /// which has no item.
 #[test]
 fn wp979_an_overruled_reader_beside_a_refused_one() {
-    let report = "inline void report(const char *) {}
-#define SAY(stmt, type) (report(#stmt \" throws \" #type), stmt)\n";
-    let dep = format!("{TEXT}{METHOD}{STAYS}{report}");
+    // The size of the text is code (WP-982).
+    let size = "#define SIZE(stmt) (static_cast<void>(stmt), sizeof(#stmt))\n";
+    let dep = format!("{TEXT}{METHOD}{STAYS}{size}");
     let other = "#include \"dep/dep.h\"
-namespace legacy { inline int say() { SAY(vend::Handle(), vend::Missing); return 0; } }
+namespace legacy { inline int say() { return SIZE(vend::Handle()); } }
 int other() { return legacy::say(); }\n";
     for mode in MODES {
         let run = Run::new("two", STANDARD, &dep, MESSAGE);
@@ -418,10 +423,14 @@ int other() { return legacy::Other().blocked(legacy::vend::Missing()) + legacy::
             run.policy = "waive-class name-text \"names in the log only\"\n";
             let ended = run.beside(of_clang, &mode, &files);
             run.published(&ended);
-            assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [1, 0, 0, 1], "{}", ended.out);
-            let [(main, _)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
-            assert_eq!(*main, "m.cpp");
-            let first = "waived_name_text 1 readers / 1 rows";
+            assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [2, 0, 0, 0], "{}", ended.out);
+            // The records refuse both, and each is told with the rows (WP-990).
+            let mut mains: Vec<_> = overruled(&ended).iter().map(|of| of.0).collect();
+            mains.sort_unstable();
+            assert_eq!(mains, ["m.cpp", "other.cpp"], "{}", ended.out);
+            let equal = "\nrecords overruled by an equal outcome digest: ";
+            assert_eq!(ended.out.matches(equal).count(), 1, "{}", ended.out);
+            let first = "records_overruled 2, waived_name_text 1 readers / 1 rows";
             assert!(ended.out.lines().next().unwrap().contains(first), "{}", ended.out);
         }
     }

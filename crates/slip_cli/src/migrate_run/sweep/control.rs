@@ -401,15 +401,18 @@ pub(super) fn run(
                             }
                             m.verdict.overrule(&over);
                             driver.accept_over(image, over, &mut m.verdict.over);
-                            driver.waive(image, waived, &mut m.verdict.over);
+                            driver.waive(image, waived);
                         }
-                        conflicts::Applied::Refused(list, over) => {
+                        conflicts::Applied::Refused(list, over, by_rule) => {
                             // They hold nothing back.
                             let mut held = rejected.clone();
-                            held.retain(|id| !over.is(Digest(*id)));
+                            let texts = by_rule.readers();
+                            let accepted = |id| over.is(id) || texts.contains(&id);
+                            held.retain(|id| !accepted(Digest(*id)));
                             let why = m.unpublished(&held, basis.tracks, &p);
                             let image = Digest(c.id.overlay);
                             driver.images.overrule(image, over, &mut m.verdict.over);
+                            driver.note_waived(image, by_rule);
                             unpublished = Some((why, list));
                         }
                         conflicts::Applied::Wrong(list, why) => {

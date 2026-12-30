@@ -8,7 +8,7 @@ use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
 use crate::migrate_run::second::{
-    Decided, Digested, Over, Overruled, Refusal, SymbolList, digest_row_json,
+    Decided, Digested, Overruled, Refusal, SymbolList, TextClass, TextRows, digest_row_json,
 };
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -1082,9 +1082,9 @@ impl Judged<'_> {
 
     /// The reasons that the judge recorded against one reader.
     /// `all` has every finding of the reader if a waiver is about it.
-    fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Vec<Row> {
-        self.name_text(reader, index)
-            .map_or_else(|| self.own_rows(reader, index, all), |row| vec![row])
+    fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Result<Vec<Row>> {
+        let row = self.name_text(reader, index)?;
+        Ok(row.map_or_else(|| self.own_rows(reader, index, all), |row| vec![row]))
     }
 
     /// The same without a look at the names' texts.
@@ -1171,19 +1171,19 @@ impl Judged<'_> {
     }
 
     /// The one row of a reader against which nothing speaks but that strings which the
-    /// compiler makes from names differ (WP-963), whatever verify left undecided there,
-    /// and also where it refuses the reader for rows that prove nothing else (WP-979).
-    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Option<Row> {
+    /// compiler makes from names differ (WP-963), alone or beside spelled texts (WP-982).
+    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Result<Option<Row>> {
+        let texts = self.changed_texts(reader, index)?;
+        let texts = texts.filter(|(rows, ..)| TextClass::of(rows) == Some(TextClass::Name));
+        Ok(texts.and_then(|(rows, said, _)| self.of_name_text(reader, rows, said)))
+    }
+
+    /// The row that says so, of a reader with the texts `rows` and the digest `said`.
+    fn of_name_text(&self, reader: Digest, rows: &TextRows, said: &Digested) -> Option<Row> {
         let refusal = self.m.verdict.emitted.get(&reader);
-        let (rows, said) = if let Some(refusal) = refusal {
-            let rows = &refusal.name_text;
-            let alone = self.m.rows.of(reader).all(|(_, reason, ..)| reason == "unverified")
-                && !index.found.contains_key(&reader);
-            (rows, refusal.digest.as_ref().filter(|_| alone && !rows.is_empty())?)
-        } else {
-            let over = self.over_name_text(reader, index)?;
-            (&over.name_text, &over.digest)
-        };
+        // Beside a name's text a spelled one can differ, in the same row or in another.
+        let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
+        let spelled = rows.iter().filter(|of| TextClass::Spelled.is_in(of)).count();
         let mut row = Row::new(Some(reader), Class::NameText, "name_text");
         // The front end names a file as the command does, and commands differ in that.
         let observer = self.basis.selected.iter().find(|o| o.id == reader)?;
@@ -1197,14 +1197,18 @@ impl Judged<'_> {
         for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
             row.subjects.extend(self.enclosing(&path, lo));
         }
-        let first = rows.iter().find_map(|of| place(&&**of));
+        let first = of_name().find_map(|of| place(&&**of));
         row.at = first.map(|(path, lo)| self.at(&path, lo));
         row.near.extend(refusal.iter().flat_map(|refusal| &refusal.movers));
-        let names: Vec<_> = rows.iter().take(3).map(|of| format!("`{}`", of.name)).collect();
-        let more = if rows.len() > names.len() { ", ..." } else { "" };
+        let names: Vec<_> = of_name().take(3).map(|of| format!("`{}`", of.name)).collect();
+        let more = if of_name().count() > names.len() { ", ..." } else { "" };
+        let beside = match spelled {
+            0 => String::new(),
+            n => format!(", and {n} by a text spelled in the source,"),
+        };
         row.message = format!(
-            "{} row(s) of the reader differ by a name's text alone: {}{more}",
-            rows.len(),
+            "{} row(s) of the reader differ by a name's text{beside} alone: {}{more}",
+            of_name().count(),
             names.join(", ")
         );
         let mut evidence = Encoder::new();
@@ -1864,17 +1868,25 @@ impl Judged<'_> {
     }
 
     /// The causes, with the lines `waivers` that the steps file has for them, and
-    /// without the readers of `over` that the digest accepts.
-    fn causes(&self, waivers: &[WaiverStep], over: Overruled) -> Result<Causes> {
+    /// without the readers that the digest accepts: those of `over`, and `by_rule`.
+    fn causes(
+        &self,
+        waivers: &[WaiverStep],
+        (over, by_rule): (Overruled, waive::Accepted),
+    ) -> Result<Causes> {
         let name = |id: &Digest| self.main(id);
         let mut refused = self.refused();
-        refused.retain(|reader| !over.is(*reader));
-        let accepted = self.accepted || refused.is_empty() && !over.accepted.is_empty();
+        let texts = by_rule.readers();
+        refused.retain(|reader| !over.is(*reader) && !texts.contains(reader));
+        let by_digest = !over.accepted.is_empty() || !by_rule.is_empty();
+        let accepted = self.accepted || refused.is_empty() && by_digest;
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
         let closed_world = self.basis.plan.closed_world;
-        let group_all = |all: &BTreeMap<Digest, All>| {
-            let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
-            let mut rows: Vec<_> = rows.collect();
+        let group_all = |all: &BTreeMap<Digest, All>| -> Result<Causes> {
+            let mut rows = Vec::new();
+            for id in &refused {
+                rows.extend(self.rows(*id, &index, all.get(id))?);
+            }
             rows.extend(self.digest_rows(&refused, &rows));
             self.add_plan_gaps(&mut rows);
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
@@ -1904,7 +1916,7 @@ impl Judged<'_> {
                 with_others(&seen)
             });
             let all = with_others(&items.iter().collect::<Vec<_>>());
-            Causes {
+            Ok(Causes {
                 refused: refused.clone(),
                 items: all.unwrap_or(items),
                 listed: listed.flatten(),
@@ -1912,10 +1924,11 @@ impl Judged<'_> {
                 told,
                 all: BTreeMap::new(),
                 over: Overruled::default(),
-            }
+                by_rule: waive::Accepted::default(),
+            })
         };
         let mut all = BTreeMap::new();
-        let mut causes = group_all(&all);
+        let mut causes = group_all(&all)?;
         // A waiver accepts readers, so all that speaks against these has to be there.
         let named = causes.items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
         let named: BTreeSet<_> = named.flat_map(|item| &item.readers).copied().collect();
@@ -1923,9 +1936,9 @@ impl Judged<'_> {
             for id in named {
                 all.insert(id, self.all(id)?);
             }
-            causes = group_all(&all);
+            causes = group_all(&all)?;
         }
-        Ok(Causes { all, over, ..causes })
+        Ok(Causes { all, over, by_rule, ..causes })
     }
 
     fn all(&self, id: Digest) -> Result<All> {
@@ -1948,25 +1961,26 @@ impl Judged<'_> {
 
     /// What the judge says of each refused reader, for the waivers.
     fn said(&self, causes: &Causes) -> BTreeMap<Digest, waive::Refused> {
+        let listed = |id| causes.all.get(id).is_some_and(|all| all.whole);
+        causes.refused.iter().map(|id| (*id, self.said_of(*id, listed(id)))).collect()
+    }
+
+    /// The same of one reader. `listed`: each of its findings is in a cause.
+    fn said_of(&self, id: Digest, listed: bool) -> waive::Refused {
         let m = self.m;
-        let of = |id: &Digest| {
-            let lost = m.verdict.missing.contains(id)
-                || m.verdict.no_pre_image.contains(id)
-                || m.unread.contains_key(id);
-            let parsed = !m.rows.of(*id).any(|(_, reason, ..)| reason == "diagnostic");
-            waive::Refused {
-                judged: !lost && parsed,
-                by_rows: m.by_rows.contains(id),
-                listed: causes.all.get(id).is_some_and(|all| all.whole),
-                equal_by: (self.equal_by)(*id),
-                name_text: {
-                    let rows = m.verdict.emitted.get(id).map(|r| &r.name_text);
-                    let over = || m.verdict.over.get(id).map(|over| &over.name_text);
-                    rows.or_else(over).cloned().unwrap_or_default()
-                },
-            }
-        };
-        causes.refused.iter().map(|id| (*id, of(id))).collect()
+        let lost = m.verdict.missing.contains(&id)
+            || m.verdict.no_pre_image.contains(&id)
+            || m.unread.contains_key(&id);
+        let parsed = !m.rows.of(id).any(|(_, reason, ..)| reason == "diagnostic");
+        let texts = m.verdict.emitted.get(&id).map(|refusal| &refusal.texts);
+        let texts = texts.or_else(|| m.verdict.over.get(&id).map(|over| &over.texts));
+        waive::Refused {
+            judged: !lost && parsed,
+            by_rows: m.by_rows.contains(&id),
+            listed,
+            equal_by: (self.equal_by)(id),
+            texts: texts.cloned().unwrap_or_default(),
+        }
     }
 
     /// The items for the waivers.
@@ -2031,7 +2045,14 @@ impl Judged<'_> {
 
     /// The list of a run that has no image.
     pub fn unjudged(&self) -> Result<Listed> {
-        self.list(&self.causes(&[], Overruled::default())?, &BTreeSet::new())
+        let causes = self.causes(&[], (Overruled::default(), waive::Accepted::default()))?;
+        self.list(&causes, &BTreeSet::new())
+    }
+
+    /// The end with a refused reader left, and the items `waived`.
+    fn left(&self, causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+        let list = self.list(&causes, waived)?;
+        Ok(Applied::Refused(list, causes.over, causes.by_rule))
     }
 
     /// What the lines `waivers` of the steps file accept, and its line `class`. If a
@@ -2048,20 +2069,23 @@ impl Judged<'_> {
             protocol::Stop::ReaderRetryDisagreed | protocol::Stop::RegressionWithoutDifference
         );
         let mut causes = self.causes(waivers, self.overruled(agree)?)?;
+        let by_digest = !causes.over.accepted.is_empty() || !causes.by_rule.is_empty();
         // Nobody else refuses it. A line about it would have no item.
-        if causes.refused.is_empty() && !causes.over.accepted.is_empty() && waivers.is_empty() {
+        if causes.refused.is_empty() && by_digest && waivers.is_empty() {
             // No plan that looks past a collision is published, and none with a gap.
             if self.p.trace.past.plans > 0 || !self.basis.plan_gaps.is_empty() {
-                return Ok(Applied::Refused(self.list(&causes, &BTreeSet::new())?, causes.over));
+                return self.left(causes, &BTreeSet::new());
             }
-            return Ok(Applied::Accepted(waive::Accepted::default(), causes.over));
+            return Ok(Applied::Accepted(causes.by_rule, causes.over));
         }
         if waivers.is_empty() && class.is_none() {
-            return Ok(Applied::Refused(self.list(&causes, &BTreeSet::new())?, causes.over));
+            return self.left(causes, &BTreeSet::new());
         }
         let items = self.for_waivers(&causes);
         let but_for = self.m.but_for.as_ref().filter(|_| agree).map(|readers| {
-            readers.iter().filter(|id| !causes.over.is(**id)).copied().collect::<BTreeSet<_>>()
+            let texts = causes.by_rule.readers();
+            let left = readers.iter().filter(|id| !causes.over.is(**id) && !texts.contains(id));
+            left.copied().collect::<BTreeSet<_>>()
         });
         let name = |id: &Digest| self.main(id);
         Ok(
@@ -2073,15 +2097,13 @@ impl Judged<'_> {
                 &name,
             ) {
                 Ok(waive::Decision::All(accepted)) if !self.basis.plan_gaps.is_empty() => {
-                    let list = self.list(&causes, &accepted.items())?;
-                    Applied::Refused(list, causes.over)
+                    self.left(causes, &accepted.items())?
                 }
                 Ok(waive::Decision::All(accepted)) => {
-                    Applied::Accepted(accepted, std::mem::take(&mut causes.over))
+                    self.overruled_by_line(&mut causes.over, &accepted)?;
+                    Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
                 }
-                Ok(waive::Decision::Some(waived)) => {
-                    Applied::Refused(self.list(&causes, &waived)?, causes.over)
-                }
+                Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
                 Err(why) => Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why),
             },
         )
@@ -2094,10 +2116,11 @@ pub(super) type Listed = (Value, past::Collisions, Steps);
 
 /// What the steps file comes to for an image that was not accepted.
 pub(super) enum Applied {
-    /// By lines of the steps file, and by digests that overrule the records.
+    /// By lines of the steps file or the texts that differ, and by digests that overrule
+    /// the records.
     Accepted(waive::Accepted, Overruled),
-    /// A refused reader is left.
-    Refused(Listed, Overruled),
+    /// A refused reader is left. With those that the digest accepts all the same.
+    Refused(Listed, Overruled, waive::Accepted),
     /// A line cannot be applied, and why.
     Wrong(Listed, String),
 }
@@ -2217,6 +2240,8 @@ struct Causes {
     all: BTreeMap<Digest, All>,
     /// The readers that verify refuses and whose digest is equal (WP-979).
     over: Overruled,
+    /// Those that are accepted for the spelled texts that differ in them (WP-982).
+    by_rule: waive::Accepted,
 }
 
 /// Every finding of one reader.
