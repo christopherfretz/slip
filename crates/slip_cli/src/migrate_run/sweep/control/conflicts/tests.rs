@@ -1219,6 +1219,59 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
     }));
 }
 
+/// `spec/landed/migrate/WP-990.md` §1, §2: a reader that verify cannot decide is accepted for
+/// its texts beside a row that is a finding, and each such row is told. So is one of whose
+/// rows verify did not write each, but not where verify refuses it.
+#[test]
+fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
+    let told = |findings: Vec<Finding>, more: u64, more_of: fn(&mut Measured)| {
+        let change = |of: &mut Refused| {
+            (of.findings, of.more, of.more_of) = (findings, more, more_of);
+        };
+        with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
+            Applied::Accepted(waived, over) => {
+                assert_eq!(waived.readers(), BTreeSet::from([READER]));
+                let texts: Vec<_> = over.accepted.keys().copied().collect();
+                assert_eq!(over.for_texts, texts.into_iter().collect());
+                let rows = over.accepted.into_values().flat_map(|(_, rows)| rows);
+                Some(rows.map(|row| row.kind).collect::<Vec<_>>())
+            }
+            Applied::Refused(_, over, by_rule) => {
+                assert!(over.accepted.is_empty() && over.for_texts.is_empty());
+                assert!(by_rule.is_empty());
+                None
+            }
+            Applied::Wrong(_, why) => panic!("{why}"),
+        })
+    };
+    let finding = |m: &mut Measured| {
+        emitted(m);
+        let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+        m.rows.add(READER, OTHER, "finding", Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind: ("finding", None), place });
+    };
+    let open = || open_finding(FindingKind::Indeterminate, 3, 4);
+    let changed = || open_finding(FindingKind::Changed, 2, 3);
+    let kinds = |kinds: &[&str]| Some(kinds.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>());
+    assert_eq!(told(vec![open()], 0, emitted), kinds(&[]), "nothing refuses it");
+    assert_eq!(told(vec![changed(), open()], 0, finding), kinds(&["Changed"]));
+    assert_eq!(told(vec![changed()], 5, finding), kinds(&["Changed", "More"]));
+    // What is left undecided comes last, so no other row is missing here.
+    assert_eq!(told(vec![changed(), open()], 5, finding), kinds(&["Changed"]));
+    let binding = |m: &mut Measured| {
+        emitted(m);
+        m.rows.add(READER, OTHER, "binding", Value::Null);
+    };
+    assert_eq!(told(vec![changed()], 0, binding), None, "a name that the image binds anew");
+    let refused = |m: &mut Measured| {
+        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+        let texts = [text_row(Components::SPELLED_TEXT)].into();
+        m.verdict.over.insert(READER, Over { texts, ..over });
+    };
+    assert_eq!(told(vec![changed()], 0, refused), kinds(&["Changed"]));
+    assert_eq!(told(vec![changed()], 5, refused), None, "a row that nobody wrote");
+}
+
 /// WP-979: a reader in which a name finds another entity is not offered to the line
 /// `waive-class name-text`, though only a name's text differs in its digest.
 #[test]

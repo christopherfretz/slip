@@ -392,3 +392,29 @@ fn wp990_a_compiler_that_does_not_agree_refuses() {
         }
     }
 }
+
+/// §3, the limit of WP-982 §3 beside findings: a comparison of the text that the compiler
+/// computes itself is another value in the image. `only` asks no compiler, and accepts the
+/// reader and lists it. A compiler that is asked refuses it.
+#[test]
+fn wp990_known_limit_a_comparison_of_the_text_that_the_compiler_computes() {
+    let says = "int says() { return __builtin_strcmp(STR(legacy::U), \"legacy::U\") != 0; }";
+    for standard in STANDARDS {
+        for program in PROGRAMS {
+            for of in MODES {
+                let ended = program.run(standard, ("compares", says), mode(of));
+                if of == ONLY {
+                    published(&ended, &clang(), standard, [0, 1]);
+                    over_records(&ended, program.rows, "spelled_text 1 readers / 1 rows");
+                    continue;
+                }
+                let items = all_items(&ended);
+                for kind in program.kinds() {
+                    assert!(items.contains(&kind), "{items:?}");
+                }
+                assert_eq!(spelled(&ended).0, [0, 0], "{}", ended.out);
+                assert!(overruled(&ended).is_empty(), "{}", ended.out);
+            }
+        }
+    }
+}

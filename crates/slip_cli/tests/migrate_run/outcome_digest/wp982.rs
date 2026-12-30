@@ -114,11 +114,14 @@ fn wp982_a_stringized_name_is_accepted_and_told() {
                 assert_eq!(ended.table("refused", "equal_in_core"), 1, "{}", ended.out);
                 assert_eq!(spelled(&ended), ([1, 1], vec![["m.cpp", ROW, "m.cpp"]]));
                 let first = first_line(&ended);
-                assert!(first.contains(", waived 0, spelled_text 1 readers / 1 rows"), "{first}");
+                let counts = ", waived 0, records_overruled 1, spelled_text 1 readers / 1 rows";
+                assert!(first.contains(counts), "{first}");
                 let line = format!("\nspelled text of {ROW} at ");
                 assert!(ended.out.contains(&line), "{}", ended.out);
                 assert!(!ended.out.contains("name_text"), "{}", ended.out);
-                assert_eq!(ended.count("not_decided"), Some(1), "{}", ended.out);
+                assert_eq!(ended.count("not_decided"), Some(0), "{}", ended.out);
+                let over = ended.count("decided_by_digest_over_records");
+                assert_eq!(over, Some(1), "{}", ended.out);
                 let alone = u64::from(mode == ONLY);
                 assert_eq!(ended.count("front_end_reading_only"), Some(alone), "{}", ended.out);
             }
