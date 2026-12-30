@@ -127,7 +127,7 @@ pub struct ObserverFacts {
     pub pp_complete: bool,
     /// Per-file [`FactBlob`]s keyed by their content digest `BLAKE3(bytes)`.
     pub blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)>,
-    /// Total encoded payload bytes of WP-192's survey fact rows (`16..=28`) for
+    /// Total encoded payload bytes of WP-192's survey fact rows (`16..=27`) for
     /// this observer (`m4.s0.fact_bytes`).
     pub survey_fact_bytes: u64,
     /// Encoded payload bytes of kind 29 (`m4.survey.owned_refs_bytes`).
@@ -494,7 +494,7 @@ fn build_fact_blobs(
     Ok((blobs, blob_rows))
 }
 
-/// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing
+/// Collects WP-192 survey raw facts (kinds `16..=27`) into `by_file`, sharing
 /// one pre-filtered written-reference scan, and returns
 /// `(survey_fact_bytes, directive_table_passes, directive_witnesses)`, or the directives survey's
 /// `lookup_unknown` (a `FailClosed` directive path, WP-245).

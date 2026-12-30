@@ -365,7 +365,7 @@ fn wp172_parse_owned_inert_and_section_43() {
     assert_eq!(common_h_ids.len(), 1, "common.h should deduplicate to 1 blob: {common_h_ids:?}");
 }
 
-/// WP-172 item 3: CLI validation on `slip parse --owned/--readonly/--rebuilt`.
+/// WP-172 item 3: CLI validation on `slip parse --owned/--readonly`.
 #[test]
 fn wp172_parse_owned_cli_validation() {
     let fx = Fixture::new("parse-cli-val");

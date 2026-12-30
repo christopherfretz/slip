@@ -645,13 +645,9 @@ fn basis_stale_content() {
         ),
     );
     let shards1 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let out1 = fold(
-        &shards1,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out1 =
+        fold(&shards1, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
 
     // Fresh check succeeds when shard carries matching section 41 (`consulted.basis`).
     let shards1_plan = VecShards {
@@ -850,13 +846,9 @@ fn basis_stale_preprocessing_incomplete() {
         ),
     );
     let shards_ok = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
-    let out = fold(
-        &shards_ok,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards_ok, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
 
     let shards_inc =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), false, vec![b1])))] };
@@ -928,13 +920,9 @@ fn verify_basis_fresh_reports_exact_shard_opens() {
     let shards_r0 = VecShards {
         items: obs_ids.iter().map(|&id| (id, Some(make_shard(id, true, vec![b1, b2])))).collect(),
     };
-    let out0 = fold(
-        &shards_r0,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .expect("initial fold succeeds");
+    let out0 =
+        fold(&shards_r0, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .expect("initial fold succeeds");
     assert_eq!(out0.work.shard_opens, n as u64);
 
     let shards_r1 = VecShards {
@@ -1024,13 +1012,9 @@ fn consulted_negative_lookup_remaps() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let old = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let old =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
 
     // Observer 0x10 queries K1 (negative lookup: not in stay set!).
     let mut l1 = BasisLookup::new(&old.basis, &old.parts_bytes);
@@ -1089,13 +1073,9 @@ fn fold_rejects_blob_not_named_by_content() {
     store.insert(wrong_id, blob.to_bytes());
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![wrong_id])))] };
-    let err = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap_err();
     assert!(matches!(err, FoldError::BadBlob { blob, .. } if blob == wrong_id), "{err}");
 }
 
@@ -1496,13 +1476,9 @@ fn fold_rejects_shard_without_facts_section() {
             (d(0x20), Some(shard_no_facts.clone())),
         ],
     };
-    let err = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap_err();
     assert!(matches!(err, FoldError::MissingObserver { observer, .. } if observer == d(0x20)));
 
     // Also verify `verify_basis` reports `ObserverMissing` when a basis observer lacks `facts`.
@@ -1512,13 +1488,9 @@ fn fold_rejects_shard_without_facts_section() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let out = fold(
-        &good,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&good, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let missing_facts = VecShards {
         items: vec![
             (
@@ -1732,13 +1704,9 @@ fn fold_policy_moves_overrides_s2_never_s1() {
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
 
     // Without policy: both stay (k_s2 via S2, k_s1 via S1+S2).
-    let out_plain = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out_plain =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(out_plain.stay_set.get(&k_s2), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(out_plain.stay_set.contains(&k_s1));
 
@@ -1885,13 +1853,9 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b1]))),
         ],
     };
-    let b0 = fold(
-        &shards_b0,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let b0 =
+        fold(&shards_b0, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
 
     // 1. Extra observer in round -> ObserverExtra.
     let shards_extra = VecShards {
@@ -2340,16 +2304,11 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_mixed])))] };
 
-    let fold_with =
-        |shards: &VecShards, store: &BTreeMap<Digest, Vec<u8>>, files: &dyn FileSource| {
-            fold(
-                shards,
-                store,
-                files,
-                &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-            )
-            .unwrap()
-        };
+    let fold_with = |shards: &VecShards,
+                     store: &BTreeMap<Digest, Vec<u8>>,
+                     files: &dyn FileSource| {
+        fold(shards, store, files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired)).unwrap()
+    };
 
     // No file bytes at all: the `Mixed` block folds, one run over both stayers.
     let out = fold_with(&shards, &store, &NoFiles);
@@ -2608,13 +2567,9 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_decl, b_use_and_def]))),
         ],
     };
-    let out = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     // Member keys themselves are NEVER units in stay_set!
     for mk in [m_unused, m_virt, m_used, m_def] {
         assert!(!out.stay_set.contains(&mk), "class member must not enter stay_set");
@@ -2798,13 +2753,9 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![blob_b_def, blob_b_inc]))),
         ],
     };
-    let out = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert!(
         !out.stay_set.contains(&cls_a),
         "observer 2's incomplete use record must NOT pin cls_a seen only by observer 1"
@@ -2995,13 +2946,9 @@ fn fold_nested_block_kills_o2_o3_o7() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o2])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp = out.file_parts.get(b"/src/o2.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed, "O2: outer must be Mixed");
     assert_eq!(fp.blocks[0].runs.len(), 1);
@@ -3067,13 +3014,9 @@ fn fold_nested_block_kills_o2_o3_o7() {
         ),
     );
     let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o3])))] };
-    let out3 = fold(
-        &shards3,
-        &store3,
-        &files3,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out3 =
+        fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp3 = out3.file_parts.get(b"/src/o3.h".as_slice()).unwrap();
     // D-skip (WP-252, design 195-Ka §2.3): a skipped group no reading read decides no
     // disposition. Until WP-252 the outer opening was `Mixed` (renamed, its stayer
@@ -3142,13 +3085,9 @@ fn fold_nested_block_kills_o2_o3_o7() {
         ),
     );
     let shards7 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o7])))] };
-    let out7 = fold(
-        &shards7,
-        &store7,
-        &files7,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out7 =
+        fold(&shards7, &store7, &files7, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp7 = out7.file_parts.get(b"/src/o7.h".as_slice()).unwrap();
     assert_eq!(
         fp7.blocks[0].disposition,
@@ -3218,13 +3157,9 @@ fn fold_block_refusals_w1_w2_n2_n3() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp = out.file_parts.get(b"/src/w.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp.blocks[0].runs.is_empty(), "refused spans must not emit wrap runs");
@@ -3286,13 +3221,9 @@ fn fold_block_refusals_w1_w2_n2_n3() {
         ),
     );
     let shards2 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b2])))] };
-    let out2 = fold(
-        &shards2,
-        &store2,
-        &files2,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out2 =
+        fold(&shards2, &store2, &files2, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp2 = out2.file_parts.get(b"/src/n2.h".as_slice()).unwrap();
     assert_eq!(fp2.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp2.blocks[0].runs.is_empty());
@@ -3338,13 +3269,9 @@ fn fold_block_refusals_w1_w2_n2_n3() {
         ),
     );
     let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b3])))] };
-    let out3 = fold(
-        &shards3,
-        &store3,
-        &files3,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out3 =
+        fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp3 = out3.file_parts.get(b"/src/n3.h".as_slice()).unwrap();
     assert_eq!(fp3.blocks[0].disposition, BlockDisposition::AllMovers);
     assert_eq!(fp3.blocks[0].refusals.len(), 1);
@@ -3506,13 +3433,9 @@ fn fold_wa3_unit_unknown_fails_closed_for_owned_stay_key() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let err = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap_err();
+    let err =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap_err();
     assert_eq!(err, FoldError::UnitUnknown { key: k_ghost, name: None });
     assert!(err.to_string().contains("unit_unknown"), "{err}");
 }
@@ -3590,13 +3513,9 @@ fn fold_fr4_outside_opening_unit_is_known() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(out.stay_set.get(&k_outside), Some(&[StayReason::S2DeclaredOnly][..]));
     let fp = out.file_parts.get(b"/src/c.cpp".as_slice()).unwrap();
     assert_eq!(fp.blocks.len(), 1);
@@ -3642,13 +3561,9 @@ fn fold_fr4_view_outside_from() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_other]))),
         ],
     };
-    let out = fold(
-        &both,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&both, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     assert_eq!(fp.blocks[0].refusals.len(), 1);
     assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
@@ -3662,13 +3577,9 @@ fn fold_fr4_view_outside_from() {
 
     let alone =
         VecShards { items: vec![(d(0x20), Some(make_shard(d(0x20), true, vec![b_other])))] };
-    let out = fold(
-        &alone,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&alone, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert!(out.file_parts.get(b"/src/x.h".as_slice()).is_none_or(|p| p.blocks.is_empty()));
 }
 
@@ -3755,13 +3666,9 @@ fn fold_wa4_s7_bidirectional_iff_propagation() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     // FR4 note: the S2 specialisation keeps only its own reason; S7 does not echo back to it.
     assert_eq!(out.stay_set.get(&k_spec_s2), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&k_prim), Some(&[StayReason::S7Primary][..]));
@@ -3833,13 +3740,9 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp = out.file_parts.get(b"/src/mfa.h".as_slice()).unwrap();
     assert_eq!(fp.blocks.len(), 2);
     // Refusal MUST be on the root block [0] with root span and non-empty pins `[k_move]`;
@@ -3931,13 +3834,9 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
             (d(0x20), Some(make_shard(d(0x20), true, vec![b_owned]))),
         ],
     };
-    let out = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert!(out.stay_set.contains(&scoped_dep));
     assert!(
         !out.stay_set.contains(&scoped_b),
@@ -4149,13 +4048,9 @@ fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
     // records no opening at 29, so the reading guard refuses at the root with the
     // subtree's movers (WA-K1's class: a reading that lexes an opening's extent
     // and records no opening there is not accounted).
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
     let r: Vec<_> =
         fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
@@ -4383,12 +4278,7 @@ fn fold_mff1_mover_unknown_fails_closed() {
             );
             let shards =
                 VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-            fold(
-                &shards,
-                &store,
-                &NoFiles,
-                &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-            )
+            fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
         };
     for kind in [
         KeyKind::Class,
@@ -7560,25 +7450,17 @@ fn k2_each_instance_of_a_blob_must_account_for_the_block() {
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[])]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
     let files = blank_x(110);
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
     assert!(out.notes.iter().any(|n| n.contains("reading 1 of observer")), "{:?}", out.notes);
     // Both instances record it (a header read twice the same way): renamed.
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[0])]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
     // The second records an opening elsewhere (a nested one) but not this one.
     // (Both record the nested one, whose block row the blob holds: a complete
@@ -7590,13 +7472,9 @@ fn k2_each_instance_of_a_blob_must_account_for_the_block() {
         vec![inst(&[], &[0, 29]), inst(&[], &[29])],
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(root_refusals(&out).len(), 1);
 }
 
@@ -7630,13 +7508,9 @@ fn k2_an_opaque_reading_refuses_with_the_kiln_cause() {
     // includes it).
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), opaque]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(root_refusals(&out).len(), 1);
     assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
 }
@@ -8051,11 +7925,8 @@ fn k2_an_owned_input_with_no_reading_fails_missing_reading() {
     let run = |blobs: Vec<Digest>, inputs: Option<Vec<&str>>, own: bool| {
         let shards =
             VecShards { items: vec![(d(0x10), Some(shard_with_inputs(d(0x10), blobs, inputs)))] };
-        let mut opts = FoldOptions::new(
-            rule(),
-            if own { src_owned() } else { no_owned() },
-            Wraps::Wired,
-        );
+        let mut opts =
+            FoldOptions::new(rule(), if own { src_owned() } else { no_owned() }, Wraps::Wired);
         fold(&shards, &store, &files, &mut opts).map(|_| ())
     };
     // `y.h` is read, owned, has no opening: its blob holds only the reading.
@@ -8221,13 +8092,9 @@ fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
     let a =
         x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role(), shared])]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
 }
 
@@ -8366,13 +8233,9 @@ fn k3_the_name_must_be_spelled_in_every_reading() {
     );
     // A single reading counts too.
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::MacroBody, vec![k])]);
     // An unspelled row of a nested namespace (not `--from`) is not an edit site.
     let nested = (
@@ -8382,13 +8245,9 @@ fn k3_the_name_must_be_spelled_in_every_reading() {
     let both = vec![root_x(k), opening_at(&["legacy", "v2"], 29, 43, 75, &[], false)];
     let a = x_reading_blob(&mut store, both, vec![inst_roles(vec![root_role(), nested])]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert!(refusal_notes(&out).is_empty(), "{:?}", out.notes);
 }
 
@@ -8454,12 +8313,8 @@ fn k3_a_members_opening_without_its_role_row_is_a_bad_blob() {
         ];
         let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
         let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-        let err = fold(
-            &shards,
-            &store,
-            &files,
-            &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-        );
+        let err =
+            fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired));
         assert!(
             matches!(&err, Err(FoldError::BadBlob { detail, .. })
                 if detail.contains("has no complete role row")),
@@ -8475,13 +8330,9 @@ fn k3_a_members_opening_without_its_role_row_is_a_bad_blob() {
     ];
     let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-    let out = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-    )
-    .unwrap();
+    let out =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .unwrap();
     assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
     assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
 }
@@ -8522,13 +8373,8 @@ fn k3_a_complete_role_row_without_its_opening_is_a_bad_blob() {
         rows.push(reading.into_row());
         let a = put_raw(&mut store, &FactBlob::new(b"/src/x.h".to_vec(), rows));
         let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
-        fold(
-            &shards,
-            &store,
-            &files,
-            &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired),
-        )
-        .map(|_| ())
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired))
+            .map(|_| ())
     };
     let bad = |what: &str, r: Result<(), FoldError>| {
         assert!(
@@ -8612,13 +8458,9 @@ fn k2_completeness_checks_every_observer() {
             (d(0x20), Some(shard_with_inputs(d(0x20), vec![a], inputs()))),
         ],
     };
-    let err = fold(
-        &shards,
-        &store,
-        &files,
-        &mut FoldOptions::new(rule(), src_owned(), Wraps::Wired),
-    )
-    .unwrap_err();
+    let err =
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), src_owned(), Wraps::Wired))
+            .unwrap_err();
     assert!(
         matches!(&err, FoldError::MissingReading { observer: Some(o), file, .. }
             if *o == d(0x20) && file == b"/src/y.h"),
@@ -8632,13 +8474,8 @@ fn k2_completeness_checks_every_observer() {
         ],
     };
     assert!(
-        fold(
-            &shards,
-            &store,
-            &files,
-            &mut FoldOptions::new(rule(), src_owned(), Wraps::Wired)
-        )
-        .is_ok()
+        fold(&shards, &store, &files, &mut FoldOptions::new(rule(), src_owned(), Wraps::Wired))
+            .is_ok()
     );
 }
 

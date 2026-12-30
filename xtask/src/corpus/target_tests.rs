@@ -2575,7 +2575,7 @@ mod tests {
         fs::create_dir_all(pristine.join("src/.git")).unwrap();
         let owned = names(&["src", "src/dep/own"]);
         let readonly = names(&["src/dep", "build"]);
-        let check = || readonly_changes(&pristine, &side, &owned, &readonly, &[]).unwrap();
+        let check = || readonly_changes(&pristine, &side, &owned, &readonly).unwrap();
         assert!(check().is_empty());
         fs::write(side.join("src/dep/own/b.h"), "B").unwrap();
         fs::write(side.join("src/app/c.cpp"), "C").unwrap();
@@ -2588,7 +2588,7 @@ mod tests {
         fs::remove_file(side.join("src/dep/a.h")).unwrap();
         assert!(check().contains(&"src/dep/a.h".to_owned()), "a removed file changed");
         // `src` itself read-only: everything under it but `.git`.
-        let all = readonly_changes(&pristine, &side, &[], &names(&["src"]), &[]).unwrap();
+        let all = readonly_changes(&pristine, &side, &[], &names(&["src"])).unwrap();
         assert!(all.contains(&"src/app/c.cpp".to_owned()));
         assert!(!all.iter().any(|f| f.starts_with("src/.git")));
     }

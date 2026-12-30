@@ -197,7 +197,7 @@ pub struct Shard {
     /// non-empty. Informational (does not refuse).
     pub cmdline_skipped: Option<Vec<crate::ownership::CmdlineSkipped>>,
     /// Section 64 (ignorable): read-only files that cut an include chain to
-    /// owned or rebuilt code (entered directly through them, or WP-180
+    /// owned code (entered directly through them, or WP-180
     /// guard-skip tainted by them), regardless of `cmd.directory` or
     /// `--readonly` (`spec/verify.md` §9.3, §9.4); only for phase `Verify`,
     /// status `Ok`, and non-empty. Informational (does not affect the verdict).

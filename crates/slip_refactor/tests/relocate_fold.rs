@@ -7424,8 +7424,7 @@ fn own_g_h_m_checks_rebuilt_roots() {
 
     // 2. Under Derived::Wired: `gen_mover` is NOT held by S1g, so `gen_mover` is a mover in an
     //    unedited rebuilt root opening -> `plan_unit` MUST fail closed with `h_violation`.
-    let mut opts_wired =
-        FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
+    let mut opts_wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
     let out_wired = fx.fold_with(&mut opts_wired).expect("fold under Derived::Wired");
     assert_eq!(own_g_reasons(&out_wired, &k), None, "Wired must not hold gen_mover as S1g");
     let err =

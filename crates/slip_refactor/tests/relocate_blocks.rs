@@ -26,9 +26,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{
-    BlobStore, FileSource, FoldOptions, Wraps, fold, observers_to_remap,
-};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold, observers_to_remap};
 use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -1677,8 +1675,7 @@ fn a8_wrap_refuses_without_its_closed_group() {
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut fold_options =
-        FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
+    let mut fold_options = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
     fold_options.policy = Policy::parse("stay legacy::stay()\n").unwrap();
     let folded =
         fold(&TestShards(vec![(obs.id, shard.to_bytes())]), &store, &mem_files, &mut fold_options)

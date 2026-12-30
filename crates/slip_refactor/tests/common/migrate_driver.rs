@@ -42,8 +42,7 @@ use slip_model::migrate::{
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::fold::{
-    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, Wraps, fold,
-    verify_basis,
+    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, Wraps, fold, verify_basis,
 };
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
@@ -141,7 +140,6 @@ pub struct TestConfig {
     pub tus: Vec<String>,
     pub owned: Vec<String>,
     pub readonly: Vec<String>,
-    pub rebuilt: Vec<String>,
     pub policy: Option<String>,
     pub post_none: bool,
     pub xfail: Option<String>,
@@ -450,7 +448,7 @@ pub fn run_inline_case(
 
 /// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
 /// [`Wraps::Unwired`] the fold refuses every `Mixed` root, as main did before
-/// WP-300. Rebuilt paths come from the fixture's stated ownership.
+/// WP-300. The directories of `read_only` are read-only beside `dep`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case_wraps(
     name: &str,
@@ -462,7 +460,7 @@ pub fn run_inline_case_wraps(
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
-    rebuilt: &[&str],
+    read_only: &[&str],
 ) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -473,6 +471,17 @@ pub fn run_inline_case_wraps(
         expected_post.insert(k.to_owned(), v.as_bytes().to_vec());
     }
     let has_dep = pre_map.keys().any(|k| k.starts_with("dep/"));
+    // `dep` and the absolute target of a `dep/@@dirlink` ([`dirlinks`]): files
+    // reached through the link may be recorded at their real path (a module
+    // image's source, WP-298 N-1).
+    let mut readonly: Vec<String> = if has_dep {
+        let link =
+            pre_map.get("dep/@@dirlink").map(|t| String::from_utf8_lossy(t).into_owned());
+        std::iter::once("dep".to_owned()).chain(link.filter(|t| t.starts_with('/'))).collect()
+    } else {
+        Vec::new()
+    };
+    readonly.extend(read_only.iter().map(|path| (*path).to_owned()));
     let cfg = TestConfig {
         rule,
         state: expected_state.to_owned(),
@@ -480,17 +489,7 @@ pub fn run_inline_case_wraps(
         args: Vec::new(),
         tus: Vec::new(),
         owned: vec![".".to_owned()],
-        // `dep` and the absolute target of a `dep/@@dirlink` ([`dirlinks`]): files
-        // reached through the link may be recorded at their real path (a module
-        // image's source, WP-298 N-1).
-        readonly: if has_dep {
-            let link =
-                pre_map.get("dep/@@dirlink").map(|t| String::from_utf8_lossy(t).into_owned());
-            std::iter::once("dep".to_owned()).chain(link.filter(|t| t.starts_with('/'))).collect()
-        } else {
-            Vec::new()
-        },
-        rebuilt: rebuilt.iter().map(|path| (*path).to_owned()).collect(),
+        readonly,
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
@@ -679,10 +678,7 @@ fn run_pipeline_in(
     let mut readonly: Vec<Vec<u8>> = cfg.readonly.iter().map(|s| resolve_rel(s)).collect();
     readonly.sort();
     readonly.dedup();
-    let mut rebuilt: Vec<Vec<u8>> = cfg.rebuilt.iter().map(|s| resolve_rel(s)).collect();
-    rebuilt.sort();
-    rebuilt.dedup();
-    let ownership = Ownership { owned, readonly, rebuilt };
+    let ownership = Ownership { owned, readonly };
 
     let observers = build_observers(tree, &root_str, cfg, pre_files, cdb_raw)?;
     let mut by_abs: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
@@ -845,8 +841,7 @@ fn run_pipeline_in(
     // Fold round-0 facts into the basis.
     let r0_table = MemShards { items: r0_shards };
     // WP-193 K2: every owned input of every shard must carry its readings.
-    let mut fold_opts =
-        FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
     fold_opts.policy = policy.clone();
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
@@ -1007,8 +1002,7 @@ fn run_pipeline_in(
 
     // Verify basis against round-1 shards (checks section 41 `consulted` too!).
     let r1_table = MemShards { items: r1_shards };
-    let mut verify_opts =
-        FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
     verify_opts.policy = policy.clone();
     let verify_basis_observers = match verify_basis(
         &fold_out.basis,
@@ -1342,7 +1336,6 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
     let mut tus: Vec<String> = Vec::new();
     let mut owned: Vec<String> = Vec::new();
     let mut readonly: Vec<String> = Vec::new();
-    let mut rebuilt: Vec<String> = Vec::new();
     let mut policy: Option<String> = None;
     let mut post_none = false;
     let mut xfail: Option<String> = None;
@@ -1363,7 +1356,6 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
             "tu" => tus.push(v.to_owned()),
             "owned" => owned.push(v.to_owned()),
             "readonly" => readonly.push(v.to_owned()),
-            "rebuilt" => rebuilt.push(v.to_owned()),
             "policy" => policy = Some(v.to_owned()),
             "post" if v == "none" => post_none = true,
             "xfail" => xfail = Some(v.to_owned()),
@@ -1408,7 +1400,6 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
         tus,
         owned,
         readonly,
-        rebuilt,
         policy,
         post_none,
         xfail,

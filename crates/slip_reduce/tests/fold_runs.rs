@@ -17,8 +17,7 @@ use slip_model::migrate::{
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps,
-    fold,
+    FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps, fold,
 };
 
 const FILE: &[u8] = b"/src/m.h";

@@ -38,12 +38,12 @@ fn run_until(
     let header = format!("{definitions}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut inputs = vec![("def.h", header.as_str()), ("gen.inc", generated)];
     inputs.extend_from_slice(files);
-    let rebuilt = root.join("src/gen.inc");
+    let generated_file = root.join("src/gen.inc");
     let declared = root.join("declared");
     let mut options = vec![
         "--site-ladders",
-        "--rebuilt",
-        rebuilt.to_str().unwrap(),
+        "--readonly",
+        generated_file.to_str().unwrap(),
         "--declared",
         declared.to_str().unwrap(),
     ];
@@ -289,7 +289,7 @@ fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_
         } else {
             (
                 run(&root, FN, &format!("{CALL}\n{generated}"), "", &[], false),
-                "S1g\trebuilt_opening\tlegacy::Name(int)\t",
+                "S1\tdependency\tlegacy::Name(int)\t",
             )
         };
         stayed(&root, &result);
@@ -384,7 +384,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
 #[test]
 fn wp511_banked_alias_survives_a_second_pass() {
     let root = test_root("wp511-banked-alias");
-    let rebuilt = root.join("src/gen.inc");
+    let generated_file = root.join("src/gen.inc");
     let declared = root.join("declared");
     let source = "namespace acme { using S=int; }\n\
                   namespace legacy { struct S; int other(){return 0;} }\n\
@@ -402,8 +402,8 @@ fn wp511_banked_alias_survives_a_second_pass() {
             "--site-ladders",
             "--passes",
             "2",
-            "--rebuilt",
-            rebuilt.to_str().unwrap(),
+            "--readonly",
+            generated_file.to_str().unwrap(),
             "--declared",
             declared.to_str().unwrap(),
         ],
@@ -437,14 +437,14 @@ fn wp511_banked_alias_survives_a_second_pass() {
     );
 }
 
-/// Pass 2 moves `f`, and the rebuilt file needs its old spelling. With `keyed`
+/// Pass 2 moves `f`, and the read-only file needs its old spelling. With `keyed`
 /// a type in the key of `f` has moved in pass 1, and the last gate refuses the
 /// created names of pass 2 (a limit of WP-610). Else `wrap.cpp` has a call that
 /// pass 2 writes for a function of pass 1.
 fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, PathBuf, Value) {
     let root = test_root(tag);
     let declared = root.join("declared");
-    let rebuilt = root.join("src/gen.inc");
+    let generated_file = root.join("src/gen.inc");
     let wrap = "namespace acme { using S=int; }\n\
                 namespace legacy { struct S; int other(){return 0;} }\n\
                 int main(){return legacy::other();}\n";
@@ -481,8 +481,8 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
             "--site-ladders",
             "--passes",
             "2",
-            "--rebuilt",
-            rebuilt.to_str().unwrap(),
+            "--readonly",
+            generated_file.to_str().unwrap(),
             "--declared",
             declared.to_str().unwrap(),
         ],
@@ -681,7 +681,7 @@ fn wp511_written_records_of_another_build_are_never_read() {
     let mut command = proc::tool("sh");
     command.args(["-c", script, "sh"]).args([&store, &root.join("record")]).arg(&name);
     command.arg(slip_bin()).args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    command.args(["--judge-rounds", "10", "--site-ladders", "--rebuilt"]).arg(src.join("gen.inc"));
+    command.args(["--judge-rounds", "10", "--site-ladders", "--readonly"]).arg(src.join("gen.inc"));
     for (flag, path) in [
         ("--policy", root.join("policy")),
         ("--db", src.join("compile_commands.json")),

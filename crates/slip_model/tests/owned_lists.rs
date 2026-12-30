@@ -719,10 +719,10 @@ fn owned_list_corruption_and_truncation_sweep() {
 }
 
 // ---------------------------------------------------------------------------
-// Standalone Ownership v3 blob (spec/edits.md §2.1, spec/exec.md §5.2)
+// Standalone Ownership blob (spec/edits.md §2.1, spec/exec.md §5.2)
 
 #[test]
-fn ownership_v3_blob_round_trip_and_invariants() {
+fn ownership_blob_round_trip_and_invariants() {
     let o1 = Ownership { owned: vec![b"/src".to_vec()], readonly: Vec::new() };
     o1.validate().unwrap();
     let b1 = o1.to_bytes();
@@ -731,7 +731,6 @@ fn ownership_v3_blob_round_trip_and_invariants() {
     let o2 = Ownership {
         owned: vec![b"/a".to_vec(), b"/b".to_vec()],
         readonly: vec![b"/a/dep".to_vec()],
-        rebuilt: vec![b"/build/gen".to_vec()],
     };
     o2.validate().unwrap();
     let b2 = o2.to_bytes();
@@ -742,7 +741,7 @@ fn ownership_v3_blob_round_trip_and_invariants() {
     trailing.push(0);
     assert_eq!(Ownership::from_bytes(&trailing).unwrap_err().kind, ErrorKind::Malformed);
 
-    // Invariants: empty owned, non-canonical, unsorted, overlap, rebuilt = "/".
+    // Invariants: empty owned, non-canonical, unsorted, overlap.
     let bad_cases = [
         (Ownership { owned: vec![], readonly: vec![] }, "owned is empty"),
         (Ownership { owned: vec![b"rel".to_vec()], readonly: vec![] }, "not a canonical"),
@@ -754,26 +753,10 @@ fn ownership_v3_blob_round_trip_and_invariants() {
             Ownership { owned: vec![b"/a".to_vec()], readonly: vec![b"/a".to_vec()] },
             "readonly entry is also in owned",
         ),
-        (
-            Ownership {
-                owned: vec![b"/a".to_vec()],
-                readonly: vec![],
-                rebuilt: vec![b"/".to_vec()],
-            },
-            "rebuilt entry is /",
-        ),
-        (
-            Ownership {
-                owned: vec![b"/a".to_vec()],
-                readonly: vec![b"/b".to_vec()],
-                rebuilt: vec![b"/b".to_vec()],
-            },
-            "rebuilt entry is also in readonly",
-        ),
     ];
     for (bad, substr) in bad_cases {
         let mut e = Encoder::new();
-        for list in [&bad.owned, &bad.readonly, &bad.rebuilt] {
+        for list in [&bad.owned, &bad.readonly] {
             e.count(list.len());
             for p in list {
                 e.bytes(p);

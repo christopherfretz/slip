@@ -70,14 +70,14 @@ fn parse_args_and_build_slip_args() {
     assert!(shown.windows(2).any(|w| w == ["--format", "json"]));
     assert!(shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/src/llvm")]));
     assert!(shown.windows(2).any(|w| w == ["--owned", &format!("{dir}/src/llvm/lib/ObjCopy")]));
-    assert!(shown.windows(2).any(|w| w == ["--rebuilt", &format!("{dir}/build")]));
+    assert!(shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/build")]));
     assert!(!shown.iter().any(|s| s.contains("unittests/ObjCopy")));
     assert!(!shown.iter().any(|s| s == "--unlisted-readonly"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn own_g1_llvm_owned_all_and_explicit_rebuilt_and_unlisted_readonly() {
+fn own_g1_llvm_owned_all_and_a_part_of_the_build_and_unlisted_readonly() {
     let root = temp_corpus_root("explicit");
     let layout = Layout::new(&root, "llvm");
     std::fs::create_dir_all(&layout.build).unwrap();
@@ -87,15 +87,15 @@ fn own_g1_llvm_owned_all_and_explicit_rebuilt_and_unlisted_readonly() {
     let args = build_slip_args(&corpus, &layout, &opts).unwrap();
     let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     assert!(shown.windows(2).any(|w| w == ["--owned", &format!("{dir}/src/llvm")]));
-    assert!(shown.windows(2).any(|w| w == ["--rebuilt", &format!("{dir}/build")]));
+    assert!(shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/build")]));
     assert!(!shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/src/llvm")]));
 
     let (corpus, opts) = parse_args(&strs(&[
         "llvm",
         "--owned",
         "src/llvm",
-        "--rebuilt",
-        "build",
+        "--owned",
+        "build/gen",
         "--readonly",
         "build/_deps",
         "--unlisted-readonly",
@@ -105,17 +105,37 @@ fn own_g1_llvm_owned_all_and_explicit_rebuilt_and_unlisted_readonly() {
     let args = build_slip_args(&corpus, &layout, &opts).unwrap();
     let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     assert!(shown.windows(2).any(|w| w == ["--owned", &format!("{dir}/src/llvm")]));
-    assert!(shown.windows(2).any(|w| w == ["--rebuilt", &format!("{dir}/build")]));
+    assert!(shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/build")]));
+    assert!(shown.windows(2).any(|w| w == ["--owned", &format!("{dir}/build/gen")]));
     assert!(shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/build/_deps")]));
     assert!(shown.iter().any(|s| s == "--unlisted-readonly"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// WP-254 FR1 (SF4a): when `<corpus>/build` does not exist on disk and `--rebuilt` is
-/// omitted, `build_slip_args` must NOT emit `--rebuilt <corpus>/build` (which `slip` would
-/// reject as a nonexistent directory).
+/// `<corpus>/build` is listed once: not again by default when `--owned` or `--readonly`
+/// names it (`slip` refuses one path in both lists).
 #[test]
-fn own_g1_omits_default_rebuilt_when_build_dir_absent() {
+fn own_g1_a_named_build_directory_is_not_listed_again() {
+    let root = temp_corpus_root("named-build");
+    let layout = Layout::new(&root, "demo");
+    std::fs::create_dir_all(&layout.build).unwrap();
+    let build = layout.build.display().to_string();
+    for (flag, path) in [("--owned", "build"), ("--readonly", "build"), ("--readonly", &*build)] {
+        let argv = strs(&["demo", "--from", "a", "--to", "b", "--owned", "src", flag, path]);
+        let (corpus, opts) = parse_args(&argv).unwrap();
+        let args = build_slip_args(&corpus, &layout, &opts).unwrap();
+        let at: Vec<usize> = (0..args.len()).filter(|&i| args[i] == *build).collect();
+        assert_eq!(at.len(), 1, "{flag} {path}: {args:?}");
+        assert_eq!(args[at[0] - 1], *flag);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// WP-254 FR1 (SF4a): when `<corpus>/build` does not exist on disk, `build_slip_args` must
+/// NOT emit `--readonly <corpus>/build` (which `slip` would reject as a nonexistent
+/// directory).
+#[test]
+fn own_g1_omits_the_build_directory_when_absent() {
     let root = temp_corpus_root("no-build");
     let layout = Layout::new(&root, "llvm");
     std::fs::create_dir_all(&layout.src).unwrap();
@@ -125,19 +145,18 @@ fn own_g1_omits_default_rebuilt_when_build_dir_absent() {
     let args = build_slip_args(&corpus, &layout, &opts).unwrap();
     let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     assert!(
-        !shown.iter().any(|s| s == "--rebuilt"),
-        "must not emit --rebuilt when <corpus>/build does not exist: {shown:?}"
+        !shown.contains(&layout.build.display().to_string()),
+        "must not list <corpus>/build when it does not exist: {shown:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// WP-254 FR1 (SF4b): relative paths for ALL three lists (`--owned`, `--readonly`,
-/// `--rebuilt`) resolve under `<corpus>` by one unified rule documented in `USAGE`, so
-/// `--rebuilt build --readonly build/_deps` resolves `<corpus>/build/_deps` cleanly.
+/// WP-254 FR1 (SF4b): relative paths for both lists (`--owned`, `--readonly`) resolve
+/// under `<corpus>` by one rule documented in `USAGE`.
 #[test]
-fn own_g1_relative_paths_resolve_under_corpus_dir_for_all_lists() {
+fn own_g1_relative_paths_resolve_under_corpus_dir_for_both_lists() {
     assert!(
-        USAGE.contains("--owned, --readonly, and --rebuilt"),
+        USAGE.contains("--owned and --readonly resolve under"),
         "USAGE must document the unified path-resolution rule:\n{USAGE}"
     );
     let root = temp_corpus_root("unified-rel");
@@ -151,7 +170,7 @@ fn own_g1_relative_paths_resolve_under_corpus_dir_for_all_lists() {
         "acme",
         "--owned",
         "src/lib",
-        "--rebuilt",
+        "--readonly",
         "build",
         "--readonly",
         "build/_deps",
@@ -160,7 +179,7 @@ fn own_g1_relative_paths_resolve_under_corpus_dir_for_all_lists() {
     let args = build_slip_args(&corpus, &layout, &opts).unwrap();
     let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     assert!(shown.windows(2).any(|w| w == ["--owned", &format!("{dir}/src/lib")]), "{shown:?}");
-    assert!(shown.windows(2).any(|w| w == ["--rebuilt", &format!("{dir}/build")]), "{shown:?}");
+    assert!(shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/build")]), "{shown:?}");
     assert!(
         shown.windows(2).any(|w| w == ["--readonly", &format!("{dir}/build/_deps")]),
         "{shown:?}"

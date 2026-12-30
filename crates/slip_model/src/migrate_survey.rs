@@ -2735,7 +2735,7 @@ impl OwnedRefsFact {
     }
 }
 
-/// Validates built-in survey fact rows (`16..=29`).
+/// Validates built-in survey fact rows (`16..=27` and 29).
 pub(crate) fn validate_survey_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error> {
     match kind {
         FACT_KIND_SIGNATURES => {

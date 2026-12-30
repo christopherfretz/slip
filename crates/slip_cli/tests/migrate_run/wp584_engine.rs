@@ -449,7 +449,7 @@ fn no_image(
     (root, summary)
 }
 
-/// Runs the control. `gen.inc`, if there is one, is made anew by the build.
+/// Runs the control. `gen.inc`, if there is one, is made by the build and read-only.
 fn generated_image(
     rounds: &str,
     tag: &str,
@@ -459,9 +459,9 @@ fn generated_image(
 ) -> (case_scratch::Scratch, Value) {
     let root = test_root(tag);
     let generated = root.join("src/gen.inc");
-    let rebuilt = ["--judged-control", "--rebuilt", generated.to_str().unwrap()];
+    let read_only = ["--judged-control", "--readonly", generated.to_str().unwrap()];
     let has = extra.iter().any(|(path, _)| *path == "gen.inc");
-    let options = if has { &rebuilt[..] } else { JUDGED };
+    let options = if has { &read_only[..] } else { JUDGED };
     let summary = run_with_standard(&root, rounds, main, policy, extra, options, "c++23");
     (root, summary)
 }

@@ -577,8 +577,7 @@ fn raw_fact_invariance_all_13_survey_kinds() {
     // Fold with 3 genuinely different policies -> 3 distinct stay sets over identical raw facts.
     let fold_with = |fx: &SurveyFixture, pol: &str| {
         let h = SurveyHandle::new();
-        let mut opts =
-            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
         opts.policy = Policy::parse(pol).unwrap();
         opts.rules.push(Box::new(SurveyCollector::new(h)));
         fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap().stay_set.entries
@@ -2348,8 +2347,7 @@ fn survey_section_9_lists_unknown_operator_rows() {
 
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
-        let mut opts =
-            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
         opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
         let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
         let snap = handle.take().unwrap();
@@ -3042,8 +3040,7 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
             SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])], false);
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
-        let mut opts =
-            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
         opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
         opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
         let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts)

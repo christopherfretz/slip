@@ -2,7 +2,7 @@
 //! `spec/migrate.md` §10, work package WP-192).
 //!
 //! Runs round 0 alone: parses the selected observers, extracts raw facts
-//! (`1..=6`, `16..=29`, `32`, `33`) into content-addressed `FactBlob`s in shard section 40,
+//! (`1..=6`, `16..=27`, `29`, `32`, `33`) into content-addressed `FactBlob`s in shard section 40,
 //! folds to `<store>/basis.0`, writes the WP-166 census record
 //! `<store>/census.json`, and prints the 12-section survey report in text or
 //! `--format json`.
@@ -107,7 +107,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         .map_err(|e| Failure::Input(format!("census json: {e}")))?;
     write_store_file_atomic(&store, "census.json", census_json.as_bytes())?;
 
-    // Fold raw facts (`1..=6`, `16..=28`, `32`, `33`) into `basis.0`.
+    // Fold raw facts (`1..=6`, `16..=27`, `29`, `32`, `33`) into `basis.0`.
     let handle = SurveyHandle::new();
     let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;

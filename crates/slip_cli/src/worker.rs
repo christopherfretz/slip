@@ -110,7 +110,7 @@ pub struct MapTask {
     /// `job.base_image` is the same (`spec/edits.md` §8, M4; WP-464).
     kept_base_image: Option<(Digest, Digest, Arc<Overlay>)>,
     /// When set, the map job runs the M4-S0 migration survey under this rule
-    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=29`, `32`, `33`) are
+    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=27`, `29`, `32`, `33`) are
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
@@ -963,7 +963,7 @@ fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
 /// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
 /// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
-/// `16..=29`, `32`, `33`) reusing that digest output, publishes content-addressed
+/// `16..=27`, `29`, `32`, `33`) reusing that digest output, publishes content-addressed
 /// `FactBlob`s to `store`, and writes section 40 (`facts`), `digests`,
 /// `names`, and the survey counters on an `ok` shard, with section 65 (`made_by`):
 /// this process's own image and the job's `Ownership` blob `files_id` (design 254r2

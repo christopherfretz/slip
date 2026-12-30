@@ -239,7 +239,7 @@ fn assert_parts(error: &str, parts: &[&str]) {
 #[test]
 fn an_entry_with_a_control_character_is_refused() {
     for bad in ["build/a\nb.inc", "build/a\u{7f}.inc", "build/a\t.inc"] {
-        let problems = check_entries(&strings(&[bad]), &[], &[], &[], &[]);
+        let problems = check_entries(&strings(&[bad]), &[], &[], &[]);
         assert_eq!(problems.len(), 1, "{bad:?}: {problems:?}");
     }
 }

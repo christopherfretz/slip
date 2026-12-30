@@ -4,7 +4,7 @@
 //!
 //! Pure over model types: no Kiln dependency. Plugs [`SurveyCollector`] into
 //! `slip_reduce::fold::fold` via [`FoldRule`] (consuming WP-192's raw fact
-//! kinds `16..=28` in one streaming pass without modifying `fold.rs`), then
+//! kinds `16..=27` in one streaming pass without modifying `fold.rs`), then
 //! builds the 12-section [`SurveyReport`] in both deterministic human-readable
 //! text and `--format json` (`format: "slip.survey.v1"`).
 
@@ -43,7 +43,7 @@ pub const CENSUS_JSON_FORMAT: &str = "slip.census.v1";
 pub const CENSUS_SAMPLE_OBSERVERS: usize = 5;
 
 // ---------------------------------------------------------------------------
-// SurveyCollector: pluggable FoldRule ingesting WP-192 raw facts (16..=28)
+// SurveyCollector: pluggable FoldRule ingesting WP-192 raw facts (16..=27)
 
 const SURVEY_FACT_KINDS: &[u64] = &[
     FACT_KIND_SIGNATURES,
@@ -130,7 +130,7 @@ impl SurveyHandle {
     }
 }
 
-/// Pluggable [`FoldRule`] that ingests WP-192's raw facts (`16..=28`) during
+/// Pluggable [`FoldRule`] that ingests WP-192's raw facts (`16..=27`) during
 /// `slip_reduce::fold::fold` without adding any stay reasons of its own.
 #[derive(Debug)]
 pub struct SurveyCollector {

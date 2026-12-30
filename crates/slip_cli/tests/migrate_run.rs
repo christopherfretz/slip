@@ -2650,6 +2650,8 @@ mod wp584_readers;
 #[path = "migrate_run/wp603_proposals.rs"]
 mod wp603_proposals;
 
+#[path = "migrate_run/generated_files.rs"]
+mod generated_files;
 #[path = "migrate_run/skipped_includes.rs"]
 mod skipped_includes;
 #[path = "migrate_run/wp438_diagnostics.rs"]

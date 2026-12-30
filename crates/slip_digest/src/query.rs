@@ -1134,7 +1134,7 @@ pub fn is_made_guide(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> bool {
 /// Whether declarations of `kind` have no ownership row of their own:
 /// using-shadows and what is keyed by its content. A plan reads its units
 /// from those rows, so it moves such a declaration only with the text
-/// around it. (The rows of a rebuilt root's all stay.)
+/// around it.
 #[must_use]
 pub fn no_ownership_row(kind: DeclKind) -> bool {
     matches!(
