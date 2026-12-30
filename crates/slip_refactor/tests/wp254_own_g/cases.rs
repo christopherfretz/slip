@@ -13,7 +13,7 @@ use slip_model::migrate::local_unit_key;
 /// The fold of `r`'s facts under `Derived::Wired` (no `S1g`).
 fn wired(r: &Done) -> FoldOutput {
     let mut opts =
-        FoldOptions::new(r.fx.rule.clone(), r.fx.ownership.clone(), Wraps::Wired, Derived::Wired);
+        FoldOptions::new(r.fx.rule.clone(), r.fx.ownership.clone(), Wraps::Wired);
     fold(&r.fx.shards, &r.fx.store.blobs, &r.fx.files_map, &mut opts)
         .unwrap_or_else(|e| panic!("fold under Derived::Wired: {e}"))
 }
@@ -827,9 +827,9 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
         let q = if p == "macro_nested" { "legacy::inner" } else { "legacy" };
         match p {
             "instantiation" => Differential {
-                only_rebuilt: vec![],
+                only_
                 only_owned: BTreeSet::new(),
-                local_only_rebuilt: vec![],
+                local_only_
             },
             _ => Differential {
                 only_rebuilt: vec![format!("{q}::KE"), format!("{q}::ka"), format!("{q}::kb")],
@@ -918,7 +918,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
     assert_eq!(
         d,
         Differential {
-            only_rebuilt: vec![],
+            only_
             only_owned: names(&[
                 "<scoped> legacy::(anonymous namespace)::(anonymous namespace)::o"
             ]),

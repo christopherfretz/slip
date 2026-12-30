@@ -4851,7 +4851,7 @@ using namespace legacy::fs;
         use slip_kiln::ParseOptions;
         use slip_kiln::tree::Tree;
         use slip_reduce::Shards;
-        use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+        use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 
         use crate::case_scratch::Scratch;
         use crate::relocate::blocks::plan_blocks;

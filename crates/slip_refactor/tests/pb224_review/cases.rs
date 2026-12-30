@@ -205,7 +205,7 @@ fn pb_review_e2e_tu_local_at() {
     let fx = Fixture::build(tag, &files, &obs);
     let fold_with = |policy: &str| {
         let mut opts =
-            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired);
         opts.policy = Policy::parse(policy).unwrap();
         fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
     };
@@ -276,7 +276,7 @@ fn pb_review_e2e_tu_local_ids_share_header_text() {
         let tag = format!("pb_rev_e2e_sp_keep_{}", keep.trim_start_matches('/').replace('.', "_"));
         let fx = Fixture::build(&tag, &files, &obs);
         let mut opts =
-            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired);
         opts.policy = Policy::parse("stay legacy::sp\n").unwrap();
         let ids = locals(&fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts).unwrap());
         // Two unit ids: a.cpp's (its first declaration is a.cpp's) and the header's
@@ -339,7 +339,7 @@ fn rb_locals(out: &FoldOutput) -> Vec<(String, Digest)> {
 }
 
 fn rb_fold(fx: &Fixture, policy: &str) -> Result<FoldOutput, String> {
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired);
     opts.policy = Policy::parse(policy).unwrap();
     fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts).map_err(|e| e.to_string())
 }

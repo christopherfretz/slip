@@ -25,7 +25,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Observer, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::rejected::{SPELL_NOTE, SpellRejected};
 use slip_refactor::relocate::requalify::{
@@ -1124,7 +1124,7 @@ fn run_planned(
             .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps, Derived::Unwired);
+    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps);
     opts.policy = policy;
     opts.physical_only = physical_only;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();

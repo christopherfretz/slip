@@ -23,7 +23,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    Derived, FoldError, FoldOptions, FoldOutput, PolicyTargetForm, Wraps, check_ties, fold,
+    FoldError, FoldOptions, FoldOutput, PolicyTargetForm, Wraps, check_ties, fold,
 };
 use slip_refactor::relocate::{
     BlobSink, ObserverFacts, digest_options, extract_facts, extract_facts_from_digest,
@@ -209,7 +209,7 @@ impl Fixture {
     /// Fold options for this fixture: the rule and the ownership its map ran
     /// with (WP-193 K3: completeness is not optional).
     fn opts(&self) -> FoldOptions {
-        FoldOptions::new(rule(), self.ownership.clone(), Wraps::Wired, Derived::Unwired)
+        FoldOptions::new(rule(), self.ownership.clone(), Wraps::Wired)
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -7425,7 +7425,7 @@ fn own_g_h_m_checks_rebuilt_roots() {
     // 2. Under Derived::Wired: `gen_mover` is NOT held by S1g, so `gen_mover` is a mover in an
     //    unedited rebuilt root opening -> `plan_unit` MUST fail closed with `h_violation`.
     let mut opts_wired =
-        FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
+        FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
     let out_wired = fx.fold_with(&mut opts_wired).expect("fold under Derived::Wired");
     assert_eq!(own_g_reasons(&out_wired, &k), None, "Wired must not hold gen_mover as S1g");
     let err =
@@ -7841,7 +7841,7 @@ fn own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g() {
     let plan = fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("plan");
     assert_eq!(plan.edits.insertions.len(), 2, "the run of `q` is wrapped");
 
-    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
+    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
     let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");
     assert_eq!(own_g_reasons(&out, &k_q), None, "Wired releases legacy::q()");
 }
@@ -7879,7 +7879,7 @@ fn own_g_rebuilt_macro_spelled_opening_h_check_sees_root() {
     assert_eq!(own_g_reasons(&out, &k_g), Some(&[StayReason::S1gGenerated][..]));
     fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("S1g satisfies H-M");
 
-    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
+    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
     let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");
     assert_eq!(own_g_reasons(&out, &k_g), None, "Wired must not hold g");
     let err = fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).unwrap_err();

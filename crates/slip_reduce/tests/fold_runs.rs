@@ -17,7 +17,7 @@ use slip_model::migrate::{
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    Derived, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps,
+    FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps,
     fold,
 };
 
@@ -220,7 +220,7 @@ fn put_beside(
 }
 
 fn opts() -> FoldOptions {
-    FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired)
+    FoldOptions::new(rule(), no_owned(), Wraps::Wired)
 }
 
 /// Folds one observer's view: `ents` and `openings` of `FILE`.
@@ -979,7 +979,7 @@ fn unwired_writes_no_runs_and_no_kind41() {
         )],
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![b])))] };
-    let mut o = FoldOptions::new(rule(), no_owned(), Wraps::Unwired, Derived::Unwired);
+    let mut o = FoldOptions::new(rule(), no_owned(), Wraps::Unwired);
     let out = fold(&shards, &store, &NoFiles, &mut o).unwrap();
     assert!(runs_at(&out, 0).is_empty());
     assert_eq!(

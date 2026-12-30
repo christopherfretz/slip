@@ -27,7 +27,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    BlobStore, Derived, FileSource, FoldOptions, Wraps, fold, observers_to_remap,
+    BlobStore, FileSource, FoldOptions, Wraps, fold, observers_to_remap,
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
 
@@ -316,7 +316,7 @@ fn move_two_observers_one_claim() {
         &TestShards(r0),
         &store,
         &mem_files,
-        &mut FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired),
+        &mut FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired),
     )
     .unwrap();
 
@@ -679,7 +679,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let mem_files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
 
     let policy_s = Policy::parse("stay legacy::s()").unwrap();
-    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired);
     opts0.policy = policy_s.clone();
     let basis0 = fold(&r0_shards, &store, &mem_files, &mut opts0).unwrap();
 
@@ -725,7 +725,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     );
 
     // Pinning `m` changes basis0 -> basis1; `observers_to_remap` MUST schedule `obs` for remapping!
-    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired);
     opts1.policy = policy_s;
     opts1.pins = vec![key_m];
     let basis1 = fold(&r0_shards, &store, &mem_files, &mut opts1).unwrap();
@@ -1678,7 +1678,7 @@ fn a8_wrap_refuses_without_its_closed_group() {
             .collect(),
     );
     let mut fold_options =
-        FoldOptions::new(rule(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+        FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
     fold_options.policy = Policy::parse("stay legacy::stay()\n").unwrap();
     let folded =
         fold(&TestShards(vec![(obs.id, shard.to_bytes())]), &store, &mem_files, &mut fold_options)
