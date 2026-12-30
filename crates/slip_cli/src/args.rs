@@ -61,11 +61,9 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [the options of rename above, without --from, --to and --kind]
                   several renames in one run: one map, one image, one judgment; all are written or
                   none. A line is `rename <qualified name> <identifier> [function|variable|class]`,
-                  a `#` comment or empty; a steps file of `slip migrate run` can be given as it is
-                  only if every line of it is one of these. Every name is as in the source before
-                  the run. Refused before any work: two lines with one old name or one new
-                  identifier, and a new identifier that is the last part of an old name.
-                  Namespaces are not taken.
+                  a `#` comment or empty. Every name is as in the source before the run. Refused
+                  before any work: two lines with one old name or one new identifier, and a new
+                  identifier that is the last part of an old name. Namespaces are not taken.
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
                   [--report <file>] [--allow-unparsed] [--residue-ext <list>]
