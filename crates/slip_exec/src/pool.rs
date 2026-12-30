@@ -938,13 +938,7 @@ impl Coordinator<'_> {
             Ok(None) => return Err(format!("Done names shard {id}, which is not in the store")),
             Err(e) => return Err(format!("Done names shard {id}, which cannot be read: {e}")),
         };
-        match content_id(&bytes) {
-            Ok(got) if got == *id => {}
-            Ok(got) => return Err(format!("Done names shard {id}, but the store holds {got}")),
-            Err(e) => return Err(format!("Done names shard {id}, which is not valid: {e}")),
-        }
-        let shard =
-            Shard::from_bytes(&bytes).map_err(|e| format!("shard {id} is not valid: {e}"))?;
+        let shard = named_shard(&bytes, id)?;
         if shard.observer != *observer || shard.phase != self.phase || shard.round != self.round {
             return Err(format!("shard {id} is not for this observer, phase and round"));
         }
@@ -1411,4 +1405,105 @@ fn read_tail(path: &Path, n: u64) -> String {
     let mut buf = Vec::new();
     let _ = f.take(n).read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// The shard in `bytes`, if they are a valid `SHRD` with the content id `id`, from one
+/// decode (WP-1013).
+fn named_shard(bytes: &[u8], id: &Digest) -> Result<Shard, String> {
+    let other = |got| format!("Done names shard {id}, but the store holds {got}");
+    match Shard::from_bytes_with_id(bytes) {
+        Ok((shard, got)) if got == *id => Ok(shard),
+        Ok((_, got)) => Err(other(got)),
+        // A valid file of another kind has an id too.
+        Err(e) => Err(match content_id(bytes) {
+            Ok(got) if got == *id => format!("shard {id} is not valid: {e}"),
+            Ok(got) => other(got),
+            Err(e) => format!("Done names shard {id}, which is not valid: {e}"),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::declared::Declared;
+
+    use super::*;
+
+    fn shard() -> Shard {
+        Shard {
+            observer: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 0,
+            outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
+            inputs: None,
+            counters: vec![],
+            digests: None,
+            verdict: None,
+            edits: None,
+            binding: None,
+            rule_use: None,
+            spellings: None,
+            names: None,
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: None,
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            spelling_answers: None,
+            symbols: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
+            token_homes: None,
+            by_outcome: None,
+            causes: None,
+            blame: None,
+            one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
+            base_image: None,
+        }
+    }
+
+    /// WP-1013: the shard and every error are those of the two decodes that §5.2 had
+    /// before: the content id of any kind of file first, then the shard.
+    #[test]
+    fn s5_2_one_decode_checks_a_named_shard_as_two_did() {
+        let two = |bytes: &[u8], id: &Digest| {
+            match content_id(bytes) {
+                Ok(got) if got == *id => {}
+                Ok(got) => return Err(format!("Done names shard {id}, but the store holds {got}")),
+                Err(e) => return Err(format!("Done names shard {id}, which is not valid: {e}")),
+            }
+            Shard::from_bytes(bytes).map_err(|e| format!("shard {id} is not valid: {e}"))
+        };
+        let shard = shard().to_bytes();
+        let other = Declared::new(vec![], vec![], vec![], vec![]).unwrap().to_bytes();
+        let (shard_id, other_id) = (content_id(&shard).unwrap(), content_id(&other).unwrap());
+        for (bytes, id, words) in [
+            (&shard[..], shard_id, None),
+            (&shard, other_id, Some("but the store holds")),
+            (&other, other_id, Some("is not valid")),
+            (&other, shard_id, Some("but the store holds")),
+            (&shard[..shard.len() - 1], shard_id, Some("which is not valid")),
+            (b"", shard_id, Some("which is not valid")),
+        ] {
+            let now = named_shard(bytes, &id);
+            assert_eq!(now, two(bytes, &id));
+            assert_eq!(now.as_ref().err().is_some(), words.is_some());
+            assert!(now.err().is_none_or(|e| e.contains(words.unwrap())));
+        }
+    }
 }

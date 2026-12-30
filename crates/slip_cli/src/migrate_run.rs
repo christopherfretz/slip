@@ -305,13 +305,24 @@ struct UnitRound {
 }
 
 impl UnitTrack {
-    fn decode_plan_shard(&mut self, round: u64, shard: Option<Vec<u8>>) -> Result<Option<Shard>> {
+    /// The map shard of `round` and its content id, from one decode (WP-1013). A run that
+    /// is `judged` names a file without an id as such.
+    fn decode_plan_shard(
+        &mut self,
+        round: u64,
+        shard: Option<Vec<u8>>,
+        judged: bool,
+    ) -> Result<Option<(Shard, Digest)>> {
         let Some(bytes) = shard else {
             self.map_failed("map_missing", "missing map shard".to_owned());
             return Ok(None);
         };
-        Shard::from_bytes(&bytes).map(Some).map_err(|e| {
-            Failure::Input(format!("migrate run: shard {} round {round}: {e}", self.observer))
+        Shard::from_bytes_with_id(&bytes).map(Some).map_err(|e| {
+            let no_id = judged.then(|| slip_model::formats::content_id(&bytes).err()).flatten();
+            Failure::Input(match no_id {
+                Some(e) => format!("migrate run: map shard id: {e}"),
+                None => format!("migrate run: shard {} round {round}: {e}", self.observer),
+            })
         })
     }
 
@@ -1015,13 +1026,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
-            let shard_id = judge_offers
-                .as_ref()
-                .and(shard_bytes.as_deref())
-                .map(slip_model::formats::content_id)
-                .transpose()
-                .map_err(|e| Failure::Input(format!("migrate run: map shard id: {e}")))?;
-            let Some(shard) = track.decode_plan_shard(round, shard_bytes)? else {
+            let judged = judge_offers.is_some();
+            let Some((shard, shard_id)) = track.decode_plan_shard(round, shard_bytes, judged)?
+            else {
                 unparsed += 1;
                 continue;
             };
@@ -1043,10 +1050,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .map_err(|e| Failure::Input(format!("{}: {e}", sites_file.display())))?;
                 let (sites, kept_past) =
                     crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
-                if let (Some(offers), Some(id)) = (&mut judge_offers, shard_id) {
+                if let Some(offers) = &mut judge_offers {
                     let path = sites_dir.join(format!("{}.judge", obs.id));
                     match fs::read(&path) {
-                        Ok(raw) => offers.add(&shard, id, &raw).map_err(Failure::Input)?,
+                        Ok(raw) => offers.add(&shard, shard_id, &raw).map_err(Failure::Input)?,
                         // This reader remains in the input set but offers no rung.
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                         Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
@@ -5519,7 +5526,7 @@ mod tests {
     #[test]
     fn missing_plan_shard_records_a_final_map_failure() {
         let mut missing = track();
-        assert!(missing.decode_plan_shard(1, None).unwrap().is_none());
+        assert!(missing.decode_plan_shard(1, None, true).unwrap().is_none());
         let report = unit_summary_json(&missing, false, None);
         assert_eq!(report.get("final_map_failed"), Some(&Value::Bool(true)));
         let reasons = Value::Array(vec![Value::Str("map_missing".to_owned())]);
@@ -5531,7 +5538,20 @@ mod tests {
         assert_eq!(rounds[0].get("map_failure"), Some(&Value::Str("missing map shard".to_owned())));
 
         let mut malformed = track();
-        assert!(malformed.decode_plan_shard(1, Some(Vec::new())).is_err());
+        // A file without an id, and one of another kind that has one.
+        let other = Declared::new(vec![], vec![], vec![], vec![]).unwrap();
+        let at = format!("migrate run: shard {} round 1: ", malformed.observer);
+        for (bytes, judged, words) in [
+            (Vec::new(), true, "migrate run: map shard id: "),
+            (Vec::new(), false, at.as_str()),
+            (other.to_bytes(), true, at.as_str()),
+        ] {
+            let Err(Failure::Input(message)) = malformed.decode_plan_shard(1, Some(bytes), judged)
+            else {
+                panic!("{words}: not refused");
+            };
+            assert!(message.starts_with(words), "{message}");
+        }
         assert!(malformed.final_refusal_reasons().unwrap().is_empty());
     }
 
