@@ -445,11 +445,11 @@ fn fresh_names(
             // of two entities cannot be told apart once both are A again.
             "another rename of the batch has the same old name in the reader"
         } else if declared.tokens().iter().any(|t| {
+            // In whatever file: alone, the rename has the rule for no reader.
             // One that is no rename's is not told apart: it counts for each.
-            let others = names.iter().any(|o| o.now != n.now && t.now == o.now.as_bytes());
-            !others && read.iter().any(|(path, _)| *path == t.file)
+            !names.iter().any(|o| o.now != n.now && t.now == o.now.as_bytes())
         }) {
-            "the reader reads a declared token of the rename"
+            "the rename has a declared token"
         } else {
             return facts;
         };
