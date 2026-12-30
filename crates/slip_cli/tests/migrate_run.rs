@@ -3872,10 +3872,14 @@ mod made_guide_unit;
 mod name_gaps;
 #[path = "migrate_run/openings_not_written.rs"]
 mod openings_not_written;
+#[path = "migrate_run/plan_gaps.rs"]
+mod plan_gaps;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
+#[path = "migrate_run/spelling_query.rs"]
+mod spelling_query;
 #[path = "migrate_run/static_init_5584.rs"]
 mod static_init_5584;
 #[path = "migrate_run/static_texts_5584.rs"]

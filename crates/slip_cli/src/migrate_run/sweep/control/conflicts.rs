@@ -21,6 +21,7 @@ use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
+use slip_reduce::fold::PlanGapKind;
 use slip_reduce::ladder::Piece;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
@@ -42,6 +43,9 @@ const TEXT: &str = "conflicts.txt";
 /// only around it.
 const NAMED: usize = 5;
 const AROUND: usize = 12;
+/// The class and the kind of what the plan was made without (WP-992).
+const PLAN: &str = "plan";
+const PLAN_KIND: &str = "unit_unknown";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -344,10 +348,12 @@ enum Class {
     Proof,
     NameText,
     Unattributed,
+    /// WP-992: a unit that the plan was made without.
+    Plan,
 }
 
-/// The classes that each list counts. One with an item of [`Class::NameText`] counts
-/// that too.
+/// The classes that each list counts. One with an item of [`Class::NameText`] or of
+/// [`Class::Plan`] counts that too.
 const CLASSES: [Class; 5] =
     [Class::Spelling, Class::Declaration, Class::Binding, Class::Proof, Class::Unattributed];
 
@@ -360,6 +366,7 @@ impl Class {
             Self::Proof => "proof",
             Self::NameText => NAME_TEXT,
             Self::Unattributed => "unattributed",
+            Self::Plan => PLAN,
         }
     }
 
@@ -368,7 +375,7 @@ impl Class {
     fn label(self) -> &'static str {
         match self {
             Self::Declaration | Self::Binding | Self::NameText => "conflict",
-            Self::Spelling | Self::Proof | Self::Unattributed => "gap",
+            Self::Spelling | Self::Proof | Self::Unattributed | Self::Plan => "gap",
         }
     }
 }
@@ -516,7 +523,8 @@ impl Row {
     }
 
     /// The same for each reader and in each plan, as long as the text before the
-    /// place is.
+    /// place is. But two commands can have one main file, and each that the plan was
+    /// made without is a cause of its own (WP-992).
     fn id(&self) -> String {
         let mut row = Encoder::new();
         row.str(self.class.name()).str(&self.kind).bool(self.at.is_some());
@@ -535,6 +543,9 @@ impl Row {
         // The movers tell collisions apart, whichever of the two an error names.
         if let Some(at) = self.declared.as_ref().filter(|_| self.class != Class::Declaration) {
             at.encode(&mut row);
+        }
+        if let Some(reader) = self.reader.as_ref().filter(|_| self.class == Class::Plan) {
+            row.digest(reader);
         }
         let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
         id.truncate(16);
@@ -591,6 +602,7 @@ impl Item {
     /// Why no line of the steps file accepts it.
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
+            Class::Plan => Some("the plan was made without the unit"),
             _ if self.not_parsed => Some("a reader of the item does not parse"),
             _ if self.readers.is_empty() => Some("the item is of the image and of no reader"),
             Class::Spelling => Some("the image does not parse at the place"),
@@ -1405,6 +1417,33 @@ impl Judged<'_> {
         refused.difference(&told).filter_map(row).collect()
     }
 
+    /// WP-992: a row for each unit that the plan was made without. A reader whose
+    /// survey was refused has it instead of the row that says it has no plan.
+    fn add_plan_gaps(&self, rows: &mut Vec<Row>) {
+        for gap in self.basis.plan_gaps {
+            let mut row = Row::new(None, Class::Plan, PLAN_KIND);
+            row.at = gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec()));
+            row.message = self.root.without(&gap.words);
+            if gap.kind == PlanGapKind::Observer {
+                row.reader = self.refused().contains(&gap.what).then_some(gap.what);
+                rows.retain(|row| row.reader != Some(gap.what) || row.kind != "map_failed");
+            } else {
+                row.subjects.insert(gap.what);
+            }
+            rows.push(row);
+        }
+    }
+
+    /// How many readers are known to read the file of a unit without a plan.
+    fn file_readers(&self, row: &Row) -> Option<(&'static str, Value)> {
+        let Some(At::File(path)) = row.at.as_ref().filter(|_| row.class == Class::Plan) else {
+            return None;
+        };
+        let path = self.root.whole(path);
+        let readers = self.basis.tracks.iter().filter(|t| t.inputs.contains(&path));
+        Some(("file_readers", json_u64(readers.count() as u64)))
+    }
+
     /// What a message calls an entity: never by its key.
     fn words_of(&self, key: &Digest, name: Option<String>) -> String {
         let name = name.or_else(|| self.name(key));
@@ -1519,7 +1558,8 @@ impl Judged<'_> {
                 out.push(row);
             }
         }
-        if items.is_empty() && out.is_empty() {
+        // A reader without a survey refuses each image, and its item says so.
+        if items.is_empty() && out.is_empty() && self.basis.refused_surveys.is_empty() {
             out.push(Row::new(None, Class::Unattributed, "not_publishable"));
         }
         out
@@ -1606,7 +1646,10 @@ impl Judged<'_> {
             let lines = self.plan.bindings.iter().filter(|b| b.entry.kind == PolicyKind::Stay);
             self.owned.contains(key) || lines.flat_map(|b| &b.units).any(|unit| unit == key)
         };
-        if self.image.1.contains(key) {
+        if self.basis.plan_gaps.iter().any(|gap| gap.what == *key) {
+            // The plan is made as if it stayed.
+            Some("stays")
+        } else if self.image.1.contains(key) {
             Some("moves")
         } else if self.table.resident(key).is_some() {
             Some("destination")
@@ -1755,6 +1798,7 @@ impl Judged<'_> {
         let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
         fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
         fields.push(("place", at));
+        fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
@@ -1887,6 +1931,7 @@ impl Judged<'_> {
                 rows.extend(self.rows(*id, &index, all.get(id))?);
             }
             rows.extend(self.digest_rows(&refused, &rows));
+            self.add_plan_gaps(&mut rows);
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
@@ -1895,7 +1940,10 @@ impl Judged<'_> {
             // The items, with the reasons against the image that none of `seen` names.
             let with_others = |seen: &[&Item]| {
                 let unparsed = seen.iter().any(|item| item.not_parsed);
-                let mut others = self.others(seen, unparsed, accepted);
+                // A unit without a plan hides no reason that names it.
+                let seen: Vec<_> =
+                    seen.iter().copied().filter(|item| item.row.class != Class::Plan).collect();
+                let mut others = self.others(&seen, unparsed, accepted);
                 // None of these is about the image, so they change no other item.
                 others.extend(self.openings());
                 locals(&mut others);
@@ -2041,6 +2089,12 @@ impl Judged<'_> {
         Ok((json_obj(fields), collisions, steps))
     }
 
+    /// The list of a run that has no image.
+    pub fn unjudged(&self) -> Result<Listed> {
+        let causes = self.causes(&[], (Overruled::default(), waive::Accepted::default()))?;
+        self.list(&causes, &BTreeSet::new())
+    }
+
     /// The end with a refused reader left, and the items `waived`.
     fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
         // Where the digest judges, each reader is told by itself (WP-984).
@@ -2067,9 +2121,12 @@ impl Judged<'_> {
         let by_digest = !causes.over.accepted.is_empty() || !causes.by_rule.is_empty();
         // Nobody else refuses it. A line about it would have no item.
         if causes.refused.is_empty() && by_digest && waivers.is_empty() {
-            // No plan that looks past a collision is published, and no image with stays
-            // that nobody declared (WP-980).
-            if self.p.trace.past.plans > 0 || !self.p.trace.gaps.is_empty() {
+            // No plan that looks past a collision is published, none with a gap (WP-992),
+            // and no image with stays that nobody declared (WP-980).
+            if self.p.trace.past.plans > 0
+                || !self.basis.plan_gaps.is_empty()
+                || !self.p.trace.gaps.is_empty()
+            {
                 return self.left(causes, &BTreeSet::new());
             }
             return Ok(Applied::Accepted(causes.by_rule, causes.over));
@@ -2125,8 +2182,8 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         json_u64(items.iter().filter(has).count() as u64)
     };
     let mut classes = CLASSES.map(|c| (c.name(), number("class", c.name()))).to_vec();
-    let name_text = (NAME_TEXT, number("class", NAME_TEXT));
-    classes.extend(Some(name_text).filter(|(_, n)| n.as_u64() != Some(0)));
+    let more = [NAME_TEXT, PLAN].map(|class| (class, number("class", class)));
+    classes.extend(more.into_iter().filter(|(_, n)| n.as_u64() != Some(0)));
     let numbers = [
         ("classes", json_obj(classes)),
         ("conflict", number("label", "conflict")),
@@ -2416,6 +2473,9 @@ fn words(list: &Value) -> String {
         let at = item.get("place").unwrap_or(&none);
         if at.get("file").is_some() {
             lines.push(format!("at {}", at_text(at)));
+        }
+        if let Some(count) = item.get("file_readers").and_then(Value::as_u64) {
+            lines.push(format!("{count} reader(s) read the file"));
         }
         if let Some(image) = at.get("image") {
             lines.push(format!("in the image {}", at_text(image)));

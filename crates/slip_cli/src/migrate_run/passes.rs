@@ -914,6 +914,7 @@ impl Frame {
             basis.request,
             &basis.args.run,
             &self.ladders,
+            basis.refused_surveys,
         )?;
         let identity = set.state == slip_model::editset::SetState::Refused
             && set.refusals.len() == 1

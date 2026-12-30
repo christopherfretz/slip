@@ -87,6 +87,7 @@ fn shard(kind: VerdictKind, fresh_name: Option<FreshName>) -> Shard {
         blame: None,
         one_sided_derived: None,
         outcome_digest: None,
+        spelling_answers: None,
         uncovered: None,
         fresh_name,
         base_image: None,

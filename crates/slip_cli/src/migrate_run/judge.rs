@@ -16,6 +16,7 @@ use slip_model::migrate::{ClassWaiver, WaiverStep};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
+use slip_reduce::fold::PlanGap;
 use slip_refactor::relocate::harness::{
     DirectiveContests, STRINGIZED_SPLIT_NOTE, pins_by_class_deferring, spell_class,
     spell_rejected_codes,
@@ -76,6 +77,8 @@ pub(super) struct Driver {
     waived: BTreeMap<Digest, Accepted>,
     /// Why the last search ended with nothing left to keep back (WP-919).
     pub(super) ended: Vec<String>,
+    /// What the front end said of the refuted names, with `--spelling-query ask`.
+    pub(super) spelling_query: super::spelling_query::Said,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -111,6 +114,7 @@ impl Default for Driver {
             name_text: None,
             waived: BTreeMap::new(),
             ended: Vec::new(),
+            spelling_query: super::spelling_query::Said::default(),
         }
     }
 }
@@ -418,6 +422,10 @@ pub(super) struct Basis<'a> {
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
+    /// WP-992: what the run could not plan, so that nothing is published.
+    pub plan_gaps: &'a [PlanGap],
+    /// The readers of them, which claim no edit.
+    pub refused_surveys: &'a BTreeSet<Digest>,
     pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
@@ -711,6 +719,7 @@ impl Basis<'_> {
             verdicts: true,
             moved: Some((&self.args.from, &self.args.to)),
             outcome_digest: self.args.outcome_digest != DigestUse::Off,
+            spelling_query: self.args.spelling_query,
         }
     }
 
@@ -759,6 +768,9 @@ impl Basis<'_> {
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
+        if self.args.spelling_query {
+            driver.spelling_query.add_round(self.store, &self.plan_id, round, self.selected);
+        }
         let Some((_, overlay)) = image.overlay_of() else {
             return Err(Failure::Input("migration judge is missing its overlay".into()));
         };
@@ -1417,6 +1429,8 @@ pub(super) mod tests {
             selected: &[],
             selection: &[],
             withheld: &BTreeSet::new(),
+            plan_gaps: &[],
+            refused_surveys: &BTreeSet::new(),
             rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,

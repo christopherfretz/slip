@@ -84,6 +84,7 @@ impl Mapped {
             image: Image::identity(),
             moved: Some(rule),
             outcome_digest: true,
+            spelling_query: false,
             symbols: None,
             limit: 64,
             locate: 16,

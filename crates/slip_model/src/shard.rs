@@ -185,6 +185,11 @@ pub struct Shard {
     /// only for phase `Verify`, and only if the run asks for it. A reader whose
     /// image does not parse has one too, and it is then unknown.
     pub outcome_digest: Option<crate::outcome_digest::OutcomeDigest>,
+    /// Section 61 (critical): which spellings the front end gives for the names
+    /// that the image refutes (`spec/landed/migrate/WP-985.md`); only for phase
+    /// `Verify`, status `Ok` or `Diagnosed`, and only if the run asks for it.
+    /// `None` reads as not asked.
+    pub spelling_answers: Option<crate::spelling_answers::SpellingAnswers>,
     /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),

@@ -519,9 +519,9 @@ fn wp827_limit_a_friend_function_of_a_read_only_file_ends_the_run() {
         let (code, said, summary) =
             run_switched(&root, "40", p.main, p.policy, p.files, options, |_| {}, switch);
         assert_eq!(code, 1, "{switch:?}: {said}");
-        assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{switch:?}: {said}");
-        let error = get_str(rows(&summary, "rounds").last().unwrap(), "fold_error");
-        assert_eq!(error, Some("observer_errors"), "{switch:?}: {said}");
+        // The run lists the file that has no plan, and publishes nothing (WP-992).
+        assert_eq!(get_str(&summary, "stop_reason"), Some("conflicts"), "{switch:?}: {said}");
+        assert_eq!(get_u64(&summary, "plan_gaps"), Some(1), "{switch:?}: {said}");
         let why = "unit legacy::f(const legacy::A &) under --from is declared in owned file";
         assert!(said.contains(why), "{switch:?}: {said}");
         same_value("c++20", &root, &summary, p.value);

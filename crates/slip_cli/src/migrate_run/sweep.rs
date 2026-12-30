@@ -326,6 +326,7 @@ pub(super) fn project(
     request: (Digest, &Transform),
     run: &RunArgs,
     ladders: &Ladders,
+    withheld: &BTreeSet<Digest>,
 ) -> Result<Reduced> {
     let claims =
         JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
@@ -340,7 +341,7 @@ pub(super) fn project(
             threads,
             None,
             Some(&claims),
-            None,
+            Some(withheld),
         )
     })
     .map_err(crate::transform::failure)
@@ -1941,11 +1942,14 @@ fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
     failed.map(|t| t.observer).collect()
 }
 
-/// Every reader has a survey, and each one with a plan has a pre-image to
-/// compare with.
+/// Every reader has a survey or is listed without one (WP-992), and each one with a
+/// plan has a pre-image to compare with.
 fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
     Ok(basis.selected.len() == basis.plan.observers.len()
-        && basis.tracks.iter().all(|t| t.round0_status == Status::Ok)
+        && basis
+            .tracks
+            .iter()
+            .all(|t| t.round0_status == Status::Ok || basis.refused_surveys.contains(&t.observer))
         && basis.pre_image_gaps(driver, err)?.is_subset(&unplanned(basis)))
 }
 

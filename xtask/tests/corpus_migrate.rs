@@ -7636,6 +7636,7 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         binding: None,
         rule_use: None,
         spellings: None,
+        spelling_answers: None,
         names: None,
         negatives: None,
         found: None,

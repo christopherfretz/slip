@@ -1820,7 +1820,10 @@ pluggable `FoldRule` implementations.
    header, phase (`map`), error diagnostics (`Outcome::status` / `errors`),
    presence of section 40 (`facts`) and rule equality. Any observer with error
    diagnostics fails the fold (`ObserverErrors`: `observer <file> has errors`,
-   naming each such observer and its first error; `09` §3.1). A missing shard
+   naming each such observer and its first error; `09` §3.1). A run that only
+   lists its causes goes on without an observer that the extract refused with
+   `unit_unknown`, and publishes nothing (WP-992,
+   `spec/landed/migrate/WP-992.md`). A missing shard
    or a shard lacking `facts` is an error (`MissingObserver`); a missing
    observer is never folded as "saw nothing".
 2. The engine records the observer set `observers` (sorted) and accumulates
@@ -2100,7 +2103,8 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
        (`ever_dependency && !ever_owned && ever_unit`). Any other key —
        including an unknown key on an otherwise-live row or an SF-I2 non-unit
        member (`ever_unit == false`) — fails the fold closed with
-       `FoldError::UnitUnknown` (`unit_unknown`). The fold never maps a
+       `FoldError::UnitUnknown` (`unit_unknown`), or is a plan gap (WP-992,
+       `spec/landed/migrate/WP-992.md`). The fold never maps a
        non-unit entity to its enclosing unit.
      - **Liveness:** under the current step's immutable stay-set snapshot `σ`
        (`Keyed(k)` stays iff `k ∈ stay_set`, otherwise moves; `Pinned` and
@@ -2178,7 +2182,8 @@ not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
 `outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
 the fold fails closed with
 `FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
-entity. A key no ownership entry names is not known to be a dependency, so
+entity. A run that lists its causes leaves the key out of `kept`, says so,
+and publishes nothing (WP-992, `spec/landed/migrate/WP-992.md`). A key no ownership entry names is not known to be a dependency, so
 it is checked as owned; the extract gives every key a friend tie names an
 entry (kind 1; a block-scope tie's ends are listed by the digest already), so a read-only one is exempt by its entry, never by a weaker
 guard (WP-192 review C2).
@@ -2223,7 +2228,8 @@ with `ever_owned == true` outside the stay set) MUST likewise appear as a
 `MemberUnit` or in `outside` in at least one `MembersFact`; otherwise the
 fold fails closed with `FoldError::MoverUnknown` (`fold: unit_unknown: owned
 moving unit …`): its uses would be requalified with nothing moving its
-text. Every kind is checked (WP-175 fix round 7, SF-G2): an entity is
+text. In a run that lists its causes the unit stays instead, and nothing is
+published (WP-992, `spec/landed/migrate/WP-992.md`). Every kind is checked (WP-175 fix round 7, SF-G2): an entity is
 exempt only when no observer's ownership entry has `is_unit` (§2.2, kind
 1), that is a class member whose unit is its class (`template <> template
 <> int S<int>::mt<int>(int)`, a member partial specialisation, a member
