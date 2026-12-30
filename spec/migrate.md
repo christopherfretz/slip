@@ -515,8 +515,8 @@ unit and another file includes it inside the opening (WP-988,
 and a reader from before it rejects a row that has the bit.
 `using_directive` is Kiln's declaration kind. The units are recorded apart from
 `members`: they change no disposition. One `(lo, hi, key)` carries one `flags`
-(the extract fails closed, `unit_unknown`, when two readings of one unit
-disagree). Two entries that differ in `scope` alone are two units.
+(the extract fails closed, `unit_unknown`, when two readings disagree). Two
+entries that differ in `scope` alone are two units.
 
 A unit **stays** iff its text stays: its root is `AllStayers`, or its span lies
 in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is

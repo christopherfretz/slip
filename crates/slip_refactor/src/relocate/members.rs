@@ -2493,14 +2493,15 @@ fn add_unnamed(
     st.unnamed_set.insert(UnnamedUnit { lo, hi, key, flags, scope });
 }
 
-/// An opening's `unnamed` list from its set: one entry per `(lo, hi, key, scope)`. Two readings
-/// that give one unit two sets of flags (a using-directive and not, TU-local and not)
+/// An opening's `unnamed` list from its set: one entry per `(lo, hi, key, scope)`, and one
+/// set of flags per `(lo, hi, key)`. Two readings that give it two (a using-directive and not, TU-local and not)
 /// cannot both be the unit, so the extract fails closed (design 232r §3.1).
 fn unnamed_list(set: BTreeSet<UnnamedUnit>, path: &[u8]) -> Result<Vec<UnnamedUnit>, String> {
     let mut out: Vec<UnnamedUnit> = Vec::with_capacity(set.len());
     for u in set {
         if let Some(prev) = out.last()
-            && (prev.lo, prev.hi, prev.key, &prev.scope) == (u.lo, u.hi, u.key, &u.scope)
+            && (prev.lo, prev.hi, prev.key) == (u.lo, u.hi, u.key)
+            && prev.flags != u.flags
         {
             return Err(format!(
                 "unit_unknown: unnamed_flags: in {}, the unnamed unit {} at {}..{} is read with \
@@ -3050,6 +3051,14 @@ mod tests {
             unnamed_list(uset(&[(0, 10, 9, 1), (0, 10, 10, 0), (20, 30, 9, 2)]), b"x.h").unwrap();
         assert_eq!(ok.len(), 3);
         let err = unnamed_list(uset(&[(0, 10, 9, 0), (0, 10, 9, 2)]), b"x.h").unwrap_err();
+        assert!(err.starts_with("unit_unknown: unnamed_flags:"), "{err}");
+        // The files that scope the ids do not make two sets of flags two units.
+        let mut two = OpeningState::default();
+        for (file, flags) in [(b"/t/p.h", 2), (b"/t/q.h", 3)] {
+            let unit = (Digest([9; 32]), flags, Some(file.to_vec()));
+            add_unnamed(&mut two, b"/t/a.cpp", (0, 10), unit);
+        }
+        let err = unnamed_list(two.unnamed_set, b"/t/a.cpp").unwrap_err();
         assert!(err.starts_with("unit_unknown: unnamed_flags:"), "{err}");
     }
 
