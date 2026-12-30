@@ -1,0 +1,127 @@
+# What to collect from a long run after its first verify
+
+For a `migrate run` (see [up-front.md](up-front.md)) that is still going, or was stopped, after its **first
+verify step** ended. Everything here **reads** the run's output folder. Nothing writes into it, and the run
+need not be stopped. It takes a few minutes, and step 2 takes longer on a large store.
+
+The commands were written from the tool's code. They were **not run on a store made by an older revision**.
+If one prints nothing, or an error, send the error text (identifiers and paths replaced) and go on with the
+next step: each step stands alone.
+
+Send back **only what the steps print**: whole numbers, Slip's own words, times of day. No path, no name, no
+source text. Where a step could print more than that, it says so.
+
+## Names
+
+```bash
+OUT=...        # the run's output folder (the one given to --store, --rounds-dir)
+S=...          # the slip binary THAT RUN uses (not a newer build: it reads that run's files)
+KIT=...        # the newest checkout of this branch, for counts.py only: git pull --ff-only
+W=$(mktemp -d) # scratch, outside OUT
+```
+
+## 1. Is the first verify complete, and has a second one begun?
+
+```bash
+ls "$OUT"/store/shards/*/ | grep -c '^verify\.'      # 1 = one judgment so far; 2 or more = a later one began
+V=$(ls "$OUT"/store/shards/*/ | sed -n 's/^verify\.\([0-9]*\)$/\1/p' | sort -n | head -1); echo "$V"
+ls "$OUT"/store/shards/*/verify."$V"/ | wc -l        # readers verified in the first judgment
+sleep 300; ls "$OUT"/store/shards/*/verify."$V"/ | wc -l
+```
+
+Send the four numbers and the number of commands in the database. The first verify is complete when the
+last two numbers are equal and near the number of commands (a reader that failed twice has no file).
+
+## 2. The first judgment: readers by verdict and refusals by cause
+
+`counts.py` finds the judgments through a file that the run may write only later. Give it one that names
+the first verify:
+
+```bash
+mkdir "$W/rounds"
+printf '{"verify_round": %s}\n' "$V" > "$W/rounds/site-ladders-1.json"
+python3 "$KIT/onboarding/counts.py" --rounds-dir "$W/rounds" --store "$OUT/store" --slip "$S" > "$W/judgment.txt"
+cat "$W/judgment.txt"
+```
+
+It starts `$S dump` once for each reader, so it takes some minutes. Send the whole output. If it prints
+`counts.py: slip` or `counts.py: store`, send that word, and instead send this for **one** file of the
+verify folder: the names of its sections and the fields of its verdict (field names only):
+
+```bash
+F=$(ls "$OUT"/store/shards/*/verify."$V"/* | head -1)
+SLIP_HARNESS=1 "$S" dump "$F" | python3 -c 'import json,sys; s=json.load(sys.stdin)["sections"]; print(sorted(s)); print(sorted((s.get("verdict") or {}).keys())); print(sorted((s.get("outcome") or {}).keys()))'
+```
+
+## 3. Which steps ran, in order, and when each started
+
+```bash
+ls "$OUT"/store/runs/*/ | sed -n 's/^\([a-z_]*\)\.\([0-9]*\)\.\([0-9]*\)\.run$/\3 \1 \2/p' | sort -n \
+  | awk '{ printf "%s %s %s\n", strftime("%m-%d %H:%M", int($1 / 1000000000)), $2, $3 }'
+```
+
+Each line is a start time (GNU awk; local time), the step's kind and its number (small numbers are plan and
+verify rounds, the very large ones are placement steps and the plain map). Send all lines as they are. They show which rule made the run plan
+more than once, and how long the run spent between its last plan and the verify.
+
+## 4. How many names each further plan round made stay
+
+```bash
+for n in 1 2 3 4; do
+  a="$OUT/store/stay-explain.$n"; b="$OUT/store/stay-explain.$((n + 1))"
+  [ -f "$a" ] && [ -f "$b" ] || continue
+  for rule in S6 ALL; do
+    awk -F'\t' -v r="$rule" 'r == "ALL" || $1 == r { print $4 }' "$a" | sort -u > "$W/a"
+    awk -F'\t' -v r="$rule" 'r == "ALL" || $1 == r { print $4 }' "$b" | sort -u > "$W/b"
+    echo "round $n to $((n + 1)), $rule: before $(wc -l < "$W/a"), after $(wc -l < "$W/b"), new $(comm -13 "$W/a" "$W/b" | wc -l)"
+  done
+done
+awk -F'\t' '{ print $1 }' "$OUT"/store/stay-explain.1 | sort | uniq -c
+```
+
+Send the lines. (The files themselves hold names: do not send them.) The last command prints a count for each
+rule word of the tool.
+
+## 5. How many units' plans changed between plan 1 and plan 2 (a sample of 300)
+
+```bash
+P=$(ls -d "$OUT"/store/shards/*/map.1 | head -1); Q=${P%map.1}map.2
+n=0; d=0
+for f in $(ls "$P" | awk 'NR % 25 == 1' | head -300); do
+  [ -f "$Q/$f" ] || continue
+  n=$((n + 1))
+  SLIP_HARNESS=1 "$S" dump "$P/$f" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["sections"].get("edits"), sort_keys=True))' > "$W/e1"
+  SLIP_HARNESS=1 "$S" dump "$Q/$f" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["sections"].get("edits"), sort_keys=True))' > "$W/e2"
+  cmp -s "$W/e1" "$W/e2" || d=$((d + 1))
+done
+echo "plans compared $n, different $d"
+```
+
+Send the one line. If the folders `map.1` and `map.2` are not there, send the output of
+`ls "$OUT"/store/shards/*/ | sed 's/\.[0-9]*$//' | sort | uniq -c` (folder kinds and how many of each).
+
+## 6. Memory and age of the run's processes
+
+```bash
+for p in $(pgrep -x slip); do
+  printf '%s kB peak, %s kB now, running %s\n' \
+    "$(awk '/VmHWM/ { print $2 }' /proc/$p/status)" "$(awk '/VmRSS/ { print $2 }' /proc/$p/status)" \
+    "$(ps -o etime= -p $p | tr -d ' ')"
+done | sort -n | tail -3
+```
+
+Send the three lines (the largest three processes; the last is normally the run itself). If the binary has
+another name, use that name.
+
+## 7. If the run ended by itself
+
+Then it wrote its list. Send what `up-front.md` asks for under "What to send back": the output of
+`counts.py` on the summary, the list and the run's times.
+
+## When to stop a run of an older revision
+
+After its first judgment a run may judge again (it tries other spellings for refused places, and may plan
+again). The number of further judgments is bounded by `--judge-rounds` (40 if not given), and each is a
+whole verify with the steps before it. If step 1 shows that a second verify began, and a newer revision of
+the tool is out or due, take the numbers of steps 1 to 6 and stop the run: the first judgment holds nearly
+all of what such a run tells.

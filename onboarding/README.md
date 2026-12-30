@@ -8,6 +8,7 @@ Start with [first-look.md](first-look.md) to build and try it. To run a migratio
 |---|---|
 | [`first-look.md`](first-look.md) | Does Slip's front end read this code base, and what stops a first namespace migration run? Read-only. |
 | [`up-front.md`](up-front.md) | A namespace migration in one judged pass: it publishes, or it lists what is in the way; you resolve the list by steps and run again. **A rename edits the checkout.** |
+| [`after-first-verify.md`](after-first-verify.md) | What a long run found once its first verify step ended, read from its output folder while it goes on or after it was stopped: counts and times only. Read-only. |
 
 Scripts used by the procedures are in this folder:
 
