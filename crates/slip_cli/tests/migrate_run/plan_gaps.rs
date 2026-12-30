@@ -5,6 +5,7 @@ use super::openings_not_written::TWO_OPENINGS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::*;
+use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const ENGINE: &[&str] =
@@ -153,7 +154,7 @@ fn wp992_a_reader_that_the_extract_refuses_is_an_item_and_the_others_are_judged(
 }
 
 /// Two commands compile one file, and the extract refuses it for each. Both are items,
-/// also if the same is said of them.
+/// also if the same is said of them. Commands that differ in their output alone are one reader.
 #[test]
 fn wp992_a_file_that_two_commands_compile_is_an_item_for_each() {
     let other = REFUSED.replace("Y *p", "ZZ *p").replace("int g()", "int gx()");
@@ -161,8 +162,9 @@ fn wp992_a_file_that_two_commands_compile_is_an_item_for_each() {
     let files = [("m.cpp", MAIN), ("a.cpp", &*twice), ("b.cpp", FINE)];
     for standard in STANDARDS {
         for (name, more, said) in [
-            ("apart", "\"-DX\", \"-o\", \"a2.o\"", ["legacy::Y", "legacy::ZZ"]),
-            ("same", "\"-o\", \"a2.o\"", ["legacy::Y"; 2]),
+            ("apart", "\"-DX\", \"-o\", \"a2.o\"", &["legacy::Y", "legacy::ZZ"][..]),
+            ("same", "\"-DOTHER\", \"-o\", \"a2.o\"", &["legacy::Y"; 2]),
+            ("output", "\"-o\", \"a2.o\"", &["legacy::Y"]),
         ] {
             let ran = run_after(&format!("twice-{name}"), standard, "", &files, &[], |db| {
                 let commands = fs::read_to_string(db).unwrap();
@@ -171,16 +173,22 @@ fn wp992_a_file_that_two_commands_compile_is_an_item_for_each() {
                 let again = one.replace("\"-c\"", &format!("{more}, \"-c\""));
                 fs::write(db, commands.replace(one, &format!("{one},\n{again}"))).unwrap();
             });
-            let list = ran.writes_nothing(2);
-            assert_eq!((count(&list, "total"), count(&list, "accepted")), (4, 2), "{list:?}");
-            let [a, b] = items(&list) else { panic!("{name}: {list:?}") };
-            assert_eq!(get_u64(&list, "gap"), Some(2), "{name}");
-            assert_ne!(id(a), id(b), "{name}");
-            let mut words = [a, b].map(|gap| {
+            let n = said.len() as u64;
+            let list = ran.writes_nothing(n);
+            assert_eq!((count(&list, "total"), count(&list, "accepted")), (n + 2, 2), "{list:?}");
+            assert_eq!(
+                (items(&list).len(), get_u64(&list, "gap")),
+                (said.len(), Some(n)),
+                "{name}"
+            );
+            let ids: BTreeSet<_> = items(&list).iter().map(id).collect();
+            assert_eq!(ids.len(), said.len(), "{name}");
+            let words = items(&list).iter().map(|gap| {
                 assert_eq!((file(gap), get_u64(readers(gap), "count")), ("a.cpp", Some(1)));
                 let words = get_str(gap, "message").unwrap().strip_prefix("unit_unknown: unit ");
                 words.unwrap().split(' ').next().unwrap()
             });
+            let mut words: Vec<_> = words.collect();
             words.sort_unstable();
             assert_eq!(words, said, "{name}");
         }
