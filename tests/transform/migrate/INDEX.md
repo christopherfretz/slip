@@ -22,7 +22,6 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `only-wildcard-inline-segment-written` | §3.1 (wildcard path writes inline segments); §8 | `WP-396` |
 | `only-wildcard-inline-segment-elided-names-nothing` | §3.1 (an elided inline segment names nothing, input error status 3) | `WP-396` |
 | `only-tu-local-units-stay` | §4 S3 (`outside_only` over TU-local units); §8 | `WP-396` |
-| `survey-only-stayers-reported` | §11.1 section 2 (`policy bindings:` and `notes:` for `only` stayers) | `WP-396` |
 | `stay-s7-specialisation-of-pinned-template` | §4 S7; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-member-stays-with-unit` | §2 (unit of movement); §4; §5.1 M4, M5 | `M4-C1` |
 | `stay-nested-namespace-view` | §2 (view); §4; §5.1 M3 | `M4-C1` |
@@ -218,28 +217,6 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `planted-to-string-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
 | `planted-hash-value-template` | §1.3 O5; §6.2 R6a (iii) (`adl_captured`) | `M4-R2` |
 | `planted-cpo` | §1.3 O5; §6.2 R6a (ii), R4 | `M4-R2` |
-| `survey-closure` | §11.1 section 1 (closure: read-only mover users & owned files entered only via read-only) | `M4-S0` (active) |
-| `survey-stay-set` | §11.1 section 2 (stay set counts & lists: S1, S2, S3, S7; S4/S5 pending) | `M4-S0` (active) |
-| `survey-declared-never-defined` | §11.1 section 3 (S2 across two observers; unimplemented classes) | `M4-S0` (active) |
-| `survey-collisions` | §11.1 section 4 (collisions: `pending M4-R1b`) | `M4-S0` (active) |
-| `survey-macro-audit` | §11.1 section 5 (owned, crossing, and read-only macros) | `M4-S0` (active) |
-| `survey-generated` | §11.1 section 6 (`--rebuilt`: fragment, requalify, opens_root) | `M4-S0` (active) |
-| `survey-uncovered` | §11.1 section 7 (two-observer intersection & per-directory totals) | `M4-S0` (active) |
-| `survey-strings-rtti-symbols` | §11.1 section 8 (string literals, `typeid().name()`, `__PRETTY_FUNCTION__`, `dlsym`) | `M4-S0` (active) |
-| `survey-operator-bridges` | §11.1 section 9 (moving enum + staying dependency operator bridge) | `M4-S0` (active) |
-| `survey-adl-watch-list` | §11.1 section 10 (ADL watch list: `pending WP-196`) | `M4-S0` (active) |
-| `survey-census` | §11.1 section 11 (WP-166 census summary) | `M4-S0` (active) |
-| `survey-estimate` | §11.1 section 12 (per-directory and total movers/stayers/edits/refusals) | `M4-S0` (active) |
-| `survey-policy-entry-names-nothing` | §3.1 (`slip: policy: <entry> names no entity`, exit status 3) | `M4-S0` (active) |
-| `survey-policy-unknown-entry` | §3.1 (`slip: policy: <line>: unknown entry`, exit status 3) | `M4-S0` (active) |
-| `survey-closure-readonly-user` | §11.1 section 1 (read-only user of mover reported) | `M4-S0` (active) |
-| `survey-uncovered-affected-identifiers` | §9.4, §11.1 section 7 (raw-token affected moving identifiers) | `M4-S0` (active) |
-| `survey-file-no-observer-reads` | §11.1 section 7 (owned file on disk read by no observer) | `M4-S0` (active) |
-| `survey-typeid-name-listed` | §11.1 section 8 (`typeid(...).name()` listed) | `M4-S0` (active) |
-| `survey-bitmask-enum-bridge-printed` | §11.1 section 9 (bitmask enum `operator|` suggested bridge) | `M4-S0` (active) |
-| `survey-directive-table-one-pass` | §3.3, §7 U1 (multi-directive TU; `m4.s0.directive_table_passes == 1`) | `M4-S0` (active) |
-| `survey-name-binds-two-units` | `migrate.md` §4.2, §10 (name target binding two overloads prints `policy bindings:` and `notes:`) | `M4-S0` (active) |
-| `nested-survey-readers` | §11.1 sections 5 to 8 under `--from outer::legacy --to outer::acme` (WP-394: the survey reads the renamed component, and the root where a path is spelled from it) | `M4-S0` (active) |
 
 ## Refusal anchors and pin entries
 

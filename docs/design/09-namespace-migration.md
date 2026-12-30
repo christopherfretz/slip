@@ -142,8 +142,7 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
   under `--from` stays by S3 (arm `outside_only`, `spec/migrate.md`
   §4.3). It takes the targets of `stay` (an entity, a namespace
   wildcard, a unit key); `stay` wins over it; a unit it names can still
-  stay by another reason (S7, a pin), and then the survey report says
-  so in its notes. A policy without `only` is folded and encoded as it
+  stay by another reason (S7, a pin). A policy without `only` is folded and encoded as it
   was before the directive existed.
 
   These four kinds are all there are (WP-178 ruling 4: revision 1's
@@ -160,10 +159,10 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
   An entry that names nothing in any observer is an error of the run
   (status 3, `slip: policy: <entry> names no entity`), found in round 0. `<entry>` is the whole entry line as
   written, trimmed (`stay legacy::does_not_exist()`), not the name alone.
-- Subcommands: `slip migrate survey` (round 0 alone), `slip migrate
-  plan` (to the edit set and the report), `slip migrate apply`, `slip
-  migrate verify`. `slip migrate` with none runs them in order and
-  stops where §11 says.
+- Subcommands, as designed: `slip migrate plan` (to the edit set and the
+  report), `slip migrate apply`, `slip migrate verify`. `slip migrate`
+  with none runs them in order and stops where §11 says. What exists is
+  `slip migrate run`. A command for round 0 alone existed until WP-1022.
 
 ### 3.2 Rounds
 
@@ -173,12 +172,9 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
 | 1 **plan** | parse; write facts again and **claims under B₀** | fold the facts and compare with B₀ (`basis_stale` if different); reduce the claims (`spec/edits.md` §5) | the edit set, the derived edits, the refusals with their pin sets |
 | r > 1 **pin round** | as round 1 under B₍r−1₎, only for observers whose shard **consulted** a changed basis entry; a lookup that found *no* entry ("this key is not in the stay set") is recorded as consulted too, since a pin turns exactly those | as round 1 | the same; ends when a round adds no pin |
 
-Round 0's parse is the census parse the workflow already has (WP-166):
-`slip migrate survey` writes the census record too, so the survey costs
-no parse the user would not have run. Survey shards are keyed by the
-observer's inputs and not by the policy: changing the policy file
-re-folds and re-plans, and does not re-survey. That holds because the
-facts are raw (§3.3).
+Survey shards are keyed by the observer's inputs and not by the policy:
+changing the policy file re-folds and re-plans, and does not re-survey.
+That holds because the facts are raw (§3.3).
 
 `spec/edits.md` §8 has rounds (`map.<r>`); this is their first use with
 more than one.
@@ -882,7 +878,8 @@ generated macro, say) is reported with the others, marked `generated`.
 
 ### 11.1 The survey report (round 0)
 
-Before any edit, for the operator's real codebase as much as for LLVM:
+The command that printed it was removed by WP-1022; `spec/migrate.md` §10.2
+says what is left. Before any edit, for the operator's real codebase as much as for LLVM:
 
 | Section | Content |
 |---|---|
@@ -1627,7 +1624,7 @@ path**; shared #3)
 - Does: round 0 and §11.1: the remaining raw facts (signatures,
   adl-uses, names, root-entities, shadows, directives with the
   per-unit table, aliases, uncovered, strings and RTTI), the report,
-  `slip migrate survey`.
+  and a command for them (removed by WP-1022).
 - Needs: M4-F2, M4-R3a.
 - Tests: one fixture per report section;
   `survey-policy-entry-names-nothing`, `survey-closure-readonly-user`,

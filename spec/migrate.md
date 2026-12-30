@@ -1,7 +1,7 @@
 # Namespace migration: raw facts, fact blobs, the fold engine and the basis
 
 > Status: draft. Introduced by work package WP-175 (M4-F2); extended by WP-193 (M4-M1a);
-> survey raw facts, report and `slip migrate survey` added by WP-192 (M4-S0).
+> survey raw facts and report added by WP-192 (M4-S0); its command removed by WP-1022.
 > Design rationale: `docs/design/09-namespace-migration.md` §3.1–§3.5, §4, §5.1–§5.2, §5.5, §8, §9.1–§9.4, §11.1–§11.3 and §14.
 
 This specification defines the on-disk formats, fold semantics, staleness
@@ -540,8 +540,8 @@ through the stay fixed point), so the check waits for the first round with no
 block refusal, where a collision still fails the fold. A round with a block
 refusal computes its collisions by the same logic and records them, without an
 error, in `FoldOutput::provisional_collisions` (in id order, each with its
-first staying and first moving copy, as the error names them); `slip migrate
-survey` reports them (§10). A round the map refuses (any refusal the map writes,
+first staying and first moving copy, as the error names them); no run reports
+them today (§10.1). A round the map refuses (any refusal the map writes,
 for example `inline_mismatch`, W3 `include_split` for an
 opening with no basis decision, or a tier-1 site reason; the fold, running
 first, does not see them) is still read,
@@ -2041,8 +2041,8 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    `policy`. A member that is no unit of its own is never seeded; it follows its
    unit (step 7). A unit an `only` entry binds is seeded by nothing here, and
    S1, S1g, S2, S4, S6, S7, S8 and the physical-friend ties still apply to it:
-   it can end as a stayer. Every such unit has a line in `FoldOutput::notes` (so
-   in the survey report's `notes:`, §10) after the fixed point, in policy order
+   it can end as a stayer. Every such unit has a line in `FoldOutput::notes`
+   after the fixed point, in policy order
    then unit-id order: `policy: only <target>: <name> (@<id>) stays (<first
    reason>; arm <arm>)`, the reason and arm being the stay explanation's
    (`StayWhy`). The counter `m4.fold.outside_only` (present only when the policy
@@ -2444,8 +2444,8 @@ included inside another namespace) is not a block of the migration and has no
   `AllStayers`), and staying them makes `R` `AllStayers` next round, so the
   refusal cures in one round. It is recorded beside any other refusal of `R`
   (a site refused for two reasons says both). `wraps` has no default: every
-  caller names `Unwired` or `Wired`. Production (`slip migrate run`, the
-  survey) passes `Wired` from WP-300, when the map writes wraps (§9.2).
+  caller names `Unwired` or `Wired`. Production (`slip migrate run`)
+  passes `Wired` from WP-300, when the map writes wraps (§9.2).
   `Unwired` stays for tests: no run is computed and no stayer is covered, so
   the rule reduces to **every `Mixed` root refuses `stay_not_honoured`**.
   Counters (`FoldOutput::counters`): `m4.fold.stay_not_honoured` (roots
@@ -2845,7 +2845,7 @@ intersect the changed set.
 
 ## 7. Policy file text format
 
-`slip migrate survey` and `slip migrate run` read the file of `--policy`, or `--steps`, as a
+`slip migrate run` reads the file of `--policy`, or `--steps`, as a
 steps file: `slip_model::migrate::Steps::parse` takes out the lines `rename`, `waive`,
 `accept-change` ([WP-952](landed/migrate/WP-952.md)) and `waive-class`
 ([WP-963](landed/migrate/WP-963.md)), which are not in the basis digest, and reads the rest as a policy file.
@@ -3847,25 +3847,16 @@ the refusal too (§9.1):
 | `m4.w1.insertions` | Halves written (two per wrapped run) |
 | `m4.w1.refused` | Roots this observer refused by the one wrap refusal |
 
-## 10. `slip migrate survey` and the survey report (M4-S0, WP-192)
+## 10. Round 0: the survey (M4-S0, WP-192)
 
-### 10.1 Subcommand and flags
+The survey is round 0 of `slip migrate run`: it reads the raw facts of every
+selected observer, which the first fold needs, and writes no claim. It had a command
+of its own, `slip migrate survey`, which printed the report of §10.2; WP-1022 removed
+the command, and `slip migrate run --judged-control` is what is run in its place.
 
-```
-slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
-     --owned <path>… [--readonly <path>…] [--rebuilt <path>…]
-     [--unlisted-readonly]
-     --from <namespace> --to <namespace> [--policy <file>]
-     [--store <dir>] [--relative-to <dir>] [--format text|json]
-     [--only <substring>…] [--limit <n>] [-j <n>]
-```
+### 10.1 The round and its reuse key
 
-`slip migrate survey` runs **round 0 alone**:
-
-1. Parses `--from` and `--to` (`MigrateRule::parse`, status 2 on invalid names)
-   and, when `--policy` is given, parses the policy file before opening the
-   store or parsing any observer (status 3, `slip: policy: <trimmed-line>: unknown entry`).
-2. Builds or loads the plan and decides whether round 0 can be reused (WP-254
+1. `slip migrate run` first decides whether round 0 can be reused (WP-254
    fix round 3, design 254r2 §1). **A shard carries its own key**, written by
    its producer in the same publish: the store address and header (plan,
    observer, phase, round), section 40 `facts.rule`, `inputs` and `negatives`,
@@ -3881,25 +3872,26 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    5. `made_by.files == files_id`;
    6. `digests` is present, and every blob of `facts.blobs` is in the store;
    7. every `inputs` entry has its recorded size and content on disk, and every
-      `negatives` path is still absent.
+      `negatives` path is still absent;
+   8. `made_by.cover_records` is present and in the store: every `slip migrate
+      run` asks for the cover records (WP-250).
 
    When every selected observer's shard is valid, round 0 is reused and not
    re-parsed (raw facts never depend on the policy or stay set, so editing
    `--policy` and re-running reuses them); otherwise every selected observer
    is mapped (all or nothing), and stderr names the number of stale
-   observers. **The read gate:** the census and the fold open a shard only
+   observers. **The read gate:** the fold opens a shard only
    through `KeyedShards`, which holds one expected content id per selected
    observer (the one R accepted, or after a map the observer's last shard in
    this run's record, then checked by conditions 1 and 3 to 5; one whose status
-   is not `ok` carries no `facts` and is checked by condition 1 only, so the
-   census keeps its status) and gives no
+   is not `ok` carries no `facts` and is checked by condition 1 only) and gives no
    bytes whose content id differs: a shard this run did not write and R did not
    accept is never read, whatever an interrupted, failed or partial map left at
    its address. A mapped shard whose `made_by.tool` differs from the
    coordinator's fails the run (`workers ran another slip binary`). There is
    no store-level record, epoch or override: `survey.<plan>.meta` is neither
    read nor written (a store that has one loses it, by its exact path).
-3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
+2. Otherwise it runs `Phase::Map` round 0 in parallel workers, extracting raw facts
    (`1..=6`, `16..=29`, `32` and `33`) in the same closure as the semantic digest walk,
    publishing content-addressed `FactBlob`s, and writing shard section 40
    (`facts`) plus the survey counters:
@@ -3913,42 +3905,28 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
      directives kind 21 records by Kiln's witness answer, and
      `m4.survey.udir_witness.gap.<reason>`: the unknown ones by each reason of
      Kiln's gaps (WP-255; each only when not 0).
-4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
-   matching WP-166, plus `udir_witness`: the `m4.survey.udir_witness.*` counters
-   summed over observers, by the name after that prefix; WP-255), folds raw facts with `SurveyCollector` (passing
-   `Derived::Unwired`) into `<store>/basis.0`
-   (failing with status 3 on any unlisted declaring file under `--from` — a
-   file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
-   entity under `--from`, naming the **spelling file** of a macro-made
-   declaration as well as any unlisted expansion file, unless
-   `--unlisted-readonly` is given [WP-254, OWN-G2 / N3; which file *binds* a
-   declaration to `--from` is the binding rule of §2.2 bit 5 and §4.3 S1g, not
-   this list] — or with
-   `slip: policy: <directive> <target> names no entity`
-   if any policy entry matches nothing), scans owned roots on disk for C/C++
-   files no observer read, and prints the 12-section report to stdout. The fold
-   records `m4.fold.generated_held` (count of `S1g` units) and
-   `m4.fold.unlisted_root_files` (count of unlisted declaring files). A
-   non-clean census (indeterminate keys or unparsed observers) still prints the
-   diagnostic report and exits 0 (N6).
-5. Content-key collisions (§2.2 kind 3, review 243 SF-2). When round 0 has no
-   block refusal, a collision fails the fold, and the survey with it (status 3,
-   `slip: fold: content_key_split: …`). When round 0 has a block refusal (as on
-   any large tree), the fold records the collisions it reads there as
-   provisional (`FoldOutput::provisional_collisions`) and the survey reports
-   them as one line of the report's notes (text `notes:`, JSON `notes`), not as
-   an error, and its exit status is unchanged:
-   `content_key_split provisional: <count> in a refused round (not an error;
-   read again once its refusals' pins are added): unit <id> stays at
-   <file>@<offset> and moves at <file>@<offset>; …`, naming the first 5
-   collisions in id order (files relative to `--relative-to`), then `; and <n>
-   more` when there are more. A provisional collision may vanish once the
-   refusals' pins are added, or remain and fail the first round with no block
-   refusal; design 232r §5.4's CS-1 trigger counts them.
+3. The fold of the facts (§4) fails, and `slip migrate run` with status 2, on any
+   unlisted declaring file under `--from`: a file in none of `--owned`, `--readonly`, or `--rebuilt` that
+   declares an entity under `--from`, naming the **spelling file** of a macro-made
+   declaration as well as any unlisted expansion file, unless `--unlisted-readonly`
+   is given [WP-254, OWN-G2 / N3; which file *binds* a declaration to `--from` is
+   the binding rule of §2.2 bit 5 and §4.3 S1g, not this list]. It fails with
+   `slip: policy: <directive> <target> names no entity` if any policy entry matches
+   nothing. It records `m4.fold.generated_held` (count of `S1g` units) and
+   `m4.fold.unlisted_root_files` (count of unlisted declaring files).
+4. Content-key collisions (§2.2 kind 3, review 243 SF-2). When the round has no
+   block refusal, a collision fails the fold (`content_key_split: …`). When it has
+   one (as on any large tree), the fold records the collisions it reads there as
+   provisional (`FoldOutput::provisional_collisions`). A provisional collision may
+   vanish once the refusals' pins are added, or remain and fail the first round
+   with no block refusal; design 232r §5.4's CS-1 trigger counts them.
 
 ### 10.2 Report sections and JSON format (`slip.survey.v1`)
 
-The report prints 12 sections in fixed order and headings (`09` §11.1):
+`slip_reduce::survey` builds this report and the census record `slip.census.v1` from
+round-0 shards. Since WP-1022 no command calls it: its tests alone do.
+
+The report has 12 sections in fixed order and headings (`09` §11.1):
 
 | # | Heading | JSON key | Status in M4-S0 |
 |---|---|---|---|
@@ -3965,10 +3943,9 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 | 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
 | 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
 
-`--format json` emits a single deterministic JSON object with `"format": "slip.survey.v1"`,
+The JSON form is a single deterministic object with `"format": "slip.survey.v1"`,
 `"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
-keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
-and `-j N`.
+keys above.
 
 ## 11. Requalification (design 195-K)
 
@@ -5469,13 +5446,9 @@ requalifier is to call.
   (`m4.s0.directive_table_passes == 1`), row-level checks for every kind
   `16..=28` (WA1–WA5, MF1–MF3, SF1–SF3, O1–O6), and variant probes with every
   C++20 TU checked by `clang++-19 -std=c++20 -fsyntax-only`.
-- `crates/slip_cli/tests/migrate_survey.rs` — end-to-end CLI tests for `basis.0`,
-  `census.json`, shard section 40 and `m4.s0.*` counters, round-0 shard reuse on
-  policy change, `--format json`, and both policy errors (exit status 3).
-- `tests/transform/migrate/survey-*` — 20 non-`xfail` pipeline fixtures covering
-  every report section (`survey-<section>`) and every named case of WP-192.
-- `xtask/tests/corpus_survey.rs` — unit tests for `cargo xtask corpus survey`
-  and the LLVM rung-1 owned set.
+- `crates/slip_cli/tests/round0_key.rs` — the reuse rule R and the read gate of
+  §10.1 through `slip migrate run`: every part of the key at every observer, a
+  partial and an interrupted map, a worker of another image, and rebuilt files.
 - `crates/slip_refactor/tests/relocate_blocks.rs` — M4-M1a block disposition
   and rename tests, W1–W4 and SF2 probes plus adversarial variants, owned vs
   read-only macro body votes/refusals, crossing refusals, two-observer identical

@@ -1,13 +1,12 @@
-//! End-to-end CLI integration tests for `slip migrate survey` (`spec/migrate.md` §10, WP-192).
+//! The round-0 reuse key of `slip migrate run` (`spec/migrate.md` §10, rule R; design
+//! 254r2 §1): which stored round-0 shards a run reads and which it maps again, and that
+//! no worker of another image adds to a run.
 //!
-//! Verifies:
-//! - Round-0 execution writes `<store>/basis.0` (`BASI` v1) and `<store>/census.json` (`slip.census.v1`).
-//! - Round-0 shard carries section 40 (`facts`) and `m4.s0.fact_bytes` + `m4.s0.directive_table_passes == 1`.
-//! - Re-running `slip migrate survey` on the same store with a modified `--policy` reuses round-0 shards
-//!   without re-parsing (same shard mtimes and same `FactBlob` digests) while updating `basis.0`.
-//! - Both policy errors of `09` §3.1 exit 3 with exact stderr messages.
-//! - Both `--format text` and `--format json` (`slip.survey.v1`) are valid and deterministic.
+//! Every test drives the one judged pass with the options of [`ONE_PASS`]. Whether round 0
+//! was mapped is the number of its run records (`map.0.*`). What a run read is its patch.
 
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
 #[path = "../../../tests/common/oracle.rs"]
@@ -20,15 +19,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Access, Store};
-use slip_model::json;
-use slip_model::migrate::{
-    BasisRoot, BlockDisposition, FACT_KIND_OWNED_REFS, FactBlob, FileBasisPart,
-};
+use slip_model::migrate::FactBlob;
 use slip_model::{Phase, Plan, Shard};
-use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
+
+/// The one pass.
+const ONE_PASS: [&str; 6] =
+    ["migrate", "run", "--judged-control", "--closed-world", "--outcome-digest", "only"];
 
 fn test_root(name: &str) -> case_scratch::Scratch {
-    case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-wp192-{name}"))
+    case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-round0-{name}"))
         .unwrap()
         .canonicalized()
         .unwrap()
@@ -40,11 +39,12 @@ fn slip_bin() -> PathBuf {
 
 fn write_cdb(dir: &Path, files: &[&str]) -> PathBuf {
     let dir_s = dir.to_string_lossy();
+    let cc = oracle::oracle().as_command_word().to_string_lossy().into_owned();
     let mut entries = Vec::new();
     for f in files {
         let abs = format!("{dir_s}/{f}");
         entries.push(format!(
-            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"c++\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
+            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc}\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
         ));
     }
     let db = dir.join("compile_commands.json");
@@ -52,8 +52,14 @@ fn write_cdb(dir: &Path, files: &[&str]) -> PathBuf {
     db
 }
 
+fn slip(args: &[OsString]) -> std::process::Command {
+    let mut command = proc::program(slip_bin());
+    command.env("SLIP_HARNESS", "1").args(args);
+    command
+}
+
 fn run_slip(args: &[OsString]) -> (i32, String, String) {
-    let out = proc::program(slip_bin()).args(args).output().unwrap();
+    let out = slip(args).output().unwrap();
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -61,814 +67,62 @@ fn run_slip(args: &[OsString]) -> (i32, String, String) {
     )
 }
 
-#[test]
-fn wp4730_failed_alias_adl_surveys_with_its_route_set() {
-    let root = test_root("failed-alias-adl-route");
-    let source = r"
-template<class T> T* arg();
-template<class T> using adl_result = decltype(resolve(arg<T>()));
-template<class...> using void_t = void;
-template<class T, class = void> struct has_result { static constexpr bool value = false; };
-template<class T> struct has_result<T, void_t<adl_result<T>>> {
-    static constexpr bool value = true;
-};
-";
-    for (file, declaration, check) in [
-        ("missing.cpp", "", "!has_result<legacy::S>::value"),
-        ("found.cpp", "int resolve(S*);", "has_result<legacy::S>::value"),
+/// The options of the one pass over the database of `root` with the store `store`. The
+/// patch goes to [`patch_of`] the store.
+fn one_pass(root: &Path, db: &Path, src: &Path, store: &Path, extra: &[&str]) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ONE_PASS.map(OsString::from).to_vec();
+    args.extend(["--from", "legacy", "--to", "acme", "-j", "2"].map(OsString::from));
+    for (flag, path) in [
+        ("--db", db),
+        ("--owned", src),
+        ("--store", store),
+        ("--relative-to", root),
+        ("--patch", &patch_of(store)),
     ] {
-        let path = root.join(file);
-        fs::write(
-            &path,
-            format!("namespace legacy {{ struct S {{}}; {declaration} }}\n{source}\nstatic_assert({check});\n"),
-        )
-        .unwrap();
-        clang_syntax_only(&root, &path);
+        args.extend([flag.into(), path.into()]);
     }
-
-    let db = write_cdb(&root, &["missing.cpp", "found.cpp"]);
-    let store_dir = root.join("store");
-    let (code, _, err) = run_slip(&[
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--owned".into(),
-        root.to_path_buf().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--store".into(),
-        store_dir.clone().into(),
-        "-j".into(),
-        "1".into(),
-    ]);
-    // WP-4730 records a complete empty set for the miss and the selected
-    // route for the successful substitution. Both observers can be folded.
-    assert_eq!(code, 0, "{err}");
-    assert!(store_dir.join("basis.0").is_file());
-
-    let store = Store::open(&store_dir, Access::Shared).unwrap();
-    let plan_id = store.find_plan("").unwrap()[0];
-    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
-    assert_eq!(plan.observers.len(), 2);
-    for observer in &plan.observers {
-        let bytes = store.read_shard(&plan_id, Phase::Map, 0, &observer.id).unwrap().unwrap();
-        let shard = Shard::from_bytes(&bytes).unwrap();
-        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
-        assert_eq!(shard.outcome.errors, 0);
-        assert!(shard.outcome.message.is_empty());
-        assert!(shard.facts.is_some());
-    }
+    args.extend(extra.iter().map(OsString::from));
+    args
 }
 
-#[test]
-fn cli_survey_end_to_end_artifacts_counters_json_and_policy_reuse() {
-    let root = test_root("e2e");
-    let src = root.join("src");
-    let dep = root.join("dep");
-    let store_dir = root.join("store");
-    fs::create_dir_all(&src).unwrap();
-    fs::create_dir_all(&dep).unwrap();
-
-    fs::write(
-        src.join("api.h"),
-        "#pragma once\nnamespace legacy {\nint move_me();\nint pin_me();\n}\n",
-    )
-    .unwrap();
-    fs::write(
-        dep.join("ro.h"),
-        "#pragma once\ninline int ro_user() { return legacy::move_me(); }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("a.cpp"),
-        r#"
-#include "src/api.h"
-namespace legacy {
-int move_me() { return 1; }
-int pin_me() { return 2; }
-namespace sub1 { int s1 = 1; }
-namespace sub2 { int s2 = 2; }
-}
-#include "dep/ro.h"
-using namespace legacy;
-using namespace legacy::sub1;
-int use_all() {
-    using namespace legacy::sub2;
-    return move_me() + pin_me() + s1 + s2 + ro_user();
-}
-"#,
-    )
-    .unwrap();
-    fs::write(src.join("unread.h"), "namespace legacy { int nobody_includes(); }\n").unwrap();
-
-    let db = write_cdb(&root, &["src/a.cpp"]);
-
-    // Run 1: text format, no policy.
-    let args1: Vec<OsString> = vec![
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.clone().into(),
-        "--owned".into(),
-        src.clone().into(),
-        "--readonly".into(),
-        dep.clone().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--store".into(),
-        store_dir.clone().into(),
-        "--relative-to".into(),
-        root.to_path_buf().into(),
-        "-j".into(),
-        "1".into(),
-    ];
-    let (code1, stdout1, stderr1) = run_slip(&args1);
-    assert_eq!(code1, 0, "stderr:\n{stderr1}\nstdout:\n{stdout1}");
-    assert!(stdout1.contains("## 1. closure"), "{stdout1}");
-    assert!(stdout1.contains("dep/ro.h:2:"), "{stdout1}");
-    assert!(stdout1.contains("src/unread.h"), "{stdout1}");
-    assert!(stdout1.contains("## 12. estimate"), "{stdout1}");
-
-    // Verify `<store>/basis.0` and `<store>/census.json`.
-    let basis1_bytes = fs::read(store_dir.join("basis.0")).expect("basis.0 written");
-    let basis1 = BasisRoot::from_bytes(&basis1_bytes).expect("valid BASI v1");
-    let census_bytes = fs::read(store_dir.join("census.json")).expect("census.json written");
-    let census_val = json::parse(&census_bytes).expect("valid census JSON");
-    assert_eq!(census_val.get("format").and_then(json::Value::as_str), Some(CENSUS_JSON_FORMAT));
-    assert_eq!(census_val.get("clean").and_then(json::Value::as_bool), Some(true));
-
-    // Inspect round-0 shard in store: verify section 40 + `m4.s0.*` counters!
-    let (shard_path, shard_mtime_1) = assert_round0_shard_counters(&store_dir);
-
-    // Run 2: same store, JSON format, with a `--policy` file pinning `legacy::pin_me()`.
-    // Must reuse round-0 shard (mtime unchanged!) while producing a DIFFERENT `basis.0`.
-    let policy_file = root.join("policy.txt");
-    fs::write(&policy_file, "stay legacy::pin_me()\n").unwrap();
-    let mut args2 = args1.clone();
-    args2.push("--policy".into());
-    args2.push(policy_file.clone().into());
-    args2.push("--format".into());
-    args2.push("json".into());
-
-    let (code2, stdout2, stderr2) = run_slip(&args2);
-    assert_eq!(code2, 0, "stderr:\n{stderr2}\nstdout:\n{stdout2}");
-    let val = json::parse(stdout2.as_bytes()).expect("valid survey JSON");
-    assert_eq!(val.get("format").and_then(json::Value::as_str), Some(SURVEY_JSON_FORMAT));
-
-    let shard_mtime_2 = fs::metadata(&shard_path).unwrap().modified().unwrap();
-    assert_eq!(shard_mtime_1, shard_mtime_2, "policy-only re-run must reuse round-0 shard");
-
-    let basis2_bytes = fs::read(store_dir.join("basis.0")).unwrap();
-    let basis2 = BasisRoot::from_bytes(&basis2_bytes).unwrap();
-    assert_ne!(basis1.stay_set, basis2.stay_set, "policy must change stay_set in basis.0");
-    assert_production_folds_wired(&store_dir, &basis1, &basis2);
-
-    assert_policy_errors(&root, &args1);
-    let _ = fs::remove_dir_all(&root);
+/// Where the patch of a run on `store` goes.
+fn patch_of(store: &Path) -> PathBuf {
+    store.with_extension("patch")
 }
 
-/// WP-300 (194r §2.3, W1): production folds `Wraps::Wired`. Run 2 stays
-/// `legacy::pin_me()`, so `a.cpp`'s root opening is `Mixed`: the stayer is one
-/// stayer run (keyed, inside the body) and the root refuses nothing. Run 1 (no
-/// policy) has nothing to wrap. Kills "a production call site passes `Unwired`"
-/// (it would write no run and refuse `stay_not_honoured`; WP-252's old assertion).
-fn assert_production_folds_wired(store_dir: &Path, basis1: &BasisRoot, basis2: &BasisRoot) {
-    let store = Store::open(store_dir, Access::Shared).unwrap();
-    let root_of = |basis: &BasisRoot| {
-        let part_ref = basis
-            .files
-            .iter()
-            .find(|f| f.file.ends_with(b"/src/a.cpp"))
-            .expect("a basis part for src/a.cpp");
-        let bytes = store.read_blob(&part_ref.part).unwrap().expect("part blob");
-        let part = FileBasisPart::from_bytes(&bytes).unwrap();
-        part.blocks.iter().min_by_key(|b| b.open_offset).cloned().expect("a block")
-    };
-    let b1 = root_of(basis1);
-    assert_eq!(b1.disposition, BlockDisposition::AllMovers, "{b1:?}");
-    assert!(b1.refusals.is_empty(), "{b1:?}");
-    assert!(b1.runs.is_empty(), "{b1:?}");
-    let b2 = root_of(basis2);
-    assert_eq!(b2.disposition, BlockDisposition::Mixed, "{b2:?}");
-    assert!(b2.refusals.is_empty(), "Wired refuses nothing here: {b2:?}");
-    assert_eq!(b2.runs.len(), 1, "Wired writes the stayer run: {b2:?}");
-    let run = &b2.runs[0];
-    assert_eq!(run.keys.len(), 1, "{b2:?}");
-    assert!(b2.body_lo <= run.lo && run.lo < run.hi && run.hi <= b2.body_hi, "{b2:?}");
-}
-
-fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::SystemTime) {
-    let store = Store::open(store_dir, Access::Shared).unwrap();
-    let plan_ids = store.find_plan("").unwrap();
-    assert_eq!(plan_ids.len(), 1);
-    let plan_bytes = store.read_plan(&plan_ids[0]).unwrap().unwrap();
-    let plan = Plan::from_bytes(&plan_bytes).unwrap();
-    assert_eq!(plan.observers.len(), 1);
-    let obs_id = plan.observers[0].id;
-    let shard_path = store.shard_path(&plan_ids[0], Phase::Map, 0, &obs_id);
-    let shard_mtime_1 = fs::metadata(&shard_path).unwrap().modified().unwrap();
-    let shard_bytes_1 = store.read_shard(&plan_ids[0], Phase::Map, 0, &obs_id).unwrap().unwrap();
-    let shard1 = Shard::from_bytes(&shard_bytes_1).unwrap();
-    let facts = shard1.facts.as_ref().expect("round-0 raw facts");
-    assert_eq!(
-        shard1.counters.iter().find(|c| c.name == "m4.s0.directive_table_passes").map(|c| c.value),
-        Some(1),
-        "directive_table_passes must be 1 regardless of 3 directives: {:?}",
-        shard1.counters
-    );
-    assert!(
-        shard1.counters.iter().find(|c| c.name == "m4.s0.fact_bytes").is_some_and(|c| c.value > 0),
-        "m4.s0.fact_bytes must be > 0"
-    );
-    let owned_refs_bytes = facts
-        .blobs
-        .iter()
-        .map(|id| FactBlob::from_bytes(&store.read_blob(id).unwrap().unwrap()).unwrap())
-        .filter_map(|blob| blob.row(FACT_KIND_OWNED_REFS).map(<[u8]>::len))
-        .sum::<usize>();
-    assert!(owned_refs_bytes > 0);
-    assert_eq!(
-        shard1.counters.iter().find(|c| c.name == "m4.survey.owned_refs_bytes").map(|c| c.value),
-        Some(u64::try_from(owned_refs_bytes).unwrap()),
-    );
-    (shard_path, shard_mtime_1)
-}
-
-fn assert_policy_errors(root: &Path, base_args: &[OsString]) {
-    // Policy error 1: unknown entry -> exit 3, exact message.
-    let bad_policy = root.join("bad_policy.txt");
-    fs::write(&bad_policy, "stay-namespace legacy::sub1\n").unwrap();
-    let mut args3 = base_args.to_vec();
-    args3.push("--policy".into());
-    args3.push(bad_policy.into());
-    let (code3, _, stderr3) = run_slip(&args3);
-    assert_eq!(code3, 3, "stderr:\n{stderr3}");
-    assert!(
-        stderr3.contains("slip: policy: stay-namespace legacy::sub1: unknown entry"),
-        "stderr:\n{stderr3}"
-    );
-
-    // Policy error 2: entry names nothing -> exit 3, exact message.
-    let missing_policy = root.join("missing_policy.txt");
-    fs::write(&missing_policy, "stay legacy::no_such_entity()\n").unwrap();
-    let mut args4 = base_args.to_vec();
-    args4.push("--policy".into());
-    args4.push(missing_policy.into());
-    let (code4, _, stderr4) = run_slip(&args4);
-    assert_eq!(code4, 3, "stderr:\n{stderr4}");
-    assert!(
-        stderr4.contains("slip: policy: stay legacy::no_such_entity() names no entity"),
-        "stderr:\n{stderr4}"
-    );
-}
-
-// ===========================================================================
-// WP-254 (195-Ka A3, OWN-G): CLI end-to-end tests, slip verify & guard RB
-// ===========================================================================
-
-fn clang_syntax_only(root: &Path, tu: &Path) {
-    let out = oracle::oracle()
-        .compile()
-        .arg("-std=c++20")
-        .arg("-fsyntax-only")
-        .arg(format!("-I{}", root.display()))
-        .arg(tu)
-        .output()
-        .expect("run clang++-19");
-    assert!(
-        out.status.success(),
-        "clang++-19 rejected {}:\n{}",
-        tu.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-fn read_basis_kept(store_dir: &Path) -> Vec<slip_model::Digest> {
-    let basis_bytes = fs::read(store_dir.join("basis.0")).expect("read basis.0");
-    let basis = BasisRoot::from_bytes(&basis_bytes).expect("parse basis.0");
-    let store = Store::open(store_dir, Access::Shared).expect("open store");
-    let part_bytes =
-        store.read_blob(&basis.stay_set).expect("read stay_set blob").expect("stay_set exists");
-    let stay =
-        slip_model::migrate::StaySetPart::from_bytes(&part_bytes).expect("parse StaySetPart");
-    stay.kept
-}
-
-fn run_parse_declare_verify(
-    root: &Path,
-    db: &Path,
-    pre: &Path,
-    post: &Path,
-    owned_dir: &Path,
-    rebuilt_dir: &Path,
-    decl_txt: &str,
-) -> (String, String, String) {
-    let verify_store = root.join("verify-store");
-    let decl_file = root.join("declared.txt");
-    fs::write(&decl_file, decl_txt).unwrap();
-
-    let (parse_code, parse_out, parse_err) = run_slip(&[
-        "parse".into(),
-        "--db".into(),
-        db.into(),
-        "--owned".into(),
-        owned_dir.into(),
-        "--rebuilt".into(),
-        rebuilt_dir.into(),
-        "--store".into(),
-        verify_store.clone().into(),
-    ]);
-    assert_eq!(parse_code, 0, "slip parse failed:\nstdout:\n{parse_out}\nstderr:\n{parse_err}");
-    let plan_id = parse_out.lines().next().unwrap().split_whitespace().last().unwrap().to_owned();
-
-    let decl_bin = root.join("declared.bin");
-    let (dc, dout, derr) = run_slip(&[
-        "declare".into(),
-        "--plan".into(),
-        plan_id.clone().into(),
-        "--from".into(),
-        decl_file.into(),
-        "--out".into(),
-        decl_bin.clone().into(),
-        "--owned".into(),
-        owned_dir.into(),
-        "--rebuilt".into(),
-        rebuilt_dir.into(),
-        "--store".into(),
-        verify_store.clone().into(),
-    ]);
-    assert_eq!(dc, 0, "slip declare failed:\nstdout:\n{dout}\nstderr:\n{derr}");
-
-    let report_json = root.join("verify-report.json");
-    let (vc, vout, verr) = run_slip(&[
-        "verify".into(),
-        "--plan".into(),
-        plan_id.into(),
-        "--declared".into(),
-        decl_bin.into(),
-        "--root".into(),
-        pre.into(),
-        "--post".into(),
-        post.into(),
-        "--report".into(),
-        report_json.clone().into(),
-        "--store".into(),
-        verify_store.into(),
-    ]);
-    assert_eq!(vc, 0, "slip verify failed:\nstdout:\n{vout}\nstderr:\n{verr}");
-    let vjson = fs::read_to_string(&report_json).expect("read verify report JSON");
-    (vjson, vout, verr)
-}
-
-/// Design 195-Ka §11 A3: unlisted file declaring under `--from` (including one sitting right
-/// inside the `compile_commands.json` database directory!) exits 3 naming the file.
-#[test]
-fn own_g_unlisted_file_declaring_under_root_is_input_error() {
-    let root = test_root("own-g-unlisted-err");
-    let src = root.join("src");
-    let db_dir = root.join("build");
-    let store_dir = root.join("store");
-    fs::create_dir_all(&src).unwrap();
-    fs::create_dir_all(&db_dir).unwrap();
-
-    // Put the unlisted declaring header directly inside the compilation database's directory
-    // (`build/abi-breaking.h` alongside `build/compile_commands.json`) to kill the mutant
-    // "the check skips files under the database's directory".
-    let gen_h = db_dir.join("abi-breaking.h");
-    fs::write(&gen_h, "namespace legacy { extern int DisableABIBreakingChecks; }\n").unwrap();
-    let tu = src.join("ABIBreak.cpp");
-    fs::write(
-        &tu,
-        "#include \"build/abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
-    )
-    .unwrap();
-
-    let db = db_dir.join("compile_commands.json");
-    fs::write(
-        &db,
-        format!(
-            "[\n  {{\"directory\": \"{}\", \"file\": \"{}\", \"arguments\": [\"c++\", \"-std=c++20\", \"-I{}\", \"-c\", \"{}\"]}}\n]\n",
-            db_dir.display(),
-            tu.display(),
-            root.display(),
-            tu.display(),
-        ),
-    )
-    .unwrap();
-
-    let args: Vec<OsString> = vec![
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        src.into(),
-        "--store".into(),
-        store_dir.into(),
-    ];
-    let (code, stdout, stderr) = run_slip(&args);
-    assert_eq!(code, 3, "expected input error exit 3\nstdout:\n{stdout}\nstderr:\n{stderr}");
-    assert!(
-        stderr.contains(&gen_h.to_string_lossy().into_owned()),
-        "stderr must name the unlisted file {}:\n{stderr}",
-        gen_h.display()
-    );
-    assert!(stderr.contains("--unlisted-readonly"), "stderr:\n{stderr}");
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default, exits 0, lists the
-/// file in section 6 and JSON `unlisted_root_files`, and makes its entities S1 stayers.
-#[test]
-fn own_g_unlisted_readonly_flag_restores() {
-    let root = test_root("own-g-unlisted-ro");
-    let src = root.join("src");
-    let build = root.join("build");
-    let store_dir = root.join("store");
-    fs::create_dir_all(&src).unwrap();
-    fs::create_dir_all(&build).unwrap();
-
-    fs::write(
-        build.join("abi-breaking.h"),
-        "namespace legacy { extern int DisableABIBreakingChecks; }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("ABIBreak.cpp"),
-        "#include \"build/abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
-    )
-    .unwrap();
-    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
-
-    let base_args: Vec<OsString> = vec![
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        src.into(),
-        "--unlisted-readonly".into(),
-        "--store".into(),
-        store_dir.into(),
-        "--relative-to".into(),
-        root.to_path_buf().into(),
-    ];
-    let (code_txt, stdout_txt, stderr_txt) = run_slip(&base_args);
-    assert_eq!(code_txt, 0, "stderr:\n{stderr_txt}\nstdout:\n{stdout_txt}");
-    assert!(stdout_txt.contains("S1 dependency: 1"), "{stdout_txt}");
-    assert!(stdout_txt.contains("S1g generated: 0"), "{stdout_txt}");
-    assert!(stdout_txt.contains("unlisted files declaring under legacy: 1"), "{stdout_txt}");
-    assert!(stdout_txt.contains("build/abi-breaking.h"), "{stdout_txt}");
-
-    let mut json_args = base_args;
-    json_args.push("--format".into());
-    json_args.push("json".into());
-    let (code_j, stdout_j, stderr_j) = run_slip(&json_args);
-    assert_eq!(code_j, 0, "stderr:\n{stderr_j}");
-    let val = json::parse(stdout_j.as_bytes()).expect("valid JSON");
-    let ul = val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap();
-    assert_eq!(ul.len(), 1);
-    assert_eq!(ul[0].as_str(), Some("build/abi-breaking.h"));
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(1)
-    );
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(0)
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// Design 195-Ka §11 A3: a file listed via `--readonly` declaring under `--from` exits 0 with
-/// `unlisted_root_files` empty and S1 dependency stay reasons (not S1g).
-#[test]
-fn own_g_listed_readonly_is_s1() {
-    let root = test_root("own-g-listed-ro");
-    let src = root.join("src");
-    let dep = root.join("dep");
-    let store_dir = root.join("store");
-    fs::create_dir_all(&src).unwrap();
-    fs::create_dir_all(&dep).unwrap();
-
-    fs::write(dep.join("third.h"), "namespace legacy { extern int ThirdParty; }\n").unwrap();
-    fs::write(
-        src.join("a.cpp"),
-        "#include \"dep/third.h\"\nint f() { return legacy::ThirdParty; }\n",
-    )
-    .unwrap();
-    let db = write_cdb(&root, &["src/a.cpp"]);
-
-    let args: Vec<OsString> = vec![
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        src.into(),
-        "--readonly".into(),
-        dep.into(),
-        "--store".into(),
-        store_dir.into(),
-        "--format".into(),
-        "json".into(),
-    ];
-    let (code, stdout, stderr) = run_slip(&args);
-    assert_eq!(code, 0, "stderr:\n{stderr}");
-    let val = json::parse(stdout.as_bytes()).expect("valid JSON");
-    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(1)
-    );
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(0)
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// Design 195-Ka §11 A3: the `abi-breaking.h` shape end-to-end through `slip migrate survey`,
-/// `clang++-19`, and `slip verify`: S1 == 0, S1g == 2, post-image unchanged, `slip verify`
-/// accepts with `verdict == "verified"`, and guard RB stays completely quiet (`left == 0`).
-#[test]
-fn own_g_rebuilt_opening_units_stay_s1g() {
-    let root = test_root("own-g-s1g-verify");
-    let pre = root.join("pre");
-    let post = root.join("post");
-    let store_dir = root.join("survey-store");
-
-    let abi_src = "namespace legacy {\n\
-extern int DisableABIBreakingChecks;\n\
-__attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
-}\n";
-    let cpp_src = "#include \"build/abi-breaking.h\"\n\
-namespace legacy {\n\
-int DisableABIBreakingChecks = 0;\n\
-}\n";
-
-    for tree in [&pre, &post] {
-        fs::create_dir_all(tree.join("src")).unwrap();
-        fs::create_dir_all(tree.join("build")).unwrap();
-        fs::write(tree.join("build/abi-breaking.h"), abi_src).unwrap();
-        fs::write(tree.join("src/ABIBreak.cpp"), cpp_src).unwrap();
-    }
-
-    clang_syntax_only(&pre, &pre.join("src/ABIBreak.cpp"));
-    clang_syntax_only(&post, &post.join("src/ABIBreak.cpp"));
-
-    let db = write_cdb(&pre, &["src/ABIBreak.cpp"]);
-    let survey_args: Vec<OsString> = vec![
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.clone().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        pre.join("src").into(),
-        "--rebuilt".into(),
-        pre.join("build").into(),
-        "--store".into(),
-        store_dir.clone().into(),
-        "--relative-to".into(),
-        pre.clone().into(),
-    ];
-    let (code_t, out_t, err_t) = run_slip(&survey_args);
-    assert_eq!(code_t, 0, "stderr:\n{err_t}\nstdout:\n{out_t}");
-    assert!(out_t.contains("S1 dependency: 0"), "{out_t}");
-    assert!(out_t.contains("S1g generated: 2"), "{out_t}");
-    assert!(out_t.contains("held until derived edits (S1g): 2"), "{out_t}");
-    assert!(out_t.contains("legacy::DisableABIBreakingChecks"), "{out_t}");
-    assert!(out_t.contains("legacy::VerifyDisableABIBreakingChecks"), "{out_t}");
-    assert!(!out_t.contains("unlisted files declaring under"), "{out_t}");
-
-    let mut json_args = survey_args;
-    json_args.push("--format".into());
-    json_args.push("json".into());
-    let (code_j, out_j, err_j) = run_slip(&json_args);
-    assert_eq!(code_j, 0, "stderr:\n{err_j}");
-    let val = json::parse(out_j.as_bytes()).expect("valid JSON");
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(0)
-    );
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(2)
-    );
-    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 2);
-    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
-
-    // Build `declared.txt` from `basis.0`'s `StaySetPart.kept` and run `slip parse` + `declare` + `verify`.
-    let kept = read_basis_kept(&store_dir);
-    assert_eq!(kept.len(), 2, "both S1g units must be exported in StaySetPart.kept");
-    let mut decl_txt = String::from("relocate legacy => :: acme\n");
-    for k in &kept {
-        use std::fmt::Write as _;
-        writeln!(&mut decl_txt, "stayer @{k}").unwrap();
-    }
-    let (vjson, vout, verr) = run_parse_declare_verify(
-        &root,
-        &db,
-        &pre,
-        &post,
-        &pre.join("src"),
-        &pre.join("build"),
-        &decl_txt,
-    );
-    let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
-    assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
-    let declares = vj
-        .get("rebuilt")
-        .and_then(|r| r.get("declares"))
-        .and_then(json::Value::as_array)
-        .expect("rebuilt.declares array");
-    assert_eq!(declares.len(), 1, "{vjson}");
-    assert_eq!(declares[0].get("left").and_then(json::Value::as_u64), Some(0), "{vjson}");
-    assert_eq!(declares[0].get("left_kept").and_then(json::Value::as_u64), Some(3), "{vjson}");
-    assert!(!vout.contains("still declares"), "guard RB must stay quiet:\n{vout}");
-    assert!(!verr.contains("still declares"), "guard RB must stay quiet:\n{verr}");
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// Design 195-Ka §11 A3: a rebuilt fragment included inside an owned block moves with the block;
-/// `clang++-19` and `slip verify` both accept the moved post-image with `--rebuilt gen`.
-#[test]
-fn own_g_rebuilt_fragment_in_owned_block_moves() {
-    let root = test_root("own-g-frag-verify");
-    let pre = root.join("pre");
-    let post = root.join("post");
-    let store_dir = root.join("survey-store");
-
-    let frag_src = "inline int frag_val() { return 42; }\n";
-    let pre_cpp = "namespace legacy {\n#include \"gen/frag.inc\"\n}\nint main() { return legacy::frag_val(); }\n";
-    let post_cpp =
-        "namespace acme {\n#include \"gen/frag.inc\"\n}\nint main() { return acme::frag_val(); }\n";
-
-    fs::create_dir_all(pre.join("src")).unwrap();
-    fs::create_dir_all(pre.join("gen")).unwrap();
-    fs::write(pre.join("gen/frag.inc"), frag_src).unwrap();
-    fs::write(pre.join("src/a.cpp"), pre_cpp).unwrap();
-
-    fs::create_dir_all(post.join("src")).unwrap();
-    fs::create_dir_all(post.join("gen")).unwrap();
-    fs::write(post.join("gen/frag.inc"), frag_src).unwrap();
-    fs::write(post.join("src/a.cpp"), post_cpp).unwrap();
-
-    clang_syntax_only(&pre, &pre.join("src/a.cpp"));
-    clang_syntax_only(&post, &post.join("src/a.cpp"));
-
-    let db = write_cdb(&pre, &["src/a.cpp"]);
-    let (sc, sout, serr) = run_slip(&[
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.clone().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        pre.join("src").into(),
-        "--rebuilt".into(),
-        pre.join("gen").into(),
-        "--store".into(),
-        store_dir.into(),
-        "--format".into(),
-        "json".into(),
-    ]);
-    assert_eq!(sc, 0, "stderr:\n{serr}");
-    let val = json::parse(sout.as_bytes()).expect("valid JSON");
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(0)
-    );
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(0)
-    );
-    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 0);
-
-    let (vjson, _, _) = run_parse_declare_verify(
-        &root,
-        &db,
-        &pre,
-        &post,
-        &pre.join("src"),
-        &pre.join("gen"),
-        "relocate legacy => :: acme\n",
-    );
-    let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
-    assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// Design 195-Ka §11 A3 + symlink canonicalization probe: `--owned src --rebuilt build
-/// --readonly <symlink-to-build/_deps>` resolves canonical paths cleanly and longest entry wins.
-#[test]
-fn own_g_longest_entry_readonly_inside_rebuilt() {
-    let root = test_root("own-g-longest-cli");
-    let src = root.join("src");
-    let build = root.join("build");
-    let deps = build.join("_deps");
-    let deps_link = root.join("deps_link");
-    let store_dir = root.join("store");
-    fs::create_dir_all(&src).unwrap();
-    fs::create_dir_all(&deps).unwrap();
-    std::os::unix::fs::symlink(&deps, &deps_link).unwrap();
-
-    fs::write(build.join("gen.h"), "namespace legacy { extern int GenVal; }\n").unwrap();
-    fs::write(deps.join("third.h"), "namespace legacy { extern int DepVal; }\n").unwrap();
-    fs::write(
-        src.join("a.cpp"),
-        "#include \"build/gen.h\"\n#include \"build/_deps/third.h\"\nint f() { return legacy::GenVal + legacy::DepVal; }\n",
-    )
-    .unwrap();
-    let db = write_cdb(&root, &["src/a.cpp"]);
-
-    let (code, stdout, stderr) = run_slip(&[
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        src.into(),
-        "--rebuilt".into(),
-        build.into(),
-        "--readonly".into(),
-        deps_link.into(),
-        "--store".into(),
-        store_dir.into(),
-        "--format".into(),
-        "json".into(),
-    ]);
-    assert_eq!(code, 0, "stderr:\n{stderr}");
-    let val = json::parse(stdout.as_bytes()).expect("valid JSON");
-    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(1)
-    );
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(1)
-    );
-    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 1);
-    let _ = fs::remove_dir_all(&root);
+/// Runs the one pass with `args` and gives the patch it publishes.
+fn published(args: &[OsString], store: &Path) -> String {
+    let _ = fs::remove_file(patch_of(store));
+    let (code, out, err) = run_slip(args);
+    assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
+    fs::read_to_string(patch_of(store)).expect("a published patch")
 }
 
 // ---------------------------------------------------------------------------
 // The round-0 key (design 254r2 §1, class D): a key inside every shard
 
-/// A three-observer survey tree for the round-0 key tests (WP-254 FR3, design 254r2
-/// §1): one rebuilt header declaring `ga`, `gb`, `gc` under `legacy` (S1g on a fresh
-/// map), and `a.cpp`, `b.cpp`, `c.cpp`, each including it and its own owned header
-/// `<x>.h` (an input that is not the main file, whose content is in the plan), defining
-/// one of them and probing an absent `neg_<x>.h` (a negative input).
+/// A tree of up to three observers for the round-0 key tests (WP-254 FR3, design 254r2
+/// §1): one header declaring `ga`, `gb`, `gc` under `legacy`, and `a.cpp`, `b.cpp`,
+/// `c.cpp`, each including it and its own header `<x>.h` (an input that is not the main
+/// file, whose content is in the plan), defining one of them and probing an absent
+/// `neg_<x>.h` (a negative input). All of it moves.
 struct KeyTree {
     root: case_scratch::Scratch,
     db: PathBuf,
     src: PathBuf,
-    build: PathBuf,
 }
 
 impl KeyTree {
     fn new(tag: &str, names: &[&str]) -> KeyTree {
         let root = test_root(tag);
         let src = root.join("src");
-        let build = root.join("build");
         fs::create_dir_all(&src).unwrap();
-        fs::create_dir_all(&build).unwrap();
         let decls: String = names.iter().fold(String::new(), |mut d, n| {
             use std::fmt::Write as _;
             let _ = write!(d, "int g{n}(); ");
             d
         });
-        fs::write(build.join("g.h"), format!("#pragma once\nnamespace legacy {{ {decls}}}\n"))
+        fs::write(src.join("g.h"), format!("#pragma once\nnamespace legacy {{ {decls}}}\n"))
             .unwrap();
         let mut cpps = Vec::new();
         for n in names {
@@ -878,12 +132,12 @@ impl KeyTree {
         }
         let refs: Vec<&str> = cpps.iter().map(String::as_str).collect();
         let db = write_cdb(&root, &refs);
-        KeyTree { root, db, src, build }
+        KeyTree { root, db, src }
     }
 
     fn cpp(n: &str) -> String {
         format!(
-            "#include \"build/g.h\"\n#include \"src/{n}.h\"\n#if __has_include(\"neg_{n}.h\")\n#include \"neg_{n}.h\"\n#endif\n\
+            "#include \"src/g.h\"\n#include \"src/{n}.h\"\n#if __has_include(\"neg_{n}.h\")\n#include \"neg_{n}.h\"\n#endif\n\
              namespace legacy {{ int g{n}() {{ return 1; }} }}\n"
         )
     }
@@ -897,33 +151,12 @@ impl KeyTree {
     }
 
     fn args(&self, store: &Path, extra: &[&str]) -> Vec<OsString> {
-        let mut a: Vec<OsString> = vec![
-            "migrate".into(),
-            "survey".into(),
-            "--db".into(),
-            self.db.clone().into(),
-            "--from".into(),
-            "legacy".into(),
-            "--to".into(),
-            "acme".into(),
-            "--owned".into(),
-            self.src.clone().into(),
-            "--rebuilt".into(),
-            self.build.clone().into(),
-            "--store".into(),
-            store.into(),
-            "--format".into(),
-            "json".into(),
-        ];
-        a.extend(extra.iter().map(OsString::from));
-        a
+        one_pass(&self.root, &self.db, &self.src, store, extra)
     }
 
-    /// The JSON report of a survey on `store`.
-    fn report(&self, store: &Path, extra: &[&str]) -> String {
-        let (code, out, err) = run_slip(&self.args(store, extra));
-        assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
-        out
+    /// The patch of a run on `store`.
+    fn patch(&self, store: &Path) -> String {
+        published(&self.args(store, &[]), store)
     }
 }
 
@@ -931,14 +164,6 @@ impl Drop for KeyTree {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
-}
-
-/// `(S1, S1g)` of a JSON survey report.
-fn stay_counts(report: &str) -> (u64, u64) {
-    let v = json::parse(report.as_bytes()).expect("valid JSON");
-    let n =
-        |k: &str| v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap();
-    (n("s1_dependency"), n("s1g_generated"))
 }
 
 /// The only plan of `store` and its observers in plan order (id, main file).
@@ -971,9 +196,9 @@ fn edit_shard(
         .expect("overwrite shard");
 }
 
-/// Replaces the shard's ownership facts with those a pre-WP-254 extractor wrote (a
-/// rebuilt root's entities as dependencies): a run that reads them reports S1, one
-/// that maps again reports S1g. "Another binary's output."
+/// Replaces the shard's ownership facts with those of an extractor that takes every
+/// declaration for a dependency's: a run that reads them moves nothing, one that maps
+/// again moves all. "Another binary's output."
 fn poison_facts(shard: &mut Shard, store: &Store) {
     let facts = shard.facts.as_mut().expect("shard facts");
     let mut blobs = Vec::with_capacity(facts.blobs.len());
@@ -984,11 +209,8 @@ fn poison_facts(shard: &mut Shard, store: &Store) {
             if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {
                 let mut own = slip_model::migrate::OwnershipFact::from_bytes(&row.payload).unwrap();
                 for e in own.entities.iter_mut().chain(own.local.iter_mut()) {
-                    if e.rebuilt_opening {
-                        e.rebuilt_opening = false;
-                        e.dependency = true;
-                        changed = true;
-                    }
+                    changed |= !e.dependency;
+                    e.dependency = true;
                 }
                 if changed {
                     row.payload = own.to_bytes();
@@ -1016,6 +238,28 @@ fn map_runs(store_dir: &Path, plan: &slip_model::Digest) -> usize {
         .count()
 }
 
+/// The images that made the round-0 shards of `observers`, without repeats.
+fn makers(
+    store_dir: &Path,
+    plan: &slip_model::Digest,
+    observers: &[(slip_model::Digest, Vec<u8>)],
+) -> Vec<slip_model::Digest> {
+    let store = Store::open(store_dir, Access::Shared).expect("open store");
+    let maker = |id| {
+        let bytes = store.read_shard(plan, Phase::Map, 0, id).unwrap().expect("round-0 shard");
+        Shard::from_bytes(&bytes).unwrap().made_by.expect("made_by").tool
+    };
+    let mut makers: Vec<_> = observers.iter().map(|(id, _)| maker(id)).collect();
+    makers.sort();
+    makers.dedup();
+    makers
+}
+
+/// The content digest of the `slip` under test.
+fn this_image() -> slip_model::Digest {
+    slip_model::hash::content_digest(&fs::read(slip_bin()).unwrap())
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for e in fs::read_dir(from).unwrap() {
@@ -1031,14 +275,13 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// Review 254c WA-1 (class D; design 254r2 §1): another binary's shards stay in the
-/// store, a run of this binary maps only `a.cpp`, then a full run. The shards the
-/// partial run did not map were made by another binary, so the full run maps again:
-/// `(S1, S1g) == (0, 2)`, never the reused `(2, 0)`.
+/// store, a run of this binary maps only `a.cpp`, then a full run. The shard the partial
+/// run did not map was made by another binary, so the full run maps again.
 #[test]
 fn survey_store_partial_remap_does_not_reuse_other_binary_shards() {
     let t = KeyTree::new("key-partial", &["a", "b"]);
     let store = t.store("store");
-    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let seed = t.patch(&store);
     let (plan, observers) = plan_of(&store);
     for (o, _) in &observers {
         edit_shard(&store, &plan, o, |s, st| {
@@ -1046,8 +289,15 @@ fn survey_store_partial_remap_does_not_reuse_other_binary_shards() {
             restamp_other_tool(s);
         });
     }
-    let _ = t.report(&store, &["--only", "a.cpp"]);
-    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "b.cpp's shard is another binary's");
+    let runs = map_runs(&store, &plan);
+    // The one pass refuses a part of the plan, but only after its round 0.
+    let (code, _, err) = run_slip(&t.args(&store, &["--only", "a.cpp"]));
+    assert!(code == 2 && err.contains("closure_gap"), "{code}: {err}");
+    assert_eq!(map_runs(&store, &plan), runs + 1, "a.cpp was mapped again");
+    assert_eq!(makers(&store, &plan, &observers).len(), 2, "b.cpp's shard is another binary's");
+    assert_eq!(t.patch(&store), seed, "b.cpp's facts are not another binary's");
+    assert_eq!(map_runs(&store, &plan), runs + 2, "round 0 was mapped again");
+    assert_eq!(makers(&store, &plan, &observers), [this_image()]);
 }
 
 /// Design 254r2 §1.1 (lifetime): an interrupted map of another binary replaced half
@@ -1056,7 +306,7 @@ fn survey_store_partial_remap_does_not_reuse_other_binary_shards() {
 fn survey_store_interrupted_remap_does_not_reuse_other_binary_shards() {
     let t = KeyTree::new("key-interrupted", &["a", "b"]);
     let store = t.store("store");
-    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let seed = t.patch(&store);
     let (plan, observers) = plan_of(&store);
     let (o, _) = &observers[0];
     edit_shard(&store, &plan, o, |s, st| {
@@ -1064,28 +314,36 @@ fn survey_store_interrupted_remap_does_not_reuse_other_binary_shards() {
         restamp_other_tool(s);
     });
     let runs = map_runs(&store, &plan);
-    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "the half another binary wrote");
+    assert_eq!(t.patch(&store), seed, "the half another binary wrote");
     assert_eq!(map_runs(&store, &plan), runs + 1, "round 0 was mapped again");
 }
 
 /// Design 254r2 §6 R1 (positive control): the same key reuses round 0; no map run
 /// record is added, and a poisoned store under this binary's own key is read as is
-/// (the poison reaches the report, so the other tests see a reuse when one happens).
+/// (the poison reaches the result, so the other tests see a reuse when one happens).
 #[test]
 fn survey_store_same_key_reuses() {
     let t = KeyTree::new("key-same", &["a", "b"]);
     let store = t.store("store");
-    let seed = t.report(&store, &[]);
+    let seed = t.patch(&store);
     let (plan, observers) = plan_of(&store);
     let runs = map_runs(&store, &plan);
     assert_eq!(runs, 1);
-    assert_eq!(t.report(&store, &[]), seed, "reuse gives the same report");
+    assert_eq!(t.patch(&store), seed, "reuse gives the same patch");
     assert_eq!(map_runs(&store, &plan), runs, "no map run record is added");
     for (o, _) in &observers {
         edit_shard(&store, &plan, o, poison_facts);
     }
-    assert_eq!(stay_counts(&t.report(&store, &[])), (2, 0), "the reused facts are read");
+    assert_poison_is_read(&t.args(&store, &[]), &store);
     assert_eq!(map_runs(&store, &plan), runs);
+}
+
+/// A run on `store`, whose shards are poisoned under this binary's key, reads them.
+fn assert_poison_is_read(args: &[OsString], store: &Path) {
+    let _ = fs::remove_file(patch_of(store));
+    let (_, out, err) = run_slip(args);
+    let patch = fs::read_to_string(patch_of(store)).unwrap_or_default();
+    assert!(!patch.contains("acme"), "the reused facts are read: {out}{err}{patch}");
 }
 
 /// Design 254r2 §1.2: `survey.<plan>.meta` is never read. Absent, in fix round 2's
@@ -1096,10 +354,10 @@ fn survey_store_same_key_reuses() {
 fn survey_store_ignores_meta_file() {
     let t = KeyTree::new("key-meta", &["a", "b"]);
     let store = t.store("store");
-    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let seed = t.patch(&store);
     let (plan, observers) = plan_of(&store);
     let meta = store.join(format!("survey.{plan}.meta"));
-    assert!(!meta.exists(), "a survey writes no meta file");
+    assert!(!meta.exists(), "a run writes no meta file");
     let exe = fs::read(slip_bin()).unwrap();
     let fr2 = format!(
         "plan={plan}\nfiles={}\nfrom=legacy\nto=acme\nslip=0\nkiln=0\nfact_epoch=2\ntool_digest={}\n",
@@ -1117,14 +375,16 @@ fn survey_store_ignores_meta_file() {
         if let Some(text) = text {
             fs::write(&meta, text).unwrap();
         }
-        assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "meta {text:?}");
+        let runs = map_runs(&store, &plan);
+        assert_eq!(t.patch(&store), seed, "meta {text:?}");
+        assert_eq!(map_runs(&store, &plan), runs + 1, "mapped again ({text:?})");
         assert!(!meta.exists(), "the meta file is removed ({text:?})");
         // This binary's shards: reused whatever the meta says.
         if let Some(text) = text {
             fs::write(&meta, text).unwrap();
         }
         let runs = map_runs(&store, &plan);
-        assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2));
+        assert_eq!(t.patch(&store), seed, "meta {text:?}");
         assert_eq!(map_runs(&store, &plan), runs, "reused ({text:?})");
         assert!(!meta.exists());
     }
@@ -1221,7 +481,7 @@ fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 
 /// Snapshot of every directory and file under `dir` (sorted by relative path),
 /// used to materialize a once-seeded fixture back to its original path without
-/// re-running `slip migrate survey` (WP-488 F7).
+/// running `slip migrate run` again (WP-488 F7).
 struct TreeSnapshot {
     dirs: Vec<PathBuf>,
     files: Vec<(PathBuf, Vec<u8>)>,
@@ -1272,7 +532,6 @@ struct KeyTreeLayout {
     root_dir: PathBuf,
     db: PathBuf,
     src: PathBuf,
-    build: PathBuf,
 }
 
 impl KeyTreeLayout {
@@ -1280,42 +539,23 @@ impl KeyTreeLayout {
         self.root_dir.join(name)
     }
 
-    fn args(&self, store: &Path, extra: &[&str]) -> Vec<OsString> {
-        let mut a: Vec<OsString> = vec![
-            "migrate".into(),
-            "survey".into(),
-            "--db".into(),
-            self.db.clone().into(),
-            "--from".into(),
-            "legacy".into(),
-            "--to".into(),
-            "acme".into(),
-            "--owned".into(),
-            self.src.clone().into(),
-            "--rebuilt".into(),
-            self.build.clone().into(),
-            "--store".into(),
-            store.into(),
-            "--format".into(),
-            "json".into(),
-        ];
-        a.extend(extra.iter().map(OsString::from));
-        a
+    fn args(&self, store: &Path) -> Vec<OsString> {
+        one_pass(&self.root_dir, &self.db, &self.src, store, &[])
     }
 
-    fn report(&self, store: &Path, extra: &[&str]) -> String {
-        let (code, out, err) = run_slip(&self.args(store, extra));
-        assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
-        out
+    fn patch(&self, store: &Path) -> String {
+        published(&self.args(store), store)
     }
 
+    /// The patch of a run on a store of its own.
     fn cold(&self) -> String {
         static NEXT_COLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT_COLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let cold = self.store(&format!("cold-store-{id}"));
         let _ = fs::remove_dir_all(&cold);
-        let out = self.report(&cold, &[]);
+        let out = self.patch(&cold);
         fs::remove_dir_all(&cold).unwrap();
+        fs::remove_file(patch_of(&cold)).unwrap();
         out
     }
 }
@@ -1323,8 +563,8 @@ impl KeyTreeLayout {
 /// Seeded, poisoned three-observer fixture for the round-0 key matrix
 /// (design 254r2 §1.3, §6 R1; split across named tests in WP-488).
 ///
-/// The expensive `slip migrate survey` seed runs at most once per process in a
-/// [`std::sync::OnceLock`], then its ~216 KiB tree is snapshotted in memory and
+/// The expensive seed run runs at most once per process in a
+/// [`std::sync::OnceLock`], then its small tree is snapshotted in memory and
 /// its scratch directory is dropped immediately. Active tests rematerialize
 /// that snapshot on demand at the same canonical `root_dir` via an RAII mount
 /// guard and remove `root_dir` when the last active holder finishes, so zero
@@ -1357,9 +597,9 @@ impl SeededKeyMatrix {
         let tree = KeyTree::new(tag, &["a", "b", "c"]);
         let initial_src = snapshot_dir(&tree.src);
         let seeded = tree.store("seeded");
-        let cold = tree.report(&seeded, &[]);
-        assert_eq!(stay_counts(&cold), (0, 3), "seed");
+        let cold = tree.patch(&seeded);
         let (plan, observers) = plan_of(&seeded);
+        assert_eq!(map_runs(&seeded, &plan), 1, "seed");
         for (o, _) in &observers {
             edit_shard(&seeded, &plan, o, poison_facts);
         }
@@ -1368,7 +608,6 @@ impl SeededKeyMatrix {
             root_dir: tree.root.path().to_path_buf(),
             db: tree.db.clone(),
             src: tree.src.clone(),
-            build: tree.build.clone(),
         };
         // Drop `tree` immediately so the `OnceLock` owns no live directory on disk.
         drop(tree);
@@ -1506,6 +745,9 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
                 warnings: 0,
                 message: "poisoned".to_owned(),
             };
+            // Only an `ok` shard may have them. So condition 8 of the rule refuses this
+            // shard too, and `survey_key`'s own tests hold the status apart from it.
+            s.made_by.as_mut().unwrap().cover_records = None;
             s.digests = None;
             s.names = None;
         }),
@@ -1527,7 +769,7 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
         }),
     }
     // Store-only mutations leave the source tree unchanged, so their
-    // expected report is the initial `cold` report (WP-273). Every
+    // expected patch is the initial `cold` one (WP-273). Every
     // `KeyPart` chooses explicitly (no `_` arm).
     let want = match part {
         KeyPart::Tool
@@ -1544,11 +786,8 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
                 let control = t.store("control");
                 let _ = fs::remove_dir_all(&control);
                 copy_dir(&m.seeded, &control);
-                assert_eq!(
-                    stay_counts(&t.report(&control, &[])),
-                    (3, 0),
-                    "control: the poison is reused"
-                );
+                assert_poison_is_read(&t.args(&control), &control);
+                assert_eq!(map_runs(&control, &plan), 1, "control: the poison is reused");
                 fs::remove_dir_all(&control).unwrap();
                 assert_eq!(t.cold(), m.cold, "cold is deterministic over an unchanged tree");
             }
@@ -1556,10 +795,11 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
         }
         KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
     };
-    let got = t.report(&store, &[]);
+    let got = t.patch(&store);
+    assert_eq!(map_runs(&store, &plan), 2, "{case}: round 0 is mapped again");
     assert_eq!(got, want, "{case}: the run must equal a cold store's");
     if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
-        assert_ne!(want, m.cold, "{case}: the change reaches the report");
+        assert_ne!(want, m.cold, "{case}: the change reaches the patch");
     }
     // Restore the tree and verify byte-for-byte restoration (WP-273 FR1 N-1).
     if let Some(p) = created {
@@ -1574,6 +814,7 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
         "{case}: source tree must be restored byte-for-byte"
     );
     fs::remove_dir_all(&store).unwrap();
+    fs::remove_file(patch_of(&store)).unwrap();
 }
 
 fn run_key_matrix_store_case(part: KeyPart, pos: usize, test_name: &str) {
@@ -1706,9 +947,9 @@ fn survey_store_key_matrix_store_fixture_probe_b() {
 }
 
 /// WP-488 F6 & F7: running both sequential fixture probes in a child
-/// `migrate_survey` process at `--test-threads=1` (zero overlap between tests)
+/// `round0_key` process at `--test-threads=1` (zero overlap between tests)
 /// seeds the key-matrix fixture at most once per process (exact count 1) and
-/// leaves no `slip-cli-wp192-key-matrix-*` directory in `SLIP_TEST_ROOT` after
+/// leaves no `slip-cli-round0-key-matrix-*` directory in `SLIP_TEST_ROOT` after
 /// process exit.
 #[test]
 fn survey_store_key_matrix_leaves_no_scratch_dirs() {
@@ -1759,7 +1000,7 @@ fn survey_store_key_matrix_leaves_no_scratch_dirs() {
         .unwrap()
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("slip-cli-wp192-key-matrix-"))
+        .filter(|name| name.starts_with("slip-cli-round0-key-matrix-"))
         .collect();
     assert!(survivors.is_empty(), "key-matrix fixture roots survived process exit: {survivors:?}");
 }
@@ -1808,84 +1049,6 @@ fn survey_store_key_matrix_covers_all_key_parts() {
     assert_eq!(cases.len(), 36);
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
-
-/// The `exact` observer of the WP-255 witness census: the one lookup through its
-/// directive finds a declaration under `--from`, and Kiln answers exactly.
-const WP255_EXACT_WITNESS: &str = "namespace legacy { constexpr int f() { return 7; } }
-using namespace legacy;
-static_assert(f() == 7);
-";
-
-/// The `unknown` observer of the WP-255 witness census: a defaulted comparison's
-/// member lookup can reach `legacy::operator==` through `mid`'s directive (the one
-/// recorded: `using namespace mid;` nominates no namespace under `--from`) and
-/// records no candidates, so Kiln cannot answer exactly.
-const WP255_UNKNOWN_WITNESS: &str = "struct V { int x; };
-namespace legacy { constexpr bool operator==(V, long) { return false; } }
-namespace mid { using namespace legacy; }
-namespace other { struct W {}; constexpr bool operator==(W, W) { return true; } }
-using namespace mid;
-struct P { other::W w; constexpr bool operator==(const P &) const = default; };
-static_assert(P{} == P{});
-";
-
-/// A `udir_witness` object as name -> count.
-fn witness_counts(v: Option<&json::Value>) -> Vec<(String, u64)> {
-    v.and_then(json::Value::as_object)
-        .expect("a udir_witness object")
-        .iter()
-        .map(|(k, n)| (k.clone(), n.as_u64().expect("a count")))
-        .collect()
-}
-
-/// WP-255 (`spec/migrate.md` kind 21, census): `census.json` counts the owned
-/// directives under `--from` by Kiln's witness answer, `exact` or `unknown`, and the
-/// unknown ones by each reason of their gaps (`m4.survey.udir_witness.*`, summed
-/// over observers). Review finding: no test read a non-zero count.
-#[test]
-fn wp255_census_counts_directive_witnesses_by_reason() {
-    let root = test_root("wp255-witness-census");
-    for (file, source) in
-        [("exact.cpp", WP255_EXACT_WITNESS), ("unknown.cpp", WP255_UNKNOWN_WITNESS)]
-    {
-        let path = root.join(file);
-        fs::write(&path, source).unwrap();
-        clang_syntax_only(&root, &path);
-    }
-    let db = write_cdb(&root, &["exact.cpp", "unknown.cpp"]);
-    let store_dir = root.join("store");
-    let (code, out, err) = run_slip(&[
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--owned".into(),
-        root.to_path_buf().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--store".into(),
-        store_dir.clone().into(),
-        "-j".into(),
-        "1".into(),
-    ]);
-    assert_eq!(code, 0, "{err}\n{out}");
-    let census = json::parse(&fs::read(store_dir.join("census.json")).unwrap()).unwrap();
-    assert_eq!(
-        witness_counts(census.get("udir_witness")),
-        [
-            ("exact".to_owned(), 1),
-            ("gap.unrecorded_candidates".to_owned(), 1),
-            ("unknown".to_owned(), 1)
-        ],
-        "{census:?}"
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
 /// WP-482 item A: a worker launched from a different binary (or a binary
 /// replaced on disk mid-run) refuses a coordinator's `(dev, ino, digest)` hint
 /// when its own `/proc/self/exe` has a different `(dev, ino)`, hashes itself
@@ -1916,23 +1079,8 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
     let store_dir = root.join("store");
 
     // 1. Seed the store with `slip_bin()` to get the plan and observer id.
-    let (code, out, err) = run_slip(&[
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.clone().into(),
-        "--owned".into(),
-        src.clone().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--store".into(),
-        store_dir.clone().into(),
-        "-j".into(),
-        "1".into(),
-    ]);
-    assert_eq!(code, 0, "{err}\n{out}");
+    let args = one_pass(&root, &db, &src, &store_dir, &[]);
+    let seed = published(&args, &store_dir);
     let (plan_id, observers) = plan_of(&store_dir);
     assert_eq!(observers.len(), 1);
     let obs_id = observers[0].0;
@@ -1985,6 +1133,8 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
             "legacy".into(),
             "--survey-to".into(),
             "acme".into(),
+            "--survey-cover-records".into(),
+            "--closed-world-declared".into(),
         ],
         env_remove: vec![],
     };
@@ -2016,26 +1166,9 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
     // 4. Stale store made by `slip_other` must NOT be reused by `slip_bin()`
     //    (even if a bogus environment variable is set).
     let runs_before = map_runs(&store_dir, &plan_id);
-    let out = proc::program(slip_bin())
-        .env("SLIP_IMAGE_DIGEST", other_digest.to_string())
-        .args([
-            "migrate",
-            "survey",
-            "--db",
-            db.to_str().unwrap(),
-            "--owned",
-            src.to_str().unwrap(),
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "--store",
-            store_dir.to_str().unwrap(),
-            "-j",
-            "1",
-        ])
-        .output()
-        .unwrap();
+    let as_own = root.join("as-own");
+    copy_dir(&store_dir, &as_own);
+    let out = slip(&args).env("SLIP_IMAGE_DIGEST", other_digest.to_string()).output().unwrap();
     assert!(
         out.status.success(),
         "{}\n{}",
@@ -2052,28 +1185,29 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
         Shard::from_bytes(&store.read_shard(&plan_id, Phase::Map, 0, &obs_id).unwrap().unwrap())
             .unwrap();
     assert_eq!(shard_remapped.made_by.expect("made_by").tool, orig_digest);
+
+    // 5. Control: nothing but the image made that shard stale.
+    edit_shard(&as_own, &plan_id, &obs_id, |s, _| s.made_by.as_mut().unwrap().tool = orig_digest);
+    assert_eq!(published(&one_pass(&root, &db, &src, &as_own, &[]), &as_own), seed);
+    assert_eq!(map_runs(&as_own, &plan_id), runs_before, "the same shard as this binary's");
 }
 
-/// WP-482 item A (F4): in `migrate survey` on Linux, the coordinator hashes
+/// WP-482 item A (F4): in `migrate run` on Linux, the coordinator hashes
 /// its own executable exactly once and every worker accepts the `(dev, ino)`
 /// hint and performs 0 local image hashes. Kills removing `options.image_identity`
 /// in `migrate_survey::run_survey_pool`.
 #[cfg(target_os = "linux")]
 #[test]
-fn wp482_migrate_survey_hashes_once_in_coordinator_zero_in_workers() {
+fn wp482_the_run_hashes_once_in_coordinator_zero_in_workers() {
     let t = KeyTree::new("wp482-survey-hash-counts", &["a", "b"]);
     let store = t.store("store");
     let log_dir = t.root.join("hash-log");
     fs::create_dir_all(&log_dir).unwrap();
     let args = t.args(&store, &[]);
-    let out = proc::program(slip_bin())
-        .env("SLIP_IMAGE_HASH_LOG", &log_dir)
-        .args(&args)
-        .output()
-        .unwrap();
+    let out = slip(&args).env("SLIP_IMAGE_HASH_LOG", &log_dir).output().unwrap();
     assert!(
         out.status.success(),
-        "migrate survey failed:\nstdout:\n{}\nstderr:\n{}",
+        "migrate run failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -2097,16 +1231,26 @@ fn wp482_migrate_survey_hashes_once_in_coordinator_zero_in_workers() {
     );
     assert!(
         worker_counts.iter().all(|&c| c == 0),
-        "every migrate survey worker must accept the coordinator hint (0 local hashes), got {worker_counts:?}"
+        "every worker of the run must take the hint it is given (0 local hashes), got {worker_counts:?}"
     );
 }
 
-/// WP-482 item A (F6): a `migrate survey` run whose workers execute a
+/// WP-482 item A (F6): a run whose workers execute a
 /// different binary (or one replaced on disk) is refused with the exact
 /// `OtherTool` diagnostic ("migrate survey: workers ran another slip binary").
 /// Kills removing the `Stale::Tool => Err(MapGateError::OtherTool { .. })` gate.
 #[test]
 fn wp482_different_worker_binary_is_refused_with_diagnostic() {
+    // The run is made in this process, and it needs the variable of the harness: so the
+    // test runs itself once more with it.
+    let name = "wp482_different_worker_binary_is_refused_with_diagnostic";
+    if std::env::var_os("SLIP_HARNESS").is_none_or(|v| v != "1") {
+        let mut again = proc::program(std::env::current_exe().unwrap());
+        let out = again.env("SLIP_HARNESS", "1").args(["--exact", name]).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
     let t = KeyTree::new("wp482-other-worker-refused", &["a"]);
     let store = t.store("store");
     let other_bin = t.root.join("slip_other");
@@ -2122,7 +1266,7 @@ fn wp482_different_worker_binary_is_refused_with_diagnostic() {
     fs::rename(&other_bin, &live_bin).unwrap();
 
     let raw_args = t.args(&store, &[]);
-    let inv = slip_cli::args::parse(&raw_args).expect("parse survey args");
+    let inv = slip_cli::args::parse(&raw_args).expect("parse the arguments");
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = slip_cli::commands::dispatch_with_worker_program(inv, live_bin, &mut out, &mut err);
@@ -2142,52 +1286,253 @@ fn wp482_different_worker_binary_is_refused_with_diagnostic() {
     );
 }
 
-/// The survey of a closed plan gives the stay set that `migrate run` acts on:
-/// a class that is only placed is no S2 seed if the run sees every unit, and it is
-/// one in an open world and with `--only`.
+// ---------------------------------------------------------------------------
+// Files that are generated, or in no list (WP-254, OWN-G; design 195-Ka §11 A3)
+
+/// Whether Clang accepts `text` at the place of `tu` under `root`.
+fn clang_syntax_only(root: &Path, tu: &Path) {
+    let out = oracle::oracle()
+        .compile()
+        .arg("-std=c++20")
+        .arg("-fsyntax-only")
+        .arg(format!("-I{}", root.display()))
+        .arg(tu)
+        .output()
+        .expect("run clang++-19");
+    assert!(
+        out.status.success(),
+        "clang++-19 rejected {}:\n{}",
+        tu.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The units that stay in the plan of the run on `store`, as `<reason> <name>`.
+fn stayers(store: &Path) -> Vec<String> {
+    let text = fs::read_to_string(store.join("stay-explain.1")).unwrap();
+    let stay = |line: &str| {
+        let fields: Vec<_> = line.split('\t').collect();
+        format!("{} {}", fields[0], fields[2])
+    };
+    let mut stayers: Vec<_> = text.lines().map(stay).collect();
+    stayers.sort();
+    stayers
+}
+
+/// A file in no list that declares under `--from` is an input error that names it, also
+/// if it is right beside `compile_commands.json`: the database's directory is no exception.
 #[test]
-fn wp780_the_survey_of_a_closed_plan_counts_no_seed_for_a_class_that_is_only_placed() {
-    let root = test_root("wp780-closed-survey");
+fn own_g_unlisted_file_declaring_under_root_is_input_error() {
+    let root = test_root("own-g-unlisted");
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
+    let generated = root.join("abi-breaking.h");
+    fs::write(&generated, "namespace legacy { extern int DisableABIBreakingChecks; }\n").unwrap();
     fs::write(
-        src.join("h.h"),
-        "#pragma once\nnamespace legacy {\nstruct Rec { char buf[64]; };\nstruct Ent { int k; Ent(int v) : k(v) {}\n\
-         void *operator new(decltype(sizeof 0), Rec &r) noexcept { return r.buf; }\n\
-         void operator delete(void *, Rec &) noexcept {}\n\
-         private: void *operator new(decltype(sizeof 0)); void operator delete(void *); };\n}\n",
+        src.join("ABIBreak.cpp"),
+        "#include \"abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
     )
     .unwrap();
-    for (file, name) in [("u.cpp", "u"), ("w.cpp", "w")] {
-        let text = format!(
-            "#include \"h.h\"\nvoid {name}(legacy::Rec &r) {{ new (r) legacy::Ent(1); }}\n"
-        );
-        fs::write(src.join(file), text).unwrap();
+    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
+    assert_eq!(db.parent(), generated.parent());
+    let store = root.join("store");
+    let (code, out, err) = run_slip(&one_pass(&root, &db, &src, &store, &[]));
+    assert_eq!(code, 2, "stdout:\n{out}\nstderr:\n{err}");
+    assert!(err.contains(&*generated.to_string_lossy()), "the error names the file: {err}");
+    assert!(err.contains("--unlisted-readonly"), "{err}");
+    assert!(!patch_of(&store).exists());
+}
+
+/// The `abi-breaking.h` shape: the units that a rebuilt file opens the root for stay
+/// (S1g, not S1), and the unit beside them moves.
+#[test]
+fn own_g_rebuilt_opening_units_stay_s1g() {
+    let root = test_root("own-g-s1g");
+    let [src, build] = ["src", "build"].map(|dir| root.join(dir));
+    for dir in [&src, &build] {
+        fs::create_dir_all(dir).unwrap();
     }
-    let db = write_cdb(&src, &["u.cpp", "w.cpp"]);
-    for (world, only, seeds) in [
-        (&["--closed-world"][..], &[][..], 0),
-        (&["--closed-world"], &["--only", "u.cpp"], 1),
-        (&[], &[], 1),
+    fs::write(
+        build.join("abi-breaking.h"),
+        "namespace legacy {
+extern int DisableABIBreakingChecks;
+__attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;
+}
+",
+    )
+    .unwrap();
+    let tu = src.join("ABIBreak.cpp");
+    let text = "#include \"build/abi-breaking.h\"
+namespace legacy {
+int DisableABIBreakingChecks = 0;
+int moved() { return 1; }
+}
+";
+    fs::write(&tu, text).unwrap();
+    clang_syntax_only(&root, &tu);
+    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
+    let store = root.join("store");
+    let rebuilt = build.to_str().unwrap();
+    let patch = published(&one_pass(&root, &db, &src, &store, &["--rebuilt", rebuilt]), &store);
+    assert_eq!(
+        stayers(&store),
+        ["S1g legacy::DisableABIBreakingChecks", "S1g legacy::VerifyDisableABIBreakingChecks"]
+    );
+    assert_eq!(
+        patch,
+        "--- src/ABIBreak.cpp
++++ src/ABIBreak.cpp
+@@ -1,5 +1,5 @@
+ #include \"build/abi-breaking.h\"
+-namespace legacy {
+-int DisableABIBreakingChecks = 0;
++namespace acme {
++} namespace legacy { int DisableABIBreakingChecks = 0; } namespace acme {
+ int moved() { return 1; }
+ }
+"
+    );
+    let post = text.replacen("legacy", "acme", 1).replace(
+        "int DisableABIBreakingChecks = 0;",
+        "} namespace legacy { int DisableABIBreakingChecks = 0; } namespace acme {",
+    );
+    fs::write(&tu, post).unwrap();
+    clang_syntax_only(&root, &tu);
+}
+
+/// A rebuilt fragment included inside an owned block moves with the block.
+#[test]
+fn own_g_rebuilt_fragment_in_owned_block_moves() {
+    let root = test_root("own-g-fragment");
+    let [src, gen_dir] = ["src", "gen"].map(|dir| root.join(dir));
+    for dir in [&src, &gen_dir] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(gen_dir.join("frag.inc"), "inline int frag_val() { return 42; }\n").unwrap();
+    let tu = src.join("a.cpp");
+    let text = "namespace legacy {
+#include \"gen/frag.inc\"
+}
+int main() { return legacy::frag_val(); }
+";
+    fs::write(&tu, text).unwrap();
+    clang_syntax_only(&root, &tu);
+    let db = write_cdb(&root, &["src/a.cpp"]);
+    let store = root.join("store");
+    let rebuilt = gen_dir.to_str().unwrap();
+    let patch = published(&one_pass(&root, &db, &src, &store, &["--rebuilt", rebuilt]), &store);
+    assert_eq!(stayers(&store), [""; 0]);
+    assert_eq!(
+        patch,
+        "--- src/a.cpp
++++ src/a.cpp
+@@ -1,4 +1,4 @@
+-namespace legacy {
++namespace acme {
+ #include \"gen/frag.inc\"
+ }
+-int main() { return legacy::frag_val(); }
++int main() { return acme::frag_val(); }
+"
+    );
+    fs::write(&tu, text.replace("legacy", "acme")).unwrap();
+    clang_syntax_only(&root, &tu);
+}
+
+/// The longest entry wins, also if it is given as a symbolic link into another entry: a
+/// read-only directory inside the rebuilt one gives S1, the rest of that one S1g.
+#[test]
+fn own_g_longest_entry_readonly_inside_rebuilt() {
+    let root = test_root("own-g-longest");
+    let [src, build, link] = ["src", "build", "deps_link"].map(|dir| root.join(dir));
+    let deps = build.join("_deps");
+    for dir in [&src, &deps] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    std::os::unix::fs::symlink(&deps, &link).unwrap();
+    fs::write(build.join("gen.h"), "namespace legacy { inline int GenVal = 1; }\n").unwrap();
+    fs::write(deps.join("third.h"), "namespace legacy { inline int DepVal = 2; }\n").unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"build/gen.h\"\n#include \"build/_deps/third.h\"\n\
+         namespace legacy { int f() { return GenVal + DepVal; } }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/a.cpp"]);
+    let store = root.join("store");
+    let lists = ["--rebuilt", build.to_str().unwrap(), "--readonly", link.to_str().unwrap()];
+    let patch = published(&one_pass(&root, &db, &src, &store, &lists), &store);
+    assert_eq!(stayers(&store), ["S1 legacy::DepVal", "S1g legacy::GenVal"]);
+    assert!(
+        patch.contains("+namespace acme { int f() { return legacy::GenVal + legacy::DepVal; } }\n"),
+        "{patch}"
+    );
+}
+
+/// The facts are raw, so the policy is no part of the key: a run with another one reads
+/// the stored shards, and its result is that of the policy.
+#[test]
+fn survey_store_reuses_under_another_policy() {
+    let t = KeyTree::new("key-policy", &["a", "b"]);
+    let store = t.store("store");
+    let seed = t.patch(&store);
+    let (plan, _) = plan_of(&store);
+    let steps = t.root.join("steps");
+    fs::write(&steps, "stay legacy::ga()\n").unwrap();
+    let args = t.args(&store, &["--policy", steps.to_str().unwrap()]);
+    let patch = published(&args, &store);
+    assert_eq!(map_runs(&store, &plan), 1, "no map run record is added");
+    assert_eq!(stayers(&store), ["S3 legacy::ga()"]);
+    assert!(seed.contains("+++ src/a.cpp\n") && !patch.contains("+++ src/a.cpp\n"), "{patch}");
+    assert!(patch.contains("+++ src/b.cpp\n"), "{patch}");
+}
+
+/// A line of the policy that is no entry ends the run before anything is mapped.
+#[test]
+fn an_unknown_policy_entry_is_an_input_error() {
+    let t = KeyTree::new("policy-unknown", &["a"]);
+    let store = t.store("store");
+    let steps = t.root.join("steps");
+    fs::write(&steps, "stay-namespace legacy::sub1\n").unwrap();
+    let (code, out, err) = run_slip(&t.args(&store, &["--policy", steps.to_str().unwrap()]));
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(err.contains("policy: stay-namespace legacy::sub1: unknown entry"), "{err}");
+    assert!(!store.join("runs").exists() && !patch_of(&store).exists());
+}
+
+/// WP-4730: a substitution whose lookup by argument finds nothing has a route set too, a
+/// complete and empty one. Round 0 reads both observers, and both move.
+#[test]
+fn wp4730_failed_alias_adl_has_its_route_set() {
+    let root = test_root("failed-alias-adl-route");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let source = "template<class T> T* arg();
+template<class T> using adl_result = decltype(resolve(arg<T>()));
+template<class...> using void_t = void;
+template<class T, class = void> struct has_result { static constexpr bool value = false; };
+template<class T> struct has_result<T, void_t<adl_result<T>>> {
+    static constexpr bool value = true;
+};
+";
+    for (file, declaration, check) in [
+        ("missing.cpp", "", "!has_result<legacy::S>::value"),
+        ("found.cpp", "int resolve(S*);", "has_result<legacy::S>::value"),
     ] {
-        let store = root.join(format!("store{}{}", world.len(), only.len()));
-        let mut args: Vec<OsString> = vec!["plan".into(), "--db".into(), db.clone().into()];
-        args.extend(world.iter().map(OsString::from));
-        args.extend(["--store".into(), store.clone().into()]);
-        let (code, out, err) = run_slip(&args);
-        assert_eq!(code, 0, "{out}{err}");
-        let id = out
-            .split(|c: char| !c.is_ascii_hexdigit())
-            .find(|word| word.len() == 64)
-            .unwrap_or_else(|| panic!("no plan id: {out}"));
-        let mut args: Vec<OsString> =
-            ["migrate", "survey", "--plan", id, "--from", "legacy", "--to", "acme"]
-                .map(OsString::from)
-                .to_vec();
-        args.extend(["--owned".into(), src.clone().into(), "--store".into(), store.into()]);
-        args.extend(only.iter().map(OsString::from));
-        let (code, out, err) = run_slip(&args);
-        assert_eq!(code, 0, "{out}{err}");
-        assert!(out.contains(&format!("S2 declared_only: {seeds}\n")), "{world:?} {only:?}: {out}");
+        let text = format!(
+            "namespace legacy {{ struct S {{}}; {declaration} }}\n{source}\nstatic_assert({check});\n"
+        );
+        let path = src.join(file);
+        fs::write(&path, text.replace("legacy", "acme")).unwrap();
+        clang_syntax_only(&root, &path);
+        fs::write(&path, text).unwrap();
+        clang_syntax_only(&root, &path);
+    }
+    let db = write_cdb(&root, &["src/missing.cpp", "src/found.cpp"]);
+    let store = root.join("store");
+    let patch = published(&one_pass(&root, &db, &src, &store, &[]), &store);
+    assert_eq!(stayers(&store), [""; 0]);
+    for check in ["+static_assert(!has_result<acme::S>", "+static_assert(has_result<acme::S>"] {
+        assert!(patch.contains(check), "{patch}");
     }
 }

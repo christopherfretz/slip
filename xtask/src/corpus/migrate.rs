@@ -722,7 +722,7 @@ pub(super) fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, Strin
 
 /// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
 ///
-/// Relative paths resolve under `<corpus>` (`layout.dir`), matching `corpus survey`.
+/// Relative paths resolve under `<corpus>` (`layout.dir`).
 /// For `llvm`, omitting `--owned` defaults to [`LLVM_DEFAULT_OWNED`] (and
 /// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]),
 /// and omitting `--rebuilt` adds `<corpus>/build` iff it exists.

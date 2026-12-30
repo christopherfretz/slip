@@ -574,7 +574,7 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
   start `slip` many times up to ten times slower on a hosted runner
-  (`survey_store_key_matrix` more than 82 minutes, 460 s without), and no
+  (one matrix of store keys, since split: more than 82 minutes, 460 s without), and no
   incremental state, which no gate run reuses
   (`wp275_the_gate_owns_its_build_settings_and_applies_the_cap`). Other
   `CARGO_PROFILE_*` settings in its environment fail `preflight` unless
@@ -1358,8 +1358,8 @@ and lines starting with `#` are skipped:
 |---|---|---|
 | `spec` | the section covered, as `edits §9.3`; may repeat | required |
 | `run` | the transform command and its own options: `rename --from a::f --to g` | required, once |
-| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage`, `input`, or `survey` (for `migrate survey`, exit 0, no `--write`) | required |
-| `exit` | the expected exit status | 0 for `verified`, `verified_by_outcome` and `survey`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
+| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage`, or `input` | required |
+| `exit` | the expected exit status | 0 for `verified` and `verified_by_outcome`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
 | `std` | the language standard | `c++20` |
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
@@ -3174,18 +3174,7 @@ cargo xtask corpus fetch <name>
 cargo xtask corpus configure <name>
 cargo xtask corpus status <name>
 cargo xtask corpus path <name> [--db]
-cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]… [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>] [--format text|json] [-j <n>] [--slip <path>]
 ```
-
-`corpus survey` runs `slip migrate survey` (`spec/migrate.md` §10) over the
-corpus's database. Relative paths given to `--owned`, `--readonly` and
-`--rebuilt` resolve under the corpus directory `<corpus>` (§8.2: the
-directory holding `src/` and `build/`), not under `<corpus>/src` as before
-WP-254: the `llvm` rung-1 owned set is `src/llvm/…`, and a path written for
-the old base (`--owned llvm`) names a directory that does not exist, which
-fails the run as an input error. Absolute paths are used as they are. When
-`--rebuilt` is omitted, `<corpus>/build` is added if it exists;
-`--unlisted-readonly` is passed through (`spec/edits.md` §2.1, OWN-G2).
 
 ### 8.1 `bench/corpora.toml`
 
