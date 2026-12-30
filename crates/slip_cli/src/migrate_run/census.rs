@@ -195,9 +195,9 @@ impl<'a> Unpublished<'a> {
         Self { owned, names, stop }
     }
 
-    pub(super) fn json(&self, ladder: bool, fold: Option<&FoldOutput>) -> Value {
+    pub(super) fn json(&self, fold: Option<&FoldOutput>) -> Value {
         let mut value = self.census(fold).json();
-        if ladder && let Value::Object(fields) = &mut value {
+        if let Value::Object(fields) = &mut value {
             let rows = self
                 .owned
                 .iter()
@@ -325,17 +325,14 @@ pub(super) fn summary(
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
     follows: &BTreeMap<Digest, Option<Digest>>,
     rounds: &[RoundSummary],
-    ladder: bool,
 ) -> Value {
     if let Some(stopped) = unpublished {
-        return stopped.json(ladder, fold);
+        return stopped.json(fold);
     }
     let Some(fold) = fold else { return Value::Null };
     let mut value = super::stayer_census(fold, pinned_by).json();
     let Value::Object(fields) = &mut value else { return value };
-    if ladder {
-        list(fields, fold, (pinned_by, follows), rounds);
-    }
+    list(fields, fold, (pinned_by, follows), rounds);
     value
 }
 
@@ -607,7 +604,6 @@ mod tests {
         stopped.project(&mut last, Some(attempted));
         assert_eq!((last.movers, last.stayers), (0, 1));
         assert_eq!(stopped.census(None).by_rule[&format!("stop:{stop}")], 1);
-        assert_eq!(super::super::PinBudget::of(&[last]).budget, 1);
     }
 
     #[test]

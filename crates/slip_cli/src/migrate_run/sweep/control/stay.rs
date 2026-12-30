@@ -300,7 +300,7 @@ impl Projection {
         // found only through all that stays then joins it, until nothing does.
         let (mut reached, mut folds) = (BTreeMap::new(), 0);
         let follows = loop {
-            let follows = match refold(&Pins::Exactly(pins.clone()), driver) {
+            let follows = match refold(&Pins::Exactly(pins.clone())) {
                 Ok(follows) => follows,
                 Err(why) => break Err(why),
             };
