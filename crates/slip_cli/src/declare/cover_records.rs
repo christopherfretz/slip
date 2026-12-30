@@ -672,13 +672,17 @@ mod tests {
             }
             let bytes = observers.map(|records| encode(&records.into_iter().collect::<Vec<_>>()));
             let mut pre = PreImage::default();
-            bytes.iter().for_each(|bytes| pre.add(bytes).unwrap());
+            for bytes in &bytes {
+                pre.add(bytes).unwrap();
+            }
             let covers = pre.covers();
             for stayer in 0..9 {
                 let stayers = BTreeSet::from([id(stayer), id(pick(9))]);
                 let owners = BTreeMap::from([(id(pick(9)), id(pick(9)))]);
                 let mut pre = reference::PreImage::default();
-                bytes.iter().for_each(|bytes| pre.add(bytes, &stayers).unwrap());
+                for bytes in &bytes {
+                    pre.add(bytes, &stayers).unwrap();
+                }
                 let before = pre.kept(&stayers, &owners, &rules());
                 let now = covers.kept(&stayers, &owners, &rules());
                 match (now, before) {
