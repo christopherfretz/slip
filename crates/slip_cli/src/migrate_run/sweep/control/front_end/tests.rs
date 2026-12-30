@@ -1,7 +1,8 @@
 use super::*;
 use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
 use slip_model::spelling_answers::{
-    AdlChange, Candidate, NotAsked, Refusal, RefusalWord, SeveralScopes, SiteClass, SiteFacts, SiteRole, Via,
+    AdlChange, Candidate, NotAsked, Refusal, RefusalWord, SeveralScopes, SiteClass, SiteFacts,
+    SiteRole, Via,
 };
 use slip_reduce::ladder::{Base, Proposals, Range};
 

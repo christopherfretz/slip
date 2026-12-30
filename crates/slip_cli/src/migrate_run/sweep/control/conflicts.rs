@@ -1744,9 +1744,7 @@ impl Judged<'_> {
             ("evidence", evidence),
             ("tried", Value::Array(tried)),
         ]);
-        if let Some(words) = self.front_end_words(item) {
-            fields.push(("front_end", Value::Array(words)));
-        }
+        fields.extend(self.front_end_words(item).map(|words| ("front_end", Value::Array(words))));
         fields.extend([(
             "resolutions",
             Value::Array(resolutions.iter().map(Resolution::json).collect()),

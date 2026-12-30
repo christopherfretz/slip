@@ -211,14 +211,12 @@ impl Engine<'_, '_> {
             };
             let names = shard.spelling_answers.into_iter().flat_map(|answers| answers.names);
             for name in names.filter(|name| still(name.index)) {
-                let place = match site(name.index) {
-                    Some(at) => out.at.entry(at).or_default(),
-                    None => {
-                        let Some((path, lo)) = blame::spelled_before(image, name.index) else {
-                            continue;
-                        };
-                        out.nowhere.entry((path, lo)).or_default()
-                    }
+                let place = if let Some(at) = site(name.index) {
+                    out.at.entry(at).or_default()
+                } else if let Some(at) = blame::spelled_before(image, name.index) {
+                    out.nowhere.entry(at).or_default()
+                } else {
+                    continue;
                 };
                 place.insert((reader.id, name.index), name.answer);
             }
