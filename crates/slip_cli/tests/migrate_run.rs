@@ -3864,6 +3864,8 @@ mod included_unnamed_units;
 mod item_symbols;
 #[path = "migrate_run/list_equal_rows.rs"]
 mod list_equal_rows;
+#[path = "migrate_run/long_note_name.rs"]
+mod long_note_name;
 #[path = "migrate_run/look_past.rs"]
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]

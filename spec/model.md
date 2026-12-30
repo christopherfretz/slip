@@ -1403,7 +1403,10 @@ NameNote  := key: digest, file: bytes, name: str
 key with several units that have one `H("slip.names.key.v1", count,
 digests)` in the units' order. A note is a key whose names digest differs
 between the pre shard and the post-image (`verify.md` §4.4), with the
-file and name of the post-image's first unit of the key that has one.
+file and name of the post-image's first unit of the key that has one. The
+key says which unit it is and the name is for people, so the writer cuts a
+name that is longer than 4096 bytes to at most that, at a character
+boundary (WP-1027). Two notes may then have one name.
 JSON: `{"units": [{"key", "names"}], "notes": [{"key", "file", "name"}]}`
 (digests as hex, `file` as `bytes` in §2's JSON form).
 
