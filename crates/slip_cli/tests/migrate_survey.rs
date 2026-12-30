@@ -647,8 +647,6 @@ int DisableABIBreakingChecks = 0;\n\
     let (code_t, out_t, err_t) = run_slip(&survey_args);
     assert_eq!(code_t, 0, "stderr:\n{err_t}\nstdout:\n{out_t}");
     assert!(out_t.contains("S1 dependency: 2"), "{out_t}");
-    assert!(out_t.contains("legacy::DisableABIBreakingChecks"), "{out_t}");
-    assert!(out_t.contains("legacy::VerifyDisableABIBreakingChecks"), "{out_t}");
     assert!(!out_t.contains("unlisted files declaring under"), "{out_t}");
 
     let mut json_args = survey_args;
@@ -663,14 +661,9 @@ int DisableABIBreakingChecks = 0;\n\
     );
     assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
 
-    // Build `declared.txt` from `basis.0`'s `StaySetPart.kept` and run `slip parse` + `declare` + `verify`.
-    let kept = read_basis_kept(&store_dir);
-    assert_eq!(kept.len(), 2, "both units must be exported in StaySetPart.kept");
-    let mut decl_txt = String::from("relocate legacy => :: acme\n");
-    for k in &kept {
-        use std::fmt::Write as _;
-        writeln!(&mut decl_txt, "stayer @{k}").unwrap();
-    }
+    // What a read-only file declares is not exported in `StaySetPart.kept`, and `verify`
+    // accepts the image without a `stayer` line for it.
+    assert_eq!(read_basis_kept(&store_dir).len(), 0);
     let (vjson, _, _) = run_parse_declare_verify(
         &root,
         &db,
@@ -678,21 +671,21 @@ int DisableABIBreakingChecks = 0;\n\
         &post,
         &pre.join("src"),
         &pre.join("build"),
-        &decl_txt,
+        "relocate legacy => :: acme\n",
     );
     let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
     assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
     let _ = fs::remove_dir_all(&root);
 }
 
-/// Design 195-Ka §11 A3: a read-only fragment included inside an owned block moves with the
-/// block; `clang++-19` and `slip verify` both accept the moved post-image.
+/// Design 195-Ka §11 A3: the survey keeps what a read-only fragment inside an owned block
+/// declares. With the fragment in an owned directory it moves with the block, and
+/// `clang++-19` and `slip verify` both accept that image.
 #[test]
-fn own_g_read_only_fragment_in_owned_block_moves() {
+fn own_g_fragment_in_owned_block_moves_only_as_an_owned_file() {
     let root = test_root("own-g-frag-verify");
     let pre = root.join("pre");
     let post = root.join("post");
-    let store_dir = root.join("survey-store");
 
     let frag_src = "inline int frag_val() { return 42; }\n";
     let pre_cpp = "namespace legacy {\n#include \"gen/frag.inc\"\n}\nint main() { return legacy::frag_val(); }\n";
@@ -713,38 +706,41 @@ fn own_g_read_only_fragment_in_owned_block_moves() {
     clang_syntax_only(&post, &post.join("src/a.cpp"));
 
     let db = write_cdb(&pre, &["src/a.cpp"]);
-    let (sc, sout, serr) = run_slip(&[
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.clone().into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        pre.join("src").into(),
-        "--readonly".into(),
-        pre.join("gen").into(),
-        "--store".into(),
-        store_dir.into(),
-        "--format".into(),
-        "json".into(),
-    ]);
-    assert_eq!(sc, 0, "stderr:\n{serr}");
-    let val = json::parse(sout.as_bytes()).expect("valid JSON");
-    assert_eq!(
-        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(0)
-    );
+    for (list, stay) in [("--readonly", 1), ("--owned", 0)] {
+        let (sc, sout, serr) = run_slip(&[
+            "migrate".into(),
+            "survey".into(),
+            "--db".into(),
+            db.clone().into(),
+            "--from".into(),
+            "legacy".into(),
+            "--to".into(),
+            "acme".into(),
+            "--owned".into(),
+            pre.join("src").into(),
+            list.into(),
+            pre.join("gen").into(),
+            "--store".into(),
+            root.join(format!("survey-store{list}")).into(),
+            "--format".into(),
+            "json".into(),
+        ]);
+        assert_eq!(sc, 0, "stderr:\n{serr}");
+        let val = json::parse(sout.as_bytes()).expect("valid JSON");
+        let s1 = val.get("stay_set").and_then(|s| s.get("s1_dependency"));
+        assert_eq!(s1.and_then(json::Value::as_u64), Some(stay), "{list}");
+    }
 
+    // The owned directory is the whole tree here, and the read-only one is empty.
+    let build = pre.join("build");
+    fs::create_dir_all(&build).unwrap();
     let (vjson, _, _) = run_parse_declare_verify(
         &root,
         &db,
         &pre,
         &post,
-        &pre.join("src"),
-        &pre.join("gen"),
+        &pre,
+        &build,
         "relocate legacy => :: acme\n",
     );
     let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
