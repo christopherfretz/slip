@@ -36,11 +36,7 @@ fn d(n: u8) -> Digest {
 /// The run's ownership for synthetic shards: nothing owned, so the fold asks for no
 /// `ReadingFact` (WP-193 K2; as `fold.rs`'s tests).
 fn no_owned() -> slip_model::transform::Ownership {
-    slip_model::transform::Ownership {
-        owned: Vec::new(),
-        readonly: vec![b"/".to_vec()],
-        rebuilt: Vec::new(),
-    }
+    slip_model::transform::Ownership { owned: Vec::new(), readonly: vec![b"/".to_vec()] }
 }
 
 fn rule() -> MigrateRule {
@@ -92,7 +88,6 @@ fn make_shard(observer: Digest, mut facts: Facts, counters: Vec<Counter>) -> Vec
         names: Some(slip_model::names::Names { units: vec![], notes: vec![] }),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -228,7 +223,6 @@ fn closure_reports_readonly_user_of_mover_not_stayer() {
                         key: k_mover,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -240,7 +234,6 @@ fn closure_reports_readonly_user_of_mover_not_stayer() {
                         key: k_stayer,
                         kind: KeyKind::Function,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -339,7 +332,6 @@ fn s2_defined_in_another_observer_is_not_listed() {
                 key: k_defined_elsewhere,
                 kind: KeyKind::Function,
                 dependency: false,
-                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: None,
@@ -351,7 +343,6 @@ fn s2_defined_in_another_observer_is_not_listed() {
                 key: k_never_defined,
                 kind: KeyKind::Function,
                 dependency: false,
-                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: None,
@@ -483,7 +474,6 @@ fn uncovered_range_parsed_by_one_observer_is_not_reported() {
                     key: k_foo,
                     kind: KeyKind::Class,
                     dependency: false,
-                    rebuilt_opening: false,
                     is_unit: true,
                     unit: None,
                     designator: None,
@@ -677,7 +667,6 @@ fn full_12_section_report_text_and_json() {
                         key: k_enum,
                         kind: KeyKind::Enumeration,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -689,7 +678,6 @@ fn full_12_section_report_text_and_json() {
                         key: k_op_or,
                         kind: KeyKind::Function,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -701,7 +689,6 @@ fn full_12_section_report_text_and_json() {
                         key: k_mover,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -713,7 +700,6 @@ fn full_12_section_report_text_and_json() {
                         key: k_stayer_s3,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -725,7 +711,6 @@ fn full_12_section_report_text_and_json() {
                         key: k_fwd_class,
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -1026,7 +1011,6 @@ fn own_g_survey_s1g_and_unlisted_root_files_text_and_json() {
                     key: k_unlisted,
                     kind: KeyKind::Function,
                     dependency: true,
-                    rebuilt_opening: false,
                     is_unit: true,
                     unit: None,
                     designator: None,

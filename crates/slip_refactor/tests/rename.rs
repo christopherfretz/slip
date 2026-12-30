@@ -4369,7 +4369,6 @@ fn rename_of_a_dependency(
             ownership: Ownership {
                 owned: vec![r.as_bytes().to_vec()],
                 readonly: vec![format!("{r}/dep").into_bytes()],
-                rebuilt: Vec::new(),
             },
             indivisible: true,
             rename: Some(Rename {
@@ -4444,11 +4443,7 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
     ];
     let t = |r: &str| Transform {
         kind: TransformKind::Rename,
-        ownership: Ownership {
-            owned: vec![r.as_bytes().to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        },
+        ownership: Ownership { owned: vec![r.as_bytes().to_vec()], readonly: Vec::new() },
         indivisible: true,
         rename: Some(Rename {
             target: vec![b"n".to_vec(), b"f".to_vec()],

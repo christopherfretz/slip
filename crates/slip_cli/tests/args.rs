@@ -145,7 +145,6 @@ fn s8_option_spellings() {
         source: PlanSource::Plan("abcd".into()),
         owned: vec![],
         readonly: vec![],
-        rebuilt: vec![],
         run: RunArgs {
             store: "s".into(),
             jobs: Some(3),
@@ -173,7 +172,6 @@ fn s8_option_spellings() {
             source: PlanSource::Db(vec![db(None, "c.json")]),
             owned: vec![],
             readonly: vec![],
-            rebuilt: vec![],
             run: default_run(),
         }
     );

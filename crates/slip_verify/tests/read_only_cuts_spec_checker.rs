@@ -147,7 +147,7 @@ fn draw(rng: &mut Rng) -> World {
 
 fn base() -> Run {
     let mut run = Run::new(vec![rule(KeyKind::Namespace, "n", "m")], None);
-    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![], rebuilt: vec![] };
+    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![] };
     run.declared = run.declared.clone().with_files(Some(files));
     run
 }

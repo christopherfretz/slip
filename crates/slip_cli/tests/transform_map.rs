@@ -755,11 +755,7 @@ impl TaskTree {
         use slip_model::transform::{Ownership, Script, Transform, TransformKind};
         let t = Transform {
             kind: TransformKind::Script,
-            ownership: Ownership {
-                owned: vec![os_bytes(&self.subject)],
-                readonly: vec![],
-                rebuilt: Vec::new(),
-            },
+            ownership: Ownership { owned: vec![os_bytes(&self.subject)], readonly: vec![] },
             indivisible: false,
             rename: None,
             script: Some(Script {

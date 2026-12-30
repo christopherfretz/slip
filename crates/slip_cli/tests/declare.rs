@@ -2498,11 +2498,8 @@ fn loop_existing_program_wide_local_and_whole_namespace() {
         resolved.existing_local.iter().map(|e| e.file.as_slice()).collect();
     assert_eq!(local_files, vec![b"/case/a.cpp".as_slice(), b"/case/a.h".as_slice()]);
     let declared = finish(&lines, resolved, &[]).unwrap();
-    let owned = slip_model::transform::Ownership {
-        owned: vec![b"/case".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let owned =
+        slip_model::transform::Ownership { owned: vec![b"/case".to_vec()], readonly: vec![] };
     let roundtripped = Declared::from_bytes(&declared.clone().with_files(Some(owned)).to_bytes())
         .expect("DECL v4");
     assert_eq!(roundtripped.existing(), declared.existing());

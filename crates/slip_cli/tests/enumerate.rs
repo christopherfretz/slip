@@ -995,10 +995,8 @@ fn wp172_item10_every_input_error_writes_nothing() {
     let own_a = Ownership {
         owned: vec![s(&src).as_bytes().to_vec()],
         readonly: vec![s(&other_dir).as_bytes().to_vec()],
-        rebuilt: vec![],
     };
-    let own_b =
-        Ownership { owned: vec![s(&src).as_bytes().to_vec()], readonly: vec![], rebuilt: vec![] };
+    let own_b = Ownership { owned: vec![s(&src).as_bytes().to_vec()], readonly: vec![] };
     let id_a = content_digest(&own_a.to_bytes()).to_string();
     let id_b = content_digest(&own_b.to_bytes()).to_string();
     assert!(err.contains(&id_a) && err.contains(&id_b), "must name both files ids: {err}");
@@ -6268,7 +6266,6 @@ fn wp223_check_declared_filters_against_round_map_shard() {
         ownership: Ownership {
             owned: vec![pre.to_str().unwrap().as_bytes().to_vec()],
             readonly: Vec::new(),
-            rebuilt: Vec::new(),
         },
         indivisible: false,
         rename: None,

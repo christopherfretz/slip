@@ -35,7 +35,7 @@ use super::holder::{Holder, HolderCache, unit_holding};
 use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
 /// Collects `SignaturesFact` (kind 16) per owned file and `AdlUsesFact` (kind 17)
-/// per file (owned, rebuilt, or read-only for per-specialisation rows).
+/// per file (owned, or read-only for per-specialisation rows).
 pub(super) fn collect(
     unit: &Unit<'_>,
     all_refs: &[DetailedRef],

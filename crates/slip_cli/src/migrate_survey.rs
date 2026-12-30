@@ -26,7 +26,7 @@ use slip_exec::store::{Access, Store};
 use slip_model::migrate::MigrateRule;
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
-use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
@@ -49,7 +49,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     // A survey judges nothing, so only the policy of a steps file is for it.
     let policy = crate::migrate_run::steps::read(a.policy.as_deref())?.policy;
 
-    let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
+    let ownership = commands::ownership(&a.owned, &a.readonly)?
         .ok_or_else(|| Failure::Usage("`migrate survey` needs `--owned`".to_owned()))?;
 
     let relative_to: Option<Vec<u8>> = match &a.relative_to {
@@ -109,8 +109,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 
     // Fold raw facts (`1..=6`, `16..=28`, `32`, `33`) into `basis.0`.
     let handle = SurveyHandle::new();
-    let mut fold_opts =
-        FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+    let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
     fold_opts.closed_world = closed_world_holds(&plan, selected.len());
     fold_opts.policy = policy;

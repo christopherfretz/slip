@@ -189,7 +189,6 @@ fn migrate_map_cost_on_lib_support() {
     let own = Ownership {
         owned: vec![llvm.join("src").to_string_lossy().into_owned().into_bytes()],
         readonly,
-        rebuilt: Vec::new(),
     };
     let rule = MigrateRule::parse("llvm", "acme").unwrap();
     let opts = || {

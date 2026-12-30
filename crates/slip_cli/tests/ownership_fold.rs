@@ -142,7 +142,7 @@ impl Tree {
 
     fn files(&self, readonly: &[&str]) -> Ownership {
         let readonly = readonly.iter().map(|r| bytes(&self.subject.join(r))).collect();
-        Ownership { owned: vec![bytes(&self.subject)], readonly, rebuilt: Vec::new() }
+        Ownership { owned: vec![bytes(&self.subject)], readonly }
     }
 
     fn params(&self, declared: Declared) -> Params {
@@ -912,7 +912,6 @@ fn synthetic_shard_with(
         }),
         spellings: None,
         edits: None,
-        rebuilt_use: None,
         existing_use: None,
         ownership: Some(ownership),
         token_use: None,

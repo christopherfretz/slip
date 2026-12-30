@@ -810,8 +810,7 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
     let f = Fixture::new("owned-non-input");
     f.write("host.cpp", "int ok = 0;\n");
     let host = f.observer(&["c++", "-std=c++20", "host.cpp"]);
-    let ownership =
-        Ownership { owned: vec![bytes(&f.root)], readonly: Vec::new(), rebuilt: Vec::new() };
+    let ownership = Ownership { owned: vec![bytes(&f.root)], readonly: Vec::new() };
     let identity = |p: &[u8]| p.to_vec();
 
     // Run on `parse_observer_with`'s front-end thread so Kiln's stack guard is

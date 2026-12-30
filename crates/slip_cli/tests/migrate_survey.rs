@@ -1963,11 +1963,8 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
     //    binary replaced on disk mid-run). `slip_other` MUST reject the hint and
     //    hash itself locally, stamping `other_digest` instead of `orig_digest`.
     let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
-    let ownership = Ownership {
-        owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let ownership =
+        Ownership { owned: vec![src.to_str().unwrap().as_bytes().to_vec()], readonly: vec![] };
     let files_id = store.publish_blob(&ownership.to_bytes()).unwrap();
     let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
     let mut opts = Options::new(1, Config::with_budget(0));

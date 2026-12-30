@@ -92,11 +92,8 @@ fn digest_tu(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output 
     let obs = tree.observer(main, "c++20", &[]);
     let main_owned = main.to_owned();
     let root_bytes = format!("{}/", tree.root().to_string_lossy()).into_bytes();
-    let ownership = Ownership {
-        owned: vec![b"/src".to_vec()],
-        readonly: vec![b"/src/dep".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let ownership =
+        Ownership { owned: vec![b"/src".to_vec()], readonly: vec![b"/src/dep".to_vec()] };
     let rules = rules.clone();
     std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
@@ -557,7 +554,6 @@ void fn(int p) { (void)p; Dep d; Owned o; (void)d; (void)o; }
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
         readonly: vec![format!("{root_str}/dep").into_bytes()],
-        rebuilt: Vec::new(),
     };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let obs = tree.observer("t.cpp", "c++20", &[]);

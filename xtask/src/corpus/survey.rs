@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo xtask corpus survey <corpus> [--rung <n>] [--from <name>] [--to <name>]
-//!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+//!         [--owned <path>]… [--readonly <path>]…
 //!         [--unlisted-readonly]
 //!         [--policy <file>] [--only <substring>]… [--limit <n>]
 //!         [--format text|json] [-j <n>] [--slip <path>]
@@ -18,10 +18,10 @@
 //! - `src/llvm/tools/llvm-objcopy`
 //! - `src/llvm/tools/llvm-dwarfutil`
 //!
-//! Relative paths given to `--owned`, `--readonly`, and `--rebuilt` all resolve
+//! Relative paths given to `--owned` and `--readonly` resolve
 //! under `<corpus>` (`layout.dir`, containing `src/` and `build/`); absolute
-//! paths are used as-is. When `--rebuilt` is omitted, `<corpus>/build` is added
-//! iff it exists on disk.
+//! paths are used as-is. `<corpus>/build` is read-only iff it exists on disk
+//! and neither option names it.
 
 use crate::corpus::{self, Layout, rows};
 use std::ffi::OsString;
@@ -30,14 +30,14 @@ use std::process::{Command, ExitCode, Stdio};
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus survey <corpus> [--rung <n>] [--from <name>] [--to <name>]
-               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+               [--owned <path>]… [--readonly <path>]…
                [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
                [--format text|json] [-j <n>] [--slip <path>]
 
-Relative paths given to --owned, --readonly, and --rebuilt all resolve under
+Relative paths given to --owned and --readonly resolve under
 the corpus directory (<corpus>, containing src/ and build/); absolute paths
-are used as-is. When --rebuilt is omitted, <corpus>/build is added iff it
-exists on disk.";
+are used as-is. <corpus>/build is read-only iff it exists on disk
+and neither option names it.";
 
 /// Rung 1 owned directories for the `llvm` corpus (`09` §13.1), relative to
 /// `<corpus>`: `src/llvm/unittests/ObjCopy` is intentionally excluded until M4-V3.
@@ -80,7 +80,6 @@ pub struct Options {
     /// Paths relative to `<corpus>` (or absolute).
     pub readonly: Vec<PathBuf>,
     /// Paths relative to `<corpus>` (or absolute). Empty => `<corpus>/build` if it exists (OWN-G1).
-    pub rebuilt: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub only: Vec<String>,
@@ -98,7 +97,6 @@ impl Default for Options {
             to: None,
             owned: Vec::new(),
             readonly: Vec::new(),
-            rebuilt: Vec::new(),
             unlisted_readonly: false,
             policy: None,
             only: Vec::new(),
@@ -138,7 +136,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--to" if o.to.is_none() => o.to = Some(value()?),
             "--owned" => o.owned.push(PathBuf::from(value()?)),
             "--readonly" => o.readonly.push(PathBuf::from(value()?)),
-            "--rebuilt" => o.rebuilt.push(PathBuf::from(value()?)),
             "--unlisted-readonly" if !o.unlisted_readonly => o.unlisted_readonly = true,
             "--policy" if o.policy.is_none() => o.policy = Some(PathBuf::from(value()?)),
             "--only" => o.only.push(value()?),
@@ -266,18 +263,14 @@ pub fn build_slip_args(
             a.push(resolve_under(&layout.dir, p).into());
         }
     }
-    if opts.rebuilt.is_empty() {
-        // OWN-G1 / SF4: list `<corpus>/build` as `--rebuilt` only when it exists on disk
-        // (passing a nonexistent directory to `slip` is an input error).
-        if layout.build.is_dir() {
-            a.push("--rebuilt".into());
-            a.push(layout.build.clone().into());
-        }
-    } else {
-        for p in &opts.rebuilt {
-            a.push("--rebuilt".into());
-            a.push(resolve_under(&layout.dir, p).into());
-        }
+    // OWN-G1 / SF4: `<corpus>/build` is read-only, and listed only when it exists on disk
+    // (passing a nonexistent directory to `slip` is an input error).
+    let build = &layout.build;
+    let named =
+        owned_rel.iter().chain(&opts.readonly).any(|p| resolve_under(&layout.dir, p) == *build);
+    if build.is_dir() && !named {
+        a.push("--readonly".into());
+        a.push(build.clone().into());
     }
     if opts.unlisted_readonly {
         a.push("--unlisted-readonly".into());

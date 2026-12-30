@@ -1296,7 +1296,6 @@ fn new_shard(
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

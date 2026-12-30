@@ -15,13 +15,14 @@ use crate::keys::{
     RuleTable, SAME_PRODUCED_RULE, SortError, TOO_DEEP, UNNAMED_BY_MAX, UNSORTED_RULES,
 };
 use crate::transform::{Ownership, is_canonical, is_file_path, is_plain};
-use crate::wire::{Decoder, Encoder};
+use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 
 use super::common::{
     Enumeration, JResult, Result, dec_list, dec_opt, json_bytes, json_digest, json_enum, json_opt,
     json_uv, malformed, object, read_bytes, read_digest, read_enum, read_list, read_opt,
     read_record, read_uv,
 };
+use super::transform::RETIRED_VERSION;
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, open, read_container, render_container,
     seal,
@@ -29,6 +30,10 @@ use super::{
 
 /// The section id.
 const DECLARED: u64 = 1;
+
+/// The version no reader takes any more: it had a third list of files
+/// (`spec/verify.md` §2, WP-1021).
+const RETIRED: u32 = 3;
 
 impl Enumeration for KeyKind {
     const TABLE: &'static [(Self, u64, &'static str)] = &KEY_KINDS;
@@ -96,9 +101,6 @@ enum Loc {
     Owned,
     OwnedAt(usize),
     ReadonlyAt(usize),
-    /// `files.rebuilt` (version 3).
-    Rebuilt,
-    RebuiltAt(usize),
     /// `existing` (version 4).
     Existing,
     ExistingAt(usize),
@@ -126,8 +128,6 @@ impl Loc {
             Loc::Owned => format!("{S}.files.owned"),
             Loc::OwnedAt(i) => format!("{S}.files.owned[{i}]"),
             Loc::ReadonlyAt(i) => format!("{S}.files.readonly[{i}]"),
-            Loc::Rebuilt => format!("{S}.files.rebuilt"),
-            Loc::RebuiltAt(i) => format!("{S}.files.rebuilt[{i}]"),
             Loc::Existing => format!("{S}.existing"),
             Loc::ExistingAt(i) => format!("{S}.existing[{i}]"),
             Loc::ExistingLocal => format!("{S}.existing_local"),
@@ -155,7 +155,6 @@ pub(super) const EXISTING_UNSORTED: &str = "existing is not strictly ascending";
 pub(super) const EXISTING_LOCAL_UNSORTED: &str = "existing_local is not strictly ascending";
 pub(super) const V4_NO_EXISTING: &str = "a version 4 container has no existing entry";
 pub(super) const V2_EXISTING: &str = "a version 2 container has an existing entry";
-pub(super) const V3_EXISTING: &str = "a version 3 container has an existing entry";
 pub(super) const EXISTING_NO_NS_RULE: &str = "existing without a namespace rule";
 pub(super) const V1_RULE: &str = "a version 1 container has a rule";
 pub(super) const RULES_NO_FILES: &str = "rules without files";
@@ -198,18 +197,6 @@ fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     {
         return Some(v);
     }
-    // Row 4's last rows (WP-118 R5.4): one encoding per value. At the list,
-    // or at the `files` tag when there is no list to point at.
-    // `a version 3 container has no rebuilt entry` stays version 3's alone
-    // (WP-144/WP-154: versions 4 and 5 may have an empty `rebuilt`).
-    let rebuilt = x.files().is_some_and(|o| !o.rebuilt.is_empty());
-    if version == 3 && !rebuilt {
-        let at = if x.files().is_some() { Loc::Rebuilt } else { Loc::Files };
-        return Some((at, super::transform::V3_NO_REBUILT));
-    }
-    if version < 3 && rebuilt {
-        return Some((Loc::RebuiltAt(0), super::transform::V2_REBUILT));
-    }
     // WP-144: after row 4, before row 5. `a version 4 container has no
     // existing entry` stays version 4's alone (version 5 may have empty
     // `existing` and `existing_local` when `tokens` is non-empty).
@@ -228,8 +215,7 @@ fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     }
     if version < 4 && has_existing {
         let at = if x.existing().is_empty() { Loc::ExistingLocalAt(0) } else { Loc::ExistingAt(0) };
-        let what = if version == 3 { V3_EXISTING } else { V2_EXISTING };
-        return Some((at, what));
+        return Some((at, V2_EXISTING));
     }
     if has_existing && !x.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace) {
         let at = if x.existing().is_empty() { Loc::ExistingLocal } else { Loc::Existing };
@@ -363,17 +349,14 @@ fn ownership_violation(o: &Ownership) -> Option<(Loc, &'static str)> {
     if let Some(i) = o.readonly.iter().position(|r| o.owned.binary_search(r).is_ok()) {
         return Some((Loc::ReadonlyAt(i), READONLY_OWNED));
     }
-    if let Some((i, what)) = super::transform::rebuilt_violation(o) {
-        return Some((Loc::RebuiltAt(i), what));
-    }
     None
 }
 
 /// Version 7 uses the v6 layout and binds changed keys to edit-set
 /// sites. Earlier versions denote whole entities. Otherwise 6 when `existing_openings` is
 /// not empty (WP-223), else 5 when `tokens` is not empty (WP-154 §5.1),
-/// else 4 when `existing` or `existing_local` is not empty (WP-144), else 3
-/// when its files have a `rebuilt` entry (WP-118 R5.4), else 2.
+/// else 4 when `existing` or `existing_local` is not empty (WP-144), else 2.
+/// No value is written as version 3, and no reader takes it (WP-1021).
 pub(super) fn version_of(x: &Declared) -> u32 {
     if x.site_scoped() {
         7
@@ -383,15 +366,13 @@ pub(super) fn version_of(x: &Declared) -> u32 {
         5
     } else if !x.existing().is_empty() || !x.existing_local().is_empty() {
         4
-    } else if x.files().is_some_and(|o| !o.rebuilt.is_empty()) {
-        3
     } else {
         2
     }
 }
 
 /// The four lists are checked by the constructors; what is left is
-/// [`violation`], as a value written now (version 2, 3, 4 or 5, by the
+/// [`violation`], as a value written now (version 2, 4 or 5, by the
 /// value) is read.
 pub(super) fn check(x: &Declared) -> std::result::Result<(), (String, &'static str)> {
     violation(x, version_of(x)).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
@@ -406,8 +387,7 @@ pub(super) fn encode(x: &Declared, extras: &[Extra<'_>]) -> Vec<u8> {
 
 /// The file in `version`'s layout: version 1 has no `kept` and no `files`
 /// (a value read from a version 1 file has neither), so that `undump` of
-/// a version 1 file's `dump` gives its bytes back; version 3 has
-/// `rebuilt` after `readonly` (WP-118); version 4 adds `existing` and
+/// a version 1 file's `dump` gives its bytes back; version 4 adds `existing` and
 /// `existing_local` after `files` (WP-144); version 5 adds `tokens` after
 /// `existing_local` (WP-154).
 pub(super) fn encode_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Vec<u8> {
@@ -434,14 +414,9 @@ pub(super) fn encode_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Vec
             }
             Some(o) => {
                 e.u8(1);
-                let lists: &[&Vec<Vec<u8>>] = if version >= 3 {
-                    &[&o.owned, &o.readonly, &o.rebuilt]
-                } else {
-                    &[&o.owned, &o.readonly]
-                };
-                for list in lists {
+                for list in [&o.owned, &o.readonly] {
                     e.count(list.len());
-                    for path in *list {
+                    for path in list {
                         e.bytes(path);
                     }
                 }
@@ -483,6 +458,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>, Digest)>
 /// [`decode`], with the file's version.
 pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>, Digest, u32)> {
     let opened = open(bytes, Declared::KIND, Declared::VERSION, [DECLARED])?;
+    if opened.version == RETIRED {
+        return Err(Error::new(ErrorKind::UnsupportedVersion, 12, RETIRED_VERSION));
+    }
     let [section] = opened.sections;
     let mut d = super::required(section, opened.end, "declared changes have no declared section")?;
     let mut rule_at = Vec::new();
@@ -507,13 +485,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
             o.owned = d.offset();
             let owned = dec_list(d, Some(&mut o.owned_at), |d| Ok(d.bytes()?.to_vec()))?;
             let readonly = dec_list(d, Some(&mut o.readonly_at), |d| Ok(d.bytes()?.to_vec()))?;
-            o.rebuilt = d.offset();
-            let rebuilt = if opened.version >= 3 {
-                dec_list(d, Some(&mut o.rebuilt_at), |d| Ok(d.bytes()?.to_vec()))?
-            } else {
-                Vec::new()
-            };
-            Ok(Ownership { owned, readonly, rebuilt })
+            Ok(Ownership { owned, readonly })
         })?;
         (kept, files)
     } else {
@@ -594,8 +566,6 @@ struct Offsets {
     owned: usize,
     owned_at: Vec<usize>,
     readonly_at: Vec<usize>,
-    rebuilt: usize,
-    rebuilt_at: Vec<usize>,
     existing: usize,
     existing_at: Vec<usize>,
     existing_local: usize,
@@ -618,8 +588,6 @@ impl Offsets {
             Loc::Owned => self.owned,
             Loc::OwnedAt(i) => self.owned_at[i],
             Loc::ReadonlyAt(i) => self.readonly_at[i],
-            Loc::Rebuilt => self.rebuilt,
-            Loc::RebuiltAt(i) => self.rebuilt_at[i],
             Loc::Existing => self.existing,
             Loc::ExistingAt(i) => self.existing_at[i],
             Loc::ExistingLocal => self.existing_local,
@@ -843,11 +811,7 @@ pub(super) fn render_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Val
             json_keys(x.kept()),
             json_opt(x.files(), |o| {
                 let list = |l: &[Vec<u8>]| Value::Array(l.iter().map(|p| json_bytes(p)).collect());
-                let mut files = vec![("owned", list(&o.owned)), ("readonly", list(&o.readonly))];
-                if version >= 3 {
-                    files.push(("rebuilt", list(&o.rebuilt)));
-                }
-                object(files)
+                object(vec![("owned", list(&o.owned)), ("readonly", list(&o.readonly))])
             }),
         ])
         .collect();
@@ -900,6 +864,9 @@ pub(super) fn read(v: &Value) -> JResult<(Declared, OwnedExtras)> {
 #[allow(clippy::too_many_lines, reason = "one block per versioned field of spec/verify.md §2")]
 pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)> {
     let s = read_container(v, Declared::KIND, Declared::VERSION, &NAMES)?;
+    if s.version == RETIRED {
+        return Err(At::Root.key("version").error(RETIRED_VERSION));
+    }
     let [Some(section)] = s.known else {
         unreachable!("read_container returns every required section")
     };
@@ -973,21 +940,10 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         Some((kept, files)) => {
             let kept = read_list(kept, &at.key("kept"), read_digest)?;
             let files = read_opt(files, &at.key("files"), |v, at| {
-                let (owned, readonly, rebuilt) = if s.version >= 3 {
-                    let [owned, readonly, rebuilt] =
-                        read_record(v, at, ["owned", "readonly", "rebuilt"])?;
-                    (owned, readonly, Some(rebuilt))
-                } else {
-                    let [owned, readonly] = read_record(v, at, ["owned", "readonly"])?;
-                    (owned, readonly, None)
-                };
+                let [owned, readonly] = read_record(v, at, ["owned", "readonly"])?;
                 Ok(Ownership {
                     owned: read_list(owned, &at.key("owned"), read_bytes)?,
                     readonly: read_list(readonly, &at.key("readonly"), read_bytes)?,
-                    rebuilt: match rebuilt {
-                        Some(r) => read_list(r, &at.key("rebuilt"), read_bytes)?,
-                        None => Vec::new(),
-                    },
                 })
             })?;
             (kept, files)
@@ -1050,7 +1006,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn violation_refuses_existing_in_v2_and_v3() {
+    fn violation_refuses_existing_in_v2() {
         let r = Rule {
             parent: Parent::Root,
             kind: KeyKind::Namespace,
@@ -1059,27 +1015,9 @@ mod tests {
             to_parent: Parent::Root,
             to_name: Name::Identifier(b"legacy".to_vec()),
         };
-        let o = Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: Vec::new(),
-            rebuilt: vec![b"/src/gen".to_vec()],
-        };
-        let x = Declared::new(vec![r], vec![], vec![], vec![])
+        let x2 = Declared::new(vec![r], vec![], vec![], vec![])
             .unwrap()
-            .with_files(Some(o))
-            .with_existing(vec![Digest([1; 32])], vec![])
-            .unwrap();
-        assert_eq!(
-            violation(&x, 3).map(|(l, m)| (l.path(), m)),
-            Some(("sections.declared.existing[0]".into(), V3_EXISTING))
-        );
-        let x2 = Declared::new(x.rules().rules().to_vec(), vec![], vec![], vec![])
-            .unwrap()
-            .with_files(Some(Ownership {
-                owned: vec![b"/src".to_vec()],
-                readonly: Vec::new(),
-                rebuilt: Vec::new(),
-            }))
+            .with_files(Some(Ownership { owned: vec![b"/src".to_vec()], readonly: Vec::new() }))
             .with_existing(vec![Digest([1; 32])], vec![])
             .unwrap();
         assert_eq!(
@@ -1106,25 +1044,13 @@ mod tests {
             to_name: Name::Identifier(b"legacy".to_vec()),
         };
         let x2 = Declared::none().with_tokens(vec![tok.clone()]);
-        let x3 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
-            .unwrap()
-            .with_files(Some(Ownership {
-                owned: vec![b"/src".to_vec()],
-                readonly: Vec::new(),
-                rebuilt: vec![b"/src/gen".to_vec()],
-            }))
-            .with_tokens(vec![tok.clone()]);
         let x4 = Declared::new(vec![r], vec![], vec![], vec![])
             .unwrap()
-            .with_files(Some(Ownership {
-                owned: vec![b"/src".to_vec()],
-                readonly: Vec::new(),
-                rebuilt: Vec::new(),
-            }))
+            .with_files(Some(Ownership { owned: vec![b"/src".to_vec()], readonly: Vec::new() }))
             .with_existing(vec![Digest([1; 32])], vec![])
             .unwrap()
             .with_tokens(vec![tok]);
-        for (v, x) in [(2u32, x2), (3, x3), (4, x4)] {
+        for (v, x) in [(2u32, x2), (4, x4)] {
             assert_eq!(
                 violation(&x, v).map(|(l, m)| (l.path(), m)),
                 Some(("sections.declared.tokens[0]".into(), V4_TOKEN)),
@@ -1143,12 +1069,7 @@ mod tests {
             to_parent: Parent::Root,
             to_name: Name::Identifier(b"legacy".to_vec()),
         };
-        let o2 = Ownership { owned: vec![b"/src".to_vec()], readonly: vec![], rebuilt: vec![] };
-        let o3 = Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: vec![],
-            rebuilt: vec![b"/src/gen".to_vec()],
-        };
+        let o2 = Ownership { owned: vec![b"/src".to_vec()], readonly: vec![] };
         let open = vec![ExistingOpening { key: Digest([1; 32]), file: b"/src/a.cpp".to_vec() }];
         let tok = Token {
             file: b"/src/a.h".to_vec(),
@@ -1160,11 +1081,6 @@ mod tests {
         let x2 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
             .unwrap()
             .with_files(Some(o2.clone()))
-            .with_existing_openings(open.clone())
-            .unwrap();
-        let x3 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
-            .unwrap()
-            .with_files(Some(o3))
             .with_existing_openings(open.clone())
             .unwrap();
         let x4 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
@@ -1180,7 +1096,7 @@ mod tests {
             .with_tokens(vec![tok])
             .with_existing_openings(open)
             .unwrap();
-        for (v, x) in [(2u32, x2), (3, x3), (4, x4), (5, x5)] {
+        for (v, x) in [(2u32, x2), (4, x4), (5, x5)] {
             assert_eq!(
                 violation(&x, v).map(|(l, m)| (l.path(), m)),
                 Some(("sections.declared.existing_openings[0]".into(), V5_EXISTING_OPENINGS)),

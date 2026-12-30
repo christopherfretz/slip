@@ -73,28 +73,24 @@ impl Dependent {
 /// be a second encoding of one value, with another content id.
 const SINCE: u32 = 2;
 
-/// The version that added `ownership.rebuilt` (WP-118 R5.4).
-const SINCE_REBUILT: u32 = 3;
-
 /// The version that added the rename's `free_in` (WP-943).
 const SINCE_FREE_IN: u32 = 4;
 
 /// The message of a version this reader no longer reads.
 const OLD_VERSION: &str = "container version older than supported";
 
-/// The version a request is written in (`spec/edits.md` §3, WP-118 R5.4):
-/// 3 exactly when `ownership.rebuilt` is not empty, so that a request that
-/// declares nothing rebuilt has the bytes and the id it had; and 4, for the
-/// same reason, exactly when the rename's `free_in` is not empty (WP-943).
-/// Version 4 has the list `rebuilt` too, empty or not.
+/// The version no reader takes any more: it had a third list of files
+/// (`spec/edits.md` §3, WP-1021).
+const RETIRED: u32 = 3;
+
+/// The message of [`RETIRED`].
+pub(super) const RETIRED_VERSION: &str = "container version 3 is retired";
+
+/// The version a request is written in (`spec/edits.md` §3): 4 exactly when
+/// the rename's `free_in` is not empty (WP-943), so that every other request
+/// has the bytes and the id it had.
 fn version_of(t: &Transform) -> u32 {
-    if t.rename.as_ref().is_some_and(|r| !r.free_in.is_empty()) {
-        SINCE_FREE_IN
-    } else if t.ownership.rebuilt.is_empty() {
-        SINCE
-    } else {
-        SINCE_REBUILT
-    }
+    if t.rename.as_ref().is_some_and(|r| !r.free_in.is_empty()) { SINCE_FREE_IN } else { SINCE }
 }
 
 // ---------------------------------------------------------------------------
@@ -105,9 +101,6 @@ enum Loc {
     Owned,
     OwnedAt(usize),
     ReadonlyAt(usize),
-    /// `ownership.rebuilt` (version 3).
-    Rebuilt,
-    RebuiltAt(usize),
     Indivisible,
     Rename,
     Target,
@@ -126,8 +119,6 @@ impl Loc {
             Loc::Owned => format!("{S}.ownership.owned"),
             Loc::OwnedAt(i) => format!("{S}.ownership.owned[{i}]"),
             Loc::ReadonlyAt(i) => format!("{S}.ownership.readonly[{i}]"),
-            Loc::Rebuilt => format!("{S}.ownership.rebuilt"),
-            Loc::RebuiltAt(i) => format!("{S}.ownership.rebuilt[{i}]"),
             Loc::Indivisible => format!("{S}.indivisible"),
             Loc::Rename => format!("{S}.rename"),
             Loc::Target => format!("{S}.rename.target"),
@@ -146,9 +137,8 @@ fn first_not_ascending(list: &[Vec<u8>]) -> Option<usize> {
     (1..list.len()).find(|&i| list[i - 1] >= list[i])
 }
 
-/// The first violation, in field order (`spec/landed/edits/WP-060.md` §3;
-/// the rows of `rebuilt` after those of `readonly`, WP-118 R5.3), for a
-/// container of `version`.
+/// The first violation, in field order (`spec/landed/edits/WP-060.md` §3),
+/// for a container of `version`.
 fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
     let o = &t.ownership;
     if o.owned.is_empty() {
@@ -168,15 +158,6 @@ fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
     }
     if let Some(i) = o.readonly.iter().position(|r| o.owned.binary_search(r).is_ok()) {
         return Some((Loc::ReadonlyAt(i), "a readonly entry is also in owned"));
-    }
-    if let Some((i, what)) = rebuilt_violation(o) {
-        return Some((Loc::RebuiltAt(i), what));
-    }
-    if version == SINCE_REBUILT && o.rebuilt.is_empty() {
-        return Some((Loc::Rebuilt, V3_NO_REBUILT));
-    }
-    if version < SINCE_REBUILT && !o.rebuilt.is_empty() {
-        return Some((Loc::RebuiltAt(0), V2_REBUILT));
     }
     let rename = t.kind == TransformKind::Rename;
     if rename && !t.indivisible {
@@ -240,49 +221,17 @@ fn free_in_violation(list: &[Vec<Vec<u8>>], version: u32) -> Option<(Loc, &'stat
 }
 
 /// A version 4 container with no `free_in` entry: a second encoding of a
-/// version 2 or 3 value (WP-943).
+/// version 2 value (WP-943).
 const V4_NO_FREE_IN: &str = "a version 4 container has no free_in entry";
 /// A value written before version 4 with a `free_in` entry (only a value
 /// in memory can be one; no reader makes it).
 const V3_FREE_IN: &str = "a container before version 4 has a free_in entry";
-
-/// A version 3 container whose `rebuilt` list is empty: a second encoding
-/// of a version 2 value (WP-118 R5.4).
-pub(super) const V3_NO_REBUILT: &str = "a version 3 container has no rebuilt entry";
-/// A value written as version 2 with a rebuilt entry (only a value in
-/// memory can be one; no reader makes it).
-pub(super) const V2_REBUILT: &str = "a version 2 container has a rebuilt entry";
-
-/// The rows of `rebuilt` (WP-118 R5.3), in order, with the index of the
-/// entry: not canonical; not strictly ascending; `/`; also in `owned`;
-/// also in `readonly`. Shared with `DECL`'s `files` and standalone
-/// `Ownership` blobs.
-pub(super) fn rebuilt_violation(o: &Ownership) -> Option<(usize, &'static str)> {
-    let r = &o.rebuilt;
-    if let Some(i) = r.iter().position(|e| !is_canonical(e)) {
-        return Some((i, NOT_CANONICAL));
-    }
-    if let Some(i) = first_not_ascending(r) {
-        return Some((i, "rebuilt is not strictly ascending"));
-    }
-    if let Some(i) = r.iter().position(|e| e.as_slice() == b"/") {
-        return Some((i, "a rebuilt entry is /"));
-    }
-    if let Some(i) = r.iter().position(|e| o.owned.binary_search(e).is_ok()) {
-        return Some((i, "a rebuilt entry is also in owned"));
-    }
-    if let Some(i) = r.iter().position(|e| o.readonly.binary_search(e).is_ok()) {
-        return Some((i, "a rebuilt entry is also in readonly"));
-    }
-    None
-}
 
 #[derive(Clone, Copy, Debug)]
 enum OwnLoc {
     Owned,
     OwnedAt(usize),
     ReadonlyAt(usize),
-    RebuiltAt(usize),
 }
 
 impl OwnLoc {
@@ -291,7 +240,6 @@ impl OwnLoc {
             OwnLoc::Owned => "owned".to_owned(),
             OwnLoc::OwnedAt(i) => format!("owned[{i}]"),
             OwnLoc::ReadonlyAt(i) => format!("readonly[{i}]"),
-            OwnLoc::RebuiltAt(i) => format!("rebuilt[{i}]"),
         }
     }
 }
@@ -315,16 +263,12 @@ fn own_violation(o: &Ownership) -> Option<(OwnLoc, &'static str)> {
     if let Some(i) = o.readonly.iter().position(|r| o.owned.binary_search(r).is_ok()) {
         return Some((OwnLoc::ReadonlyAt(i), "a readonly entry is also in owned"));
     }
-    if let Some((i, what)) = rebuilt_violation(o) {
-        return Some((OwnLoc::RebuiltAt(i), what));
-    }
     None
 }
 
 impl Ownership {
-    /// Encodes this ownership record in its version 3 form (`owned`,
-    /// `readonly`, `rebuilt`, always with all three lists so one value has
-    /// one content id; `spec/edits.md` §2.1, `spec/exec.md` §5.2, WP-172).
+    /// Encodes this ownership record: `owned`, then `readonly`
+    /// (`spec/edits.md` §2.1, `spec/exec.md` §5.2, WP-172).
     pub fn to_bytes(&self) -> Vec<u8> {
         debug_assert!(
             self.validate().is_ok(),
@@ -334,29 +278,25 @@ impl Ownership {
         let mut e = Encoder::new();
         enc_list(&mut e, &self.owned);
         enc_list(&mut e, &self.readonly);
-        enc_list(&mut e, &self.rebuilt);
         e.into_bytes()
     }
 
-    /// Decodes a standalone `Ownership` blob (version 3 form: `owned`,
-    /// `readonly`, `rebuilt`), checking every rule of `spec/edits.md` §2.1.
+    /// Decodes a standalone `Ownership` blob (`owned`, then `readonly`),
+    /// checking every rule of `spec/edits.md` §2.1.
     pub fn from_bytes(bytes: &[u8]) -> Result<Ownership> {
         let mut d = Decoder::new(bytes);
         let owned_at_head = d.offset();
         let mut owned_at = Vec::new();
         let mut readonly_at = Vec::new();
-        let mut rebuilt_at = Vec::new();
         let owned = dec_bytes_list(&mut d, &mut owned_at)?;
         let readonly = dec_bytes_list(&mut d, &mut readonly_at)?;
-        let rebuilt = dec_bytes_list(&mut d, &mut rebuilt_at)?;
         d.finish()?;
-        let o = Ownership { owned, readonly, rebuilt };
+        let o = Ownership { owned, readonly };
         if let Some((l, what)) = own_violation(&o) {
             let at = match l {
                 OwnLoc::Owned => owned_at_head,
                 OwnLoc::OwnedAt(i) => owned_at[i],
                 OwnLoc::ReadonlyAt(i) => readonly_at[i],
-                OwnLoc::RebuiltAt(i) => rebuilt_at[i],
             };
             return Err(malformed(at, what));
         }
@@ -399,9 +339,6 @@ pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
     enc_list(&mut e, &t.ownership.owned);
     enc_list(&mut e, &t.ownership.readonly);
     let version = version_of(t);
-    if version >= SINCE_REBUILT {
-        enc_list(&mut e, &t.ownership.rebuilt);
-    }
     e.bool(t.indivisible);
     match &t.rename {
         None => {
@@ -439,8 +376,6 @@ struct Offsets {
     owned: usize,
     owned_at: Vec<usize>,
     readonly_at: Vec<usize>,
-    rebuilt: usize,
-    rebuilt_at: Vec<usize>,
     indivisible: usize,
     rename: usize,
     target: usize,
@@ -457,8 +392,6 @@ impl Offsets {
             Loc::Owned => self.owned,
             Loc::OwnedAt(i) => self.owned_at[i],
             Loc::ReadonlyAt(i) => self.readonly_at[i],
-            Loc::Rebuilt => self.rebuilt,
-            Loc::RebuiltAt(i) => self.rebuilt_at[i],
             Loc::Indivisible => self.indivisible,
             Loc::Rename => self.rename,
             Loc::Target => self.target,
@@ -481,6 +414,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
     if opened.version < SINCE {
         return Err(Error::new(ErrorKind::UnsupportedVersion, 12, OLD_VERSION));
     }
+    if opened.version == RETIRED {
+        return Err(Error::new(ErrorKind::UnsupportedVersion, 12, RETIRED_VERSION));
+    }
     let [section] = opened.sections;
     let mut d = super::required(section, opened.end, "transform request has no transform section")?;
     let mut o = Offsets::default();
@@ -488,12 +424,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
     o.owned = d.offset();
     let owned = dec_bytes_list(&mut d, &mut o.owned_at)?;
     let readonly = dec_bytes_list(&mut d, &mut o.readonly_at)?;
-    o.rebuilt = d.offset();
-    let rebuilt = if opened.version >= SINCE_REBUILT {
-        dec_bytes_list(&mut d, &mut o.rebuilt_at)?
-    } else {
-        Vec::new()
-    };
     o.indivisible = d.offset();
     let indivisible = d.bool()?;
     o.rename = d.offset();
@@ -522,7 +452,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
         Ok(Script { id, file, options, steps: d.uv()?, bytes: d.uv()?, depth: d.uv()? })
     })?;
     d.finish()?;
-    let ownership = Ownership { owned, readonly, rebuilt };
+    let ownership = Ownership { owned, readonly };
     let t = Transform { kind, ownership, indivisible, rename, script };
     if let Some((l, what)) = violation(&t, opened.version) {
         return Err(malformed(o.of(l), what));
@@ -541,13 +471,10 @@ fn json_list(list: &[Vec<u8>]) -> Value {
 
 pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
     let version = version_of(t);
-    let mut ownership = vec![
+    let ownership = vec![
         ("owned", json_list(&t.ownership.owned)),
         ("readonly", json_list(&t.ownership.readonly)),
     ];
-    if version >= SINCE_REBUILT {
-        ownership.push(("rebuilt", json_list(&t.ownership.rebuilt)));
-    }
     let transform = object(vec![
         ("kind", json_enum(t.kind)),
         ("ownership", object(ownership)),
@@ -595,6 +522,9 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
             Transform::VERSION
         )));
     }
+    if s.version == RETIRED {
+        return Err(At::Root.key("version").error(RETIRED_VERSION));
+    }
     let [Some(section)] = s.known else {
         unreachable!("read_container returns every required section")
     };
@@ -605,21 +535,10 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
         read_record(section, &at, ["kind", "ownership", "indivisible", "rename", "script"])?;
     let kind = read_enum(kind, &at.key("kind"))?;
     let o_at = at.key("ownership");
-    let (owned, readonly, rebuilt) = if s.version >= SINCE_REBUILT {
-        let [owned, readonly, rebuilt] =
-            read_record(ownership, &o_at, ["owned", "readonly", "rebuilt"])?;
-        (owned, readonly, Some(rebuilt))
-    } else {
-        let [owned, readonly] = read_record(ownership, &o_at, ["owned", "readonly"])?;
-        (owned, readonly, None)
-    };
+    let [owned, readonly] = read_record(ownership, &o_at, ["owned", "readonly"])?;
     let ownership = Ownership {
         owned: read_list(owned, &o_at.key("owned"), read_bytes)?,
         readonly: read_list(readonly, &o_at.key("readonly"), read_bytes)?,
-        rebuilt: match rebuilt {
-            Some(v) => read_list(v, &o_at.key("rebuilt"), read_bytes)?,
-            None => Vec::new(),
-        },
     };
     let indivisible = read_bool(indivisible, &at.key("indivisible"))?;
     let rename = read_opt(rename, &at.key("rename"), |v, at| {

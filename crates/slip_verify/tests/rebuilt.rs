@@ -480,7 +480,6 @@ fn read_only_cuts_explicit_readonly_suppresses_rebuilt_advice() {
     let files = Ownership {
         owned: vec![b"/s".to_vec()],
         readonly: vec![b"/ro/dir".to_vec(), b"/ro_file/dep.h".to_vec()],
-        rebuilt: Vec::new(),
     };
     let mut run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
     run.declared = run.declared.clone().with_files(Some(files));

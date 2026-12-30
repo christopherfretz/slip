@@ -226,7 +226,6 @@ fn wp172_parse_owned_inert_and_section_43() {
     let want_ownership = Ownership {
         owned: vec![fx.path("src").to_str().unwrap().as_bytes().to_vec()],
         readonly: vec![fx.path("dep").to_str().unwrap().as_bytes().to_vec()],
-        rebuilt: Vec::new(),
     };
     let want_files_id = content_digest(&want_ownership.to_bytes());
     let stored_files = s_owned.read_blob(&want_files_id).unwrap().expect("files blob published");
@@ -451,7 +450,6 @@ fn wp172_map_task_files_errors_and_cache() {
     let valid_ownership = Ownership {
         owned: vec![fx.path("src").to_str().unwrap().as_bytes().to_vec()],
         readonly: Vec::new(),
-        rebuilt: Vec::new(),
     };
     let good_id = store_a.publish_blob(&valid_ownership.to_bytes()).unwrap();
     let blob_path = store_a.blob_path(&good_id);
@@ -468,7 +466,6 @@ fn wp172_map_task_files_errors_and_cache() {
     let ghost = Ownership {
         owned: vec![fx.path("nonexistent").to_str().unwrap().as_bytes().to_vec()],
         readonly: Vec::new(),
-        rebuilt: Vec::new(),
     };
     let ghost_id = store_a.publish_blob(&ghost.to_bytes()).unwrap();
     let err =

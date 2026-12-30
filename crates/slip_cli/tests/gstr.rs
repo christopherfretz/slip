@@ -226,7 +226,7 @@ impl Fx {
     }
 
     fn ownership(&self) -> Ownership {
-        Ownership { owned: vec![bytes(&self.subject)], readonly: vec![], rebuilt: Vec::new() }
+        Ownership { owned: vec![bytes(&self.subject)], readonly: vec![] }
     }
 
     fn with_ownership(&self, declared: Declared) -> Declared {

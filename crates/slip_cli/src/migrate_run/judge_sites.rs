@@ -1399,7 +1399,6 @@ pub(super) mod tests {
             names: Some(Names::default()),
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,

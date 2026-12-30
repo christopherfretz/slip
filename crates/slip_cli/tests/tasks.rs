@@ -136,7 +136,7 @@ impl Tree {
     }
 
     fn ownership(&self) -> Ownership {
-        Ownership { owned: vec![bytes(&self.subject)], readonly: vec![], rebuilt: Vec::new() }
+        Ownership { owned: vec![bytes(&self.subject)], readonly: vec![] }
     }
 
     /// The rename of `f` to `g` over the subject, published.

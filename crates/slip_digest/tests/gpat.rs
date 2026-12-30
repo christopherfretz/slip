@@ -567,7 +567,6 @@ fn fold_results(
     let ownership = (!rules.is_empty()).then(|| slip_model::transform::Ownership {
         owned: vec![b"/hdr.h".to_vec()],
         readonly: vec![],
-        rebuilt: vec![],
     });
     let decl =
         Declared::new(rules, vec![], vec![], vec![]).expect("declared").with_files(ownership);
@@ -710,7 +709,6 @@ fn fold_results(
             }),
             spellings: None,
             names: Some(Names { units: vec![], notes: vec![] }),
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: (!decl.rules().is_empty()).then_some(vec![]),

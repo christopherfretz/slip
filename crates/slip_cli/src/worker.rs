@@ -1160,12 +1160,6 @@ fn finish_survey(
             cover_records,
         });
         shard.counters.extend(survey_counters(&obs_facts));
-        if obs_facts.bqual_unattributed > 0 {
-            shard.counters.push(Counter {
-                name: "m4.own.bqual_unattributed".to_owned(),
-                value: obs_facts.bqual_unattributed,
-            });
-        }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
@@ -1665,9 +1659,6 @@ fn map_shard_migrate_plan(
         by_name.extend(
             survey_counters(&obs_facts).into_iter().map(|Counter { name, value }| (name, value)),
         );
-        if obs_facts.bqual_unattributed > 0 {
-            by_name.insert("m4.own.bqual_unattributed".to_owned(), obs_facts.bqual_unattributed);
-        }
         shard.counters = by_name.into_iter().map(|(name, value)| Counter { name, value }).collect();
 
         let mut sink = StoreBlobSink { store, published };
@@ -2534,11 +2525,8 @@ int use() { return hdr_a() + hdr_b(); }
     fn wp172_owned_for_map_selects_script_not_rename() {
         use slip_model::hash::content_digest;
         use slip_model::transform::{Ownership, Rename, TargetKind, Transform, TransformKind};
-        let ownership = Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: vec![b"/src/dep".to_vec()],
-            rebuilt: Vec::new(),
-        };
+        let ownership =
+            Ownership { owned: vec![b"/src".to_vec()], readonly: vec![b"/src/dep".to_vec()] };
         let want_id = content_digest(&ownership.to_bytes());
         let rename = Transform {
             kind: TransformKind::Rename,
@@ -2898,11 +2886,8 @@ int use() { return hdr_a() + hdr_b(); }
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let ownership = Ownership {
-            owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
-            readonly: vec![],
-            rebuilt: vec![],
-        };
+        let ownership =
+            Ownership { owned: vec![src.to_str().unwrap().as_bytes().to_vec()], readonly: vec![] };
         let store = Store::open(&store_dir, Access::Exclusive).unwrap();
         let mut published = HashSet::new();
 
@@ -3049,7 +3034,6 @@ int use() { return hdr_a() + hdr_b(); }
             let ownership = Ownership {
                 owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
                 readonly: vec![],
-                rebuilt: vec![],
             };
             let store = Store::open(&store_dir, Access::Exclusive).unwrap();
             let mut published = HashSet::new();

@@ -825,7 +825,7 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
 /// no other use of the same routes and holder hides that one.
 #[test]
 fn wp857_a_use_holds_its_function_like_the_potential_reach_that_it_replaces() {
-    use super::{Derived, FoldOptions, Ownership, Wraps, macro_openings::Decisions};
+    use super::{FoldOptions, Ownership, Wraps, macro_openings::Decisions};
     use slip_model::migrate::{HoldRoute, LookupHoldsFact, MigrateRule};
     let keys = [1, 2, 3, 4, 5, 6].map(|n| Digest([n; 32]));
     let [class, other, function, second, holder, directive] = keys.map(UnitRef::Keyed);
@@ -841,8 +841,8 @@ fn wp857_a_use_holds_its_function_like_the_potential_reach_that_it_replaces() {
         let fact = LookupHoldsFact::from_rows(rows).unwrap();
         let rows: Vec<_> = fact.rows.into_iter().map(|row| (b"a.h".to_vec(), row)).collect();
         let rule = MigrateRule::parse("llvm", "mason").unwrap();
-        let own = Ownership { owned: vec![], readonly: vec![], rebuilt: vec![] };
-        let options = FoldOptions::new(rule, own, Wraps::Wired, Derived::Unwired);
+        let own = Ownership { owned: vec![], readonly: vec![] };
+        let options = FoldOptions::new(rule, own, Wraps::Wired);
         let (blocks, readings, entities) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         let mut table = Physical::default();
         table.record(&options, &Decisions::default(), &blocks, &readings, &entities, &rows);

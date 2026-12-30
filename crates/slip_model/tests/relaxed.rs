@@ -98,7 +98,6 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         existing_use: None,
         ownership: None,
         token_use: None,

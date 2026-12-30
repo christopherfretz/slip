@@ -31,12 +31,9 @@ pub const FINDING_GROUPS_MAX: usize = 64;
 ///
 /// `report`, the verify phase's, gives the `tier` line after the
 /// `verify:` line (`spec/verify.md` §7.4, WP-284), the `not accepted:`
-/// line after it when an observer has a consequence, the `note:
+/// line after it when an observer has a consequence, and the `note:
 /// stringised argument changed` lines after the `identical:` line
-/// (WP-285), and the `rebuilt`,
-/// `unused rebuilt`, `rebuilt file` and `hint:` lines after the
-/// `agreement:` line (WP-118, `spec/verify.md` §9.4): the result does not
-/// record them (limit L9).
+/// (WP-285): the result does not record them (limit L9).
 pub fn result_summary(
     result_id: Digest,
     result: &TransformResult,
@@ -91,7 +88,6 @@ pub fn result_summary(
             if pending > 0 {
                 let _ = writeln!(out, "ownership pending: {pending} observer(s)");
             }
-            let _ = out.write_all(r.rebuilt_lines().as_bytes());
         }
         let _ = writeln!(
             out,
@@ -695,7 +691,6 @@ mod tests {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,

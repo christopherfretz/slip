@@ -592,7 +592,6 @@ fn map_shard(edits: Edits) -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -680,7 +679,6 @@ fn small() -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -2149,7 +2147,6 @@ fn ownership(owned: &[&[u8]], readonly: &[&[u8]]) -> Ownership {
     Ownership {
         owned: owned.iter().map(|p| p.to_vec()).collect(),
         readonly: readonly.iter().map(|p| p.to_vec()).collect(),
-        rebuilt: Vec::new(),
     }
 }
 

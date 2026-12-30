@@ -275,11 +275,7 @@ fn move_two_observers_one_claim() {
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, "m1a-two-obs", &file_pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership = Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
     let inc = format!("-I{root_str}");
     let obs_a = tree.observer("a.cpp", "c++20", &[&inc]);
     let obs_b = tree.observer("b.cpp", "c++20", &[&inc]);
@@ -643,11 +639,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let tree = Tree::new(&tree_parent, "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership = Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
     let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
 
     let obs_c = obs.clone();
@@ -1656,11 +1648,7 @@ fn a8_wrap_refuses_without_its_closed_group() {
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, "a8-wrap-group", &file_pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership = Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
     let inc = format!("-I{root_str}");
     let obs = tree.observer("a.cpp", "c++17", &[&inc, "-UA6_SCOPE"]);
 

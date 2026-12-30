@@ -18,8 +18,8 @@ use super::{
     cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
     free_in, fresh_name, insertions, made_by, names, negatives, one_sided_derived, open,
     outcome_digest, owned_lists, ownership, ownership_pending, pins, read_container,
-    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spelling_answers, spellings,
-    token_homes, token_use, uncovered, verdict, watched,
+    read_only_cuts, relaxed, render_container, seal, spelling_answers, spellings, token_homes,
+    token_use, uncovered, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -36,7 +36,6 @@ const SPELLINGS: u64 = spellings::ID;
 const NAMES: u64 = names::ID;
 const NEGATIVES: u64 = negatives::ID;
 const FOUND: u64 = found::ID;
-const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
 const OWNERSHIP: u64 = ownership::ID;
 const TOKEN_USE: u64 = token_use::ID;
@@ -95,7 +94,6 @@ enum Loc {
     NoNames,
     Negatives(negatives::Loc),
     Found(found::Loc),
-    RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
     Ownership(ownership::Loc),
     TokenUse(token_use::Loc),
@@ -146,7 +144,6 @@ impl Loc {
             Loc::NoNames => "sections.names".to_owned(),
             Loc::Negatives(l) => l.path(),
             Loc::Found(l) => l.path(),
-            Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
             Loc::Ownership(l) => l.path(),
             Loc::TokenUse(l) => l.path(),
@@ -271,14 +268,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Agreement(l), what));
     }
-    // WP-118: after `rule_use`'s (`spec/model.md` §8, the order of
-    // invariants).
-    if let Some(r) = &s.rebuilt_use
-        && let Some((l, what)) = rebuilt_use::violation(r, phase, status)
-    {
-        return Some((Loc::RebuiltUse(l), what));
-    }
-    // WP-144: section 34 (`existing_use`), after `rebuilt_use`.
+    // WP-144: section 34 (`existing_use`), after `rule_use`.
     if let Some(e) = &s.existing_use
         && let Some((l, what)) = existing_use::violation(e, phase, status)
     {
@@ -516,7 +506,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
     // The optional sections, in the order of their ids: `digests` is id 22
     // since WP-143 (19 retired), after `verdict` (21); `surplus` is id 23;
     // `edits` is id 32 since WP-139 (17 retired), after `found`;
-    // `rebuilt_use` is id 33 (WP-118), after `edits`.
+    // 33 is retired (WP-1021).
     let optional = [
         (VERDICT, section(s.verdict.as_ref(), verdict::encode)),
         (DIGESTS, section(s.digests.as_ref(), digests::encode)),
@@ -527,7 +517,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (NEGATIVES, section(s.negatives.as_ref(), |e, x| negatives::encode(e, x))),
         (FOUND, section(s.found.as_ref(), found::encode)),
         (EDITS, section(s.edits.as_ref(), edits::encode)),
-        (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
         (OWNERSHIP, section(s.ownership.as_ref(), |e, x| ownership::encode(e, x))),
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
@@ -617,7 +606,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             NEGATIVES,
             FOUND,
             EDITS,
-            REBUILT_USE,
             EXISTING_USE,
             OWNERSHIP,
             TOKEN_USE,
@@ -669,7 +657,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         negatives,
         found,
         edits,
-        rebuilt_use,
         existing_use,
         ownership,
         token_use,
@@ -857,14 +844,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = found::decode(&mut d)?;
-            d.finish()?;
-            (Some(v), Some(at))
-        }
-    };
-    let (rebuilt_use, rebuilt_use_at) = match rebuilt_use {
-        None => (None, None),
-        Some(mut d) => {
-            let (v, at) = rebuilt_use::decode(&mut d)?;
             d.finish()?;
             (Some(v), Some(at))
         }
@@ -1108,7 +1087,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         names,
         negatives,
         found,
-        rebuilt_use,
         surplus,
         existing_use,
         ownership,
@@ -1180,10 +1158,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             Loc::Found(l) => found_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a found violation without found"), |o| o.of(l)),
-            Loc::RebuiltUse(l) => rebuilt_use_at.as_ref().map_or_else(
-                || unreachable!("a rebuilt_use violation without rebuilt_use"),
-                |o| o.of(l),
-            ),
             Loc::ExistingUse(l) => existing_use_at.as_ref().map_or_else(
                 || unreachable!("an existing_use violation without existing_use"),
                 |o| o.of(l),
@@ -1291,7 +1265,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 45] = [
+const SECTION_NAMES: [SectionName; 44] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1305,7 +1279,6 @@ const SECTION_NAMES: [SectionName; 45] = [
     SectionName { id: NEGATIVES, name: "negatives", required: false },
     SectionName { id: FOUND, name: "found", required: false },
     SectionName { id: EDITS, name: "edits", required: false },
-    SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
     SectionName { id: OWNERSHIP, name: "ownership", required: false },
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
@@ -1398,9 +1371,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     }
     if let Some(x) = &s.edits {
         sections.push(("edits", edits::render(x)));
-    }
-    if let Some(x) = &s.rebuilt_use {
-        sections.push(("rebuilt_use", rebuilt_use::render(x)));
     }
     if let Some(x) = &s.existing_use {
         sections.push(("existing_use", existing_use::render(x)));
@@ -1521,7 +1491,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         negatives,
         found,
         edits,
-        rebuilt_use,
         existing_use,
         ownership,
         token_use,
@@ -1633,8 +1602,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let negatives =
         negatives.map(|v| negatives::read(v, &sections.key("negatives"))).transpose()?;
     let found = found.map(|v| found::read(v, &sections.key("found"))).transpose()?;
-    let rebuilt_use =
-        rebuilt_use.map(|v| rebuilt_use::read(v, &sections.key("rebuilt_use"))).transpose()?;
     let existing_use =
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
     let ownership =
@@ -1714,7 +1681,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         names,
         negatives,
         found,
-        rebuilt_use,
         surplus,
         existing_use,
         ownership,

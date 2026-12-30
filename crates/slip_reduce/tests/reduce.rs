@@ -1320,7 +1320,7 @@ fn declared_derives_tokens_from_dependent_pieces_and_ignores_instances() {
     use slip_model::editset::Seen;
     use slip_model::transform::Ownership;
 
-    let own = Ownership { owned: vec![b"/s".to_vec()], readonly: Vec::new(), rebuilt: Vec::new() };
+    let own = Ownership { owned: vec![b"/s".to_vec()], readonly: Vec::new() };
 
     // 1. A set without dependent pieces: `tokens` is empty and bytes are v2.
     let plain_set = ok(

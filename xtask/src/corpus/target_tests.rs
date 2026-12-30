@@ -582,7 +582,7 @@ pub fn status_passes(status: &str) -> bool {
 // Ownership checks
 
 /// The corpus-relative paths (`src/...`) under the `readonly` entries whose
-/// longest covering entry of `owned`, `readonly` and `rebuilt` is read-only
+/// longest covering entry of `owned` and `readonly` is read-only
 /// (`spec/edits.md` §2.1), whose bytes (or link target) in the copy at
 /// `side` differ from the corpus's at `pristine`, or that one of them lacks.
 /// Entries outside `src/` are not copied and not checked.
@@ -591,7 +591,6 @@ pub fn readonly_changes(
     side: &Path,
     owned: &[String],
     readonly: &[String],
-    rebuilt: &[String],
 ) -> Result<Vec<String>, String> {
     let parts = |s: &str| -> Vec<String> {
         Path::new(s)
@@ -603,7 +602,7 @@ pub fn readonly_changes(
             .collect()
     };
     let mut entries: Vec<(Vec<String>, bool)> = Vec::new();
-    for e in owned.iter().chain(rebuilt) {
+    for e in owned {
         entries.push((parts(e), false));
     }
     for e in readonly {
@@ -1343,7 +1342,7 @@ pub fn run_slice(
                 out,
             )?;
             let readonly_changed =
-                readonly_changes(&runner.shared.dir, &migr.dir, &t.owned, &t.readonly, &t.rebuilt)?;
+                readonly_changes(&runner.shared.dir, &migr.dir, &t.owned, &t.readonly)?;
             if !readonly_changed.is_empty() {
                 return Err(format!(
                     "migration modified read-only files: {}",
@@ -1813,8 +1812,7 @@ fn after_migration(
         )?;
         // Read-only sources are checked against the corpus's before any
         // companion patch: the migration's own patch must leave them alone.
-        readonly_changed =
-            readonly_changes(&a.run.shared.dir, &a.migr.dir, &t.owned, &t.readonly, &t.rebuilt)?;
+        readonly_changed = readonly_changes(&a.run.shared.dir, &a.migr.dir, &t.owned, &t.readonly)?;
         say(
             out,
             &format!(

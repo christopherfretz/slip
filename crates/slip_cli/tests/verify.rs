@@ -1125,7 +1125,6 @@ fn s2_1_refused_rule_is_an_input_error() {
     .with_files(Some(Ownership {
         owned: vec![f.root.to_str().unwrap().as_bytes().to_vec()],
         readonly: vec![],
-        rebuilt: Vec::new(),
     }));
     assert_eq!(declared.rules().refused(), Some((1, RULE_ON_SPECIALISATION)));
     std::fs::write(f.path("r.decl"), declared.to_bytes()).unwrap();
@@ -1215,10 +1214,7 @@ fn s8_8_declare_output() {
     // WP-220 fix round 2 (§8.8): one line per bound line, its key's 16
     // hex digits, kind, name and image; `kept` and `changed` name one key.
     assert_eq!(d.changed(), d.kept());
-    assert_eq!(
-        d.files(),
-        Some(&Ownership { owned: vec![real_path(&f, "s")], readonly: vec![], rebuilt: Vec::new() })
-    );
+    assert_eq!(d.files(), Some(&Ownership { owned: vec![real_path(&f, "s")], readonly: vec![] }));
 }
 
 /// The one line of an error of §2.3: `slip: <text file>:<line>: <error>:
@@ -1542,7 +1538,6 @@ fn s8_8_declare_files() {
     let files = Ownership {
         owned: vec![real_path(&f, "s")],
         readonly: vec![real_path(&f, "s/a.h"), real_path(&f, "s/u1.cpp")],
-        rebuilt: Vec::new(),
     };
     assert_eq!(read(&f).files(), Some(&files));
 

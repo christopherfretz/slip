@@ -35,11 +35,7 @@ fn fixture_dirs(root: &str) -> Vec<PathBuf> {
 fn read_ownership(dir: &Path) -> Ownership {
     let path = dir.join("owned.txt");
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return Ownership {
-            owned: vec![ROOT.as_bytes().to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        };
+        return Ownership { owned: vec![ROOT.as_bytes().to_vec()], readonly: Vec::new() };
     };
     let mut owned = Vec::new();
     let mut readonly = Vec::new();

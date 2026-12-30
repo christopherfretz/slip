@@ -21,7 +21,7 @@ use super::emitted::Compilers;
 pub const USAGE: &str = "\
 usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
        slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
-                  [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
+                  [--owned <path>]... [--readonly <path>]...
                   [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
@@ -33,7 +33,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip declare --plan <id or file> --from <file> --out <file>
-                  [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
+                  [--owned <path>]... [--readonly <path>]...
                   [--existing-list <file>] [--members-only] [-j <n>]
                   [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--store <dir>] [--only <substring>]... [--limit <n>]
        slip units --plan <id or file> [--post-image] [--key-fields | --fields] [--root <dir>]... [--post <dir>]...
@@ -45,12 +45,12 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
                    [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
-                  --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
+                  --owned <path>... [--readonly <path>]...
                   [the store, selection, memory, timeout and worker options of parse]
        slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
                   [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
-                  --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
+                  --owned <path>... [--readonly <path>]...
                   [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
                   [--report <file>]
                   [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed]
@@ -67,7 +67,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip apply --recover [--store <dir>]
        slip migrate survey (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --from <namespace> --to <namespace>
-                  --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
+                  --owned <path>... [--readonly <path>]...
                   [--unlisted-readonly]
                   [--steps <file>] [--format text|json] [--relative-to <dir>]
                   [the store, selection, memory, timeout and worker options of parse]
@@ -196,12 +196,10 @@ pub enum PlanSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseArgs {
     pub source: PlanSource,
-    /// `--owned`, `--readonly` and `--rebuilt` (WP-172): the run's files, as
-    /// given (made real paths by the command); `--readonly` and `--rebuilt`
-    /// only with `--owned`.
+    /// `--owned` and `--readonly` (WP-172): the run's files, as given (made
+    /// real paths by the command); `--readonly` only with `--owned`.
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
     pub run: RunArgs,
 }
 
@@ -288,12 +286,10 @@ pub struct DeclareArgs {
     pub from: PathBuf,
     /// `--out`: the `DECL` container written.
     pub out: PathBuf,
-    /// `--owned`, `--readonly` and `--rebuilt` (WP-118): the run's files,
-    /// as given (made real paths by the command); `--readonly` and
-    /// `--rebuilt` only with `--owned`.
+    /// `--owned` and `--readonly`: the run's files, as given (made real
+    /// paths by the command); `--readonly` only with `--owned`.
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
     /// `--existing-list <file>` (WP-172): review list written beside the file
     /// and renamed; requires an `enumerate` line.
     pub existing_list: Option<PathBuf>,
@@ -461,11 +457,9 @@ pub struct ApplyArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct TransformOptions {
-    /// `--owned`, `--readonly`, `--rebuilt` (WP-118), as given (made real
-    /// paths by the command).
+    /// `--owned` and `--readonly`, as given (made real paths by the command).
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
     pub allow_residue: bool,
     /// `rename`'s `--strict-residue` (`spec/edits.md` §8.4, WP-947).
     pub strict_residue: bool,
@@ -524,7 +518,6 @@ pub struct MigrateSurveyArgs {
     pub to: OsString,
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
     /// OWN-G2: restore the old read-only default for unlisted files that declare
     /// an entity under `--from` (instead of failing with an input error).
     pub unlisted_readonly: bool,
@@ -585,7 +578,6 @@ pub struct MigrateRunArgs {
     pub to: OsString,
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
     pub unobserved: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
@@ -1138,8 +1130,8 @@ fn with_run_options(options: &[&'static str]) -> Vec<&'static str> {
 fn parse_parse(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
-        &with_run_options(&["--plan", "--db", "--owned", "--readonly", "--rebuilt"]),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+        &with_run_options(&["--plan", "--db", "--owned", "--readonly"]),
+        &["--db", "--only", "--owned", "--readonly"],
     )?;
     let dbs = values.dbs()?;
     let source = match (values.one("--plan"), dbs.is_empty()) {
@@ -1148,10 +1140,9 @@ fn parse_parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         (Some(plan), true) => PlanSource::Plan(plan.clone()),
         (None, false) => PlanSource::Db(dbs),
     };
-    let (owned, readonly, rebuilt) =
-        (values.paths("--owned"), values.paths("--readonly"), values.paths("--rebuilt"));
-    needs_owned_for(&owned, &readonly, &rebuilt)?;
-    Ok(Invocation::Parse(ParseArgs { source, owned, readonly, rebuilt, run: values.run()? }))
+    let (owned, readonly) = (values.paths("--owned"), values.paths("--readonly"));
+    needs_owned_for(&owned, &readonly)?;
+    Ok(Invocation::Parse(ParseArgs { source, owned, readonly, run: values.run()? }))
 }
 
 fn parse_census(args: &[OsString]) -> Result<Invocation, UsageError> {
@@ -1227,7 +1218,6 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--out",
             "--owned",
             "--readonly",
-            "--rebuilt",
             "--existing-list",
             "--members-only",
             "-j",
@@ -1238,11 +1228,10 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--only",
             "--limit",
         ],
-        &["--only", "--root", "--post", "--owned", "--readonly", "--rebuilt"],
+        &["--only", "--root", "--post", "--owned", "--readonly"],
     )?;
-    let (owned, readonly, rebuilt) =
-        (values.paths("--owned"), values.paths("--readonly"), values.paths("--rebuilt"));
-    needs_owned_for(&owned, &readonly, &rebuilt)?;
+    let (owned, readonly) = (values.paths("--owned"), values.paths("--readonly"));
+    needs_owned_for(&owned, &readonly)?;
     let image = values.image()?;
     let overlay = values.digest_opt("--overlay")?;
     if overlay.is_some() && !image.roots.is_empty() {
@@ -1254,7 +1243,6 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
         out: values.required_path("declare", "--out")?,
         owned,
         readonly,
-        rebuilt,
         existing_list: values.one("--existing-list").map(PathBuf::from),
         members_only: values.one("--members-only").is_some(),
         jobs: values.jobs()?,
@@ -1333,9 +1321,8 @@ impl Values {
 
     /// The options of [`TransformOptions`] among those given.
     fn transform_options(&self) -> Result<TransformOptions, UsageError> {
-        let (owned, readonly, rebuilt) =
-            (self.paths("--owned"), self.paths("--readonly"), self.paths("--rebuilt"));
-        needs_owned_for(&owned, &readonly, &rebuilt)?;
+        let (owned, readonly) = (self.paths("--owned"), self.paths("--readonly"));
+        needs_owned_for(&owned, &readonly)?;
         let residue_ext = self
             .one("--residue-ext")
             .map(|v| {
@@ -1368,7 +1355,6 @@ impl Values {
         Ok(TransformOptions {
             owned,
             readonly,
-            rebuilt,
             allow_residue: self.flag("--allow-residue"),
             strict_residue: self.flag("--strict-residue"),
             write_unjudged: self.flag("--write-unjudged"),
@@ -1445,17 +1431,10 @@ fn rename_target(values: &Values, command: &str) -> Result<RenameTarget, UsageEr
     }
 }
 
-/// `--readonly` and `--rebuilt` (WP-118 R1.1) only with `--owned`.
-fn needs_owned_for(
-    owned: &[PathBuf],
-    readonly: &[PathBuf],
-    rebuilt: &[PathBuf],
-) -> Result<(), UsageError> {
+/// `--readonly` only with `--owned`.
+fn needs_owned_for(owned: &[PathBuf], readonly: &[PathBuf]) -> Result<(), UsageError> {
     if owned.is_empty() && !readonly.is_empty() {
         return usage("`--readonly` needs `--owned`");
-    }
-    if owned.is_empty() && !rebuilt.is_empty() {
-        return usage("`--rebuilt` needs `--owned`");
     }
     Ok(())
 }
@@ -1479,13 +1458,12 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--dependent",
         "--owned",
         "--readonly",
-        "--rebuilt",
     ];
     let values = options_only_with(
         args,
         &with_run_options(&own),
         TRANSFORM_FLAGS,
-        &["--db", "--free-in", "--only", "--owned", "--readonly", "--rebuilt", "--transform-arg"],
+        &["--db", "--free-in", "--only", "--owned", "--readonly", "--transform-arg"],
     )?;
     let source = plan_or_db(&values, "map")?;
     let rename = ["--from", "--to", "--kind"].into_iter().find(|o| values.one(o).is_some());
@@ -1535,7 +1513,6 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--db",
         "--owned",
         "--readonly",
-        "--rebuilt",
         "--write",
         "--patch",
         "--candidate-patch",
@@ -1555,7 +1532,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         args,
         &with_run_options(&own),
         TRANSFORM_FLAGS,
-        &["--db", "--free-in", "--only", "--owned", "--readonly", "--rebuilt"],
+        &["--db", "--free-in", "--only", "--owned", "--readonly"],
     )?;
     let source = plan_or_db(&values, "rename")?;
     let target = rename_target(&values, "rename")?;
@@ -1759,7 +1736,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--to",
         "--owned",
         "--readonly",
-        "--rebuilt",
         "--unobserved",
         "--unlisted-readonly",
         "--policy",
@@ -1799,7 +1775,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--only",
             "--owned",
             "--readonly",
-            "--rebuilt",
             "--unobserved",
             "--compiler",
             "--allow-not-compiled",
@@ -1825,7 +1800,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`migrate run` needs at least one `--owned`");
     }
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
-    let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
     let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = steps_file(&values)?;
@@ -1917,7 +1891,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         to,
         owned,
         readonly,
-        rebuilt,
         unobserved,
         unlisted_readonly,
         policy,
@@ -2028,18 +2001,14 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--to",
         "--owned",
         "--readonly",
-        "--rebuilt",
         "--unlisted-readonly",
         "--policy",
         "--steps",
         "--format",
         "--relative-to",
     ];
-    let values = options_only(
-        args,
-        &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
-    )?;
+    let values =
+        options_only(args, &with_run_options(&own), &["--db", "--only", "--owned", "--readonly"])?;
     let source = plan_or_db(&values, "migrate survey")?;
     let from = values
         .one("--from")
@@ -2054,7 +2023,6 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`migrate survey` needs at least one `--owned`");
     }
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
-    let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = steps_file(&values)?;
     let format = match values.one("--format") {
@@ -2072,7 +2040,6 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
         to,
         owned,
         readonly,
-        rebuilt,
         unlisted_readonly,
         policy,
         format,

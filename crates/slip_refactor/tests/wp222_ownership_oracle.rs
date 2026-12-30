@@ -153,7 +153,6 @@ fn run(
     let own = Ownership {
         owned: vec![root.as_bytes().to_vec()],
         readonly: vec![format!("{root}/dep").into_bytes()],
-        rebuilt: Vec::new(),
     };
     let rule = MigrateRule::parse(from, to).unwrap();
     for &m in observers {
@@ -211,7 +210,6 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
                     let own = Ownership {
                         owned: vec![b"/src".to_vec()],
                         readonly: vec![b"/src/dep".to_vec()],
-                        rebuilt: Vec::new(),
                     };
                     let ro = ReadOnlyFiles::new(Some(&own), unit.sm(), &sp);
                     let input = slip_digest::Input {
@@ -889,7 +887,7 @@ fn unit_entries(name: &str, source: &str) -> Vec<(String, bool, Option<String>)>
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &[("m.cpp", source.as_bytes())]).unwrap();
     let owned = vec![tree.root().to_string_lossy().into_owned().into_bytes()];
-    let own = Ownership { owned, readonly: Vec::new(), rebuilt: Vec::new() };
+    let own = Ownership { owned, readonly: Vec::new() };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     check_clang(tree.root(), "m.cpp", name);
     let (_, facts, oracle) = extract_with_oracle(&tree, "m.cpp", &rule, &own);

@@ -86,7 +86,6 @@ fn verify_shard(blame: Option<Blame>) -> Shard {
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         existing_use: None,
         ownership: None,
         token_use: None,

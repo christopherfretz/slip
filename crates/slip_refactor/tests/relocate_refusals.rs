@@ -1014,7 +1014,6 @@ fn plan_observer_full(
         } else {
             Vec::new()
         },
-        rebuilt: Vec::new(),
     };
     let parse = |phase_round: u64| {
         let mut opts = ParseOptions::default();

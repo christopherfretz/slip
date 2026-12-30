@@ -52,7 +52,6 @@ fn verified() -> Shard {
         spellings: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

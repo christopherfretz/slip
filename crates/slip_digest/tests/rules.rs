@@ -738,11 +738,7 @@ fn refused_side(dir: &Path, pre: &[Record], text: &str) -> Result<(), String> {
             vec![],
         )
         .map_err(|e| format!("the container refuses the table: {e}"))?
-        .with_files(Some(Ownership {
-            owned: vec![ROOT.as_bytes().to_vec()],
-            readonly: vec![],
-            rebuilt: Vec::new(),
-        }));
+        .with_files(Some(Ownership { owned: vec![ROOT.as_bytes().to_vec()], readonly: vec![] }));
         let read = slip_model::declared::Declared::from_bytes(&declared.to_bytes())
             .map_err(|e| format!("the container cannot be read: {e}"))?;
         if read.rules().refused().is_none() {
@@ -1265,7 +1261,7 @@ fn rebuilt_properties(
         (ro, Some(b)) => {
             let ro = ro.unwrap_or_default();
             let declared = Own::Rebuilt { readonly: ro.clone(), rebuilt: b };
-            let as_owned = Own::Rebuilt { readonly: ro, rebuilt: Vec::new() };
+            let as_owned = Own::Rebuilt { readonly: ro };
             if dir.join("expect-as-owned.txt").is_file() {
                 let e = expected(dir, "expect-as-owned.txt")?;
                 return one(dir, pre, a, &e, &as_owned, false)
@@ -1612,7 +1608,6 @@ fn fixed_through_entries(
     let ownership = Ownership {
         owned: vec![b"/s".to_vec()],
         readonly: readonly.iter().map(|r| format!("/s/{r}").into_bytes()).collect(),
-        rebuilt: Vec::new(),
     };
     let (out, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> = p
@@ -2833,11 +2828,8 @@ fn skipped_unmatched_indeterminate() {
         to_name: Name::Identifier(b"legacy".to_vec()),
     };
     let table = RuleTable::new(vec![rule]).expect("table");
-    let ownership = Ownership {
-        owned: vec![b"/case".to_vec()],
-        readonly: vec![b"/case/dep.h".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let ownership =
+        Ownership { owned: vec![b"/case".to_vec()], readonly: vec![b"/case/dep.h".to_vec()] };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
 
@@ -3154,7 +3146,6 @@ fn wp180_symlink_and_path_spelling_match() {
     let ownership = Ownership {
         owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
         readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
-        rebuilt: Vec::new(),
     };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
@@ -3267,11 +3258,8 @@ fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
         to_name: Name::Identifier(b"legacy".to_vec()),
     };
     let table = RuleTable::new(vec![rule]).expect("table");
-    let ownership = Ownership {
-        owned: vec![b"/case".to_vec()],
-        readonly: vec![b"/case/dep.h".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let ownership =
+        Ownership { owned: vec![b"/case".to_vec()], readonly: vec![b"/case/dep.h".to_vec()] };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
 
@@ -3350,11 +3338,8 @@ fn wp180_m1_zz_p13_xmacro_both_orders() {
         to_name: Name::Identifier(b"legacy".to_vec()),
     };
     let table = RuleTable::new(vec![rule]).expect("table");
-    let ownership = Ownership {
-        owned: vec![b"/case".to_vec()],
-        readonly: vec![b"/case/dep.h".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let ownership =
+        Ownership { owned: vec![b"/case".to_vec()], readonly: vec![b"/case/dep.h".to_vec()] };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
 
@@ -3511,7 +3496,6 @@ fn wp180_snippet_digest(files: &[(&str, &str)], readonly: &[&str]) -> (Output, s
     let ownership = Ownership {
         owned: vec![b"/case".to_vec()],
         readonly: readonly.iter().map(|p| format!("/case/{p}").into_bytes()).collect(),
-        rebuilt: Vec::new(),
     };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
@@ -3838,7 +3822,6 @@ fn wp180_disk_shard_in_world(
     let ownership = Ownership {
         owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
         readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
-        rebuilt: Vec::new(),
     };
     let mut argv = vec![b"clang++".to_vec(), b"-std=c++20".to_vec()];
     argv.extend(extra_argv.iter().map(|a| (*a).to_vec()));
@@ -3990,7 +3973,6 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
     let ownership = Ownership {
         owned: vec![b"/case".to_vec()],
         readonly: vec![b"/case/dep.h".to_vec(), b"/case/dep_sub.h".to_vec()],
-        rebuilt: Vec::new(),
     };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
@@ -5050,11 +5032,8 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
         to_name: Name::Identifier(b"legacy".to_vec()),
     }])
     .expect("table");
-    let ownership = Ownership {
-        owned: vec![b"/case".to_vec()],
-        readonly: vec![b"/case/dep.h".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let ownership =
+        Ownership { owned: vec![b"/case".to_vec()], readonly: vec![b"/case/dep.h".to_vec()] };
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
     std::thread::Builder::new()
@@ -7408,7 +7387,6 @@ fn wp180_fr3_counted(root: &Path, main_rel: &str) -> (u64, slip_digest::DigestWo
     let ownership = Ownership {
         owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
         readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
-        rebuilt: Vec::new(),
     };
     let mut p_opts = ParseOptions::default();
     p_opts.pp_record = true;

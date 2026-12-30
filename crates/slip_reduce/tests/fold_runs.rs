@@ -66,7 +66,6 @@ fn make_shard(observer: Digest, mut blobs: Vec<Digest>) -> Vec<u8> {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -101,11 +100,7 @@ fn make_shard(observer: Digest, mut blobs: Vec<Digest>) -> Vec<u8> {
 /// An ownership that owns nothing: no input needs a reading, while synthetic `/`
 /// paths are listed.
 fn no_owned() -> slip_model::transform::Ownership {
-    slip_model::transform::Ownership {
-        owned: Vec::new(),
-        readonly: vec![b"/".to_vec()],
-        rebuilt: Vec::new(),
-    }
+    slip_model::transform::Ownership { owned: Vec::new(), readonly: vec![b"/".to_vec()] }
 }
 
 /// A unit `legacy::<name>` that stays (a dependency entity) or moves.
@@ -114,7 +109,6 @@ fn ent(key: Digest, stays: bool, name: &str) -> OwnershipEntry {
         key,
         kind: KeyKind::Class,
         dependency: stays,
-        rebuilt_opening: false,
         is_unit: true,
         unit: None,
         designator: None,

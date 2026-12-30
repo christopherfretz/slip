@@ -43,7 +43,7 @@ use slip_digest::{
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
-use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
+use slip_model::agreement::{Binding, ExistingUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
@@ -58,7 +58,7 @@ use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, AttemptFeed, KeptPart, MemberContent, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
-use slip_model::transform::{FileClass, Ownership, covers};
+use slip_model::transform::Ownership;
 use slip_model::verdict::{
     AttemptBlame, Blame, BlameClass, ByOutcome, Causes, ClearedNomination, Finding, FindingCause,
     FindingKind, FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict,
@@ -420,17 +420,14 @@ fn compare_live(
     let rules = params.declared.rules();
     let files = params.declared.files();
     let rules_id = params.declared.rules_id();
-    // WP-118: what the walk says of the rebuilt files: section 33 from it
-    // (R6.4, R1.3), and guard RB below.
-    let walked_rebuilt = std::mem::take(&mut output.rebuilt);
+    let read_only_cuts = std::mem::take(&mut output.read_only_cuts);
     let created = params.declared.created();
     output.imports.retain(|row| {
         created.binary_search(&row.declaration).is_ok()
             && created.binary_search(&row.shadow).is_ok()
     });
     let mut post = Post::new(output, rules_id, !rules.is_empty());
-    post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
-    post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
+    post.read_only_cuts = read_only_cuts_section(&read_only_cuts);
     if through.is_some() && slip_digest::has_linker_text(input) {
         let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
         post.counters.push(Counter { name, value: 1 });
@@ -468,11 +465,6 @@ fn compare_live(
     let whole = params.moved.as_ref();
     let whole = whole.map(|rule| image_lookups_are_whole(input.ast, rule, closed_world));
     if let Some(Err(reason)) = whole {
-        return unverifiable_now(post, &reason);
-    }
-    // Guard RB (WP-118 R6.3): after the form's other guards, before
-    // `comparable`.
-    if let Some(reason) = guard_rb(&params.image, &walked_rebuilt.declares) {
         return unverifiable_now(post, &reason);
     }
     if let Some(reason) = not_comparable(pre_digests, &post.digests) {
@@ -1996,8 +1988,6 @@ struct Post {
     /// Step 1's checks of §10.2 (section 26) and their counters of §10.4,
     /// with an overlay image that has obligations.
     spellings: Option<(Spellings, Vec<Counter>)>,
-    /// Section 33 (WP-118), when it is not empty.
-    rebuilt_use: Option<RebuiltUse>,
     /// Section 23 (WP-143 Item 5), when it is not empty.
     surplus: Option<Vec<Surplus>>,
     /// Section 34 (WP-144), when it is not empty.
@@ -2048,7 +2038,7 @@ struct Post {
     /// files, counted under a non-empty rule table.
     cmdline_once_guard_count: u64,
     /// Section 64 (ignorable): read-only files that cut an include chain to
-    /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
+    /// owned code (entered directly or WP-180 guard-skip tainted),
     /// regardless of `cmd.directory` or `--readonly`.
     read_only_cuts: Option<slip_model::ownership::ReadOnlyCuts>,
     /// What step 1's walk says of each indeterminate key, for the tier of
@@ -2332,7 +2322,6 @@ impl Post {
             panicked: 0,
             pre_unmarked: 0,
             spellings: None,
-            rebuilt_use: None,
             surplus,
             existing_use,
             token_homes,
@@ -2404,7 +2393,6 @@ impl Post {
             panicked,
             pre_unmarked,
             spellings,
-            rebuilt_use,
             surplus,
             existing_use,
             token_homes,
@@ -2477,7 +2465,6 @@ impl Post {
         out.verdict = Some(v);
         out.rule_use = rule_use;
         out.spellings = spellings;
-        out.rebuilt_use = rebuilt_use;
         out.surplus = surplus;
         out.existing_use = existing_use;
         out.token_homes = token_homes;
@@ -3018,62 +3005,9 @@ fn publish_ownership_lists<S: BuildHasher>(
     Ok((ids, counters))
 }
 
-/// Section 33 (WP-118 §4.4) of an `ok` verify shard, from the walk's
-/// `rebuilt` (its files subject paths): `relied` and `declares` as the
-/// walk gave them, and the hints of R1.3. `None` when every list is
-/// empty (the section is not written).
-///
-/// A hint is a file that cut a chain (rule 3: the walk's `cutters`, which
-/// it records only when it counts rule use, so under a rule table that is
-/// not empty and in a parse that is `ok`, rule 1) that no entry of any
-/// list covers (rule 2) and that lies under the real path of the
-/// observer's command's `directory` (rule 4; the plan's command). A
-/// directory with no real path now gives no hint: a hint is advice, and
-/// fewer is the safe side. At most [`RebuiltUse::HINTS_MAX`], in path
-/// order, and the number left out.
-fn rebuilt_section(
-    walked: &slip_digest::RebuiltOutput,
-    files: Option<&Ownership>,
-    directory: &[u8],
-) -> Option<RebuiltUse> {
-    let directory = slip_spelling::real_path(Path::new(OsStr::from_bytes(directory)))
-        .ok()
-        .map(|p| p.into_os_string().into_vec());
-    let covered = |path: &[u8]| {
-        files.is_some_and(|o| {
-            o.owned.iter().chain(&o.readonly).chain(&o.rebuilt).any(|e| covers(e, path))
-        })
-    };
-    let mut hints: Vec<Vec<u8>> = match &directory {
-        None => Vec::new(),
-        Some(dir) => {
-            walked.cutters.iter().filter(|p| !covered(p) && covers(dir, p)).cloned().collect()
-        }
-    };
-    let more = hints.len().saturating_sub(RebuiltUse::HINTS_MAX) as u64;
-    hints.truncate(RebuiltUse::HINTS_MAX);
-    let section = RebuiltUse {
-        relied: walked.relied.iter().map(|&i| u64::from(i)).collect(),
-        declares: walked
-            .declares
-            .iter()
-            .map(|d| Declares {
-                file: d.file.clone(),
-                rule: d.rule as u64,
-                mapped: d.mapped,
-                left: d.left,
-                left_kept: d.left_kept,
-            })
-            .collect(),
-        hints,
-        hints_more: more,
-    };
-    (!section.is_empty()).then_some(section)
-}
-
 /// Section 64 (`read_only_cuts`, ignorable) of an `ok` verify shard
 /// (`spec/model.md` §8, `spec/verify.md` §9.3, §9.4): read-only files that cut
-/// an include chain to owned or rebuilt code (entered directly or WP-180
+/// an include chain to owned code (entered directly or WP-180
 /// guard-skip tainted), regardless of `cmd.directory` or `--readonly`.
 fn read_only_cuts_section(
     details: &[slip_digest::CutDetail],
@@ -3112,39 +3046,6 @@ fn read_only_cuts_section(
         });
     }
     (!cuts.is_empty()).then_some(ReadOnlyCuts { cuts, cuts_more })
-}
-
-/// Guard RB (WP-118 R6.3): no `declares` row with `left > 0` names a file
-/// the image cannot give a post-image content of its own (a **frozen**
-/// file): with an overlay, every rebuilt file; in the tree form, a file
-/// whose subject path is under no subject root; with the identity, none.
-/// The reason of the first such row, in `(file, rule)` order (the walk's).
-fn guard_rb(image: &Image, declares: &[slip_digest::Declares]) -> Option<String> {
-    if image.is_identity() {
-        return None;
-    }
-    let overlay = image.overlay_of().is_some();
-    // An overlay image has no root maps (`Image::overlay` is its only
-    // constructor), so the tree half below alone would freeze every file
-    // of an overlay too: `overlay ||` states the overlay rule, and the
-    // two halves agree only while this holds (WP-118 reviews, G2).
-    debug_assert!(!overlay || image.maps().is_empty(), "an overlay image with root maps");
-    let frozen = |file: &[u8]| overlay || !image.maps().iter().any(|m| covers(&m.subject, file));
-    let d = declares.iter().find(|d| d.left > 0 && frozen(&d.file))?;
-    let (file, rule) = (show_path(&d.file), d.rule);
-    Some(if overlay {
-        format!(
-            "post-image: {file} is rebuilt and still declares an entity under the name rule \
-             {rule} says was left; an overlay holds no regenerated file (verify a post tree: \
-             slip verify --root … --post …)"
-        )
-    } else {
-        format!(
-            "post-image: {file} is rebuilt, is under no root of the image, and still declares \
-             an entity under the name rule {rule} says was left; give its directory as a root \
-             (--root <dir> --post <regenerated dir>)"
-        )
-    })
 }
 
 /// The nine kinds, in the order of `by_kind`, with their counter word.
@@ -3284,14 +3185,7 @@ fn image_guards(
     }
     let pre_inputs = pre.shard.inputs.as_deref().unwrap_or_default();
     if let Some(path) = drifted(&mut resolver, post_inputs, pre_inputs) {
-        // WP-118 R6.3: a rebuilt file regenerated in place, under no root.
-        let rebuilt = params.declared.files().is_some_and(|o| o.class(path) == FileClass::Rebuilt);
-        let suffix = if rebuilt {
-            " (a rebuilt file under no root: give its directory as a root)"
-        } else {
-            ""
-        };
-        return Some(format!("pre-image: {} changed since the map phase{suffix}", show_path(path)));
+        return Some(format!("pre-image: {} changed since the map phase", show_path(path)));
     }
     if let Some((path, how)) = left_behind(&mut resolver, post_inputs, pre_inputs) {
         return Some(how.reason(path));
@@ -3370,16 +3264,6 @@ fn overlay_guards(
         return Some(OverlayGuard::O1(path.to_vec()).reason());
     }
     let overlay: &Overlay = loaded.overlay();
-    // O3 (WP-118 R6.3): no file of the overlay is rebuilt under the
-    // declared files; the first in path order (`files` is sorted).
-    if let Some(files) = params.declared.files().filter(|o| !o.rebuilt.is_empty())
-        && let Some(f) = overlay.files.iter().find(|f| files.class(&f.path) == FileClass::Rebuilt)
-    {
-        return Some(format!(
-            "post-image: the overlay names {}, a rebuilt file",
-            show_path(&f.path)
-        ));
-    }
     let pre_inputs = pre.shard.inputs.as_deref().unwrap_or_default();
     match overlay_inputs(pre_inputs, post_inputs, overlay) {
         Ok(()) => {}
@@ -4127,11 +4011,8 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
-        let files = Ownership {
-            owned: vec![bytes(&subject)],
-            readonly: vec![bytes(&subject.join("dep"))],
-            rebuilt: Vec::new(),
-        };
+        let files =
+            Ownership { owned: vec![bytes(&subject)], readonly: vec![bytes(&subject.join("dep"))] };
         let root = |name: &str| Name::Identifier(name.as_bytes().to_vec());
         let rule = Rule {
             parent: Parent::Root,

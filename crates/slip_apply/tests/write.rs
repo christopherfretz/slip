@@ -388,11 +388,7 @@ fn case() -> Case {
 }
 
 fn owned(entries: &[&str]) -> Ownership {
-    Ownership {
-        owned: entries.iter().map(|e| e.as_bytes().to_vec()).collect(),
-        readonly: vec![],
-        rebuilt: Vec::new(),
-    }
+    Ownership { owned: entries.iter().map(|e| e.as_bytes().to_vec()).collect(), readonly: vec![] }
 }
 
 /// The ownership of the in-memory tree's writes.
@@ -658,11 +654,7 @@ fn s7_3_refusals_touch_nothing() {
     // A readonly entry carves a file out of an owned directory.
     let c = case();
     let w = c.world.healthy();
-    let own = Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![b"/w/b.h".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let own = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/b.h".to_vec()] };
     assert_eq!(
         write(&c.overlay, c.id, &own, &w, &w, &w),
         Err(WriteError::Refused(Refused::NotOwned(b.clone())))
@@ -1283,11 +1275,7 @@ fn s7_3_recover_refuses_a_journal_outside_its_ownership() {
     let c = case();
     let start = after_commit(&c);
     let narrow = owned(&["/w/sub"]);
-    let carved = Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![b"/w/b.h".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let carved = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/b.h".to_vec()] };
     for (own, path) in [(narrow, b"/w/a.cc".to_vec()), (carved, b"/w/b.h".to_vec())] {
         let w = start.healthy();
         assert_eq!(
@@ -1306,20 +1294,12 @@ fn s7_3_recover_refuses_a_journal_outside_its_ownership() {
 fn s7_3_ownership_is_validated() {
     let c = case();
     let bad = [
-        Ownership { owned: vec![b"".to_vec()], readonly: vec![], rebuilt: Vec::new() },
-        Ownership { owned: vec![b"w".to_vec()], readonly: vec![], rebuilt: Vec::new() },
-        Ownership { owned: vec![b"/w/".to_vec()], readonly: vec![], rebuilt: Vec::new() },
-        Ownership { owned: vec![], readonly: vec![], rebuilt: Vec::new() },
-        Ownership {
-            owned: vec![b"/w".to_vec()],
-            readonly: vec![b"/w/../x".to_vec()],
-            rebuilt: Vec::new(),
-        },
-        Ownership {
-            owned: vec![b"/w".to_vec()],
-            readonly: vec![b"/w".to_vec()],
-            rebuilt: Vec::new(),
-        },
+        Ownership { owned: vec![b"".to_vec()], readonly: vec![] },
+        Ownership { owned: vec![b"w".to_vec()], readonly: vec![] },
+        Ownership { owned: vec![b"/w/".to_vec()], readonly: vec![] },
+        Ownership { owned: vec![], readonly: vec![] },
+        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/../x".to_vec()] },
+        Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w".to_vec()] },
         // WP-118: the third list is checked as the other two are.
         Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"w/b".to_vec()] },
         Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: vec![b"/".to_vec()] },
@@ -1812,7 +1792,7 @@ mod disk {
     }
 
     pub fn own(r: &Path) -> Ownership {
-        Ownership { owned: vec![bytes(&r.join("tree"))], readonly: vec![], rebuilt: Vec::new() }
+        Ownership { owned: vec![bytes(&r.join("tree"))], readonly: vec![] }
     }
 
     pub fn mode(p: &Path) -> u32 {
@@ -2255,11 +2235,7 @@ fn c(b: &[u8]) -> Content {
 }
 
 fn vendor_ownership() -> Ownership {
-    Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![b"/w/vendor".to_vec()],
-        rebuilt: Vec::new(),
-    }
+    Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/vendor".to_vec()] }
 }
 
 /// The reviewer's case: `/w` owned, `/w/vendor` read-only, the overlay
@@ -2369,7 +2345,6 @@ fn s2_1_disk_another_case() {
     let own = Ownership {
         owned: vec![disk::bytes(&r.join("tree"))],
         readonly: vec![disk::bytes(&r.join("tree/vendor"))],
-        rebuilt: Vec::new(),
     };
     let store = disk::Store(r.join("store"));
     let got = write(&o, id, &own, &slip_apply::fs::DiskTree, &store, &store);
@@ -2407,7 +2382,6 @@ fn s2_1_disk_readonly_entry_in_another_case() {
     let own = Ownership {
         owned: vec![disk::bytes(&r.join("tree"))],
         readonly: vec![disk::bytes(&r.join("tree/VENDOR"))],
-        rebuilt: Vec::new(),
     };
     let got = slip_apply::check_owned(&o, &own, &slip_apply::fs::DiskTree);
     let store = disk::Store(r.join("store"));
@@ -2444,7 +2418,6 @@ fn s2_1_disk_entry_through_a_link() {
     let own = |readonly: &str| Ownership {
         owned: vec![disk::bytes(&r.join("tree"))],
         readonly: vec![disk::bytes(&r.join(readonly))],
-        rebuilt: Vec::new(),
     };
     let tree = slip_apply::fs::DiskTree;
     let store = disk::Store(r.join("store"));
@@ -2511,11 +2484,7 @@ fn s2_1_disk_another_normalisation() {
         r.display()
     );
     let (o, id) = one_file(r.join(nfd).to_str().unwrap(), b"int v;\n", b"int w;\n");
-    let own = Ownership {
-        owned: vec![disk::bytes(&r.join("tree"))],
-        readonly: vec![],
-        rebuilt: Vec::new(),
-    };
+    let own = Ownership { owned: vec![disk::bytes(&r.join("tree"))], readonly: vec![] };
     let store = disk::Store(r.join("store"));
     let got = write(&o, id, &own, &slip_apply::fs::DiskTree, &store, &store);
     if folds {
@@ -2639,7 +2608,6 @@ fn s2_1_another_normalisation_on_a_volume_that_answers_inconsistently() {
     let own = Ownership {
         owned: vec![b"/w".to_vec()],
         readonly: vec!["/w/vend\u{f6}r".as_bytes().to_vec()],
-        rebuilt: Vec::new(),
     };
     let (o, _) = one_file("/w/vendo\u{308}r/x.h", b"int v;\n", b"int w;\n");
     let got = slip_apply::check_owned(&o, &own, &tree);
@@ -2728,8 +2696,7 @@ impl Tree for Unlistable {
 #[test]
 fn s2_1_a_directory_that_cannot_be_listed() {
     let files = vec![(b"/srv/alice/w/a.cc".to_vec(), b"a".to_vec())];
-    let own =
-        Ownership { owned: vec![b"/srv/alice/w".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let own = Ownership { owned: vec![b"/srv/alice/w".to_vec()], readonly: vec![] };
     let (o, _) = one_file("/srv/alice/w/a.cc", b"a", b"b");
     assert_eq!(slip_apply::check_owned(&o, &own, &Unlistable(files.clone(), true)), Ok(()));
     let untrusted = Unlistable(files, false);
@@ -2737,18 +2704,14 @@ fn s2_1_a_directory_that_cannot_be_listed() {
         assert!(matches!(&got, Err(WriteError::Io { path, .. }) if path == b"/srv"), "{got:?}");
     };
     io_at_srv(slip_apply::check_owned(&o, &own, &untrusted));
-    let root = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let root = Ownership { owned: vec![b"/".to_vec()], readonly: vec![] };
     io_at_srv(slip_apply::check_owned(&o, &root, &untrusted));
     // An ownership entry under the directory, the overlay's path not:
     // the entry's check lists `/srv` and fails there.
     let files =
         vec![(b"/w/a.cc".to_vec(), b"a".to_vec()), (b"/srv/bob/v.h".to_vec(), b"v".to_vec())];
     let (o, _) = one_file("/w/a.cc", b"a", b"b");
-    let entry = Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![b"/srv/bob".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let entry = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/srv/bob".to_vec()] };
     assert_eq!(slip_apply::check_owned(&o, &entry, &Unlistable(files.clone(), true)), Ok(()));
     io_at_srv(slip_apply::check_owned(&o, &entry, &Unlistable(files, false)));
 }
@@ -2800,7 +2763,7 @@ impl Tree for TwoNames {
 
 #[test]
 fn s2_1_two_names_of_one_file_are_not_canonical() {
-    let own = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let own = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![] };
     let (o, _) = one_file("/w/x.H", b"a", b"b");
     assert_eq!(
         slip_apply::check_owned(&o, &own, &TwoNames),
@@ -2819,11 +2782,7 @@ fn s2_1_an_ownership_entry_not_spelled_on_disk() {
     let tree = Folding::new(&[("/w/vendor/x.h", b"int v;\n"), ("/w/a.cc", b"a")]);
     let w = World(Rc::new(RefCell::new(State::default())));
     let (o, id) = one_file("/w/vendor/x.h", b"int v;\n", b"int w;\n");
-    let own = Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![b"/w/Vendor".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let own = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/Vendor".to_vec()] };
     let invalid = |got: Result<(), WriteError>| match got {
         Err(WriteError::Invalid(m)) => assert_eq!(
             m,
@@ -2837,17 +2796,13 @@ fn s2_1_an_ownership_entry_not_spelled_on_disk() {
     w.0.borrow_mut().journal = Some(Journal::of_write(&o, id).to_bytes());
     invalid(recover(&own, &tree, &w, &w).map(|_| ()));
     assert!(w.0.borrow().journal.is_some(), "the journal is kept");
-    let owned = Ownership { owned: vec![b"/W".to_vec()], readonly: vec![], rebuilt: Vec::new() };
+    let owned = Ownership { owned: vec![b"/W".to_vec()], readonly: vec![] };
     let got = slip_apply::check_owned(&o, &owned, &tree);
     assert!(
         matches!(&got, Err(WriteError::Invalid(m)) if m.contains("owned entry \"/W\"")),
         "{got:?}"
     );
-    let gone = Ownership {
-        owned: vec![b"/w".to_vec()],
-        readonly: vec![b"/w/gone".to_vec()],
-        rebuilt: Vec::new(),
-    };
+    let gone = Ownership { owned: vec![b"/w".to_vec()], readonly: vec![b"/w/gone".to_vec()] };
     assert_eq!(
         slip_apply::check_owned(&o, &gone, &tree),
         Err(WriteError::Invalid(
@@ -2900,7 +2855,6 @@ fn s7_3_recover_reports_a_path_the_walk_finds_missing() {
     let own = Ownership {
         owned: vec![b"/w".to_vec()],
         readonly: vec!["/w/vend\u{f6}r".as_bytes().to_vec()],
-        rebuilt: Vec::new(),
     };
     let asked = "/w/vendo\u{308}r/x.h";
     let (o, id) = one_file(asked, b"int v;\n", b"int w;\n");

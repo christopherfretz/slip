@@ -88,7 +88,6 @@ fn shard_value(
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -275,11 +274,7 @@ fn build_reading(openings: &[NamespaceOpening], insts: Vec<TInst>) -> ReadingFac
 
 /// An ownership that owns nothing: no input needs a reading, while synthetic `/` paths are listed.
 fn no_owned() -> slip_model::transform::Ownership {
-    slip_model::transform::Ownership {
-        owned: Vec::new(),
-        readonly: vec![b"/".to_vec()],
-        rebuilt: Vec::new(),
-    }
+    slip_model::transform::Ownership { owned: Vec::new(), readonly: vec![b"/".to_vec()] }
 }
 
 /// Builds a synthetic `MembersFact` row recording each key in `keys` in its own
@@ -332,7 +327,6 @@ fn fold_fixed_point_three_steps() {
                             key: a,
                             kind: KeyKind::ClassTemplate,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -344,7 +338,6 @@ fn fold_fixed_point_three_steps() {
                             key: b,
                             kind: KeyKind::PartialSpecialisation,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -356,7 +349,6 @@ fn fold_fixed_point_three_steps() {
                             key: c,
                             kind: KeyKind::Specialisation,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -368,7 +360,6 @@ fn fold_fixed_point_three_steps() {
                             key: e,
                             kind: KeyKind::DeductionGuide,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -509,7 +500,6 @@ fn basis_digest_stable_under_observer_order() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -554,7 +544,6 @@ fn basis_digest_stable_under_observer_order() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -579,7 +568,6 @@ fn basis_digest_stable_under_observer_order() {
                         key: d(2),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -642,7 +630,6 @@ fn basis_stale_content() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -695,7 +682,6 @@ fn basis_stale_content() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -784,7 +770,6 @@ fn basis_stale_observer_missing() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -850,7 +835,6 @@ fn basis_stale_preprocessing_incomplete() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -909,7 +893,6 @@ fn verify_basis_fresh_reports_exact_shard_opens() {
                         designator_known: true,
                         name: "legacy::A".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
-                        rebuilt_opening: false,
                     }],
                     local: Vec::new(),
                 }
@@ -933,7 +916,6 @@ fn verify_basis_fresh_reports_exact_shard_opens() {
                         designator_known: true,
                         name: "legacy::B".to_owned(),
                         namespace_path: vec![b"legacy".to_vec()],
-                        rebuilt_opening: false,
                     }],
                     local: Vec::new(),
                 }
@@ -1010,7 +992,6 @@ fn consulted_negative_lookup_remaps() {
                             key: k1,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1022,7 +1003,6 @@ fn consulted_negative_lookup_remaps() {
                             key: k2,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1092,7 +1072,6 @@ fn fold_rejects_blob_not_named_by_content() {
                     key: d(1),
                     kind: KeyKind::Class,
                     dependency: false,
-                    rebuilt_opening: false,
                     is_unit: true,
                     unit: None,
                     designator: None,
@@ -1228,7 +1207,6 @@ fn pluggable_fold_rule_custom_fact_kind() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -1350,7 +1328,6 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             key: k_move,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1362,7 +1339,6 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                             key: k_stay,
                             kind: KeyKind::Class,
                             dependency: b % 10 == 0,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1499,7 +1475,6 @@ fn fold_rejects_shard_without_facts_section() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -1722,7 +1697,6 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             key: k_s2,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1734,7 +1708,6 @@ fn fold_policy_moves_overrides_s2_never_s1() {
                             key: k_s1,
                             kind: KeyKind::Function,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1798,7 +1771,6 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             key: k_prim,
                             kind: KeyKind::ClassTemplate,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1810,7 +1782,6 @@ fn fold_s6_pins_stay_and_propagate_s7() {
                             key: k_spec,
                             kind: KeyKind::Specialisation,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1882,7 +1853,6 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             key: k1,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -1894,7 +1864,6 @@ fn verify_basis_consulted_extra_prior_and_single_open() {
                             key: k2,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2124,7 +2093,6 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -2169,7 +2137,6 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         key: d(1),
                         kind: KeyKind::Class,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -2309,7 +2276,6 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                             key: ks1,
                             kind: KeyKind::Class,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2321,7 +2287,6 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                             key: ks2,
                             kind: KeyKind::Class,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2333,7 +2298,6 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                             key: km,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2424,7 +2388,6 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                             key: ks1,
                             kind: KeyKind::Class,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2436,7 +2399,6 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                             key: ks2,
                             kind: KeyKind::Class,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2448,7 +2410,6 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                             key: km,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2515,7 +2476,6 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             key: k_dep_s2,
                             kind: KeyKind::Function,
                             dependency: true,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2527,7 +2487,6 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                             key: k_dep_two_obs,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2559,7 +2518,6 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
                         key: k_dep_two_obs,
                         kind: KeyKind::Class,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -2716,7 +2674,6 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             key: k_fn,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2728,7 +2685,6 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             key: k_compat,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2740,7 +2696,6 @@ fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
                             key: k_other,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -2907,7 +2862,6 @@ fn fold_rejects_observer_with_error_diagnostic() {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,
@@ -3934,7 +3888,6 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         key: raw_helper,
                         kind: KeyKind::Function,
                         dependency: true,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -3958,7 +3911,6 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
                         key: raw_helper,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -4039,7 +3991,6 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -4381,7 +4332,6 @@ fn owned(key: Digest, kind: KeyKind, name: &str, dependency: bool) -> OwnershipE
         key,
         kind,
         dependency,
-        rebuilt_opening: false,
         is_unit: true,
         unit: None,
         designator: None,
@@ -4860,7 +4810,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             key: k1,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -4876,7 +4825,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             key: k2,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -4892,7 +4840,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             key: k_uniq,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -4908,7 +4855,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             key: k_s1,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -4924,7 +4870,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                             key: k_s2,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -4955,7 +4900,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                         key: k_loc_raw,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: Some(desig_ident(
@@ -4984,7 +4928,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
                         key: k_loc_raw,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: Some(desig_ident(
@@ -5149,7 +5092,6 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
                             key: k1,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5165,7 +5107,6 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
                             key: k2,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5273,7 +5214,6 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
             key,
             kind: KeyKind::Function,
             dependency: false,
-            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(desig.clone()),
@@ -5515,7 +5455,6 @@ fn fold_wp224_two_members_of_one_unit_not_ambiguous() {
                             key: m1,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: false,
                             unit: Some(u_class),
                             designator: None,
@@ -5527,7 +5466,6 @@ fn fold_wp224_two_members_of_one_unit_not_ambiguous() {
                             key: m2,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: false,
                             unit: Some(u_class),
                             designator: None,
@@ -5570,7 +5508,6 @@ fn fold_label_of_one_entity_equal_to_name_of_another_refused() {
                             key: k_named,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5587,7 +5524,6 @@ fn fold_label_of_one_entity_equal_to_name_of_another_refused() {
                             key: k_label_only,
                             kind: KeyKind::UsingDeclaration,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -5634,7 +5570,6 @@ fn fold_name_target_over_blob_without_designators_refused() {
                         key: k1,
                         kind: KeyKind::Function,
                         dependency: false,
-                        rebuilt_opening: false,
                         is_unit: true,
                         unit: None,
                         designator: None,
@@ -5701,7 +5636,6 @@ fn fold_non_inline_middle_namespace_not_elided() {
                             key: k_a,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5721,7 +5655,6 @@ fn fold_non_inline_middle_namespace_not_elided() {
                             key: k_b,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5787,7 +5720,6 @@ fn fold_mixed_inline_root_non_inline_sub_label_never_binds_outside_scope() {
                             key: k_inline_sub,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5804,7 +5736,6 @@ fn fold_mixed_inline_root_non_inline_sub_label_never_binds_outside_scope() {
                             key: k_other_sub,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5871,7 +5802,6 @@ fn fold_no_designator_inline_root_unit_and_non_unit_labels() {
                             key: k_cls,
                             kind: KeyKind::Class,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: Some(desig_ident(
@@ -5888,7 +5818,6 @@ fn fold_no_designator_inline_root_unit_and_non_unit_labels() {
                             key: k_mem,
                             kind: KeyKind::Function,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: false,
                             unit: Some(k_cls),
                             designator: None,
@@ -5901,7 +5830,6 @@ fn fold_no_designator_inline_root_unit_and_non_unit_labels() {
                             key: k_using,
                             kind: KeyKind::UsingDeclaration,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -5915,7 +5843,6 @@ fn fold_no_designator_inline_root_unit_and_non_unit_labels() {
                             key: k_sub_using,
                             kind: KeyKind::UsingDeclaration,
                             dependency: false,
-                            rebuilt_opening: false,
                             is_unit: true,
                             unit: None,
                             designator: None,
@@ -7091,7 +7018,6 @@ fn adl_hold_unknown_unit_fails_closed() {
         key: k_m,
         kind: KeyKind::Function,
         dependency: false,
-        rebuilt_opening: false,
         is_unit: false,
         unit: Some(k_u),
         designator: None,
@@ -7248,7 +7174,6 @@ fn adl_hold_unknown_unit_fails_closed() {
         key: k_dep_member,
         kind: KeyKind::Function,
         dependency: true,
-        rebuilt_opening: false,
         is_unit: false,
         unit: Some(k_dep_unit),
         designator: None,
@@ -7877,11 +7802,7 @@ fn shard_with_inputs(observer: Digest, blobs: Vec<Digest>, inputs: Option<Vec<&s
 }
 
 fn src_owned() -> slip_model::transform::Ownership {
-    slip_model::transform::Ownership {
-        owned: vec![b"/src".to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    }
+    slip_model::transform::Ownership { owned: vec![b"/src".to_vec()], readonly: Vec::new() }
 }
 
 fn freeze_test_blob(
@@ -9023,11 +8944,8 @@ fn own_g_fold_unlisted_declaring_file_error_and_unlisted_readonly() {
     );
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1, b2])))] };
-    let ownership = slip_model::transform::Ownership {
-        owned: vec![b"/src".to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership =
+        slip_model::transform::Ownership { owned: vec![b"/src".to_vec()], readonly: Vec::new() };
 
     // Default (unlisted_readonly == false): input error naming both unlisted declaring files in sorted order.
     let mut opts = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
@@ -9057,7 +8975,6 @@ fn own_g_fold_unlisted_declaring_file_error_and_unlisted_readonly() {
     let listed_ro = slip_model::transform::Ownership {
         owned: vec![b"/src".to_vec()],
         readonly: vec![b"/build".to_vec(), b"/other".to_vec()],
-        rebuilt: Vec::new(),
     };
     let mut opts_listed = FoldOptions::new(rule(), listed_ro, Wraps::Unwired, Derived::Unwired);
     let out_listed = fold(&shards, &store, &NoFiles, &mut opts_listed).unwrap();
@@ -9182,7 +9099,6 @@ fn only_entry(key: Digest, kind: KeyKind, name: &str, ns: &[&str]) -> OwnershipE
         key,
         kind,
         dependency: false,
-        rebuilt_opening: false,
         is_unit: true,
         unit: None,
         designator: None,

@@ -28,11 +28,7 @@ fn file(path: &[u8], size: u64, content: u8) -> FileRef {
 fn request() -> (Transform, Digest) {
     let t = Transform {
         kind: TransformKind::Script,
-        ownership: Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        },
+        ownership: Ownership { owned: vec![b"/src".to_vec()], readonly: Vec::new() },
         indivisible: true,
         rename: None,
         script: Some(Script {
@@ -111,7 +107,6 @@ fn make_shard(
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

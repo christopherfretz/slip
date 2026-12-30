@@ -155,8 +155,7 @@ fn try_extract_as(
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &bytes).expect("create tree");
     let root = tree.root().to_string_lossy().into_owned();
-    let ownership =
-        Ownership { owned: vec![root.into_bytes()], readonly: Vec::new(), rebuilt: Vec::new() };
+    let ownership = Ownership { owned: vec![root.into_bytes()], readonly: Vec::new() };
     let obs = tree.observer(main, "c++20", &[]);
     let facts = extract_observer_as(&obs, &rule(), &ownership, main_as_stdin).1;
     (tree_parent, tree, facts)
@@ -173,7 +172,6 @@ impl Fixture {
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
             readonly: vec![format!("{root_str}/dep").into_bytes()],
-            rebuilt: Vec::new(),
         };
         let mut files_map = BTreeMap::new();
         for &(rel, src) in files {
@@ -2665,7 +2663,6 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
             readonly: vec![b"/usr".to_vec()],
-            rebuilt: Vec::new(),
         };
         let mut extra: Vec<&str> = sys_includes.iter().map(String::as_str).collect();
         if label.starts_with("bits_") {
@@ -3678,11 +3675,8 @@ impl GrowthWorker {
             case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
         let tree = Tree::new(&tree_parent, tag, &[("a.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
-        let ownership = Ownership {
-            owned: vec![root_str.as_bytes().to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        };
+        let ownership =
+            Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
         let obs = tree.observer("a.cpp", "c++20", &[]);
         let r = rule();
         let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
