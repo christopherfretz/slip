@@ -882,3 +882,42 @@ fn wp1005_unjudged_places_of_a_name_of_its_own_are_written() {
     let want = "a::length(1) + b::extent(2) + a::mine() + CHECK(b::size(3)) + CHECK(a::mine())";
     assert!(t.read("src/a.cpp").contains(want), "{out:?}");
 }
+
+// The same where the file itself does not say that there are two: it has one
+// of the entities besides the dropped `size`, or none. Alone, the rename of
+// that one would write its name there, and with none both would.
+#[test]
+fn wp1005_an_unjudged_place_of_a_shared_old_name_is_left_in_a_file_with_one_or_none_of_them() {
+    let header = "#pragma once\nnamespace a { inline int size(int x) { return x; } }\n\
+        namespace b { inline int size(int x) { return 2 * x; } }\n";
+    let a: Line<'_> = ("a::size", "length", "function");
+    let b: Line<'_> = ("b::size", "extent", "function");
+    let cases = [
+        ("one", "b::size(2) + CHECK(a::size(3))", "b::extent(2) + CHECK(a::size(3))"),
+        ("none", "4 + CHECK(a::size(3))", "4 + CHECK(a::size(3))"),
+    ];
+    for (name, before, after) in cases {
+        let text = |sum: &str| format!("#include \"s.h\"\n{CHECK}int main() {{ return {sum}; }}\n");
+        for (order, lines) in [("ab", [a, b]), ("ba", [b, a])] {
+            let case = Case {
+                name: &format!("unjudged-{name}-{order}"),
+                files: &[("src/s.h", header), ("src/a.cpp", &text(before))],
+                units: ONE,
+                lines: &lines,
+                more: &["--write-unjudged"],
+            };
+            let t = case.tree("batch");
+            let out = case.batch(&t);
+            assert_eq!(out.code(), Some(0), "{name} {order}: {out:?}");
+            assert_eq!(t.read("src/a.cpp"), text(after), "{name} {order}: {out:?}");
+            assert!(t.read("src/s.h").contains("int length(int x)"), "{name} {order}: {out:?}");
+            assert_eq!(
+                starting(&out, "renamed "),
+                [match name {
+                    "one" => "renamed 3 places; 0 written unjudged; 1 left",
+                    _ => "renamed 2 places; 0 written unjudged; 1 left",
+                }]
+            );
+        }
+    }
+}
