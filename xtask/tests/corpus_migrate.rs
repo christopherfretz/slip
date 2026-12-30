@@ -723,6 +723,11 @@ impl MigrateFixture {
                 false,
                 not_verified,
             )
+        } else if closed_world {
+            let all: Vec<_> = plan.observers.iter().map(|obs| obs.id.to_string()).collect();
+            let count = i64::try_from(all.len()).unwrap();
+            let all: Vec<_> = all.iter().map(String::as_str).collect();
+            verify_report(&all, count, count, "verified", false, Vec::new())
         } else {
             verify_report(&[&ids[0]], 1, 1, "verified", false, Vec::new())
         };

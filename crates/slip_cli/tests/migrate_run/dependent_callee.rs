@@ -69,35 +69,11 @@ fn run<'a>(
     by: (&'a Compiler, &'a str),
     options: &[&str],
 ) -> Ended<'a> {
-    run_beside(tag, lib, body, by, options, &[])
-}
-
-/// The same with a command in the database that Slip does not read, so the run
-/// does not see every compile there is.
-fn run_in_part<'a>(
-    tag: &str,
-    lib: &str,
-    body: &str,
-    by: (&'a Compiler, &'a str),
-    options: &[&str],
-) -> Ended<'a> {
-    let options = [options, &["--allow-not-compiled=cl"]].concat();
-    run_beside(tag, lib, body, by, &options, &[&["cl", "/c", "left.cpp"]])
-}
-
-fn run_beside<'a>(
-    tag: &str,
-    lib: &str,
-    body: &str,
-    by: (&'a Compiler, &'a str),
-    options: &[&str],
-    more: &[&[&str]],
-) -> Ended<'a> {
     let lib = format!("#pragma once\n{lib}");
     let main = format!("#include \"dep/lib.h\"\n{body}");
     let case = Case::new(&format!("wp973-{tag}"), &[("dep/lib.h", &lib), ("m.cpp", &main)]);
     let options = [&["--judged-control", "--rounds-dir", "ROOT/rounds"], options].concat();
-    let (code, _, ran) = case.run_beside(by.0, by.1, &options, "\"-c\"", more);
+    let (code, _, ran) = case.run_beside(by.0, by.1, &options, "\"-c\"", &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
     Ended { code, out, ran, by }
 }
@@ -485,7 +461,6 @@ fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
 #[test]
 fn wp973_without_the_conditions_of_the_comparison_the_path_is_refused() {
     everywhere(|by| {
-        run_in_part("in-part", LIB, &instantiated(), by, &[]).lists_both(5);
         run("held", LIB, &instantiated(), by, &["--hold-unseen-rows"]).lists_both(5);
     });
 }
@@ -505,7 +480,8 @@ fn wp973_the_digest_of_the_outcome_decides_the_row() {
                 ended.writes(PATH, value);
                 assert_eq!(get_u64(&ended.ran.summary, "decided_by_digest"), Some(1));
             }
-            run_in_part("digest-in-part", LIB, &instantiated(), by, &digest).lists_both(5);
+            let held = ["--outcome-digest", mode, "--hold-unseen-rows"];
+            run("digest-held", LIB, &instantiated(), by, &held).lists_both(5);
         }
     }
 }

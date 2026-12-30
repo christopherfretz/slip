@@ -701,6 +701,7 @@ fn s9_4_member_order() {
             "not_verified",
             "exemptions",
             "overlay_read",
+            "outcome_verdict",
             "agreement",
             "spellings",
             "run"

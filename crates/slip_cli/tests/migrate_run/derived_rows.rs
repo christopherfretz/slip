@@ -583,8 +583,11 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
     all
 }
 
-/// The judged engine that goes by the rows alone.
-const ENGINE: [&str; 2] = ["--judged-control", "--records-only"];
+/// The options of the judged engine for the fixture `tag`. It goes by the rows alone,
+/// but in `library` the comparison of the compiled code names what stays (WP-799).
+fn engine(tag: &str) -> &'static [&'static str] {
+    if tag == "library" { &["--judged-control"] } else { &["--judged-control", "--records-only"] }
+}
 
 /// Runs the programs of `fixture` as one migration in the ordinary mode, one
 /// with site ladders and one with the judged engine, the last two by the rows
@@ -684,7 +687,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let run = Run::new(root.join(format!("engine-{again}")), &left, &ENGINE);
+        let run = Run::new(root.join(format!("engine-{again}")), &left, engine(tag));
         let rejected = run.rejected_by_the_engine();
         if again == 0 {
             let first = (rejected.len(), run.published_files());
@@ -704,7 +707,7 @@ fn check_with(
         assert!(!stopped.is_empty(), "{tag}: {rejected:?}");
         let finding = |p: &Program<'_>| rejected.iter().any(|&(r, f)| f && p.has(r, "main"));
         let again = root.join(format!("engine-{again}-beside"));
-        let kept = kept_by_the_engine(&again, &run, &stopped);
+        let kept = kept_by_the_engine(&again, &run, &stopped, engine(tag));
         let named: Vec<_> = stopped.iter().filter(|p| p.rest.is_some()).map(|p| p.name).collect();
         assert_eq!(kept, named, "{tag}: the programs of which a rest is published");
         let result = |p| if finding(p) { After::Kept } else { After::Held };
@@ -720,7 +723,12 @@ fn check_with(
 /// Which of the programs that the engine rejected at first it publishes a rest
 /// of. It publishes nothing at all beside a reader that it still rejects at the
 /// end, so the others are then run again without that one's program.
-fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> Vec<&'a str> {
+fn kept_by_the_engine<'a>(
+    again: &Path,
+    run: &Run,
+    stopped: &[&Program<'a>],
+    options: &[&str],
+) -> Vec<&'a str> {
     let stop = get_str(&run.summary, "stop_reason").unwrap();
     if stop != "rejected" {
         assert!(["refusal_free", "base_verified"].contains(&stop), "{stop}: {}", again.display());
@@ -734,8 +742,8 @@ fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> 
     if rest.is_empty() {
         return Vec::new();
     }
-    let run = Run::new(again.to_owned(), &rest, &ENGINE);
-    kept_by_the_engine(&again.join("again"), &run, &rest)
+    let run = Run::new(again.to_owned(), &rest, options);
+    kept_by_the_engine(&again.join("again"), &run, &rest, options)
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program when
