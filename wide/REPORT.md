@@ -1,6 +1,6 @@
 # The wide stand-in, step 0: report
 
-wide database: 3,945 units (LLVM 2,702, clang 1,243); sections: 11 (clang 4, LLVM 7), largest 459 units; set-up on this machine: 6 minutes, 2.3 GiB; headers missing after item 3: 0 units; section run `clang-analysis`, 150 units: ended exit 143, stopped by hand after 121 minutes in its second plan round, before any judgment, survey 5.4 minutes, whole pass 121.1 minutes (not finished), CPU 16.2 hours, coordinating process peak 1.69 GiB, largest worker 1.04 GiB; units that did not parse: 0; plan gaps: not known; readers accepted / refused: none judged; list items by class: no list.
+wide database: 3,945 units (LLVM 2,702, clang 1,243); sections: 11 (clang 4, LLVM 7), largest 459 units; set-up on this machine: 6.7 minutes, 2.3 GiB; headers missing after item 3: 0 units; section run `clang-analysis`, 150 units: ended exit 143, stopped by hand after 121 minutes in its second plan round, before any judgment, survey 5.4 minutes, whole pass 121.1 minutes (not finished), CPU 16.2 hours, coordinating process peak 1.69 GiB, largest worker 1.04 GiB; units that did not parse: 0; plan gaps: not known; readers accepted / refused: none judged; list items by class: no list.
 
 ## Not done
 
@@ -17,7 +17,8 @@ A section run is closed world over ITS database: it is a DISCOVERY run (parse fa
 
 ## Set-up
 
-- `make-wide.sh` from an empty root: copy 4 s (51 s when the source was not in the file cache), configure 12 s, generate 267 s, database 1 s, header check 76 s. That run missed two headers (`AttrDocTable.inc`, `OpenCLBuiltins.inc`). Their two targets were added and the generate and check steps run again on the same root: 0 units miss a header.
+- `make-wide.sh` from an empty root, one command and no hand step: 6 minutes 41 s; copy 45 s, configure 11 s, generate 266 s, database 1 s, header check 77 s. 0 of 3,945 units miss a header.
+- The section run used a root made earlier, by the script before it knew two generated files (`AttrDocTable.inc`, `OpenCLBuiltins.inc`) and then completed. The two databases are equal but for the root's path.
 - Nothing but the TableGen tools and the four libraries they link is compiled.
 - `three-headers.patch` of `probes/closure-run-3` is still needed, and the script applies it. Without it the front end refuses all five units tried (`invalid application of 'sizeof' to an incomplete type`, for `llvm::ForeachLoop`, `llvm::MemoryBuffer`, `llvm::DelimitedScope`); `g++-13 -fsyntax-only` accepts all five.
 - Left out of the database: 29 C or assembler files, 96 sources of the TableGen tools, 3 of googletest. In it: 23 main files of tools that the configuration writes.
