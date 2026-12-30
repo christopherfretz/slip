@@ -1,6 +1,7 @@
 //! The readers that verify's records refuse and that the outcome digest is asked of
 //! all the same (`spec/landed/migrate/WP-979.md`): what it says of each, and what
-//! came of it for the image that the run ends on.
+//! came of it for the image that the run ends on. One that is accepted for the texts in its
+//! digest over such records is told here too (`spec/landed/migrate/WP-990.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,6 +67,9 @@ pub struct Refusing {
 #[derive(Clone, Debug, Default)]
 pub struct Overruled {
     pub accepted: BTreeMap<Digest, (String, BTreeSet<Refusing>)>,
+    /// Those of them whose digest is equal but for texts, for which they are accepted
+    /// (WP-990). They are in the list of these texts too.
+    pub for_texts: BTreeSet<Digest>,
     /// And why.
     pub refused: BTreeMap<Digest, (String, String)>,
 }
@@ -103,13 +107,16 @@ impl Overruled {
 
     /// One line of the output for each of these readers.
     pub fn lines(&self) -> Vec<String> {
-        let mut accepted: Vec<_> = self.accepted.values().collect();
+        let texts = |id| self.for_texts.contains(id);
+        let mut accepted: Vec<_> = self.accepted.iter().map(|(id, of)| (of, texts(id))).collect();
         accepted.sort();
-        let accepted = accepted.into_iter().map(|(main, rows)| {
+        let accepted = accepted.into_iter().map(|((main, rows), texts)| {
+            let digest =
+                if texts { "outcome digest equal but for texts" } else { "equal outcome digest" };
             let rows: Vec<_> =
                 rows.iter().map(|row| format!("{} {}", row.kind, row.entity)).collect();
             format!(
-                "records overruled by an equal outcome digest: {main}: {} row(s): {}",
+                "records overruled by an {digest}: {main}: {} row(s): {}",
                 rows.len(),
                 rows.join("; ")
             )

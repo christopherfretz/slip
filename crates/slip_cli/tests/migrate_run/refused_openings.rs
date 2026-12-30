@@ -156,10 +156,22 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 pub(super) struct Ran {
     pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
+    /// The summary and the output of the run before it, if that one kept movers back.
+    pub(super) listed: Option<(Value, String)>,
     pub(super) out: String,
 }
 
 impl Ran {
+    /// The summary of the run in which the rule of WP-726 kept movers back.
+    pub(super) fn keeping(&self) -> &Value {
+        self.listed.as_ref().map_or(&self.summary, |listed| &listed.0)
+    }
+
+    /// What that run printed.
+    pub(super) fn keeping_said(&self) -> &str {
+        self.listed.as_ref().map_or(&self.out, |listed| &listed.1)
+    }
+
     /// `name`'s text in the image with this digest, or None if it is unedited:
     /// an image may hold a file that has its old text.
     pub(super) fn text(&self, overlay: &str, name: &str) -> Option<String> {
@@ -198,7 +210,7 @@ impl Ran {
     /// not all of its opening stays, and `+ units` for those tied to them.
     pub(super) fn kept(&self) -> Vec<String> {
         let rows = wp463_ladders::rows;
-        let ladders = rows(&self.summary, "rounds")[0].get("site_ladders").unwrap();
+        let ladders = rows(self.keeping(), "rounds")[0].get("site_ladders").unwrap();
         let short = |v: &Value| get_str(v, "name").unwrap().replace("legacy::", "");
         let steps = rows(ladders, "unwritten_openings").iter().map(|step| {
             let units = rows(step, "units").iter().map(|unit| {
@@ -257,17 +269,13 @@ fn is_source(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|ext| ext == "cpp")
 }
 
-/// One run. The program returns 3 before it, and after it if it publishes,
-/// when Clang builds it and when each of `gcc` does.
-pub(super) fn run(
-    tag: &str,
+/// The sources and the dependency below `root`, and a run's command for them.
+pub(super) fn command(
+    root: &Path,
     files: &Files,
     standard: &str,
     options: &[&str],
-    gcc: &[oracle::Subject],
-) -> Ran {
-    let options_name = options.concat().replace('/', "-");
-    let root = test_root(&format!("refused-opening-{tag}-{standard}{options_name}"));
+) -> Vec<OsString> {
     let (src, dep) = (root.join("src"), root.join("dep"));
     fs::create_dir(&src).unwrap();
     fs::create_dir(&dep).unwrap();
@@ -290,14 +298,46 @@ pub(super) fn run(
         ("--store", root.join("store")),
         ("--summary", root.join("summary.json")),
         ("--patch", root.join("final.patch")),
-        ("--relative-to", src.clone()),
+        ("--relative-to", src),
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
+    if options.contains(&"--judged-control") {
+        args.extend(["--rounds-dir".into(), root.join("rounds").into()]);
+    }
+    args
+}
+
+/// One run. The program returns 3 before it, and after it if it publishes,
+/// when Clang builds it and when each of `gcc` does.
+///
+/// A run of the judged control that keeps movers back for an opening publishes
+/// nothing (WP-980). Then this is the run after it, with the lines it proposed.
+pub(super) fn run(
+    tag: &str,
+    files: &Files,
+    standard: &str,
+    options: &[&str],
+    gcc: &[oracle::Subject],
+) -> Ran {
+    let options_name = options.concat().replace('/', "-");
+    let root = test_root(&format!("refused-opening-{tag}-{standard}{options_name}"));
+    let mut args = command(&root, files, standard, options);
+    let include = format!("-I{}", root.join("dep").display());
+    let src = root.join("src");
+    let summary = || json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let (mut code, mut out, mut err) = run_slip_env(&args, Some("1"));
+    let mut listed = None;
+    if code == 1 && options.contains(&"--judged-control") {
+        listed = Some((summary(), out.clone()));
+        let steps = root.join("rounds/steps.proposed");
+        assert!(steps.exists(), "{tag}: {out}\n{err}");
+        args.extend(["--steps".into(), steps.into()]);
+        (code, out, err) = run_slip_env(&args, Some("1"));
+    }
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    let ran = Ran { root, summary, out };
+    let summary = summary();
+    let ran = Ran { root, summary, listed, out };
     let image = ran.root.join("image");
     fs::create_dir(&image).unwrap();
     for (name, text) in files {
@@ -514,7 +554,7 @@ int main() { legacy::Mask m; legacy::Second s; legacy::Third t; legacy::Fourth f
     for standard in STANDARDS {
         let run = run("chain-holds", &files, standard, ENGINE, &[]);
         let want = [2, 3, 4].map(|plan| (plan, vec![(4, "cleared")]));
-        assert_eq!(states(&run.summary), want, "{standard}");
+        assert_eq!(states(run.keeping()), want, "{standard}");
     }
 }
 
@@ -542,7 +582,7 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
         for mode in [ENGINE, LADDERS] {
             let run = run("tied", &files, standard, mode, &[]);
             assert_eq!(run.kept(), [format!("{CUT}, + Second, + Third")], "{standard} {mode:?}");
-            let census = run.summary.get("stayer_census").unwrap();
+            let census = run.keeping().get("stayer_census").unwrap();
             let rows = wp463_ladders::rows(census, "rows");
             let row = |name: &str| rows.iter().find(|r| get_str(r, "name") == Some(name)).unwrap();
             let mask = row("legacy::Mask");
@@ -565,11 +605,11 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
             assert_eq!(get_u64(by_cause, cause), Some(1), "{standard} {mode:?}");
             let line =
                 ": 1 mover(s) stay, stay_not_honoured:placement:conditional_arm_changes_scope";
-            assert!(run.out.contains(line), "{}", run.out);
+            assert!(run.keeping_said().contains(line), "{}", run.keeping_said());
             assert!(
-                run.out.contains("with them 2 unit(s) stay that are tied to one"),
+                run.keeping_said().contains("with them 2 unit(s) stay that are tied to one"),
                 "{}",
-                run.out
+                run.keeping_said()
             );
             assert_eq!(
                 run.published(&files),

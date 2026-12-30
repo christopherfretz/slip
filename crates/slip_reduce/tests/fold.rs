@@ -22,9 +22,9 @@ use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, Derived, FailedMapSurveys, FileSource, FoldContext, FoldError,
-    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PolicyBinding,
-    PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold, observers_to_remap,
-    verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
+    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PinNames,
+    PolicyBinding, PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold,
+    observers_to_remap, verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
 };
 
 fn d(n: u8) -> Digest {
@@ -5111,6 +5111,22 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     let err_miss_moves = run(&format!("moves @{k_missing}\n")).unwrap_err();
     assert!(matches!(err_miss_moves, FoldError::PolicyNamesNothing { .. }));
     assert_eq!(err_miss_moves.to_string(), format!("policy: moves @{k_missing} names no entity"));
+
+    // 8. WP-980: a judged run's pins are answered by the same lookup. A refused name binds
+    // nothing.
+    let judged = |on: bool| {
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        opts.pins = vec![k1, k_uniq, loc_a];
+        (opts.physical_only, opts.judged_pins) = (true, on);
+        fold(&shards, &store, &files, &mut opts).unwrap().pin_names
+    };
+    let by_id = PinNames { by_name: None, by_id: true };
+    let target = "legacy::uniq(int)".to_owned();
+    let entry = PolicyEntry { kind: PolicyKind::Stay, target };
+    let uniq = PinNames { by_name: Some((entry, BTreeSet::from([k_uniq]))), by_id: true };
+    let expected = [(k1, by_id.clone()), (k_uniq, uniq), (loc_a, by_id)];
+    assert_eq!(judged(true), BTreeMap::from(expected));
+    assert_eq!(judged(false), BTreeMap::new());
 }
 
 /// WP-224: `moves` has the same label ambiguity guard and `@<key>` disambiguation, and

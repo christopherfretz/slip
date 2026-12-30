@@ -9,54 +9,76 @@ use crate::migrate_run::waive;
 /// Why the digest does not speak for a reader of which it reads the same.
 const LOST: &str = "it has no verdict";
 const MORE: &str = "verify has more against it than rows";
+const FINDS: &str = "a name of it finds another entity";
 const UNLISTED: &str = "not every row of it is recorded";
 const IMAGE: &str = "the image is refused for more than its readers";
 
 impl Judged<'_> {
-    /// Whether nothing speaks against `reader` but rows of verify of the class `proof`:
-    /// `Err` has what else does. `rows` are all that the list has of it.
-    fn by_proof(&self, reader: Digest, rows: &[Row]) -> std::result::Result<(), String> {
+    /// What verify's records may have against a reader that its digest accepts, equal or
+    /// for its texts (`spec/landed/migrate/WP-990.md` §1): rows of the class `proof` alone.
+    /// The result has those that refuse it, and is empty where rows are only left
+    /// undecided. `Err` has what else speaks against it. `rows` are all that the list has of
+    /// it.
+    fn by_proof(
+        &self,
+        reader: Digest,
+        rows: &[Row],
+    ) -> Result<std::result::Result<BTreeSet<Refusing>, String>> {
         let (m, verdict) = (self.m, &self.m.verdict);
         let lost = verdict.missing.contains(&reader)
             || verdict.no_pre_image.contains(&reader)
             || m.unread.contains_key(&reader);
         if lost || rows.is_empty() {
-            return Err(LOST.into());
+            return Ok(Err(LOST.into()));
         }
         if let Some(row) = rows.iter().find(|row| row.class != Class::Proof) {
-            return Err(format!("an item of class {}: {}", row.class.name(), row.message));
+            return Ok(Err(format!("an item of class {}: {}", row.class.name(), row.message)));
         }
         // Such an image has a mover in both places, and no map of names fits it.
         let split = m.rows.of(reader).any(|(_, reason, ..)| reason == issues::SPLIT);
-        if split || !m.by_rows.contains(&reader) {
-            return Err(MORE.into());
+        // Of a reader in `emitted` verify itself says that it is accepted or that its rows
+        // leave it open, so there is no more against it. An equal digest accepts it then.
+        let refused = verdict.over.contains_key(&reader);
+        if split || refused && !m.by_rows.contains(&reader) {
+            return Ok(Err(MORE.into()));
         }
-        Ok(())
+        // An equal digest does not accept such a reader where verify does not refuse it.
+        let finds = m.found.iter().any(|found| found.reader == reader)
+            || m.rows.of(reader).any(|(_, reason, ..)| reason == "binding");
+        if !refused && finds {
+            return Ok(Err(FINDS.into()));
+        }
+        let (refusing, whole) = self.refusing(reader)?;
+        if refused && (!whole || refusing.is_empty()) {
+            return Ok(Err(UNLISTED.into()));
+        }
+        Ok(Ok(refusing))
     }
 
     /// The rows of `reader` that differ by the texts of strings, and its digest, if a judge
-    /// can accept it for them (WP-963, WP-982) and nothing speaks against it but these,
-    /// whatever verify left undecided there. Verify can refuse it too, for rows of the
-    /// class `proof` alone (WP-979).
+    /// can accept it for them (WP-963, WP-982) and verify's records have no more against it
+    /// than an equal digest may overrule ([`Self::by_proof`]); with the rows it overrules.
     pub(super) fn changed_texts(
         &self,
         reader: Digest,
         index: &Index<'_>,
-    ) -> Option<(&TextRows, &Digested)> {
-        if let Some(refusal) = self.m.verdict.emitted.get(&reader) {
-            let alone = !refusal.texts.is_empty()
-                && self.m.rows.of(reader).all(|(_, reason, ..)| reason == "unverified")
-                && !index.found.contains_key(&reader);
-            return Some((&refusal.texts, refusal.digest.as_ref().filter(|_| alone)?));
-        }
-        let over = self.m.verdict.over.get(&reader).filter(|over| !over.texts.is_empty())?;
-        self.by_proof(reader, &self.own_rows(reader, index, None)).ok()?;
-        Some((&over.texts, &over.digest))
+    ) -> Result<Option<(&TextRows, &Digested, BTreeSet<Refusing>)>> {
+        let verdict = &self.m.verdict;
+        let said = match verdict.emitted.get(&reader) {
+            Some(refusal) => refusal.digest.as_ref().map(|digest| (&refusal.texts, digest)),
+            None => verdict.over.get(&reader).map(|over| (&over.texts, &over.digest)),
+        };
+        let Some((texts, digest)) = said.filter(|(texts, _)| !texts.is_empty()) else {
+            return Ok(None);
+        };
+        let rows = self.by_proof(reader, &self.own_rows(reader, index, None))?;
+        Ok(rows.ok().map(|rows| (texts, digest, rows)))
     }
 
     /// The readers that the digest accepts over the records, and those that stay
     /// refused though it is equal. With them those that are accepted without a line for the
-    /// texts that differ in them (WP-982). `agree`: the search has one answer for each reader.
+    /// texts that differ in them (WP-982): of these the first has each one that the records
+    /// refuse (WP-990). `agree`: the search has one answer for each reader.
     pub(super) fn overruled(&self, agree: bool) -> Result<(Overruled, waive::Accepted)> {
         let mut out = Overruled::default();
         if self.accepted {
@@ -68,10 +90,7 @@ impl Judged<'_> {
             let Some(speaks) = over.speaks() else { continue };
             let rows = match speaks {
                 Err(why) => Err(why),
-                Ok(_) => match self.by_proof(reader, &self.own_rows(reader, &index, None)) {
-                    Err(why) => Err(why),
-                    Ok(()) => self.refusing(reader)?,
-                },
+                Ok(_) => self.by_proof(reader, &self.own_rows(reader, &index, None))?,
             };
             let main = self.main(&reader);
             match rows {
@@ -79,35 +98,81 @@ impl Judged<'_> {
                 Err(why) => drop(out.refused.insert(reader, (main, why))),
             }
         }
-        let texts = refused.iter().map(|&reader| {
-            let alone = self.changed_texts(reader, &index).is_some();
-            (reader, self.main(&reader), self.said_of(reader, false), alone)
-        });
-        let mut by_rule = waive::by_rule(texts);
+        let mut texts = Vec::new();
+        let mut refusing = BTreeMap::new();
+        for &reader in &refused {
+            let rows = self.changed_texts(reader, &index)?.map(|(.., rows)| rows);
+            texts.push((reader, self.main(&reader), self.said_of(reader, false), rows.is_some()));
+            refusing.extend(rows.map(|rows| (reader, rows)));
+        }
+        let mut by_rule = waive::by_rule(texts.into_iter());
         // With nobody else against it the image has to be one that could be published.
         let of_texts = by_rule.readers();
+        self.list_overruled(&mut out, &of_texts, refusing);
         let is = |reader: &Digest| out.is(*reader) || of_texts.contains(reader);
         let left = !refused.iter().all(is);
         let but_for = self.m.but_for.as_ref().filter(|_| agree);
         if !left && !but_for.is_some_and(|readers| readers.iter().all(is)) {
+            // The list of the digests that are equal has no reader of the rule.
             let all = std::mem::take(&mut out.accepted).into_iter();
+            let of_texts = std::mem::take(&mut out.for_texts);
+            let all = all.filter(|(id, _)| !of_texts.contains(id));
             out.refused.extend(all.map(|(id, (main, _))| (id, (main, IMAGE.to_owned()))));
             by_rule = waive::Accepted::default();
         }
         Ok((out, by_rule))
     }
 
+    /// Adds to `out` those of `accepted`, which are accepted for their texts, that verify's
+    /// records refuse, each with its `rows` (WP-990). One of which they only leave rows
+    /// undecided is not of them, as where the digest is equal.
+    fn list_overruled(
+        &self,
+        out: &mut Overruled,
+        accepted: &BTreeSet<Digest>,
+        rows: BTreeMap<Digest, BTreeSet<Refusing>>,
+    ) {
+        for (id, rows) in rows {
+            if accepted.contains(&id) && !rows.is_empty() {
+                out.accepted.insert(id, (self.main(&id), rows));
+                out.for_texts.insert(id);
+            }
+        }
+    }
+
+    /// The same of those that the line `waive-class name-text` accepts for their texts.
+    pub(super) fn overruled_by_line(
+        &self,
+        out: &mut Overruled,
+        accepted: &waive::Accepted,
+    ) -> Result<()> {
+        let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
+        let readers: BTreeSet<_> = accepted.by_texts().collect();
+        let mut rows = BTreeMap::new();
+        for &reader in &readers {
+            let texts = self.changed_texts(reader, &index)?;
+            rows.extend(texts.map(|(.., rows)| (reader, rows)));
+        }
+        self.list_overruled(out, &readers, rows);
+        Ok(())
+    }
+
     /// Every row for which verify refuses `reader`: the ones that it left undecided do
-    /// not. The error says why they cannot all be named.
-    fn refusing(&self, reader: Digest) -> Result<std::result::Result<BTreeSet<Refusing>, String>> {
+    /// not. And whether its shard keeps all of its rows. An equal digest accepts a reader
+    /// that verify cannot decide without that, so what is told of it says so.
+    fn refusing(&self, reader: Digest) -> Result<(BTreeSet<Refusing>, bool)> {
         let all = self.all(reader)?;
         let rows = all.findings.iter().enumerate().filter(|(_, f)| !is_open(f.kind));
-        let rows: BTreeSet<_> = rows
-            .map(|(n, f)| {
-                let About { kind, name, .. } = About::finding(n, f, self.image.0);
-                Refusing { kind, entity: name }
-            })
-            .collect();
-        Ok(if all.whole && !rows.is_empty() { Ok(rows) } else { Err(UNLISTED.into()) })
+        let rows = rows.map(|(n, f)| {
+            let About { kind, name, .. } = About::finding(n, f, self.image.0);
+            Refusing { kind, entity: name }
+        });
+        let mut rows: BTreeSet<_> = rows.collect();
+        // What is left undecided comes last.
+        if !all.whole && all.findings.last().is_some_and(|f| !is_open(f.kind)) {
+            let entity = "rows that the verdict does not keep".to_owned();
+            rows.insert(Refusing { kind: "More".to_owned(), entity });
+        }
+        Ok((rows, all.whole))
     }
 }

@@ -328,7 +328,7 @@ fn only_the_named_stay(tag: &str, files: &Files, kept: &str, changed: &[&str]) {
             let ran = run(tag, files, standard, mode, gcc.as_slice());
             assert_eq!(ran.kept(), [kept], "{standard} {mode:?}");
             assert_eq!(ran.published(files), changed, "{standard} {mode:?}");
-            let ladders = wp463_ladders::rows(&ran.summary, "rounds")[0].get("site_ladders");
+            let ladders = wp463_ladders::rows(ran.keeping(), "rounds")[0].get("site_ladders");
             let steps = wp463_ladders::rows(ladders.unwrap(), "unwritten_openings");
             let units = steps.iter().flat_map(|step| wp463_ladders::rows(step, "units"));
             let lines = units.map(|unit| {
