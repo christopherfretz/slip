@@ -594,6 +594,13 @@ struct Item {
 }
 
 impl Item {
+    /// The field of an item for a refused reader, if a line of the steps file was
+    /// `unchecked` for it (WP-1007).
+    fn unchecked(&self, unchecked: bool) -> Option<(&'static str, Value)> {
+        let of_reader = self.row.class == Class::Plan && !self.readers.is_empty();
+        (unchecked && of_reader).then(|| ("steps_file", Value::Str(UNCHECKED.into())))
+    }
+
     fn evidence(&self) -> String {
         let mut evidence = Encoder::new();
         for row in &self.evidence {
@@ -1825,7 +1832,6 @@ impl Judged<'_> {
             let kinds = kinds.into_iter().map(Value::Str).collect();
             json_obj(vec![("spelling", Value::Str(text)), ("refuted_by", Value::Array(kinds))])
         });
-        let tried = tried.collect();
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
@@ -1847,13 +1853,12 @@ impl Judged<'_> {
         } else {
             ("message", Value::Str(item.row.message.clone()))
         });
-        let unchecked = unchecked && item.row.class == Class::Plan && !item.readers.is_empty();
-        fields.extend(unchecked.then(|| ("steps_file", Value::Str(UNCHECKED.into()))));
+        fields.extend(item.unchecked(unchecked));
         fields.extend([
             ("entities", Value::Array(entities)),
             ("entities_omitted", json_u64(omitted as u64)),
             ("evidence", evidence),
-            ("tried", Value::Array(tried)),
+            ("tried", Value::Array(tried.collect())),
         ]);
         fields.extend(self.front_end_words(item).map(|words| ("front_end", Value::Array(words))));
         let steps = resolutions.iter().map(Resolution::json).collect();
