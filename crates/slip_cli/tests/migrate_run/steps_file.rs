@@ -759,3 +759,6 @@ fn wp952_a_line_that_cannot_be_read_or_used_ends_the_run() {
         program.fails(&line("why"), &format!("`waive` in line 1 of the steps file {why}"));
     }
 }
+
+#[path = "steps_file/name_text.rs"]
+mod name_text;

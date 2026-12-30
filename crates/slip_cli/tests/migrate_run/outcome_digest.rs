@@ -465,7 +465,8 @@ int main() { return legacy::g() - 7; }\n";
 
 /// The name that a function has of itself is other text after the move. It is in no
 /// code here, so the records and the compiler accept the reader. The digest is equal
-/// only in its core, which accepts nothing, and `only` refuses.
+/// only in its core, which accepts nothing, and `only` refuses. The item is the one
+/// of WP-963.
 #[test]
 fn wp956_equal_in_core_accepts_nothing() {
     let case = program("core", CORE);
@@ -474,7 +475,15 @@ fn wp956_equal_in_core_accepts_nothing() {
     first.published();
     assert_eq!(first.count("decided_by_digest"), Some(0), "{}", first.out);
     assert_eq!(first.table("accepted", "equal_in_core"), 1, "{}", first.out);
-    refused_for(&run_by("core-only", &case, clang, &ONLY), "digest_different", "equal_in_core");
+    refused_for_a_name(&run_by("core-only", &case, clang, &ONLY));
+}
+
+/// Nothing is published, and the only item is that a name's text differs (WP-963).
+fn refused_for_a_name(ended: &Ended) {
+    let item = ended.refused();
+    assert_eq!(what(item), ["change/name_text", "name_text"], "{item:?}");
+    let [row] = rows(get_field(item, "evidence").unwrap(), "digest") else { panic!("{item:?}") };
+    assert_eq!(get_str(row, "verdict"), Some("equal_in_core"));
 }
 
 /// The members of an unnamed namespace move with the namespace around it, also
@@ -631,13 +640,13 @@ fn wp971_a_reader_that_was_not_compiled_is_on_the_front_ends_reading() {
 }
 
 /// `only` with a compiler that finds the image equal: what the digest refuses stays
-/// refused, for the digest.
+/// refused, for the digest. The item is the one of WP-963.
 #[test]
 fn wp971_the_cross_check_accepts_nobody_that_the_digest_refuses() {
     let clang = |_: &Path| clang().path.display().to_string();
     let options = [&ONLY[..], &[CROSS]].concat();
     let ended = run_by("core-cross", &program("core-cross", CORE), clang, &options);
-    refused_for(&ended, "digest_different", "equal_in_core");
+    refused_for_a_name(&ended);
 }
 
 /// The summary says of such a reader that it is refused, whether a compiler was asked

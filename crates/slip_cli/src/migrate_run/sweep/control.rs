@@ -370,8 +370,12 @@ pub(super) fn run(
                         accepted,
                     };
                     // No plan that looks past a collision is published, so no line is of it.
-                    let waivers = if looks_past { &[][..] } else { &driver.waivers };
-                    match judged.apply(waivers, result.stop)? {
+                    let lines = if looks_past {
+                        (&[][..], None)
+                    } else {
+                        (&driver.waivers[..], driver.name_text.as_ref())
+                    };
+                    match judged.apply(lines, result.stop)? {
                         conflicts::Applied::Accepted(waived) => {
                             for reader in waived.each() {
                                 m.verdict.waive(reader);
