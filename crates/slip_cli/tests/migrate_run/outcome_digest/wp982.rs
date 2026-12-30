@@ -6,9 +6,9 @@ use super::super::emitted_images::gccs;
 use super::super::wp463_ladders;
 use super::*;
 
-const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-const MODES: [&[&str]; 3] = [&FIRST, &ONLY, &["--outcome-digest", "only", CROSS]];
-const LINE: &str = "waive-class name-text \"names in the log only\"\n";
+pub(super) const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
+pub(super) const MODES: [&[&str]; 3] = [&FIRST, &ONLY, &["--outcome-digest", "only", CROSS]];
+pub(super) const LINE: &str = "waive-class name-text \"names in the log only\"\n";
 
 /// One literal has two stringized pieces, and goes on as a string of the run.
 const THROWS: &str = "#pragma once
@@ -26,16 +26,16 @@ int run() { CHECK_THROWS_AS(boom(), vend::Missing); return 0; }
 int main() { return legacy::proj::run(); }\n";
 const ROW: &str = "legacy::proj::run()";
 
-struct Run<'a> {
-    tag: &'a str,
-    dep: &'a str,
-    main: &'a str,
-    policy: &'static str,
-    more: &'a [(&'static str, &'a str)],
+pub(super) struct Run<'a> {
+    pub tag: &'a str,
+    pub dep: &'a str,
+    pub main: &'a str,
+    pub policy: &'static str,
+    pub more: &'a [(&'static str, &'a str)],
 }
 
 impl Run<'_> {
-    fn by(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ended {
+    pub fn by(&self, compiler: &Compiler, standard: &str, options: &[&str]) -> Ended {
         let files = [&[("m.cpp", self.main), ("dep/dep.h", self.dep)], self.more].concat();
         let steps = if self.policy.is_empty() { "" } else { "-line" };
         let tag = format!("wp982-{}{steps}", self.tag);
@@ -54,7 +54,7 @@ impl Run<'_> {
         Ended { code, ran, out, conflicts, tools }
     }
 
-    fn run(&self, standard: &str, options: &[&str]) -> Ended {
+    pub fn run(&self, standard: &str, options: &[&str]) -> Ended {
         self.by(&clang(), standard, options)
     }
 }
@@ -64,14 +64,14 @@ const fn checks(tag: &str) -> Run<'_> {
 }
 
 /// The image is published. The program returns `values` before and after.
-fn published(ended: &Ended, compiler: &Compiler, standard: &str, values: [i32; 2]) {
+pub(super) fn published(ended: &Ended, compiler: &Compiler, standard: &str, values: [i32; 2]) {
     assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
     assert!(ended.conflicts.is_none(), "{}", ended.ran.at);
     moved(&ended.ran, compiler, standard, values);
 }
 
 /// Nothing is published. Class and kind of each item.
-fn items(ended: &Ended) -> Vec<[&str; 2]> {
+pub(super) fn items(ended: &Ended) -> Vec<[&str; 2]> {
     assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}: {}", ended.ran.at, ended.out);
     let mut items: Vec<_> =
         rows(ended.conflicts.as_ref().unwrap(), "items").iter().map(what).collect();
@@ -81,7 +81,7 @@ fn items(ended: &Ended) -> Vec<[&str; 2]> {
 
 /// Readers and rows of a field of the summary, with the main file, the name and the file of
 /// each row.
-fn told<'a>(ended: &'a Ended, key: &str) -> ([u64; 2], Vec<[&'a str; 3]>) {
+pub(super) fn told<'a>(ended: &'a Ended, key: &str) -> ([u64; 2], Vec<[&'a str; 3]>) {
     let of = get_field(&ended.ran.summary, key).unwrap_or_else(|| panic!("{key}: {}", ended.out));
     let last = |path: &'a str| path.rsplit('/').next().unwrap();
     let row = |row: &'a Value| {
@@ -93,11 +93,11 @@ fn told<'a>(ended: &'a Ended, key: &str) -> ([u64; 2], Vec<[&'a str; 3]>) {
     (counts, rows(of, "items").iter().map(row).collect())
 }
 
-fn spelled(ended: &Ended) -> ([u64; 2], Vec<[&str; 3]>) {
+pub(super) fn spelled(ended: &Ended) -> ([u64; 2], Vec<[&str; 3]>) {
     told(ended, "accepted_spelled_text")
 }
 
-fn first_line(ended: &Ended) -> &str {
+pub(super) fn first_line(ended: &Ended) -> &str {
     ended.out.lines().next().unwrap()
 }
 
@@ -114,11 +114,14 @@ fn wp982_a_stringized_name_is_accepted_and_told() {
                 assert_eq!(ended.table("refused", "equal_in_core"), 1, "{}", ended.out);
                 assert_eq!(spelled(&ended), ([1, 1], vec![["m.cpp", ROW, "m.cpp"]]));
                 let first = first_line(&ended);
-                assert!(first.contains(", waived 0, spelled_text 1 readers / 1 rows"), "{first}");
+                let counts = ", waived 0, records_overruled 1, spelled_text 1 readers / 1 rows";
+                assert!(first.contains(counts), "{first}");
                 let line = format!("\nspelled text of {ROW} at ");
                 assert!(ended.out.contains(&line), "{}", ended.out);
                 assert!(!ended.out.contains("name_text"), "{}", ended.out);
-                assert_eq!(ended.count("not_decided"), Some(1), "{}", ended.out);
+                assert_eq!(ended.count("not_decided"), Some(0), "{}", ended.out);
+                let over = ended.count("decided_by_digest_over_records");
+                assert_eq!(over, Some(1), "{}", ended.out);
                 let alone = u64::from(mode == ONLY);
                 assert_eq!(ended.count("front_end_reading_only"), Some(alone), "{}", ended.out);
             }

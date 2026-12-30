@@ -713,3 +713,6 @@ mod wp986;
 
 #[path = "outcome_digest/wp986_engine.rs"]
 mod wp986_engine;
+
+#[path = "outcome_digest/wp990.rs"]
+mod wp990;
