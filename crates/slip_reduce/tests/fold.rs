@@ -9847,3 +9847,6 @@ fn another_use_of_a_class_allocation_function_holds_the_class_in_either_order_of
         assert!(held([other, constructor], &store), "first: {first}");
     }
 }
+
+#[path = "fold_cases/plan_gaps.rs"]
+mod plan_gaps;

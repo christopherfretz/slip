@@ -3870,6 +3870,8 @@ mod look_past_keys;
 mod name_gaps;
 #[path = "migrate_run/openings_not_written.rs"]
 mod openings_not_written;
+#[path = "migrate_run/plan_gaps.rs"]
+mod plan_gaps;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
 #[path = "migrate_run/refuted_name_holds.rs"]

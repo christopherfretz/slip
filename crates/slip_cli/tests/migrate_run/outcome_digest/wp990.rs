@@ -3,6 +3,7 @@
 //! from real code. The compiler of the commands is the clang of the tests, where a test does
 //! not say another one.
 use super::super::emitted_images::gccs;
+use super::super::plan_gaps::UNPLACED;
 use super::super::wp463_ladders;
 use super::wp979::{PARTS, overruled};
 use super::wp982::{
@@ -433,5 +434,34 @@ fn wp984_a_reader_of_the_line_beside_findings_is_told_in_a_held_image() {
         assert_eq!((*main, told.iter().eq(program.rows)), ("m.cpp", true), "{told:?}");
         assert_eq!(ended.count("decided_by_digest_over_records"), Some(1), "{}", ended.out);
         assert_eq!(ended.count("front_end_reading_only"), Some(1), "{}", ended.out);
+    }
+}
+
+/// WP-992 §3: the text is accepted beside the findings, so no reader refuses the image, but
+/// the plan was made without a unit of another file. The run has the list with that unit, and
+/// writes nothing.
+#[test]
+fn wp990_a_reader_accepted_over_the_records_does_not_hide_a_plan_gap() {
+    let unplaced = UNPLACED.replace("int main()", "int h()");
+    let dep = format!("{TEXTS}{PART}");
+    let main = DIRECTIVE.replace("SAYS", SPELLED.1);
+    let more = [("u.cpp", &*unplaced)];
+    let files = [&[("m.cpp", &*main), ("dep/dep.h", &*dep)][..], &more].concat();
+    for of in MODES {
+        let run = Run { tag: "wp990-plan-gap", dep: &dep, main: &main, policy: "", more: &more };
+        let ended = run.run(STANDARD, of);
+        assert_eq!(all_items(&ended), [["plan", "unit_unknown"]], "{}", ended.out);
+        assert_eq!(get_str(&ended.ran.summary, "stop_reason"), Some("conflicts"));
+        assert!(first_line(&ended).starts_with("plan gaps 1: "), "{}", ended.out);
+        let [(main, _)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
+        assert_eq!(*main, "m.cpp");
+        let readers = get_field(ended.conflicts.as_ref().unwrap(), "readers").unwrap();
+        assert_eq!(["total", "accepted"].map(|key| get_u64(readers, key)), [Some(2); 2]);
+        for (file, text) in &files {
+            assert_eq!(fs::read_to_string(ended.ran.root.join("src").join(file)).unwrap(), *text);
+        }
+        for file in ["final.patch", "vfs.json"] {
+            assert!(!ended.ran.root.join(file).exists(), "{file}: {}", ended.out);
+        }
     }
 }

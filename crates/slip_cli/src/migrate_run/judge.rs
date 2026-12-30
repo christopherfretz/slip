@@ -16,6 +16,7 @@ use slip_model::migrate::{ClassWaiver, WaiverStep};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
+use slip_reduce::fold::PlanGap;
 use slip_refactor::relocate::harness::{
     DirectiveContests, STRINGIZED_SPLIT_NOTE, pins_by_class_deferring, spell_class,
     spell_rejected_codes,
@@ -421,6 +422,10 @@ pub(super) struct Basis<'a> {
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
+    /// WP-992: what the run could not plan, so that nothing is published.
+    pub plan_gaps: &'a [PlanGap],
+    /// The readers of them, which claim no edit.
+    pub refused_surveys: &'a BTreeSet<Digest>,
     pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
@@ -1424,6 +1429,8 @@ pub(super) mod tests {
             selected: &[],
             selection: &[],
             withheld: &BTreeSet::new(),
+            plan_gaps: &[],
+            refused_surveys: &BTreeSet::new(),
             rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,
