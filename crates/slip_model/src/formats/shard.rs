@@ -482,6 +482,11 @@ fn section<T>(x: Option<&T>, f: impl Fn(&mut Encoder, &T)) -> Option<Vec<u8>> {
     })
 }
 
+/// A section that is one digest.
+fn only_digest(e: &mut Encoder, d: &Digest) {
+    e.digest(d);
+}
+
 pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
     let mut header = Encoder::new();
     header.digest(&s.observer);
@@ -551,25 +556,10 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 spellings::encode_incomplete,
             ),
         ),
-        (
-            BASE_IMAGE,
-            section(s.base_image.as_ref(), |e, d| {
-                e.digest(d);
-            }),
-        ),
-        (
-            PENDING_SITES,
-            section(s.pending_sites.as_ref(), |e, d| {
-                e.digest(d);
-            }),
-        ),
+        (BASE_IMAGE, section(s.base_image.as_ref(), only_digest)),
+        (PENDING_SITES, section(s.pending_sites.as_ref(), only_digest)),
         (DIFFERING_ROWS, section(s.differing_rows.as_ref(), differing_rows::encode)),
-        (
-            SYMBOLS,
-            section(s.symbols.as_ref(), |e, d| {
-                e.digest(d);
-            }),
-        ),
+        (SYMBOLS, section(s.symbols.as_ref(), only_digest)),
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OUTCOME_DIGEST, section(s.outcome_digest.as_ref(), outcome_digest::encode)),
         (FREE_IN, section(s.edits.as_ref().and_then(|e| e.free_in.as_ref()), free_in::encode)),

@@ -37,7 +37,7 @@ fn wp985_an_error_at_an_unanswered_name_is_a_refuted_name_without_a_row() {
         answer: Answer::NotAsked(NotAsked::NoRow),
     };
     for at in [10, 15] {
-        assert_eq!(names(&error(Kind::Caret, b"/a", at)), [expected.clone()]);
+        assert_eq!(names(&error(Kind::Caret, b"/a", at)), std::slice::from_ref(&expected));
     }
     assert_eq!(names(&error(Kind::Subject, b"/a", 12)), [expected]);
     // Not at the name, in another file, and at a declaration that a note names.

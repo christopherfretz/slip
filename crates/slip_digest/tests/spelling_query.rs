@@ -160,7 +160,8 @@ fn listed(answer: Answer) -> SpellingList {
 fn binding(list: &SpellingList) -> Vec<String> {
     let text = |c: &Candidate| {
         let root = if c.text.rooted { "::" } else { "" };
-        let path: String = c.text.components.iter().map(|part| format!("{part}::")).collect();
+        let path: String =
+            c.text.components.iter().flat_map(|part| [part.as_str(), "::"]).collect();
         format!("{root}{path}")
     };
     list.candidates.iter().filter(|c| c.decided == Decided::Binds).map(text).collect()

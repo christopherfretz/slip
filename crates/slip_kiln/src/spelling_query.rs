@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn wp985_a_panic_is_an_answer_with_its_words() {
-        let payload = std::panic::catch_unwind(|| panic!("at {}", 7)).unwrap_err();
+        let payload = catch_unwind(|| panic!("at {}", 7)).unwrap_err();
         assert_eq!(panicked(&*payload), "panicked: at 7");
         assert_eq!(panicked(&3), "panicked: ");
     }

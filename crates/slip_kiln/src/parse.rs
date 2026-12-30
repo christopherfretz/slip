@@ -1475,9 +1475,7 @@ fn parse_observer_hooked<R: Send>(
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
-        let spelling = |ask: &mut dyn FnMut(&SpellingQuery<'_>)| {
-            ask(&SpellingQuery::of(SpellingSession::new(fe), fe.ast.symbols()));
-        };
+        let spelling = |ask: &mut dyn FnMut(&SpellingQuery<'_>)| ask(&spelling_query_of(fe));
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1524,6 +1522,10 @@ fn parse_observer_hooked<R: Send>(
         Err(e) => return Err(e.to_string()),
     };
     finish_parse(observer, phase, round, report, points)
+}
+
+fn spelling_query_of<'u>(fe: &'u FrontEnd<'_, '_>) -> SpellingQuery<'u> {
+    SpellingQuery::of(SpellingSession::new(fe), fe.ast.symbols())
 }
 
 fn finish_parse<R>(

@@ -255,6 +255,7 @@ fn observation_args(
 /// How a verify pass over the image of a migration treats a reader that no
 /// edit reaches (`spec/verify.md` §5.5).
 #[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools, reason = "one independent switch of the run each")]
 pub(crate) struct Migration<'a> {
     /// The response files of the readers.
     pub command_files: &'a CommandFiles,

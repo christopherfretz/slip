@@ -156,6 +156,7 @@ impl Tree {
             image: self.image(),
             moved: None,
             outcome_digest: false,
+            spelling_query: false,
             symbols: None,
             limit: 64,
             locate: 16,

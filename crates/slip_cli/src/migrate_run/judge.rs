@@ -110,7 +110,7 @@ impl Default for Driver {
             waivers: Vec::new(),
             waived: BTreeMap::new(),
             ended: Vec::new(),
-            spelling_query: Default::default(),
+            spelling_query: super::spelling_query::Said::default(),
         }
     }
 }

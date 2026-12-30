@@ -114,7 +114,7 @@ fn listed(name: &RefutedName) -> &SpellingList {
 fn written(candidate: &Candidate, name: &str) -> String {
     assert_eq!(candidate.text.replaced, 0);
     let root = if candidate.text.rooted { "::" } else { "" };
-    let path: String = candidate.text.components.iter().map(|c| format!("{c}::")).collect();
+    let path: String = candidate.text.components.iter().flat_map(|c| [c.as_str(), "::"]).collect();
     format!("{root}{path}{name}")
 }
 
