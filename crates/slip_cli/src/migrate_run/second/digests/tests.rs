@@ -362,3 +362,123 @@ fn wp953_the_reason_of_a_unit_is_never_cut() {
     let want = [["/s/a.cpp", "one"], ["/s/b.cpp", "two"]];
     assert_eq!(panics.collect::<Vec<_>>(), want.map(|of| of.map(str::to_owned)));
 }
+
+/// A unit that is equal in core, with a live row for each of `rows`.
+fn core(rows: &[Components]) -> OutcomeDigest {
+    let mut said = made(UnitVerdict::EqualInCore, &vec![RowVerdict::EqualInCore; rows.len()]);
+    for (row, components) in said.rows.iter_mut().zip(rows) {
+        row.components = *components;
+    }
+    said
+}
+
+const NAME: Components = Components::NAME_TEXT;
+
+/// `spec/landed/migrate/WP-963.md` §2: a string made from a name is the one thing that
+/// can differ, in every row, and the front end has nothing against the unit besides.
+#[test]
+fn wp963_only_rows_that_differ_by_a_name_alone_are_of_the_class() {
+    use RowVerdict::{Added, Different, EqualInCore, Removed, Unknown};
+    let of = |said: &OutcomeDigest| Digested::of(said).name_text.len();
+    let mut rows = core(&[NAME, NAME]);
+    rows.live.add(RowVerdict::Equal);
+    rows.not_live.add(Different);
+    assert_eq!(of(&rows), 2);
+
+    let position = Components { position: true, ..Components::default() };
+    let spelled = Components { spelled_text: true, ..Components::default() };
+    for (what, other) in [
+        ("position", position),
+        ("spelled_text", spelled),
+        ("position and name_text", Components { position: true, ..NAME }),
+        ("spelled_text and name_text", Components { spelled_text: true, ..NAME }),
+        ("nothing that is named", Components::default()),
+    ] {
+        assert_eq!(of(&core(&[other])), 0, "{what} alone");
+        assert_eq!(of(&core(&[NAME, other])), 0, "{what} beside a name");
+    }
+    for other in [Different, Added, Removed, Unknown] {
+        // Whatever the unit says, the row decides.
+        for unit in [UnitVerdict::EqualInCore, UnitVerdict::Different, UnitVerdict::Unknown] {
+            let mut said = made(unit, &[EqualInCore, other]);
+            said.rows[0].components = NAME;
+            assert_eq!(of(&said), 0, "{other:?} in {unit:?}");
+        }
+    }
+    for unit in [UnitVerdict::Equal, UnitVerdict::Different, UnitVerdict::Unknown] {
+        assert_eq!(of(&OutcomeDigest { unit, ..core(&[NAME]) }), 0, "{unit:?}");
+    }
+    let started = OutcomeDigest { reason: "in another order".into(), ..core(&[NAME]) };
+    assert_eq!(of(&started), 0);
+    let mut more = core(&[NAME]);
+    more.live.add(EqualInCore);
+    assert_eq!(of(&more), 0, "a row that is not listed");
+    assert_eq!(of(&core(&[])), 0);
+    assert_eq!(of(&equal()), 0);
+}
+
+/// §2: with `first` the command's own compiler has to find that only strings differ.
+/// With `only` it need not be asked, and what it says against the reader still counts.
+#[test]
+fn wp963_the_compiled_comparison_has_to_agree() {
+    use super::super::tests::{said as answer, same};
+    use super::super::{Answer, by_name_text};
+    let digest = Digested::of(&core(&[NAME]));
+    let strings = |to: bool| {
+        let mut answer = answer("a string constant changed");
+        let Answer::Refused { strings, .. } = &mut answer else { panic!() };
+        *strings = to;
+        answer
+    };
+    let accepts = |uses, answer: Option<&Answer>| {
+        !by_name_text(&digest, (uses, true, false), None, answer).is_empty()
+    };
+    for (what, answer, first, only) in [
+        ("only strings differ", Some(strings(true)), true, true),
+        ("the code differs", Some(strings(false)), false, false),
+        ("equal", Some(same(1)), false, true),
+        ("no compiler", Some(answer("no compiler")), false, true),
+        ("not asked", None, false, true),
+    ] {
+        assert_eq!(accepts(DigestUse::First, answer.as_ref()), first, "first: {what}");
+        assert_eq!(accepts(DigestUse::Only, answer.as_ref()), only, "only: {what}");
+    }
+    // Of a reader that verify cannot decide, what bars an equal digest bars this one.
+    let open = OpenRows { equal: 1, differing: Vec::new() };
+    let answer = strings(true);
+    for uses in ALL {
+        for (closed_world, hold, accepted) in [(true, false, true), (false, false, false)] {
+            let how = (uses, closed_world, hold);
+            let rows = by_name_text(&digest, how, Some(&open), Some(&answer));
+            assert_eq!(!rows.is_empty(), accepted, "{uses:?}, closed world: {closed_world}");
+            // One that verify accepts is not barred.
+            assert_eq!(by_name_text(&digest, how, None, Some(&answer)).len(), 1);
+        }
+    }
+    let equal = Digested::of(&equal());
+    assert!(by_name_text(&equal, (DigestUse::Only, true, false), None, None).is_empty());
+}
+
+/// A row that differs and has no known place bars an equal digest (WP-971), and so the
+/// line `waive-class name-text`, also without `--hold-unseen-rows`.
+#[test]
+fn wp981_a_row_of_no_known_place_bars_the_line() {
+    use super::super::by_name_text;
+    let digest = Digested::of(&core(&[NAME]));
+    for class in RowClass::ALL {
+        let row = JudgedRow {
+            key: Digest([3; 32]),
+            kind: FindingKind::DerivedChanged,
+            assertion: false,
+            name: "f<int>".into(),
+            class,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: "place/none".into(),
+            further: false,
+        };
+        let rows = OpenRows { equal: 0, differing: vec![row] };
+        let accepted = by_name_text(&digest, (DigestUse::Only, true, false), Some(&rows), None);
+        assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
+    }
+}
