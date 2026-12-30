@@ -873,6 +873,7 @@ case "$cmd" in
       exit 3
     fi
     if [ -f "$STAGE/migrate-input-error" ]; then
+      echo "slip: [fold 1] start: 3 readers" >&2
       echo "slip: migrate run: fold: unlisted_declaring_file: outside.h" >&2
       exit 2
     fi

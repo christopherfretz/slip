@@ -618,6 +618,7 @@ impl Judge {
         self.timed(|| self.compare_each(readers, changed, near, known))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn compare_each(
         &self,
         readers: &[Reader<'_>],

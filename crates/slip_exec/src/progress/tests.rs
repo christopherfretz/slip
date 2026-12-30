@@ -2,12 +2,17 @@
 
 use super::*;
 
+#[allow(clippy::duplicate_mod, reason = "the tests of the store and of the jobserver have it too")]
+#[path = "../../../../tests/common/scratch.rs"]
+mod scratch;
+
 const MIB: u64 = 1 << 20;
 
 fn s(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }
 
+#[allow(clippy::unnecessary_wraps, reason = "what a step takes")]
 fn memory() -> Option<Memory> {
     Some(Memory { now: 812 * MIB, peak: 900 * MIB })
 }
@@ -151,4 +156,41 @@ fn wp1009_the_day_and_the_time_of_a_moment() {
         (day(at(1_735_689_599)), clock(at(1_735_689_599))),
         ("2024-12-31".into(), "23:59:59".into())
     );
+}
+
+/// §2, §4: a job that ends without a word no longer runs, and is not done. The log has what
+/// was said, with its first line as [`describe`] has it, and nothing comes after the end.
+#[test]
+fn wp1009_a_run_writes_its_log_and_its_times() {
+    let dir = scratch::Scratch::in_temp("slip-wp1009-log").unwrap();
+    let (log, times) = (dir.path().join("run.log"), dir.path().join("run-times.json"));
+    std::fs::write(&times, "of an earlier run").unwrap();
+    let to =
+        To { quiet: true, log: Some(log.clone()), times: Some(times.clone()), ..To::default() };
+    let run = Run::start(To { first: "not read yet".into(), ..to });
+    assert!(!times.exists());
+    begin("survey", 2, "units");
+    assert!(std::fs::read_to_string(&log).unwrap()[9..].starts_with("not read yet, started "));
+    describe("tool, -j 2");
+    drop(jobs().begin("map", b"/src/a.cpp"));
+    jobs().begin("map", b"/src/b.cpp").end(true, || "ok".into());
+    let due = run.shared.lock().steps.due(s(30) + run.shared.began.elapsed(), || None);
+    assert_eq!(texts(due), ["slip: [survey] 1 of 2, 0 running, 30 s"]);
+    let shared = Arc::clone(&run.shared);
+    run.finish(Some(1));
+    shared.interrupted();
+    begin("fold", 2, "readers");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<_> = text.lines().map(|line| &line[9..]).collect();
+    let starts = [
+        "tool, -j 2, started ",
+        "slip: [survey] start: 2 units",
+        "slip: [survey] map /src/b.cpp: 0.0 s, ok",
+        "slip: [survey] done: 2 units, 0.0 s",
+        "slip: end of the run: exit 1, 0.0 s",
+    ];
+    assert_eq!(lines.len(), starts.len(), "{text}");
+    assert!(lines.iter().zip(starts).all(|(line, start)| line.starts_with(start)), "{text}");
+    let doc = json::parse(&std::fs::read(&times).unwrap()).unwrap();
+    assert_eq!(doc.get("end"), Some(&Value::Str("exit 1".into())));
 }

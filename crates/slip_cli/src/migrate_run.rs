@@ -363,7 +363,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         verbose: a.verbose,
         log: file("run.log"),
         times: file("run-times.json"),
-        first: format!("{}, {}, the database is not read", crate::version_line(), options_line(a)),
+        first: format!("{}, the database is not read", options_line(a)),
     });
     let result = run_steps(a, &run, out, err);
     if let Err(Failure::Input(why) | Failure::Usage(why)) = &result {
@@ -376,12 +376,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 /// What of the command line changes how long the steps take.
 fn options_line(a: &MigrateRunArgs) -> String {
     let jobs = a.run.jobs.map_or_else(|| "default".to_owned(), |n| n.to_string());
-    let world = match (&a.source, a.closed_world) {
-        (PlanSource::Plan(_), _) => "world of the plan",
-        (_, true) => "closed world",
-        (_, false) => "open world",
-    };
-    format!("-j {jobs}, {world}")
+    format!("{}, -j {jobs}", crate::version_line())
 }
 
 #[allow(clippy::too_many_lines)]
@@ -461,8 +456,7 @@ fn run_steps(
     let entries = plan.observers.len() + plan.excluded.len();
     progress::count(entries);
     progress::describe(&format!(
-        "{}, {}, {} world, {entries} database entries, {} owned files",
-        crate::version_line(),
+        "{}, {} world, {entries} database entries, {} owned paths",
         options_line(a),
         if plan.closed_world { "closed" } else { "open" },
         ownership.owned.len(),

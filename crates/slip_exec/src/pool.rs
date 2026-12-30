@@ -1196,7 +1196,7 @@ impl Coordinator<'_> {
             };
             format!(
                 "cpu {:.1} s, peak {} MiB, {end}",
-                record.cpu_ns as f64 / 1e9,
+                Duration::from_nanos(record.cpu_ns).as_secs_f64(),
                 record.peak_rss >> 20
             )
         });

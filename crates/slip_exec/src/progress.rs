@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Seek as _, Write as _};
 use std::path::PathBuf;
@@ -29,8 +30,8 @@ use crate::signals;
 /// How often a step that goes on says how far it is.
 pub const EVERY: Duration = Duration::from_secs(30);
 /// When a job is first named as a slow one, and how often after that.
-pub const SLOW: Duration = Duration::from_secs(60);
-pub const SLOW_AGAIN: Duration = Duration::from_secs(5 * 60);
+pub const SLOW: Duration = Duration::from_mins(1);
+pub const SLOW_AGAIN: Duration = Duration::from_mins(5);
 /// How often the thread looks whether a line is due.
 const LOOK: Duration = Duration::from_secs(1);
 /// How long the signal path waits for a thread that is writing a line.
@@ -209,7 +210,7 @@ impl Steps {
                 text = format!("{} of {count}, ", done.load(Ordering::Relaxed));
             }
             if open.jobs {
-                text += &format!("{} running, ", self.going.len());
+                let _ = write!(text, "{} running, ", self.going.len());
             }
             let took = now.saturating_sub(open.since).as_secs();
             texts.push(format!("{text}{took} s{}", top(memory())));
@@ -235,7 +236,7 @@ impl Steps {
             (End::Failed, Some(n), Some(done)) => format!("failed: {done} of {n}, "),
             (End::Failed, ..) => "failed: ".into(),
         };
-        text += &format!("{:.1} s{}", took.as_secs_f64(), top(memory));
+        let _ = write!(text, "{:.1} s{}", took.as_secs_f64(), top(memory));
         let line = self.line_of(&open.name, &text);
         let count = open.count.map(|n| (n, open.what));
         self.ended.push(Ended { name: open.name, count, took, memory });
@@ -626,7 +627,8 @@ impl Jobs {
     }
 }
 
-/// A job that goes on. One that is dropped without [`Job::end`] is forgotten.
+/// A job that goes on. One that is dropped without [`Job::end`] is forgotten,
+/// unless a signal ended it: the last lines name it.
 #[derive(Debug, Default)]
 pub struct Job(Option<(Arc<Shared>, u64)>);
 
@@ -644,7 +646,9 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        if let Some((run, id)) = self.0.take() {
+        if let Some((run, id)) = self.0.take()
+            && signals::interrupted().is_none()
+        {
             run.tell(|steps, now| {
                 steps.job_ended(id, false, "", now);
                 (Vec::new(), ())

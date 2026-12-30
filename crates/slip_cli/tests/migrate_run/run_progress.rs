@@ -1,5 +1,6 @@
 //! WP-1009 (`spec/landed/migrate/WP-1009.md`): a run says where it is.
 use super::conflict_list::{TAKEN, items};
+use super::refused_openings::{ENGINE, FN, MASK, command, header};
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
 use super::*;
@@ -66,16 +67,20 @@ fn run(root: &Path, main: &str, steps: &str, files: &[(&str, &str)], more: &[&st
     SPEAKS.set(false);
     let out = fs::read_to_string(root.join("stdout")).unwrap();
     let err = said.strip_prefix(&out).unwrap()[1..].to_owned();
-    let log = fs::read_to_string(root.join("rounds/run.log")).unwrap();
-    let times = fs::read(root.join("rounds/run-times.json")).unwrap();
-    // No path is in it, and no name of the source.
-    let text = String::from_utf8(times.clone()).unwrap();
-    assert!(!text.contains(root.to_str().unwrap()) && !text.contains('/'), "{text}");
-    assert!(!text.contains(".cpp") && !text.contains("legacy"), "{text}");
-    Ran { code, err, log, times: json::parse(&times).unwrap() }
+    Ran::read(root, code, err)
 }
 
 impl Ran {
+    fn read(root: &Path, code: i32, err: String) -> Self {
+        let log = fs::read_to_string(root.join("rounds/run.log")).unwrap();
+        let times = fs::read(root.join("rounds/run-times.json")).unwrap();
+        // No path is in it, and no name of the source.
+        let text = String::from_utf8(times.clone()).unwrap();
+        assert!(!text.contains(root.to_str().unwrap()) && !text.contains('/'), "{text}");
+        assert!(!text.contains(".cpp") && !text.contains("legacy"), "{text}");
+        Self { code, err, log, times: json::parse(&times).unwrap() }
+    }
+
     /// The names of the steps in the order of the step times.
     fn steps(&self) -> Vec<&str> {
         rows(&self.times, "steps").iter().map(|step| get_str(step, "name").unwrap()).collect()
@@ -126,7 +131,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
 
     let mut log = ran.log.lines();
     let first = log.next().unwrap();
-    let options = ", -j 2, closed world, closed world, 4 database entries, 1 owned files, started ";
+    let options = ", -j 2, closed world, 4 database entries, 1 owned paths, started ";
     assert!(first[9..].starts_with("slip ") && first.contains(options), "{first}");
     for line in ran.log.lines() {
         let time = line.as_bytes();
@@ -255,14 +260,25 @@ fn wp1009_a_run_that_fails_names_its_last_step() {
     assert!(ran.log.lines().last().unwrap().contains(" end of the run: failure, "), "{}", ran.log);
 }
 
-/// §1 (T8): the `stay` line leaves `call` behind, so `f` cannot move either. An image with
-/// such a unit reads the definition sets again, one step.
+/// §1 (T8): `Mask` stays, as no cut takes `Fn` out of its opening, and `Late` for the
+/// `stay` line. An image with a mover that stays reads the definition sets again, one step.
 #[test]
 fn wp1009_the_definition_sets_are_a_step() {
     let root = test_root("wp1009-stay");
-    let files = wp506_recheck::files("", "", false);
-    let good = [("good.cpp", &*files[2].1)];
-    let ran = run(&root, &files[0].1, "stay legacy::call\n", &good, &[]);
+    let mut files = header(&[FN, MASK, "class Late {};\n"].concat(), true);
+    files.push((
+        "m.cpp",
+        "#include \"a.h\"\nint main() { return legacy::Mask().bits - 1; }\n".into(),
+    ));
+    let options = [ENGINE, &["--back-out"]].concat();
+    let mut args = command(&root, &files, "c++20", &options);
+    let steps = root.join("steps");
+    fs::write(&steps, "stay legacy::Late\n").unwrap();
+    args.extend(["--steps".into(), steps.into()]);
+    SPEAKS.set(true);
+    let (code, _, err) = run_slip_env(&args, Some("1"));
+    SPEAKS.set(false);
+    let ran = Ran::read(&root, code, err);
     let step = "definition sets, re-read 1";
     let said = ran.said();
     let said = said.iter().filter(|line| line.starts_with(&format!("slip: [{step}] ")));
