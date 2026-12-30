@@ -180,6 +180,8 @@ pub fn with_verify_snapshot<T: Send>(
                     placement_discovery: std::sync::Mutex::default(),
                     outcome: None,
                     spelling: None,
+                    ask_name_dependencies: None,
+                    name_dependencies: std::sync::OnceLock::new(),
                     literal_table: false,
                 }))
             })
