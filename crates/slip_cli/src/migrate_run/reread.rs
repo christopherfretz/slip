@@ -466,10 +466,10 @@ mod fault {
             "write" => return answers.join("missing"),
             "crash" => std::process::abort(),
             // The pool ends these two.
-            "time" => std::thread::sleep(Duration::from_secs(120)),
+            "time" => std::thread::sleep(Duration::from_mins(2)),
             "memory" => {
                 let held = vec![1u8; 1 << 30];
-                std::thread::sleep(Duration::from_secs(120));
+                std::thread::sleep(Duration::from_mins(2));
                 assert_eq!(std::hint::black_box(held)[1 << 29], 1);
             }
             _ => panic!("WP1015_LOSE={lose}"),
