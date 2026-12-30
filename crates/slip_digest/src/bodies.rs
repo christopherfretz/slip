@@ -118,7 +118,7 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
                 f(Body { decl: d, part: Part::Body }, Hold::Body(b));
             }
         } else if let Some(x) = ast.decls.param(d).and_then(|p| p.default_arg) {
-            if !ast.decls.get(d).ctx().is_some_and(|f| crate::query::is_made_guide(ast, f)) {
+            if !ast.decls.get(d).ctx().is_some_and(|f| crate::query::is_marked_guide(ast, f)) {
                 expr(Part::DefaultArgument, x);
             }
         } else if let Some(x) = ast.decls.field(d).and_then(|p| p.init) {

@@ -622,14 +622,14 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             .iter()
             .filter_map(|&h| spec_holder(ast, s.spec, refs.text_owner(h)));
         let Some(first) = members.next() else {
-            // A guide Kiln made (`query::is_made_guide`) is an on-demand
+            // A guide Kiln marks (`query::is_marked_guide`) is an on-demand
             // unit (`units::unit_class`) that no `Ref` names, so no unit of
             // it is written: its rows are `<order>`'s (T1), as a row no unit
             // holds. A specialisation of it holds the names its `explicit`
             // specifier met for the deduced arguments (WP-218), and its
             // function template those its constraint met (WP-774; both
             // Kiln §18.9.2).
-            let u = unit_of(w, s.spec).filter(|&u| !crate::query::is_made_guide(ast, u));
+            let u = unit_of(w, s.spec).filter(|&u| !crate::query::is_marked_guide(ast, u));
             rows.push(row(u, None));
             continue;
         };
