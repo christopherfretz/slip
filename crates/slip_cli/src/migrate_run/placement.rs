@@ -2421,6 +2421,10 @@ mod tests {
         let lost = Said::Without(own.clone(), Vec::new());
         let lost = close_all(None, &one, [first(), Said::All(second()), lost]);
         assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
+        // The same in the second check, which asks about that cut alone.
+        let lost = Said::Without(own.clone(), Vec::new());
+        let lost = close_all(Some(&own), &one, [first(), Said::All(second()), lost]);
+        assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
         // One answer of the second is lost, about a file that it reads.
         let lost = Said::Without(b.clone(), second());
         let lost = close_all(None, &one, [first(), lost, Said::All(Vec::new())]);
