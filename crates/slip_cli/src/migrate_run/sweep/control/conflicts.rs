@@ -8,7 +8,7 @@ use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
 use crate::migrate_run::second::{
-    Decided, Digested, Over, Overruled, Refusal, SymbolList, digest_row_json,
+    Decided, Digested, Over, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, digest_row_json,
 };
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -1199,6 +1199,9 @@ impl Judged<'_> {
             rows.len(),
             names.join(", ")
         );
+        if refusal.is_some_and(|refusal| refusal.over_records) {
+            row.message.push_str(RECORDS_ACCEPT);
+        }
         let mut evidence = Encoder::new();
         evidence.count(rows.len());
         for of in rows.iter() {

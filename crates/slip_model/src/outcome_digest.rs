@@ -8,6 +8,12 @@
 /// [`OutcomeDigest::lists_all`] says that all are; the counts have all.
 pub const LISTED_MAX: usize = 50;
 
+/// What the reason of a unit has before the front end's verdict on the order in which
+/// the unit starts its variables.
+pub const INIT_ORDER: &str = "init_order: ";
+/// What stands before a reason of the front end: the side that it is of.
+pub const SIDES: [&str; 2] = ["source: ", "image: "];
+
 /// The front end's comparison of the two outcomes of one reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeDigest {
@@ -38,6 +44,24 @@ impl OutcomeDigest {
         self.unit == UnitVerdict::EqualInCore
             && self.live.unequal() == Some(self.rows.len() as u64)
             && self.rows.iter().all(OutcomeRow::is_name_text)
+    }
+
+    /// Whether the unit is unknown and nothing that the front end does say is against
+    /// it: no live row is known to differ, not even in a text alone, and neither is the
+    /// order in which the unit starts its variables (WP-984).
+    pub fn says_nothing_against(&self) -> bool {
+        let RowCounts { equal: _, equal_in_core, different, unknown: _, added, removed } =
+            self.live;
+        // An order that is not known has the side that it is not known of.
+        let known = |(at, _): (usize, &str)| {
+            let words = &self.reason[at + INIT_ORDER.len()..];
+            !SIDES.iter().any(|side| words.starts_with(side))
+        };
+        self.unit == UnitVerdict::Unknown
+            && [equal_in_core, different, added, removed] == [0; 4]
+            && !self.reason.match_indices(INIT_ORDER).any(known)
+            // One that was cut may have lost it.
+            && self.reason.len() + 4 <= crate::formats::MESSAGE_MAX
     }
 
     /// Of a reader that has no comparison, for the reason `why`.

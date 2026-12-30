@@ -12,7 +12,8 @@ use slip_kiln::kiln::outcome::{
 };
 use slip_model::formats::clip_message;
 use slip_model::outcome_digest::{
-    Components, LISTED_MAX, OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, UnitVerdict,
+    Components, INIT_ORDER, LISTED_MAX, OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, SIDES,
+    UnitVerdict,
 };
 
 /// The class that the front end itself declares on some targets.
@@ -177,11 +178,12 @@ fn told(said: &Comparison, before: &UnitOutcome, after: &UnitOutcome) -> Outcome
 /// The front end's words for why something is not known, after the side that it
 /// is of.
 fn of_side(side: EditSide, why: &UnknownReason) -> String {
+    let [source, image] = SIDES;
     let side = match side {
-        EditSide::Before => "source",
-        EditSide::After => "image",
+        EditSide::Before => source,
+        EditSide::After => image,
     };
-    format!("{side}: {why}")
+    format!("{side}{why}")
 }
 
 /// What the front end has against the order in which the unit starts its
@@ -197,10 +199,10 @@ fn start(said: &Comparison) -> Option<String> {
         KilnVerdict::Equal => return None,
         KilnVerdict::NotCompared if matches!(said.unit, KilnUnit::Unknown(Some(_))) => return None,
         KilnVerdict::Different => {
-            "init_order: the unit starts its variables in another order, or other ones".to_owned()
+            format!("{INIT_ORDER}the unit starts its variables in another order, or other ones")
         }
-        KilnVerdict::Unknown(side, why) => format!("init_order: {}", of_side(side, &why)),
-        other => format!("init_order: {other:?}"),
+        KilnVerdict::Unknown(side, why) => format!("{INIT_ORDER}{}", of_side(side, &why)),
+        other => format!("{INIT_ORDER}{other:?}"),
     })
 }
 

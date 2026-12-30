@@ -57,6 +57,8 @@ const ALL: [DigestUse; 2] = [DigestUse::First, DigestUse::Only];
 #[derive(Debug, PartialEq, Eq)]
 enum End {
     Accepted,
+    /// The records' acceptance stands, though the digest does not know the reader.
+    ByRecords,
     /// The compiled comparison is asked.
     Compiled,
     Refused(Kind),
@@ -68,6 +70,8 @@ struct Asked {
     end: End,
     /// Whether verify's list has the reader still.
     unaccepted: bool,
+    /// Whether the digest refuses it over verify's records.
+    over_records: bool,
     words: String,
 }
 
@@ -105,6 +109,9 @@ fn ask_of(
     assert_eq!(settled.unread.contains(&id), !changes);
     let end = if settled.accepted.contains(&id) {
         End::Accepted
+    } else if settled.by_records.contains(&id) {
+        assert_eq!(digests[&id].kind, None);
+        End::ByRecords
     } else if settled.refused.contains(&id) {
         End::Refused(digests[&id].kind.unwrap())
     } else if let Some(why) = settled.barred.get(&id) {
@@ -113,12 +120,17 @@ fn ask_of(
     } else {
         End::Compiled
     };
-    Asked { end, unaccepted: verdict.unaccepted.contains(&id), words: digests[&id].words() }
+    Asked {
+        end,
+        unaccepted: verdict.unaccepted.contains(&id),
+        over_records: settled.over_records.contains(&id),
+        words: digests[&id].words(),
+    }
 }
 
 /// Only `equal` accepts a reader, whether verify can decide it or not. Any
 /// other verdict leaves it to the compiler with `first`, and refuses it with
-/// `only`.
+/// `only`, but for a reader that verify accepts and the digest only does not know (WP-984).
 #[test]
 fn wp953_only_an_equal_digest_accepts() {
     use RowVerdict::{Added, Different, Equal, EqualInCore, Removed, Unknown};
@@ -141,6 +153,7 @@ fn wp953_only_an_equal_digest_accepts() {
                 let end = match refused {
                     None => End::Accepted,
                     Some(_) if uses == DigestUse::First => End::Compiled,
+                    Some(Kind::Unknown) if !marked => End::ByRecords,
                     Some(kind) => End::Refused(kind),
                 };
                 let at = format!("{n} {uses:?} {marked} {}", asked.words);
@@ -619,4 +632,71 @@ fn wp981_a_row_of_no_known_place_bars_the_line() {
             by_name_text(&digest, (DigestUse::Only, true, false), Some(Left::Rows(&rows)), None);
         assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
     }
+}
+
+/// A unit in which `verdicts` live and whose variables start in an order that is `order`.
+fn started(unit: UnitVerdict, verdicts: &[RowVerdict], order: &str) -> OutcomeDigest {
+    OutcomeDigest { reason: format!("init_order: {order}"), ..made(unit, verdicts) }
+}
+
+const ANOTHER_ORDER: &str = "the unit starts its variables in another order, or other ones";
+
+/// The first two rows of the table of `spec/landed/migrate/WP-984.md` §1, by made answers.
+/// The first word is of a reader that verify accepts, the second of one that it cannot
+/// decide. Whatever refuses the first is counted as a refusal over the records.
+#[test]
+fn wp984_the_digest_judges_where_it_speaks() {
+    use RowVerdict::{Added, Different, Equal, EqualInCore, Removed, Unknown};
+    let [different, unknown] = [Kind::Different, Kind::Unknown];
+    let both = |kind| [End::Refused(kind), End::Refused(kind)];
+    let open = || [End::ByRecords, End::Refused(unknown)];
+    let core = |rows: &[RowVerdict]| made(UnitVerdict::EqualInCore, rows);
+    let of_unknown = |rows: &[RowVerdict], order| started(UnitVerdict::Unknown, rows, order);
+    let cases = [
+        ("equal", equal(), [End::Accepted, End::Accepted]),
+        ("core", core(&[EqualInCore]), both(different)),
+        ("different", made(UnitVerdict::Different, &[Different]), both(different)),
+        ("added", made(UnitVerdict::Different, &[Equal, Added]), both(different)),
+        ("removed", made(UnitVerdict::Different, &[Removed]), both(different)),
+        ("order", started(UnitVerdict::EqualInCore, &[Equal], ANOTHER_ORDER), both(different)),
+        ("unknown", made(UnitVerdict::Unknown, &[Equal, Unknown]), open()),
+        ("no unit", OutcomeDigest::unknown("source: UnitHasErrors"), open()),
+        ("order not known", of_unknown(&[Equal], "image: Unkeyable"), open()),
+        // Not known, and something is known against it.
+        ("core beside", made(UnitVerdict::Unknown, &[EqualInCore, Unknown]), both(unknown)),
+        ("different beside", made(UnitVerdict::Unknown, &[Different, Unknown]), both(unknown)),
+        ("added beside", made(UnitVerdict::Unknown, &[Added, Unknown]), both(unknown)),
+        ("removed beside", made(UnitVerdict::Unknown, &[Removed, Unknown]), both(unknown)),
+        ("order beside", of_unknown(&[Unknown], ANOTHER_ORDER), both(unknown)),
+    ];
+    for (what, said, ends) in cases {
+        for (marked, end) in [false, true].into_iter().zip(ends) {
+            let asked = ask(&said, (DigestUse::Only, true, false), (marked, true));
+            assert_eq!(asked.end, end, "{what}, undecided: {marked}");
+            let refused = matches!(end, End::Refused(_));
+            assert_eq!(asked.over_records, refused && !marked, "{what}, undecided: {marked}");
+        }
+    }
+}
+
+/// §1: the records' acceptance stands over an unknown digest in a closed world alone, and
+/// not against `--hold-unseen-rows`. With `first` the compiler is asked, as before.
+#[test]
+fn wp984_the_bars_of_an_unknown_digest() {
+    let said = OutcomeDigest::unknown(OPEN);
+    let ask = |uses, closed, hold| ask(&said, (uses, closed, hold), (false, true));
+    let refused = End::Refused(Kind::Unknown);
+    for (closed, hold, over) in [(true, true, true), (false, false, false), (false, true, false)] {
+        let only = ask(DigestUse::Only, closed, hold);
+        assert_eq!((&only.end, only.over_records), (&refused, over), "{closed} {hold}");
+        let first = ask(DigestUse::First, closed, hold);
+        assert_eq!((first.end, first.over_records), (End::Compiled, false), "{closed} {hold}");
+    }
+}
+
+/// §1: a reason that was cut can have lost what is against the unit.
+#[test]
+fn wp984_a_cut_reason_is_not_open() {
+    let of = |n: usize| OutcomeDigest::unknown(&"x".repeat(n)).says_nothing_against();
+    assert_eq!([100, 4092, 4096, 9000].map(of), [true, true, false, false]);
 }
