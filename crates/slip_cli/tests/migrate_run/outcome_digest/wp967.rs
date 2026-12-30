@@ -1,4 +1,5 @@
 //! Why the front end has no digest map for a move into a populated destination.
+use super::super::emitted_images::gccs;
 use super::*;
 
 /// The reader has no digest, for `reason`, and nothing is published without a compiler.
@@ -23,17 +24,26 @@ int main() { return legacy::g() - 3; }\n",
 }
 
 /// A reopening of an inline namespace need not say `inline`, so the front end accepts the
-/// move and the digest is equal. Verify's records refuse the reader: `v1` is inline now.
+/// move and the digest is equal. Verify's records refuse the reader: `v1` is inline now. An
+/// equal digest overrules them (WP-979).
 #[test]
 fn wp967_an_inline_namespace_of_the_destination_alone_is_equal() {
     let main = "namespace acme { inline namespace v1 { inline int a() { return 2; } } }
 namespace legacy { namespace v1 { inline int b() { return 3; } } }
 int main() { return acme::a() + legacy::v1::b() - 5; }\n";
-    let ended = without_a_compiler("inline-mismatch", &program("inline-mismatch", main), &FIRST);
+    let case = program("inline-mismatch", main);
+    let ended = without_a_compiler("inline-mismatch", &case, &FIRST);
+    ended.published();
+    for gcc in gccs("wp967_an_inline_namespace_of_the_destination_alone_is_equal") {
+        moved(&ended.ran, &gcc, STANDARD, [0, 0]);
+    }
+    assert_eq!(ended.table("refused", "equal"), 1, "{}", ended.out);
+    assert_eq!(ended.count("decided_by_digest_over_records"), Some(1), "{}", ended.out);
+    assert!(ended.reasons().is_empty(), "{:?}", ended.reasons());
+    // Without a digest nothing speaks against the records.
+    let ended = without_a_compiler("inline-mismatch", &case, &["--outcome-digest", "off"]);
     assert_eq!(what(ended.refused()), ["proof", "Changed"], "{}", ended.out);
     assert_eq!(get_str(&ended.ran.summary, "stop_reason"), Some("conflicts"));
-    assert_eq!(ended.table("refused", "equal"), 1, "{}", ended.out);
-    assert!(ended.reasons().is_empty(), "{:?}", ended.reasons());
 }
 
 /// What a using-directive shows is no member of the destination. The call by the new name

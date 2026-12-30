@@ -1,6 +1,7 @@
 //! WP-986, `spec/landed/migrate/WP-986.md`: a using-declaration that both namespaces have
 //! is no collision, and a refused move is told in the front end's words. Clang compiles
 //! where a compiler runs.
+use super::super::emitted_images::gccs;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
@@ -177,27 +178,32 @@ fn wp986_a_using_declaration_that_the_destination_has_twice_is_equal() {
 }
 
 /// Known limit, not of the digest: where one file has both using-declarations, verify's
-/// records miss one in the image and refuse the reader, also without a digest. The digest
-/// is equal.
+/// records miss one in the image and refuse the reader. The digest is equal and overrules
+/// them (WP-979). Without a digest nothing is published.
 #[test]
 fn wp986_known_limit_two_using_declarations_of_one_file_are_refused_by_the_records() {
     let [there, main] = sides("OPS", "OPS", ["MASK"; 2]);
     let main = library("o", "MASK", &["~"]) + &macro_of("o", &["~"]) + &there + &main;
     let case = program("wp986-one-file", &main);
+    let gccs = gccs("wp986_known_limit_two_using_declarations_of_one_file");
     for standard in STANDARDS {
-        for options in [&FIRST[..], &[]] {
-            let by = |_: &Path| clang().path.display().to_string();
-            let ended = run_at("one-file", &case, by, options, (standard, "\"-c\""));
-            assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
-            let items = rows(ended.conflicts.as_ref().unwrap(), "items");
-            assert_eq!(items.len(), 2, "{items:?}");
-            for item in items {
-                assert_eq!(what(item), ["proof", "Removed"], "{item:?}");
-            }
-            if !options.is_empty() {
-                assert_eq!(ended.table("refused", "equal"), 1, "{}", ended.out);
-                assert!(ended.reasons().is_empty(), "{:?}", ended.reasons());
-            }
+        let by = |tools: &Path| failing(tools).display().to_string();
+        let ended = run_at("one-file", &case, by, &FIRST, (standard, "\"-c\""));
+        assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
+        for compiler in [clang()].iter().chain(&gccs) {
+            moved(&ended.ran, compiler, standard, [0, 0]);
+        }
+        assert_eq!(ended.table("refused", "equal"), 1, "{}", ended.out);
+        assert_eq!(ended.count("decided_by_digest_over_records"), Some(1), "{}", ended.out);
+        assert!(ended.reasons().is_empty(), "{:?}", ended.reasons());
+
+        let by = |_: &Path| clang().path.display().to_string();
+        let ended = run_at("one-file", &case, by, &[], (standard, "\"-c\""));
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
+        let items = rows(ended.conflicts.as_ref().unwrap(), "items");
+        assert_eq!(items.len(), 2, "{items:?}");
+        for item in items {
+            assert_eq!(what(item), ["proof", "Removed"], "{item:?}");
         }
     }
 }
