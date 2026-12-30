@@ -1,6 +1,6 @@
-//! `spec/edits.md` §9: the native rename of functions, variables and
-//! classes (`docs/wp/WP-071.md`, `spec/landed/edits/WP-071.md`; classes:
-//! `docs/wp/WP-944.md`).
+//! `spec/edits.md` §9: the native rename of functions, variables,
+//! classes and namespaces (`docs/wp/WP-071.md`, `spec/landed/edits/WP-071.md`; classes:
+//! `docs/wp/WP-944.md`; namespaces: `docs/wp/WP-998.md`).
 //!
 //! One run, in this order:
 //!
@@ -79,6 +79,13 @@ impl Ctx<'_, '_, '_> {
     pub fn asks_for_classes(&self) -> bool {
         matches!(self.request.kind, TargetKind::Class | TargetKind::AnyWithClass)
     }
+
+    /// The request asks for a namespace (WP-998). Under every other kind a
+    /// namespace of the target's name is a seed with `unsupported`, and a
+    /// reference to it `refuse(unsupported_role)`, as before.
+    pub fn asks_for_namespaces(&self) -> bool {
+        self.request.kind == TargetKind::Namespace
+    }
 }
 
 /// The declaration names of the unit that matter to the rename.
@@ -143,6 +150,7 @@ pub(crate) fn run(
     spec_members::collect(&mut ctx, &hits);
     subjects::flag_unreachable(&mut ctx, &hits);
     subjects::flag_unnamed_class_places(&mut ctx);
+    subjects::flag_unnamed_openings(&mut ctx);
     subjects::flag_name_taken(&mut ctx);
 
     decls::claim(&mut ctx);

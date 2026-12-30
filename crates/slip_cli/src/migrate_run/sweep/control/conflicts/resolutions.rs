@@ -201,7 +201,8 @@ pub(super) fn to_file(class: &str) -> bool {
     matches!(class, "spelling" | "unattributed" | "search_budget")
 }
 
-/// The word of `--kind`. No other kind has a rename.
+/// The word of `--kind`. No other kind has a rename here: that of a namespace
+/// (WP-998) is not offered.
 fn kind_word(kind: KeyKind) -> Option<&'static str> {
     match kind {
         KeyKind::Function | KeyKind::FunctionTemplate => Some("function"),

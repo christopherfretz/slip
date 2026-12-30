@@ -3679,3 +3679,6 @@ mod wp957;
 
 #[path = "rename/wp970.rs"]
 mod wp970;
+
+#[path = "rename/wp998.rs"]
+mod wp998;
