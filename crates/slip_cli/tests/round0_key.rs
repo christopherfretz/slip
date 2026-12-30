@@ -1463,10 +1463,12 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
     let lists = ["--rebuilt", build.to_str().unwrap(), "--readonly", link.to_str().unwrap()];
     let patch = published(&one_pass(&root, &db, &src, &store, &lists), &store);
     assert_eq!(stayers(&store), ["S1 legacy::DepVal", "S1g legacy::GenVal"]);
-    assert!(
-        patch.contains("+namespace acme { int f() { return legacy::GenVal + legacy::DepVal; } }\n"),
-        "{patch}"
-    );
+    let moved = "namespace acme { int f() { return ::legacy::GenVal + ::legacy::DepVal; } }\n";
+    assert!(patch.contains(&format!("+{moved}")), "{patch}");
+    let tu = src.join("a.cpp");
+    let includes = "#include \"build/gen.h\"\n#include \"build/_deps/third.h\"\n";
+    fs::write(&tu, format!("{includes}{moved}")).unwrap();
+    clang_syntax_only(&root, &tu);
 }
 
 /// The facts are raw, so the policy is no part of the key: a run with another one reads
