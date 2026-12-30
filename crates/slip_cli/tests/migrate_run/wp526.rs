@@ -88,16 +88,20 @@ fn moves(tag: &str, source: &str, names: &[&str], deferred: Option<(u64, u64)>) 
     assert_eq!(get_u64(rounds_of(&summary).last().unwrap(), "movers"), Some(1));
     assert!(patch.contains("+namespace acme"), "{patch}");
     assert!(patch.lines().any(|l| l.starts_with('+') && l.contains("acme::S(\"123\")")), "{patch}");
-    wp343_verified(tag, &report, &patch);
+    // A pattern with no instantiation is accepted by its outcome.
+    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
+    if never {
+        assert_eq!(get_str(&report, "outcome_verdict"), Some("verified_by_outcome"), "{patch}");
+    } else {
+        wp343_verified(tag, &report, &patch);
+    }
     let strings = report.get("strings").unwrap();
     let listed = strings.get("listed").unwrap().as_array().unwrap();
     assert!(listed.iter().all(|item| get_u64(item, "count") == Some(1)));
     let mut listed: Vec<_> = listed.iter().map(|item| get_str(item, "name").unwrap()).collect();
     listed.sort_unstable();
     assert_eq!(listed, names, "{strings:?}");
-    // A pattern with no instantiation is listed with the other unwitnessed
-    // patterns; one with a proved decay is not.
-    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
+    // It is listed with the other unwitnessed patterns; one with a proved decay is not.
     assert_eq!(unwitnessed_names(&report), if never { &names[..1] } else { &[] });
     let Some((count, unwitnessed)) = deferred else {
         assert!(strings.get("deferred").is_none(), "{strings:?}");

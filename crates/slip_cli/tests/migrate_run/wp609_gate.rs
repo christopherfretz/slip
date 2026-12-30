@@ -369,7 +369,8 @@ fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str
 /// One part of a function that is recorded in neither image does not hide the
 /// rest of it.
 /// Without the changed call the gate lets the same function pass: it is
-/// published and named, or held with site ladders. Before WP-609 the ordinary
+/// published and named; the engine and the site ladders publish it when the compiled code is
+/// equal, and hold it on the records alone. Before WP-609 the ordinary
 /// mode published both, the first one as 50 for 7.
 #[test]
 fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
@@ -392,6 +393,12 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
                     let end = migrate(&tag, standard, options, &dep, &main);
                     let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
                     if value == 7 && !options.is_empty() {
+                        // The compiler finds the code equal; the records alone hold it.
+                        assert_eq!(end.exits, (7, Some(7)), "{at}");
+                        assert!(end.patch.contains("namespace acme"), "{at}");
+                        let records = [options, &["--records-only"]].concat();
+                        let end = migrate(&format!("{tag}-records"), standard, &records, &dep, &main);
+                        let at = format!("{at}\nrecords: {}\n{}", end.out, end.patch);
                         assert_eq!(end.exits, (7, None), "{at}");
                         end.is_held(&at);
                         continue;
