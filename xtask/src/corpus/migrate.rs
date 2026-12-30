@@ -1737,16 +1737,24 @@ fn execute_run(
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
         // Post-image readers can be affected even if the pre-image did not
-        // mark them edited, and only a run over every observer sees every compile.
-        let verify_units = summary.units.iter().collect::<Vec<_>>();
+        // mark them edited. Verify the whole selection for an admitted site.
+        let verify_units = if opts.closed_world || has_residue || has_judge_sites {
+            summary.units.iter().collect::<Vec<_>>()
+        } else {
+            judged_units.clone()
+        };
         say(out, &format!("step verify: started ({} unit(s))", verify_units.len()));
 
         // Run `slip parse` into a clean verify-store (RuleTable::empty pre-image).
         let mut parse_args: Vec<OsString> =
             vec!["parse".into(), "--store".into(), verify_store_dir.clone().into()];
-        let store = Store::open(migrate_store_dir, Access::Shared)
-            .map_err(|err| format!("cannot open migration store: {err}"))?;
-        parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
+        if opts.closed_world {
+            let store = Store::open(migrate_store_dir, Access::Shared)
+                .map_err(|err| format!("cannot open migration store: {err}"))?;
+            parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
+        } else {
+            parse_args.extend(["--db".into(), database.into()]);
+        }
         for p in owned {
             parse_args.extend(["--owned".into(), p.into()]);
         }
@@ -1770,7 +1778,7 @@ fn execute_run(
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
         let verify_plan = parse_judge_plan(&p_out.stdout)?;
-        if verify_plan != plan_id {
+        if opts.closed_world && verify_plan != plan_id {
             return Err("verify did not load the migration plan".to_owned().into());
         }
         let parsed_plan = read_store_plan(&verify_store_dir, verify_plan, "verify")?;

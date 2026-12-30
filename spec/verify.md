@@ -65,7 +65,8 @@ The tool answers for the builds the compilation database gives, and for nothing 
 every one of these builds: the plan left out no compile, all its observers
 are selected, and each can be compared. Otherwise the exemptions below are
 withheld for the run. The report says whether the premise held
-(`closed_world_effective`).
+(`closed_world_effective`). A lost premise is no difference that was found:
+a run that has nothing else against it is **incomplete** (§7).
 
 The premise extends step 2r to selected changes of found sets in owned
 files. Every instantiated selection still compares in both images. When
@@ -7156,7 +7157,8 @@ In every report `outcome_verdict` is `verified`,
 `by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.
 When any selected observer could not be compared, a run that used the
-closed-world comparison reports a run-wide failure.
+closed-world comparison accepts no observer by outcome, and its verdict is
+at best **incomplete**.
 
 The D-1 migration verdicts in §10.5 describe individual observers. The
 run-wide verdict, `closed_world_effective` and agreement, ownership and

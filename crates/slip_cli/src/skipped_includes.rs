@@ -61,9 +61,9 @@ pub(crate) fn plans_every_compile(plan: &slip_model::Plan) -> bool {
 }
 
 /// Whether a run over `selected` observers of `plan` sees every compile of its
-/// databases.
+/// databases. A run over none sees nothing.
 pub(crate) fn runs_every_compile(plan: &slip_model::Plan, selected: usize) -> bool {
-    plans_every_compile(plan) && selected == plan.observers.len()
+    plans_every_compile(plan) && selected != 0 && selected == plan.observers.len()
 }
 
 /// The first compile of its databases that `plan` left out.

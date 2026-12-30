@@ -292,9 +292,9 @@ pub(crate) fn verify_pass(
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let verdicts = migration.is_some_and(|m| m.verdicts);
-    // A judge of the migration compares every pattern without the premise: with it,
-    // one unread reader of the image would leave no other reader a verdict
-    // (`spec/verify.md` §1.1).
+    // The judge of a migration compares every pattern without the premise
+    // (`spec/verify.md` §1.1). One reader that does not parse ends it for the run,
+    // and the rows of the others that rest on it would be told as conflicts.
     let every_compile = !migration.is_some_and(|m| m.moved.is_some())
         && crate::skipped_includes::runs_every_compile(plan, selected.len());
     let tokens = commands::token_pool(a.run.jobs);

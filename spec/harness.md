@@ -2556,10 +2556,12 @@ Path targets filter by the observers' real main-file paths. Test targets use
 their link closure's filtered database. The result's `closed_world` says
 whether that database is the whole target: an explicit target exclusion or a
 closure unit without a database entry makes it false. It is a fact about the
-target, and no option of a run follows from it. The run summary names each
+target: no option of `slip` says it. The run summary names each
 explicit exclusion and its reason beside it.
-The verify judge reads the plan of the migration and compares every observer
-in the slice. Clang judges the affected units.
+For a whole target the verify judge reads the plan of the migration and
+compares every observer in the slice. Otherwise it compares the affected
+units, and every observer where a site needs it. Clang judges the affected
+units.
 The outcome tally counts an accepted unwitnessed-pattern residue only
 in `verified_by_outcome`.
 

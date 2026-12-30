@@ -3851,7 +3851,18 @@ impl Report {
     /// [`combine`] of the states' verdict, the stale pairs, the obligations
     /// that did not pass, and the ownership conflicts + unkeyable entries.
     pub fn verdict(&self) -> RunVerdict {
-        self.verdict_with_gate(self.run_wide_failure())
+        let verdict = self.verdict_with_gate(self.failed_over_all());
+        // The premise is lost where an observer was not compared: not everything
+        // could be checked, and nothing was found to differ.
+        if verdict == RunVerdict::Verified && self.premise_lost() {
+            return RunVerdict::Incomplete;
+        }
+        verdict
+    }
+
+    /// The comparison used the premise (§1.1), and not every observer was compared.
+    fn premise_lost(&self) -> bool {
+        self.pattern_premise && !self.closed_world_complete()
     }
 
     fn verdict_with_gate(&self, run_wide_failure: bool) -> RunVerdict {
@@ -3878,8 +3889,12 @@ impl Report {
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        (self.pattern_premise && !self.closed_world_complete())
-            || self.spellings().iter().any(|o| !o.passed())
+        self.premise_lost() || self.failed_over_all()
+    }
+
+    /// Whether a fact over all observers makes the run not verified (§7.1).
+    fn failed_over_all(&self) -> bool {
+        self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
             || self.kept_rejected().next().is_some()
     }
@@ -3981,7 +3996,7 @@ impl Report {
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {
-        if self.pattern_premise && !self.closed_world_complete() {
+        if self.premise_lost() {
             return BTreeMap::new();
         }
         let mut rows: BTreeMap<_, _> =

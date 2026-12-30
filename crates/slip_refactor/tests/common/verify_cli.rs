@@ -948,9 +948,10 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
             }
             "observers" => {
                 let o = v.as_object().ok_or("the report: observers")?;
+                // `strict_verified` counts observers of `verified` again.
                 let states: Vec<String> = o
                     .iter()
-                    .filter(|(s, _)| s != "plan" && s != "selected")
+                    .filter(|(s, _)| !["plan", "selected", "strict_verified"].contains(&&**s))
                     .filter_map(|(s, n)| Some((s, n.as_u64()?)))
                     .filter(|(_, n)| *n > 0)
                     .map(|(s, n)| format!("{s}={n}"))
