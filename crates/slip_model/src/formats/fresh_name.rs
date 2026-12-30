@@ -24,8 +24,8 @@ use crate::{Phase, Status};
 
 use super::At;
 use super::common::{
-    JResult, Result, json_bytes, json_uv, malformed, object, read_bytes, read_record, read_str,
-    read_uv,
+    JResult, Result, dec_list, json_bytes, json_uv, malformed, object, read_bytes, read_record,
+    read_str, read_uv,
 };
 
 /// The ignorable section id (`spec/model.md` §8; `>= FIRST_IGNORABLE`).
@@ -33,6 +33,44 @@ pub(super) const ID: u64 = 71;
 
 /// The path of the section.
 pub(super) const PATH: &str = "sections.fresh_name";
+
+/// Section 72 (`fresh_names`, ignorable; `spec/landed/edits/WP-1005.md` §4):
+/// a list, not empty, of sections 71, one for each rename of a batch that
+/// has an edit or a fact in the reader, by the new name, no two equal in it.
+/// `keys` is the same in all of them.
+pub(super) const BATCH_ID: u64 = 72;
+
+/// The path of section 72.
+pub(super) const BATCH_PATH: &str = "sections.fresh_names";
+
+/// What is wrong with section 72, if anything is.
+pub(super) fn batch_violation(
+    list: &[FreshName],
+    phase: Phase,
+    status: Status,
+    verdict: Option<&Verdict>,
+) -> Option<&'static str> {
+    if list.is_empty() {
+        return Some("a fresh_names section is empty");
+    }
+    if list.windows(2).any(|w| w[0].now >= w[1].now || w[0].keys != w[1].keys) {
+        return Some("fresh_names is not strictly ascending by the new name, or of other keys");
+    }
+    list.iter().find_map(|f| violation(f, phase, status, verdict))
+}
+
+pub(super) fn encode_batch(e: &mut Encoder, list: &[FreshName]) {
+    e.count(list.len());
+    for f in list {
+        encode(e, f);
+    }
+}
+
+/// Section 72 and the offset it starts at.
+pub(super) fn decode_batch(d: &mut Decoder<'_>) -> Result<(Vec<FreshName>, usize)> {
+    let start = d.offset();
+    Ok((dec_list(d, None, |d| Ok(decode(d)?.0))?, start))
+}
 
 /// What is wrong with the section, if anything is.
 pub(super) fn violation(
