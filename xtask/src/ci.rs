@@ -3617,6 +3617,8 @@ impl Replay<'_> {
         run_opts.base_env = &env.gate_env;
         // Validated by `resolve_concurrency`; 0 is no cap.
         run_opts.rss_cap_kb = env.rss_cap_kb.as_deref().and_then(|v| v.trim().parse::<u64>().ok());
+        run_opts.report_every =
+            (self.step.name == "test").then_some(test_runner::TEST_STEP_REPORT_EVERY);
         let summary = test_runner::run_binaries_with_options(specs, pool, &run_opts, out);
         save_step_times(&summary, self.target_dir, &times_path);
         summary

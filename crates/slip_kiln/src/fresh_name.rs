@@ -12,6 +12,12 @@
 //!   neither up without a token, and neither is a keyword, a builtin or the
 //!   like, by its own table for the unit's options.
 //!
+//! When the renamed entity is a **namespace**, a dependent A and an A declared
+//! in a template hold too: a lookup that an instantiation does is one of a
+//! member or by a call's arguments, and neither finds a namespace. An A that
+//! the tables take for nothing they can name leaves N2 unknown
+//! (`spec/landed/edits/WP-998.md` §7).
+//!
 //! The names are the front end's. Its lexer says where a file that the unit
 //! read has an identifier A or B; its preprocessing record says what became of
 //! each such token (`PpRecord::fates`, a closed list) and which tokens a paste
@@ -112,6 +118,8 @@ pub struct Rename<'a> {
     /// The name before (A) and after (B), as identifiers.
     pub was: &'a str,
     pub now: &'a str,
+    /// The renamed entity is a namespace.
+    pub namespace: bool,
     /// Whether bytes `lo..hi` of the file at this real path (its name when it
     /// is not on a disk) are a token that the rename wrote.
     pub wrote: &'a dyn Fn(&[u8], u64, u64) -> bool,
@@ -119,7 +127,11 @@ pub struct Rename<'a> {
 
 impl std::fmt::Debug for Rename<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Rename").field("was", &self.was).field("now", &self.now).finish()
+        f.debug_struct("Rename")
+            .field("was", &self.was)
+            .field("now", &self.now)
+            .field("namespace", &self.namespace)
+            .finish()
     }
 }
 
@@ -207,6 +219,11 @@ impl Facts<'_, '_> {
     /// Notes that the name written at `at` fails `which`, unless one did
     /// before.
     fn fail(&mut self, which: Which, why: &str, new: bool, at: Option<Loc>) {
+        self.unheld(which, FreshState::Fails, why, new, at);
+    }
+
+    /// Notes that `which` is not held, unless it was not before.
+    fn unheld(&mut self, which: Which, state: FreshState, why: &str, new: bool, at: Option<Loc>) {
         let name = if new { self.rename.now } else { self.rename.was };
         let place = at.and_then(|at| self.place(at));
         let c = match which {
@@ -215,7 +232,7 @@ impl Facts<'_, '_> {
             Which::Records => &mut self.out.records,
         };
         if c.is_held() {
-            *c = FreshCondition::bare(FreshState::Fails, why, name);
+            *c = FreshCondition::bare(state, why, name);
             if let Some((file, line, column)) = place {
                 (c.file, c.line, c.column) = (file, line, column);
             }
@@ -701,10 +718,16 @@ impl Facts<'_, '_> {
                 }
                 // A dependent B too: the rename wrote it for what the recorded
                 // instances found, and one that no record has may find another.
+                // A dependent A is no use of a namespace, before the rename or
+                // after it.
                 if r.flags & REF_DEPENDENT != 0 || r.would_be_dependent() {
-                    self.fail(Which::N2, "a dependent name", new, at);
+                    if new || !self.rename.namespace {
+                        self.fail(Which::N2, "a dependent name", new, at);
+                    }
                 } else if !new && (r.entity.is_none() || r.flags & REF_UNRESOLVED != 0) {
-                    self.fail(Which::N2, "a name without a recorded entity", new, at);
+                    let state =
+                        if self.rename.namespace { FreshState::Unknown } else { FreshState::Fails };
+                    self.unheld(Which::N2, state, "a name without a recorded entity", new, at);
                 }
                 r.entity
             }
@@ -713,7 +736,7 @@ impl Facts<'_, '_> {
                     self.fail(Which::Records, "a label has the name", new, at);
                     return;
                 }
-                if !new && templated(self.unit, d) {
+                if !new && !self.rename.namespace && templated(self.unit, d) {
                     self.fail(Which::N2, "a declaration in a template", new, at);
                 }
                 Some(d)
