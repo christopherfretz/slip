@@ -683,7 +683,7 @@ fn wp962_a_debug_database_judges_a_dropped_argument() {
     let left = ["renamed 1 places; 0 written unjudged; 1 left"];
     let judged = ["renamed 2 places; 0 written unjudged; 0 left"];
     let release = tree("wp962-release", &asserted(), &["-DNDEBUG"]);
-    let out = rename(&release, true, &[]);
+    let out = rename(&release, &[]);
     assert_eq!(places(&release, &out)[..1], left, "{out:?}");
     assert_eq!(release.read("src/a.cpp"), asserted().replace(DEF, &renamed(DEF)), "{out:?}");
     for (name, flags, extra) in [

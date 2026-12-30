@@ -26,7 +26,7 @@ use slip_model::migrate::{
 use slip_model::outcome_digest::UnitVerdict;
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
-use slip_model::{Counter, Digest, Observer, Phase, Plan, Shard};
+use slip_model::{Counter, Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, LITERAL_TABLE_COUNTER};
@@ -2237,7 +2237,7 @@ pub(super) mod tests {
             let answers = [(reader, same(0))].into();
             let found = |_| found.map(str::to_owned);
             let marked = (vec![reader], false);
-            settle_undecided(true, marked, found, |_| None, &answers, &mut said, &mut verdict);
+            settle_undecided(marked, found, |_| None, &answers, &mut said, &mut verdict);
             said.undecided.remove(&reader).unwrap().open
         };
         for found in [Some("it found something else"), None] {
@@ -2537,8 +2537,7 @@ pub(super) mod tests {
                 further: false,
             };
             let rows = OpenRows { equal: 0, differing: vec![row] };
-            let by_digest =
-                Covered::by_digest(reader, &equal, Left::Rows(&rows), (true, false)).err();
+            let by_digest = Covered::by_digest(reader, &equal, Left::Rows(&rows), false).err();
             let by_code = Covered::of(reader, &same(1), &rows, false).err();
             assert_eq!(by_digest, by_code.map(Some), "{class:?}");
             assert_eq!(by_digest.is_some(), class == RowClass::Unknown, "{class:?}");

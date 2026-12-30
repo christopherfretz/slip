@@ -16,7 +16,7 @@ use slip_model::spelling_answers::{
 };
 use slip_model::{Phase, Plan, Shard, Status};
 
-const JUDGED: [&str; 2] = ["--judged-control"];
+const JUDGED: [&str; 1] = ["--judged-control"];
 const ASK: [&str; 2] = ["--spelling-query", "ask"];
 const OFF: [&str; 2] = ["--spelling-query", "off"];
 

@@ -20,7 +20,7 @@ const SAID: &str = "lookup_unknown: check<legacy::Node>(void (legacy::Node::*)()
 const BY_HAND: &str = "no step lifts a plan gap: qualify the name at the item's place by hand, as in \
     `::f(x)`, then run again; report it with the item's words";
 const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
-const UNLISTED: [&str; 3] = ["--placement-assumptions", "--unlisted-readonly"];
+const UNLISTED: [&str; 2] = ["--placement-assumptions", "--unlisted-readonly"];
 
 fn wp1007(name: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
     run(&format!("wp1007-{name}"), STANDARD, steps, files, more)

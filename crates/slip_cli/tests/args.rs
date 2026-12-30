@@ -76,12 +76,7 @@ fn s8_commands() {
     assert_eq!(parse(&["__panic"]), Ok(Invocation::Panic));
     assert_eq!(
         plan(&["plan", "--db", "c.json"]),
-        PlanArgs {
-            dbs: vec![db(None, "c.json")],
-            store: DEFAULT_STORE.into(),
-            jobs: None,
-            closed_world: false
-        }
+        PlanArgs { dbs: vec![db(None, "c.json")], store: DEFAULT_STORE.into(), jobs: None }
     );
 }
 
@@ -210,6 +205,8 @@ fn s8_4_worker_options() {
     assert_eq!(
         parse(&["__worker", "--worker-jobs", "3", "--worker-stack=16M"]),
         Ok(Invocation::Worker(WorkerArgs {
+            every_compile_run: false,
+            every_compile_planned: false,
             rename_request: false,
             worker_jobs: 3,
             worker_stack: 16 << 20,
@@ -239,6 +236,8 @@ fn s8_4_worker_options() {
     assert_eq!(
         parse(&["__worker"]),
         Ok(Invocation::Worker(WorkerArgs {
+            every_compile_run: false,
+            every_compile_planned: false,
             rename_request: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
@@ -272,6 +271,8 @@ fn s8_4_worker_findings_and_locate() {
     assert_eq!(
         parse(&["__worker", "--findings", "3", "--locate=0", "--worker-jobs", "2"]),
         Ok(Invocation::Worker(WorkerArgs {
+            every_compile_run: false,
+            every_compile_planned: false,
             rename_request: false,
             worker_jobs: 2,
             worker_stack: DEFAULT_WORKER_STACK,
@@ -301,6 +302,8 @@ fn s8_4_worker_findings_and_locate() {
     assert_eq!(
         parse(&["__worker", "--findings=0", "--locate", "100"]),
         Ok(Invocation::Worker(WorkerArgs {
+            every_compile_run: false,
+            every_compile_planned: false,
             rename_request: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
