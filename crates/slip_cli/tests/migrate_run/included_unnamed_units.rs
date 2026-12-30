@@ -6,6 +6,7 @@
 //! and one such translation unit ended the whole run with `fold_error`.
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
+use super::wp571_split::listed_first;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -22,6 +23,11 @@ const REG: &str = "namespace reg { int registered = 0; \
                    int add(int code) { registered += code; return code; } }";
 const PART: &str = "namespace {\nusing namespace reg;\nint alpha_entry = add(1);\n}\n";
 const LIST: &str = "ENTRY(alpha, 1)\nENTRY(beta, 2)\n";
+/// The entries of the list where both namespaces around them have no name.
+const IN_UNNAMED: [&str; 2] = [
+    "legacy::proj::(anonymous namespace)::(anonymous namespace)::alpha_entry",
+    "legacy::proj::(anonymous namespace)::(anonymous namespace)::beta_entry",
+];
 
 /// `body` inside `legacy::proj`, after `reg`. The program's value is 0 when the
 /// objects of `body` have added `sum` before `main` starts.
@@ -75,6 +81,17 @@ fn run(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str, &st
     let (code, said, summary) = run_to_end(&root, "", main, policy, files, parse, |_| ());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     Ran { root, code, said, summary, patch }
+}
+
+/// The run of a list whose opening is not written. The `entries` stay for it, so the
+/// first run publishes nothing and proposes a line for each (WP-980). This is the run
+/// with these lines.
+fn declared(name: &str, standard: &str, main: &str, entries: [&str; 2]) -> Ran {
+    let files = [("list.h", LIST)];
+    let tag = format!("included-unnamed-{name}-{}", &standard[3..]);
+    let (_, lines) = listed_first(standard, &tag, main, &files, "", ENGINE, &entries);
+    assert_eq!(lines, entries.map(|entry| format!("stay {entry}\n")).concat(), "{tag}");
+    run(name, standard, &lines, main, &files)
 }
 
 #[test]
@@ -189,7 +206,8 @@ fn unit_that_is_not_local_ends_as_before() {
 /// are not edited (`macro_body`), so the text of each entry stays. A directive in
 /// it holds what it names, and an assertion gets no wrap. All of it stays, and
 /// the run ends without a refusal. The same text with no unit that is local to
-/// the translation unit ended so before.
+/// the translation unit ended so before. Where the entries themselves stay for the
+/// opening and not for a directive, the run ends so once they are declared.
 #[test]
 fn macro_list_with_an_unnamed_unit_stays_whole() {
     let named = "#define ENTRY(NAME, CODE) namespace in { static_assert(CODE > 0, \"positive\"); \
@@ -197,16 +215,20 @@ fn macro_list_with_an_unnamed_unit_stays_whole() {
     let directive = "using namespace reg; int NAME##_entry = add(CODE);";
     let assertion = "static_assert(CODE > 0, \"positive\"); int NAME##_entry = reg::add(CODE);";
     let pinned: &[(&str, u64)] = &[("-:unkeyed_unit", 4)];
-    let no_wrap: &[(&str, u64)] = &[("-:stay_not_honoured", 2), ("S6:pin", 2)];
+    let no_wrap: &[(&str, u64)] = &[("-:stay_not_honoured", 2), ("S3:policy", 2)];
+    let in_named = ["legacy::proj::in::alpha_entry", "legacy::proj::in::beta_entry"];
     for standard in STANDARDS {
-        for (name, main, kept) in [
-            ("list-in-unnamed", listed(directive, true), pinned),
-            ("list", listed(directive, false), pinned),
-            ("list-assertion", listed(assertion, true), no_wrap),
-            ("list-named", program(named, 3), no_wrap),
+        for (name, main, entries, kept) in [
+            ("list-in-unnamed", listed(directive, true), None, pinned),
+            ("list", listed(directive, false), None, pinned),
+            ("list-assertion", listed(assertion, true), Some(IN_UNNAMED), no_wrap),
+            ("list-named", program(named, 3), Some(in_named), no_wrap),
         ] {
             let at = format!("{name} {standard}");
-            let ran = run(name, standard, "", &main, &[("list.h", LIST)]);
+            let ran = match entries {
+                Some(entries) => declared(name, standard, &main, entries),
+                None => run(name, standard, "", &main, &[("list.h", LIST)]),
+            };
             assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{at}: {}", ran.said);
             assert_eq!(ran.patch, "", "{at}");
             let kept: Vec<_> = kept.iter().map(|&(rule, n)| (rule.to_owned(), n)).collect();
@@ -222,7 +244,7 @@ fn program_with_no_included_unnamed_unit_keeps_its_patch() {
     let moved = "--- m.cpp\n+++ m.cpp\n";
     for standard in STANDARDS {
         let main = listed("int NAME##_entry = reg::add(CODE);", true);
-        let ran = run("same-list", standard, "", &main, &[("list.h", LIST)]);
+        let ran = declared("same-list", standard, &main, IN_UNNAMED);
         assert_eq!(ran.patch, format!("{moved}{SAME_LIST}"), "{standard}");
         ran.is_published(standard, &["m.cpp"], standard);
         let ran = run("same-source", standard, "", &program(PART, 1), &[]);
