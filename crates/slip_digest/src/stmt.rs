@@ -915,8 +915,8 @@ mod tests {
     /// one level of [`NODE_LIMIT`] takes through each statement that
     /// recurses (`child` → `node` → the kind's rows → `child`), and checks
     /// that [`STACK_SIZE`] holds four times `NODE_LIMIT` levels of the
-    /// largest. Run in the test profile, whose frames are larger than the
-    /// release profile's.
+    /// largest. Run in the test profile, which builds this crate at
+    /// opt-level 1.
     #[test]
     fn frames_fit_the_stack() {
         const DEEP: usize = 120;

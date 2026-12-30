@@ -136,16 +136,16 @@
 //! run on a thread of at least that size (the tests' runner does,
 //! `tests/common/mod.rs` `on_walk_stack`). The figure comes from measured
 //! frames (`expr::tests::frames_fit_the_stack`): one node level is about
-//! 820 bytes (the path a kind of another file takes: `child`, `walk`,
+//! 510 bytes (the path a kind of another file takes: `child`, `walk`,
 //! `walk_items`, the kind's function, `child` again), the walk at
-//! `DEPTH_LIMIT` levels of types and keys about 0.74 MB, so both limits
-//! need about 9.0 MB; `STACK_SIZE` is more than four times that, which
+//! `DEPTH_LIMIT` levels of types and keys about 0.47 MB, so both limits
+//! need about 5.6 MB; `STACK_SIZE` is more than four times that, which
 //! the test asserts. A package whose recursion through `enter_node` has
 //! larger frames (a statement's walk) adds its path to that test.
 //!
 //! A lambda-expression is a `DEPTH_LIMIT` level (the closure's `decl`),
 //! not a node level: `stmt::tests::frames_fit_the_stack` measures a
-//! nesting of lambdas (about 7.2 KB each, 9.7 KB through a statement
+//! nesting of lambdas (about 4.3 KB each, 5.9 KB through a statement
 //! expression) and asserts `NODE_LIMIT` statement levels plus
 //! `DEPTH_LIMIT` lambda nestings fit in a quarter of `STACK_SIZE`
 //! (`tests/local_chains.rs`: 150 nestings are `walk/depth`). Numbering an
@@ -155,9 +155,11 @@
 //! walk at a time (a numbering asked for later is `local/late-numbering`,
 //! which the pair tests check never happens).
 //!
-//! These are frames of the test profile only. The worker package must
-//! measure the release profile, on the corpus, before `STACK_SIZE` (and
-//! the scheme that runs `digest`) is fixed.
+//! These are frames of the test profile only, which builds this crate at
+//! opt-level 1 (WP-1029; x86_64). At opt-level 0 the two tests measured
+//! 8.6 MB and 14.5 MB where they now measure 5.6 MB and 6.6 MB. The worker
+//! package must measure the release profile, on the corpus, before
+//! `STACK_SIZE` (and the scheme that runs `digest`) is fixed.
 //!
 //! # How to fill an area
 //!
