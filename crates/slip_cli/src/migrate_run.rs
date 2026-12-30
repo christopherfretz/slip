@@ -445,6 +445,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         files: files_id,
         // The publication gate verifies every published image (WP-250).
         cover_records: true,
+        closed_world: crate::skipped_includes::declares_closed_world(&plan),
         tool: survey_key::require_running_image("migrate run")?,
     };
 
@@ -953,7 +954,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 transform_id,
                 dir,
                 (judge, census, a.site_ladders, a.judged_control),
-                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id)),
+                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id), key.closed_world),
                 &a.run,
                 err,
             )
@@ -4031,7 +4032,7 @@ fn run_plan_map(
     transform_id: Digest,
     sites_dir: &Path,
     (collect_judge, census, physical, judged): (bool, bool, bool, bool),
-    (pre, base_image): (bool, Option<Digest>),
+    (pre, base_image, closed_world): (bool, Option<Digest>, bool),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -4062,6 +4063,9 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
+    if closed_world {
+        worker.args.push("--closed-world-declared".into());
+    }
     if pre {
         worker.args.push("--migrate-pre".into());
     }
