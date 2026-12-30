@@ -104,7 +104,7 @@ fn failed(observer: Digest, said: &str) -> Vec<u8> {
     let mut shard = shard_value(observer, Phase::Map, None, None);
     (shard.round, shard.inputs) = (0, None);
     shard.outcome.status = Status::Failed;
-    shard.outcome.message = said.to_owned();
+    said.clone_into(&mut shard.outcome.message);
     shard.to_bytes()
 }
 

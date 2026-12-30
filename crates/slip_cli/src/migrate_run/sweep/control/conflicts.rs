@@ -1419,11 +1419,14 @@ impl Judged<'_> {
         }
     }
 
-    /// How many readers are known to read the file of `at`.
-    fn file_readers(&self, at: &At) -> u64 {
-        let At::File(path) = at else { return 0 };
+    /// How many readers are known to read the file of a unit without a plan.
+    fn file_readers(&self, row: &Row) -> Option<(&'static str, Value)> {
+        let Some(At::File(path)) = row.at.as_ref().filter(|_| row.class == Class::Plan) else {
+            return None;
+        };
         let path = self.root.whole(path);
-        self.basis.tracks.iter().filter(|t| t.inputs.contains(&path)).count() as u64
+        let readers = self.basis.tracks.iter().filter(|t| t.inputs.contains(&path));
+        Some(("file_readers", json_u64(readers.count() as u64)))
     }
 
     /// What a message calls an entity: never by its key.
@@ -1723,10 +1726,6 @@ impl Judged<'_> {
             equal: item.equal,
         });
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
-        let file_readers = (item.row.class == Class::Plan)
-            .then(|| item.row.at.as_ref())
-            .flatten()
-            .map(|at| ("file_readers", json_u64(self.file_readers(at))));
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
             ("class", Value::Str(class.into())),
@@ -1752,7 +1751,7 @@ impl Judged<'_> {
         let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
         fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
         fields.push(("place", at));
-        fields.extend(file_readers);
+        fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
