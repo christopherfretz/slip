@@ -88,9 +88,6 @@ pub struct Digested {
     /// Its first live rows that are not equal, and the number of all.
     pub rows: Vec<OutcomeRow>,
     pub unequal: u64,
-    /// Whether the front end only does not know the unit: nothing that it says is
-    /// against it ([`OutcomeDigest::says_nothing_against`]).
-    pub open: bool,
     /// All of these, if a string made from a name is all that differs in each and
     /// the unit has nothing else against it ([`name_text`]); else none.
     pub name_text: NameText,
@@ -121,7 +118,6 @@ impl Digested {
             reason: said.reason.clone(),
             rows: rows.into_iter().take(SHOWN).cloned().collect(),
             unequal: said.live.unequal().unwrap_or(u64::MAX),
-            open: said.says_nothing_against(),
             name_text: name_text(said).iter().cloned().map(Arc::new).collect(),
         }
     }
@@ -139,7 +135,7 @@ impl Digested {
     pub fn unknown(why: impl Into<String>) -> Self {
         let (unit, reason) = (UnitVerdict::Unknown, why.into());
         let (rows, name_text) = (Vec::new(), NameText::default());
-        Self { unit, kind: None, reason, rows, unequal: 0, open: true, name_text }
+        Self { unit, kind: None, reason, rows, unequal: 0, name_text }
     }
 
     /// What the digest has against the reader if no other judge is asked; `None`:

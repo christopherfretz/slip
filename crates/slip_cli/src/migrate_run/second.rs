@@ -389,34 +389,9 @@ impl Covered {
         }
     }
 
-    /// The same of a reader that verify's records accept (WP-984). It needs no `Covered`,
-    /// as nothing takes it out of verify's list. The records stand where the front end
-    /// only does not know the reader, and not over anything that it says. The error is
-    /// that the digest refuses the reader.
-    fn beside_records(
-        said: &Digested,
-        how: (DigestUse, bool, bool),
-    ) -> std::result::Result<Ground, Option<String>> {
-        let (.., hold) = how;
-        match said.unit {
-            UnitVerdict::Equal => Ok(Ground::Digest),
-            UnitVerdict::Unknown if said.open && digest_judges(how) && !hold => Ok(Ground::Records),
-            _ => Err(None),
-        }
-    }
-
     pub fn reader(&self) -> Digest {
         self.0
     }
-}
-
-/// What accepts a reader without a compiler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ground {
-    /// Its outcome digest.
-    Digest,
-    /// Verify's records, where the digest is unknown.
-    Records,
 }
 
 /// Whether the digest judges a move: with `only`, in a closed world
@@ -763,7 +738,8 @@ pub(super) fn judge(
     };
     let dir = scratch.join("emitted");
     // Nobody asks the compiler of a reader then, so it need not be there (WP-984).
-    let idle = args.outcome_digest == DigestUse::Only && !args.cross_check_compiled;
+    let judges = digest_judges((args.outcome_digest, args.closed_world, false));
+    let idle = judges && !args.cross_check_compiled;
     Judge::with(dir, readers, (&args.compilers, idle), pool, limits, budget, &mut say)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
 }
@@ -1010,7 +986,7 @@ impl Second {
                 let words = |id: &Digest| digests.of.get(id).map(Digested::words);
                 of.iter().map(|id| (*id, (main(id), words(id).unwrap_or_default()))).collect()
             };
-            Decides::new(named(&settled.over_records), named(&settled.by_records))
+            Decides::new(named(&settled.over_records), named(&settled.not_known))
         });
         let mut digests = digests.of;
         let marked = |reader: &&Reader<'_>| {
@@ -1057,9 +1033,7 @@ impl Second {
             let by_digest = settled.refused.contains(observer);
             let answer = answer.filter(|_| !by_digest);
             let unread = settled.unread.contains(observer);
-            let by_records = settled.by_records.contains(observer);
             let checked_digest = settled.accepted.contains(observer)
-                || by_records
                 || self.digests.cross_check && unread && !undecided;
             let mut digest = digests.remove(observer);
             let rows = said.undecided.get(observer).map(|u| &u.rows);
@@ -1110,8 +1084,6 @@ impl Second {
                         // Nobody asked for the digest of such a reader.
                         digest = Some(Digested::unknown(""));
                         "the front end reads no file that the image changes"
-                    } else if by_records {
-                        "the records accept this reader and the outcome digest is unknown"
                     } else {
                         "the outcome digest is equal"
                     };
@@ -1178,14 +1150,10 @@ impl Second {
         let compared =
             |id| asked.contains(id) && !matches!(answers.get(id), Some(Answer::NotCompiled { .. }));
         let of_records = settled.unread.iter().filter(|id| !said.undecided.contains_key(id));
-        let on_reading = settled.accepted.iter().chain(&settled.by_records).chain(of_records);
-        let on_reading = on_reading.filter(|id| !compared(id));
+        let on_reading = settled.accepted.iter().chain(of_records).filter(|id| !compared(id));
         let on_reading = on_reading.filter(|id| !said.against.contains(id));
         let on_reading: Vec<_> = on_reading.copied().collect();
         said.reading_only.extend(on_reading);
-        if let Some(decides) = &mut said.decides {
-            decides.refuted(&said.against);
-        }
         said.barred.extend(settled.barred.into_keys());
         said.by_digest.extend(settled.accepted);
         said.outside = images.outside.held(&changed);
@@ -1273,12 +1241,12 @@ impl Second {
 #[derive(Debug, Default)]
 struct Settled {
     accepted: BTreeSet<Digest>,
-    /// With `only`, those that verify's records accept and the digest does not know
-    /// ([`Ground::Records`]).
-    by_records: BTreeSet<Digest>,
     refused: BTreeSet<Digest>,
-    /// Those of `refused` that verify's records accept, where the digest judges.
+    /// Those of `refused` that verify's records accept, where the digest judges: the
+    /// digest is against them.
     over_records: BTreeSet<Digest>,
+    /// The same of a digest that is unknown.
+    not_known: BTreeSet<Digest>,
     /// With `only`, those that verify cannot decide and whose digest is equal, and
     /// why it does not accept them.
     barred: BTreeMap<Digest, String>,
@@ -1308,22 +1276,16 @@ fn settle_by_digest(
         }
         let Some(said) = digests.get_mut(&id) else { continue };
         let undecided = verdict.undecided.get(&id);
-        let by_records = undecided.is_none();
+        let of_records = undecided.is_none();
         let accepted = if let Some(rows) = undecided {
             let covered = Covered::by_digest(id, said, Left::Rows(rows), (closed_world, hold));
-            covered.map(|covered| {
-                verdict.accept(&covered);
-                Ground::Digest
-            })
+            covered.map(|covered| verdict.accept(&covered))
         } else {
-            Covered::beside_records(said, how)
+            said.against().map_or(Ok(()), |_| Err(None))
         };
         match accepted {
-            Ok(Ground::Digest) => {
+            Ok(()) => {
                 out.accepted.insert(id);
-            }
-            Ok(Ground::Records) => {
-                out.by_records.insert(id);
             }
             Err(_) if uses != DigestUse::Only => {}
             Err(Some(bar)) => {
@@ -1332,8 +1294,10 @@ fn settle_by_digest(
             Err(None) => {
                 said.kind = said.against();
                 out.refused.insert(id);
-                if by_records && digest_judges(how) {
-                    out.over_records.insert(id);
+                if of_records && digest_judges(how) {
+                    let unknown = said.unit == UnitVerdict::Unknown;
+                    let of = if unknown { &mut out.not_known } else { &mut out.over_records };
+                    of.insert(id);
                 }
             }
         }
