@@ -1189,6 +1189,100 @@ fn s6_estimate_from_previous_run_record() {
     assert_ne!(first.run_path, second.run_path);
 }
 
+/// Publishes a run record of `phase` of `plan`, started at `ns`, in which each of
+/// `peaks` is one attempt of that observer with that peak.
+fn publish_peaks(store: &Store, plan: Digest, phase: Phase, ns: u64, peaks: &[(&Observer, u64)]) {
+    let job = |&(o, peak_rss): &(&Observer, u64)| slip_model::Job {
+        observer: o.id,
+        attempt: 1,
+        end: End::Completed,
+        shard: Some(Digest([9; 32])),
+        queued_ns: 0,
+        wall_ns: 1,
+        cpu_ns: 1,
+        peak_rss,
+        estimate: 1,
+        verify: None,
+    };
+    let run = slip_model::Run {
+        tool_slip: "slip-test".into(),
+        tool_kiln: "kiln-test".into(),
+        plan,
+        phase,
+        round: 0,
+        started_unix_ns: ns,
+        wall_ns: 1,
+        cores: 1,
+        workers_max: 1,
+        memory_budget: 0,
+        peak_rss_sum: 0,
+    };
+    let record = RunRecord { run, jobs: peaks.iter().map(job).collect() };
+    store.publish_run(&plan, phase, 0, ns, &record.to_bytes()).unwrap();
+}
+
+/// The estimate of each of `obs` in a verify phase over the records in `store`.
+fn verify_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let worker = fake_worker(1);
+    let r = run_bounded_with(store, obs, Phase::Verify, &extra, &worker, &opts, &sampler);
+    let run = r.result.unwrap().run;
+    obs.iter().map(|o| records_of(&run, o)[0].estimate).collect()
+}
+
+/// §6 "Estimate" rule 2: a verify without a verify record takes the peak of the
+/// newest map record times F, whatever the size of the unit's file.
+#[test]
+fn s6_estimate_from_the_other_phase() {
+    let dir = scratch("estimate-other");
+    let obs = observers(&["ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 900 * MIB), (&obs[1], 900 * MIB)]);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 100 * MIB), (&obs[1], 40 * MIB)]);
+    assert_eq!(verify_estimates(store, &obs), [250 * MIB, 100 * MIB]);
+}
+
+/// §6 "Estimate" rule 1 before rule 2: a peak of the phase itself wins, also when
+/// the other phase has the newer record and the larger peak.
+#[test]
+fn s6_estimate_own_phase_wins() {
+    let dir = scratch("estimate-own");
+    let obs = observers(&["ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[0], 80 * MIB)]);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 800 * MIB)]);
+    assert_eq!(verify_estimates(store, &obs), [100 * MIB]);
+}
+
+/// §6 "Estimate": each unit takes its rule alone. One that the phase's own record
+/// lacks, or has with an unknown peak (0), takes the other phase's; one that neither
+/// has takes its file's size.
+#[test]
+fn s6_estimate_falls_back_unit_by_unit() {
+    let dir = scratch("estimate-units");
+    let obs = observers(&["ok", "ok", "ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[0], 80 * MIB), (&obs[1], 0)]);
+    let map = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
+    publish_peaks(&store, PLAN, Phase::Map, 2, &map);
+    assert_eq!(verify_estimates(store, &obs), [100 * MIB, 100 * MIB, 100 * MIB, MIB]);
+}
+
+/// §6 "Estimate": the records of another plan say nothing.
+#[test]
+fn s6_estimate_not_from_another_plan() {
+    let dir = scratch("estimate-plan");
+    let obs = observers(&["ok"]);
+    let store = open(&dir);
+    let other = Digest([0x56; 32]);
+    publish_peaks(&store, other, Phase::Map, 1, &[(&obs[0], 800 * MIB)]);
+    publish_peaks(&store, other, Phase::Verify, 2, &[(&obs[0], 800 * MIB)]);
+    assert_eq!(verify_estimates(store, &obs), [MIB]);
+}
+
 /// `spec/model.md` §9, `spec/exec.md` §2: the run record names the round
 /// it ran, and is published under that round.
 #[test]

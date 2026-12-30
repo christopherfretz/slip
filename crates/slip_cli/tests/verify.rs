@@ -635,6 +635,40 @@ fn s8_7_empty_selection_is_incomplete() {
     );
 }
 
+// spec/exec.md §6 "Estimate": the first verify of a store starts each unit with an
+// estimate from the unit's peak in the map before it (rule 2, F = 2.5), and the next
+// verify with one from its peak in the first (rule 1, 1.25).
+#[test]
+fn s6_first_verify_is_estimated_from_the_map() {
+    use slip_model::Phase;
+
+    let f = two_units("estimate");
+    let plan = f.parse();
+    let id = Digest::from_hex(&plan).unwrap();
+    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let map = RunRecord::from_bytes(&store.latest_run(&id, Phase::Map).unwrap().unwrap()).unwrap();
+    drop(store);
+    let peak = |run: &RunRecord, o: &Digest| {
+        let peaks = run.jobs.iter().filter(|j| j.observer == *o).map(|j| j.peak_rss);
+        peaks.max().filter(|p| *p != 0).expect("a measured peak")
+    };
+    let estimates = |run: &RunRecord| -> Vec<(Digest, u64)> {
+        run.jobs.iter().map(|j| (j.observer, j.estimate)).collect()
+    };
+    let (first, _) = f.verify_report(&plan, &[]);
+    let first = Fixture::run_record(&first);
+    assert_eq!(first.jobs.len(), 2);
+    for (o, estimate) in estimates(&first) {
+        let expected = 2 * peak(&map, &o);
+        assert_eq!(estimate, expected + expected / 4, "from the map");
+    }
+    let (second, _) = f.verify_report(&plan, &["--round", "1"]);
+    for (o, estimate) in estimates(&Fixture::run_record(&second)) {
+        let expected = peak(&first, &o);
+        assert_eq!(estimate, expected + expected / 4, "from the first verify");
+    }
+}
+
 // spec/exec.md §8.7 `--round`: the pre shards are always round 0 of the
 // map phase; a round run again has its shards replaced and its report
 // names the round.

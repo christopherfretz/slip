@@ -563,9 +563,37 @@ pub fn run_with(
     }
 }
 
-/// The peak resident size of each observer in the most recent run record
-/// of `phase` (§6 "Estimate"); empty if there is none or it is not valid.
+/// What a peak measured in the other phase is multiplied by before
+/// [`admission::estimate`] adds its quarter, as a fraction: together the factor
+/// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
+const OTHER_PHASE: (u64, u64) = (2, 1);
+
+/// The peak resident size to expect of each observer in `phase` (§6 "Estimate"):
+/// its peak in the most recent run record of `phase`, else its peak in the most
+/// recent one of the other phase of the plan times [`OTHER_PHASE`]. An observer
+/// that neither measured is absent.
 fn previous_peaks(
+    store: &Store,
+    plan: &Digest,
+    phase: Phase,
+) -> Result<HashMap<Digest, u64>, PoolError> {
+    let other = match phase {
+        Phase::Map => Phase::Verify,
+        Phase::Verify => Phase::Map,
+    };
+    let (times, over) = OTHER_PHASE;
+    let mut out = recorded_peaks(store, plan, other)?;
+    for peak in out.values_mut() {
+        *peak = peak.saturating_mul(times) / over;
+    }
+    out.extend(recorded_peaks(store, plan, phase)?);
+    Ok(out)
+}
+
+/// The largest peak of each observer in the most recent run record of `phase`,
+/// without those that are 0 (unknown); empty if there is no record or it is not
+/// valid.
+fn recorded_peaks(
     store: &Store,
     plan: &Digest,
     phase: Phase,
@@ -573,7 +601,7 @@ fn previous_peaks(
     let mut out = HashMap::new();
     let Some(bytes) = store.latest_run(plan, phase)? else { return Ok(out) };
     let Ok(record) = RunRecord::from_bytes(&bytes) else { return Ok(out) };
-    for j in &record.jobs {
+    for j in record.jobs.iter().filter(|j| j.peak_rss != 0) {
         let e = out.entry(j.observer).or_insert(0);
         *e = (*e).max(j.peak_rss);
     }
