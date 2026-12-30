@@ -107,7 +107,7 @@ fn of_clang(_: &Path) -> String {
 }
 
 /// The rows of each overruled reader, by its main file.
-fn overruled(ended: &Ended) -> Vec<(&str, Vec<String>)> {
+pub(super) fn overruled(ended: &Ended) -> Vec<(&str, Vec<String>)> {
     let row = |row: &Value| {
         format!("{} {}", get_str(row, "kind").unwrap(), get_str(row, "entity").unwrap())
     };
@@ -156,7 +156,7 @@ fn listed_kinds(ended: &Ended) -> Vec<String> {
     kinds
 }
 
-const PARTS: [&str; 4] =
+pub(super) const PARTS: [&str; 4] =
     ["decided_by_digest_over_records", "decided_by_records", "decided_by_digest", "not_decided"];
 
 /// Both programs are published without a compiler, and every refusing row is told. With

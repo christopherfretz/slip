@@ -217,7 +217,7 @@ fn with<R>(
 fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
     of(m, table, |judged| {
         let index = Index::new(judged.m, &judged.p.ladders, &[]);
-        judged.rows(reader(1), &index, None)
+        judged.rows(reader(1), &index, None).unwrap()
     })
 }
 
@@ -875,6 +875,7 @@ struct Refused {
     over: Option<Over>,
     /// What else is measured.
     more_of: fn(&mut Measured),
+    table: Physical,
 }
 
 const JUDGE: &str = "a judge";
@@ -910,6 +911,7 @@ fn with_refused<R>(
         stop: protocol::Stop::Rejected,
         over: None,
         more_of: |_| (),
+        table: Physical::default(),
     };
     change(&mut of);
     let rows = judged_rows(&of.findings);
@@ -949,7 +951,7 @@ fn with_refused<R>(
             owned: &none,
             decided: Decided::default(),
             equal_by: &|id| of.equal_by.filter(|_| id == READER),
-            table: &Physical::default(),
+            table: &of.table,
             p: &p,
             basis,
             root: Root::default(),
@@ -1225,22 +1227,22 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
             Designator { scope: vec![], name: of, spelling: name, how: DesignatorHow::Declared },
         )
     };
-    let mut table = Physical::default();
-    table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
     let row = text_row(Components::NAME_TEXT);
-    let offered = |found: Vec<Found>| {
-        let rows = judged_rows(&[open_finding(FindingKind::Changed, 2, 3)]);
-        let mut m = Measured { rows, found, ..nothing() };
-        m.by_rows.insert(READER);
-        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
-        m.verdict.over.insert(READER, Over { texts: [row.clone()].into(), ..over });
-        of(&m, &table, |judged| {
+    let offered = |more_of: fn(&mut Measured)| {
+        let change = |of: &mut Refused| {
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
+            of.more_of = more_of;
+            let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+            of.over = Some(Over { texts: [row.clone()].into(), ..over });
+        };
+        with_refused(change, |judged, _| {
             let index = Index::new(judged.m, &judged.p.ladders, &[]);
             let rows = judged.own_rows(READER, &index, None);
             let collides = rows.iter().any(|row| row.class == Class::Binding);
-            (collides, judged.changed_texts(READER, &index).is_some())
+            (collides, judged.changed_texts(READER, &index).unwrap().is_some())
         })
     };
-    assert_eq!(offered(vec![]), (false, true));
-    assert_eq!(offered(vec![found(FOUND)]), (true, false));
+    assert_eq!(offered(|_| ()), (false, true));
+    assert_eq!(offered(|m| m.found.push(found(FOUND))), (true, false));
 }

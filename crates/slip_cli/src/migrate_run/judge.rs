@@ -170,32 +170,22 @@ impl Driver {
     }
 
     /// Notes that `image` may be published because of what `accepted` waives.
-    pub(super) fn waive(
-        &mut self,
-        image: Digest,
-        accepted: Accepted,
-        over: &mut BTreeMap<Digest, Over>,
-    ) {
+    pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
         // The digests alone can be what accepts the image.
         if accepted.is_empty() {
             return;
         }
         self.accepted.insert(image);
         self.unaccepted.remove(&image);
-        self.note_waived(image, accepted, over);
+        self.note_waived(image, accepted);
     }
 
     /// Notes whom `accepted` accepts of `image`, which somebody else can hold back.
-    pub(super) fn note_waived(
-        &mut self,
-        image: Digest,
-        accepted: Accepted,
-        over: &mut BTreeMap<Digest, Over>,
-    ) {
+    pub(super) fn note_waived(&mut self, image: Digest, accepted: Accepted) {
         if accepted.is_empty() {
             return;
         }
-        self.images.note_texts(image, accepted.by_texts(), over);
+        self.images.note_texts(image, accepted.by_texts());
         self.waived.insert(image, accepted);
     }
 

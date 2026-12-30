@@ -126,6 +126,10 @@ impl Said {
 
     fn accepted_readers(&self) -> impl Iterator<Item = &Digest> + Clone {
         let refused = |reader: &&Digest| {
+            // Whatever the digest or a compiler says of its texts, it is accepted for them.
+            if self.is_over(**reader) {
+                return false;
+            }
             let differs = matches!(self.answers.get(reader), Some(Answer::Refused { .. }));
             let open = self.undecided.get(reader).is_some_and(|u| u.open.is_some());
             let differs = differs || self.against.contains(reader);
@@ -1433,7 +1437,10 @@ impl Images {
         let said = self.said.get_mut(&image).filter(|said| said.over_records.is_some());
         let Some(said) = said else { return };
         for reader in over.accepted.keys() {
-            said.ask_over(*reader, verdict.get_mut(reader).and_then(|over| over.answer.take()));
+            // Of one that verify cannot decide the comparison was asked before (WP-990).
+            if let Some(over) = verdict.get_mut(reader) {
+                said.ask_over(*reader, over.answer.take());
+            }
         }
         said.over_records = Some(over);
     }
@@ -1447,20 +1454,9 @@ impl Images {
 
     /// Notes that `readers` of `image` are accepted for the changed texts in their
     /// digests (WP-963, WP-982). No compiler was asked about some of them.
-    /// Verify refuses those in `over`, so they are asked about only now (WP-979).
-    pub fn note_texts(
-        &mut self,
-        image: Digest,
-        readers: impl Iterator<Item = Digest> + Clone,
-        over: &mut BTreeMap<Digest, Over>,
-    ) {
+    /// [`Images::overrule`] has noted those that verify refuses before (WP-990).
+    pub fn note_texts(&mut self, image: Digest, readers: impl Iterator<Item = Digest>) {
         let Some(said) = self.said.get_mut(&image) else { return };
-        for reader in readers.clone() {
-            if let Some(over) = over.get_mut(&reader) {
-                said.ask_over(reader, over.answer.take());
-                said.against.insert(reader);
-            }
-        }
         let asked = |id: &Digest| {
             matches!(said.answers.get(id), Some(Answer::Same(_) | Answer::Refused { .. }))
         };

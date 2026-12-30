@@ -707,3 +707,5 @@ mod wp979;
 
 #[path = "outcome_digest/wp982.rs"]
 mod wp982;
+#[path = "outcome_digest/wp990.rs"]
+mod wp990;

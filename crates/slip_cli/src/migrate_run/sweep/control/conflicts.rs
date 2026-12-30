@@ -8,7 +8,7 @@ use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
 use crate::migrate_run::second::{
-    Decided, Digested, Overruled, Refusal, SymbolList, TextClass, digest_row_json,
+    Decided, Digested, Overruled, Refusal, SymbolList, TextClass, TextRows, digest_row_json,
 };
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -1074,9 +1074,9 @@ impl Judged<'_> {
 
     /// The reasons that the judge recorded against one reader.
     /// `all` has every finding of the reader if a waiver is about it.
-    fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Vec<Row> {
-        self.name_text(reader, index)
-            .map_or_else(|| self.own_rows(reader, index, all), |row| vec![row])
+    fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Result<Vec<Row>> {
+        let row = self.name_text(reader, index)?;
+        Ok(row.map_or_else(|| self.own_rows(reader, index, all), |row| vec![row]))
     }
 
     /// The same without a look at the names' texts.
@@ -1164,10 +1164,14 @@ impl Judged<'_> {
 
     /// The one row of a reader against which nothing speaks but that strings which the
     /// compiler makes from names differ (WP-963), alone or beside spelled texts (WP-982).
-    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Option<Row> {
-        let texts = self.changed_texts(reader, index);
-        let (rows, said) =
-            texts.filter(|(rows, _)| TextClass::of(rows) == Some(TextClass::Name))?;
+    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Result<Option<Row>> {
+        let texts = self.changed_texts(reader, index)?;
+        let texts = texts.filter(|(rows, ..)| TextClass::of(rows) == Some(TextClass::Name));
+        Ok(texts.and_then(|(rows, said, _)| self.of_name_text(reader, rows, said)))
+    }
+
+    /// The row that says so, of a reader with the texts `rows` and the digest `said`.
+    fn of_name_text(&self, reader: Digest, rows: &TextRows, said: &Digested) -> Option<Row> {
         let refusal = self.m.verdict.emitted.get(&reader);
         // Beside a name's text a spelled one can differ, in the same row or in another.
         let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
@@ -1838,9 +1842,11 @@ impl Judged<'_> {
         let accepted = self.accepted || refused.is_empty() && by_digest;
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
         let closed_world = self.basis.plan.closed_world;
-        let group_all = |all: &BTreeMap<Digest, All>| {
-            let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
-            let mut rows: Vec<_> = rows.collect();
+        let group_all = |all: &BTreeMap<Digest, All>| -> Result<Causes> {
+            let mut rows = Vec::new();
+            for id in &refused {
+                rows.extend(self.rows(*id, &index, all.get(id))?);
+            }
             rows.extend(self.digest_rows(&refused, &rows));
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
@@ -1866,7 +1872,7 @@ impl Judged<'_> {
                 with_others(&seen)
             });
             let all = with_others(&items.iter().collect::<Vec<_>>());
-            Causes {
+            Ok(Causes {
                 refused: refused.clone(),
                 items: all.unwrap_or(items),
                 listed: listed.flatten(),
@@ -1875,10 +1881,10 @@ impl Judged<'_> {
                 all: BTreeMap::new(),
                 over: Overruled::default(),
                 by_rule: waive::Accepted::default(),
-            }
+            })
         };
         let mut all = BTreeMap::new();
-        let mut causes = group_all(&all);
+        let mut causes = group_all(&all)?;
         // A waiver accepts readers, so all that speaks against these has to be there.
         let named = causes.items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
         let named: BTreeSet<_> = named.flat_map(|item| &item.readers).copied().collect();
@@ -1886,7 +1892,7 @@ impl Judged<'_> {
             for id in named {
                 all.insert(id, self.all(id)?);
             }
-            causes = group_all(&all);
+            causes = group_all(&all)?;
         }
         Ok(Causes { all, over, by_rule, ..causes })
     }
@@ -2012,7 +2018,7 @@ impl Judged<'_> {
             stop,
             protocol::Stop::ReaderRetryDisagreed | protocol::Stop::RegressionWithoutDifference
         );
-        let causes = self.causes(waivers, self.overruled(agree)?)?;
+        let mut causes = self.causes(waivers, self.overruled(agree)?)?;
         let by_digest = !causes.over.accepted.is_empty() || !causes.by_rule.is_empty();
         // Nobody else refuses it. A line about it would have no item.
         if causes.refused.is_empty() && by_digest && waivers.is_empty() {
@@ -2041,6 +2047,7 @@ impl Judged<'_> {
                 &name,
             ) {
                 Ok(waive::Decision::All(accepted)) => {
+                    self.overruled_by_line(&mut causes.over, &accepted)?;
                     Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
                 }
                 Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
