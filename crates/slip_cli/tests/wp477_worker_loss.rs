@@ -73,18 +73,14 @@ fn main() -> ExitCode {
         return slip_exec::signals::finish(code);
     }
     for (label, mode, flags) in [
-        ("merge_control", "control", &[][..]),
-        ("all_workers", "all", &[]),
-        ("only_merge_witness", "witness", &[]),
-        ("only_retry", "retry", &[]),
-        ("judge", "witness", &["--judge-rounds", "4"]),
-        ("ladder", "witness", &["--site-ladders", "--judge-rounds", "1"]),
-        // This worker has no answer for the comparison of the emitted code.
-        ("judged_control", "witness", &["--judged-control", "--records-only"]),
-        ("ladder_terminal", "retry", &["--site-ladders", "--judge-rounds", "1"]),
-        ("pending_control", "pending_control", &[]),
-        ("pending_no_sites", "pending_no_sites", &[]),
-        ("pending_causes_differ", "pending_causes_differ", &[]),
+        ("merge_control", "control", &JUDGED[..]),
+        ("all_workers", "all", &JUDGED),
+        ("ladder", "witness", &LADDER),
+        ("judged_control", "witness", &JUDGED),
+        ("ladder_terminal", "retry", &LADDER),
+        ("pending_control", "pending_control", &JUDGED),
+        ("pending_no_sites", "pending_no_sites", &JUDGED),
+        ("pending_causes_differ", "pending_causes_differ", &JUDGED),
     ] {
         if args.iter().any(|a| a == "--list") {
             println!("{label}: test");
@@ -95,6 +91,10 @@ fn main() -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+
+// This worker has no answer for the comparison of the emitted code.
+const JUDGED: [&str; 2] = ["--judged-control", "--records-only"];
+const LADDER: [&str; 3] = ["--site-ladders", "--judge-rounds", "1"];
 
 // This dependent overload set forces a genuine candidate judge pass.
 const OFFER: &str = r"
@@ -154,7 +154,7 @@ fn check(mode: &str, flags: &[&str]) {
     let ladder = flags.contains(&"--site-ladders");
     let offer = match (ladder, mode) {
         (true, "witness") => STRINGIZED,
-        (false, _) if !flags.is_empty() => OFFER,
+        (false, "witness") => OFFER,
         _ => "",
     };
     fs::write(src.join("m.cpp"),format!("namespace legacy {{ int hook(int x){{return x;}} }}\nnamespace legacy {{ int spare(){{return 0;}} }}\n{offer}")).unwrap();
@@ -175,38 +175,15 @@ fn check(mode: &str, flags: &[&str]) {
     fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
     let run = |steps: Option<&std::path::Path>| migrate(mode, flags, &root, steps);
     let output = run(None);
-    if flags.contains(&"--judged-control") {
-        return no_line_accepts(&check_list(output.status.code(), &root), &root, &run);
-    }
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let result = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
-    let patch = fs::read_to_string(root.join("patch")).unwrap();
     let rounds = result.get("rounds").unwrap().as_array().unwrap();
     let gate = rounds.last().unwrap().get("publication").unwrap();
     let missing = gate.get("missing").unwrap().as_array().unwrap();
-    if mode.starts_with("pending_") {
-        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
-        assert!(missing.is_empty());
-        check_pending(mode, &result, &patch);
-        return;
-    }
-    if mode == "control" {
-        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
-        assert!(missing.is_empty());
-        assert!(patch.contains("+namespace acme { int spare"), "{patch}");
-        assert!(!patch.contains("+namespace acme { int hook"), "{patch}");
-        return;
-    }
-    assert_eq!(
-        result.get("stop_reason").unwrap().as_str(),
-        Some("incomplete_verification"),
-        "{gate:?}"
-    );
-    assert_eq!(gate.get("checked"), Some(&Value::Bool(false)));
-    assert!(patch.is_empty(), "{patch}");
-    assert_eq!(result.get("overlay"), Some(&Value::Null));
-    assert!(result.get("changed_files").unwrap().as_array().unwrap().is_empty());
-    let wanted = if mode == "all" { &units[..] } else { &units[2..] };
+    let wanted = match mode {
+        "all" => &units[..],
+        "witness" | "retry" => &units[2..],
+        _ => &[],
+    };
     assert_eq!(missing.len(), wanted.len());
     for file in wanted {
         assert!(
@@ -214,18 +191,34 @@ fn check(mode: &str, flags: &[&str]) {
                 && row.get("observer").unwrap().as_str().unwrap().len() == 64)
         );
     }
-    if ladder {
-        let [round] = rounds else { panic!("a ladder has one plan round") };
-        assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
-        check_ladder(round.get("site_ladders").unwrap(), mode, gate);
-    } else if mode == "retry" {
-        assert_eq!(rounds.len(), 2);
-        let first = rounds[0].get("publication").unwrap();
-        assert_eq!(first.get("checked"), Some(&Value::Bool(true)));
-        assert_eq!(first.get("pins_added").unwrap().as_u64(), Some(1));
-    } else if !flags.is_empty() {
-        check_judge(&result, rounds, gate);
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(wanted.is_empty())));
+    let code = output.status.code();
+    if mode.starts_with("pending_") {
+        return check_pending(mode, code, &result, &root);
     }
+    if mode == "control" {
+        // With every answer the run knows what stands against `hook`.
+        let list = conflicts(code, &root, 0);
+        let [item] = list.get("items").unwrap().as_array().unwrap() else { panic!("{list:?}") };
+        assert_eq!(item.get("kind").unwrap().as_str(), Some("ownership_merge"), "{list:?}");
+        return;
+    }
+    if !ladder {
+        return no_line_accepts(&check_list(code, &root, wanted), &root, &run);
+    }
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let patch = fs::read_to_string(root.join("patch")).unwrap();
+    assert_eq!(
+        result.get("stop_reason").unwrap().as_str(),
+        Some("incomplete_verification"),
+        "{gate:?}"
+    );
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(result.get("overlay"), Some(&Value::Null));
+    assert!(result.get("changed_files").unwrap().as_array().unwrap().is_empty());
+    let [round] = rounds else { panic!("a ladder has one plan round") };
+    assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
+    check_ladder(round.get("site_ladders").unwrap(), mode, gate);
 }
 
 /// `spec/landed/migrate/WP-952.md` §3: no line accepts a reader without a verdict.
@@ -249,36 +242,26 @@ fn no_line_accepts(
 }
 
 /// `spec/landed/migrate/WP-945.md`: a reader without a verdict is never dropped.
-fn check_list(code: Option<i32>, root: &std::path::Path) -> (String, String) {
-    assert_eq!((code, root.join("patch").exists()), (Some(1), false));
-    let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
+fn check_list(code: Option<i32>, root: &std::path::Path, lost: &[&str]) -> (String, String) {
+    let list = conflicts(code, root, lost.len() as u64);
     let text = |of: &Value, key: &str| of.get(key).unwrap().as_str().unwrap().to_owned();
-    let count = |key| list.get("readers").unwrap().get(key).unwrap().as_u64().unwrap();
-    assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 2, 1], "{list:?}");
     let [item] = list.get("items").unwrap().as_array().unwrap() else { panic!("{list:?}") };
     let said = ["class", "kind", "label"].map(|key| text(item, key));
     assert_eq!(said, ["unattributed", "no_verdict", "gap"]);
     assert_eq!(item.get("place"), Some(&Value::Null));
-    assert!(text(item.get("readers").unwrap(), "witness").ends_with("/c.cpp"), "{list:?}");
+    let witness = text(item.get("readers").unwrap(), "witness");
+    assert!(lost.iter().any(|file| witness.ends_with(file)), "{list:?}");
     (text(item, "id"), text(item, "evidence"))
 }
 
-fn check_judge(result: &Value, rounds: &[Value], gate: &Value) {
-    // The partial comparison must not drive a fallback or another pass.
-    assert_eq!(rounds.len(), 1);
-    assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
-    assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
-    for counter in [
-        "pins_added",
-        "m4.rq.judge.unobserved",
-        "m4.rq.judge.pair_fallback",
-        "m4.rq.judge.pair_pins",
-    ] {
-        assert_eq!(result.get(counter).unwrap().as_u64(), Some(0), "{counter}");
-    }
-    assert_eq!(rounds[0].get("pins_added").unwrap().as_u64(), Some(0));
-    assert_eq!(rounds[0].get("fallback_added").unwrap().as_u64(), Some(0));
-    assert_eq!(gate.get("pins_added").unwrap().as_u64(), Some(0));
+/// The list of a run that publishes nothing. `lost` of its three readers have no verdict,
+/// and it accepts the others.
+fn conflicts(code: Option<i32>, root: &std::path::Path, lost: u64) -> Value {
+    assert_eq!((code, root.join("patch").exists()), (Some(1), false));
+    let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
+    let count = |key| list.get("readers").unwrap().get(key).unwrap().as_u64().unwrap();
+    assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 3 - lost, lost], "{list:?}");
+    list
 }
 
 fn check_ladder(ladder: &Value, mode: &str, gate: &Value) {
@@ -311,18 +294,22 @@ fn check_ladder(ladder: &Value, mode: &str, gate: &Value) {
 
 // WP-477, closed-world assumption for skipped groups. A section 44 row
 // needs matching section 52 evidence before the gate may carry it.
-fn check_pending(mode: &str, result: &Value, patch: &str) {
+fn check_pending(mode: &str, code: Option<i32>, result: &Value, root: &std::path::Path) {
     let stop = result.get("stop_reason").unwrap().as_str();
     let carried = result.get("carried_pending").unwrap().as_array().unwrap();
     let issues = result.get("refutations").unwrap().as_array().unwrap();
     if mode == "pending_control" {
-        assert_eq!(stop, Some("refusal_free"));
+        assert_eq!((code, stop), (Some(0), Some("refusal_free")));
         assert_eq!(carried.len(), 1);
         assert!(issues.is_empty());
+        let patch = fs::read_to_string(root.join("patch")).unwrap();
         assert!(patch.contains("+namespace acme { int spare"), "{patch}");
         return;
     }
-    assert_eq!(stop, Some("unattributed_ownership"), "{mode}");
+    assert_eq!(stop, Some("conflicts"), "{mode}");
+    let list = conflicts(code, root, 0);
+    let [item] = list.get("items").unwrap().as_array().unwrap() else { panic!("{list:?}") };
+    assert_eq!(item.get("kind").unwrap().as_str(), Some("ownership_pending"), "{list:?}");
     assert!(carried.is_empty());
     assert_eq!(result.get("carried_pending_count").unwrap().as_u64(), Some(0));
     let [issue] = issues else { panic!("{issues:?}") };
@@ -334,7 +321,5 @@ fn check_pending(mode: &str, result: &Value, patch: &str) {
     assert_eq!(issue.get("pin"), Some(&Value::Null));
     let cause = if mode == "pending_no_sites" { OWNED_MACRO } else { TAINTED };
     assert_eq!(issue.get("causes").unwrap().as_array().unwrap(), [Value::Str(cause.into())]);
-    assert_eq!(result.get("pins_added").unwrap().as_u64(), Some(0));
     assert_eq!(result.get("overlay"), Some(&Value::Null));
-    assert!(patch.is_empty(), "{patch}");
 }

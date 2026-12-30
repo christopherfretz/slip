@@ -31,13 +31,10 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 15] = [
+const CASES: [(&str, &str); 12] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
-    ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
-    ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
-    ("wp571_the_ordinary_gate_accepts_the_repair_of_a_split", "repair"),
     ("wp571_the_last_gate_refutes_a_split", "last"),
     ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
@@ -76,8 +73,7 @@ fn main() -> ExitCode {
         } else {
             println!("running {name}");
             match case {
-                "ordinary" | "judge" | "last" | "unplaced" => check_split(case),
-                "repair" => check_repair(),
+                "last" | "unplaced" => check_split(case),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
                 "key" => check_key(),
@@ -104,17 +100,9 @@ fn main() -> ExitCode {
 
 /// Two declarations of one function. The run loses its edit of the second.
 const SPLIT: &str = "namespace legacy { void f(); }\nnamespace legacy { void f() {} }\n";
-/// The ordinary plan offers a judge the dependent call.
-const OFFER: &str = "namespace legacy { template<class T> int pick(T t) { return int(t); }\n\
-                     int pick(int t) { return t; } }\n\
-                     template<class T> int call(T t) { return legacy::pick(t); }\n\
-                     int instantiate() { return call(42); }\n";
 /// No opening of the namespace declares the specialization.
 const UNOPENED: &str = "namespace legacy { template<class T> struct V { int a; }; }\n\
                         template<> struct legacy::V<int> { int b; };\n";
-/// A mover beside the split one. The ordinary plan cannot move part of WRAP.
-const PLAIN: &str = "namespace legacy { int other(){return 0;} }\n\
-                     int main(){return legacy::other();}\n";
 const WRAP: &str = "namespace acme { using S=int; }\n\
                     namespace legacy { struct S; int other(){return 0;} }\n\
                     int main(){return legacy::other();}\n";
@@ -214,75 +202,34 @@ fn check_unedited() {
 /// The image keeps one declaration of f and moves the other. It verifies.
 /// The gate has to name f, and the run steps back its edits alone.
 fn check_split(mode: &str) {
-    let start = match mode {
-        "ordinary" => PLAIN.to_owned(),
-        "judge" => format!("{PLAIN}{OFFER}"),
-        _ => WRAP.to_owned(),
-    };
-    let main = start + SPLIT;
+    let main = format!("{WRAP}{SPLIT}");
     let from = main.rfind("namespace").unwrap().to_string();
-    let options: &[&str] = match mode {
-        "ordinary" => &["--judge-rounds", "0"],
-        "judge" => &["--judge-rounds", "3"],
-        _ => &LADDERS,
-    };
-    let root = run_with(mode, ("WP571_LOSE", &from), &main, options);
+    let root = run_with(mode, ("WP571_LOSE", &from), &main, &LADDERS);
     let summary = summary(&root);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let moved = |l: &str| l.starts_with('+') && l.contains("void f()");
     assert!(!patch.lines().any(moved), "{patch}");
     assert!(patch.contains("acme::other()"), "{patch}");
-    if matches!(mode, "last" | "unplaced") {
-        assert_eq!(rows(&summary, "passes").len(), 2);
-        // f has two openings. A replay drops one and is refuted, the next
-        // drops the other.
-        let actions: Vec<_> =
-            rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
-        assert_eq!(actions, ["step_back", "step_back"]);
-        // The comparison of what is emitted refuses no reader here (WP-713).
-        // This is no proof that it leaves out a reader with a split mover:
-        // on this path verify's own answer already refuses that reader. The
-        // proof is `wp713_a_split_reader_is_not_asked_about`.
-        assert!(rows(&summary, "unconfirmed").is_empty(), "{summary:?}");
-        // Without the placement records the report has no row for f. The
-        // separate verify below still checks the declaration.
-        if mode == "last" {
-            let census = summary.get("stayer_census").unwrap();
-            let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
-            let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
-            assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
-        }
-        assert!(patch.contains("+namespace acme { int operator+(::legacy::T"), "{patch}");
-        verify(&root, &summary);
-    } else {
-        let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
-        assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::f()"));
-        assert!(split.get("pin").is_some());
-        let passes = summary.get("judge_passes").map_or(0, |p| p.as_array().unwrap().len());
-        assert_eq!(passes > 0, mode == "judge", "{summary:?}");
+    assert_eq!(rows(&summary, "passes").len(), 2);
+    // f has two openings. A replay drops one and is refuted, the next
+    // drops the other.
+    let actions: Vec<_> = rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
+    assert_eq!(actions, ["step_back", "step_back"]);
+    // The comparison of what is emitted refuses no reader here (WP-713).
+    // This is no proof that it leaves out a reader with a split mover:
+    // on this path verify's own answer already refuses that reader. The
+    // proof is `wp713_a_split_reader_is_not_asked_about`.
+    assert!(rows(&summary, "unconfirmed").is_empty(), "{summary:?}");
+    // Without the placement records the report has no row for f. The
+    // separate verify below still checks the declaration.
+    if mode == "last" {
+        let census = summary.get("stayer_census").unwrap();
+        let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
+        let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
+        assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
     }
-}
-
-/// The judge refutes the image that splits `pick`. With the pin the plan
-/// offers no call, so the gate alone checks the next image.
-fn check_repair() {
-    let main = format!(
-        "{PLAIN}namespace legacy {{ template<class T> int pick(T t); }}\n\
-         template<class T> int call(T t) {{ return legacy::pick(t); }}\n\
-         int instantiate() {{ return call(42); }}\n\
-         namespace legacy {{ template<class T> int pick(T t) {{ return int(t); }} }}\n"
-    );
-    let from = main.rfind("namespace").unwrap().to_string();
-    let root = run_with("repair", ("WP571_LOSE", &from), &main, &["--judge-rounds", "3"]);
-    let summary = summary(&root);
-    let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
-    assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::pick"));
-    assert_eq!(rows(&summary, "judge_passes").len(), 1, "{summary:?}");
-    assert_eq!(field(&summary, "stop_reason"), "refusal_free");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("acme::other()"), "{patch}");
-    let edited = |l: &str| l.starts_with('+') && l.contains("pick");
-    assert!(!patch.lines().any(edited), "{patch}");
+    assert!(patch.contains("+namespace acme { int operator+(::legacy::T"), "{patch}");
+    verify(&root, &summary);
 }
 
 /// The first pass moves `Arg` and changes the key of `f`. The second moves

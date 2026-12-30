@@ -464,6 +464,8 @@ fn migrated_image(f: &Fixture, policy: Option<&str>) -> String {
     let mut args = vec![
         "migrate",
         "run",
+        "--judged-control",
+        "--records-only",
         "--db",
         "cdb.json",
         "--from",

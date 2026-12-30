@@ -434,4 +434,4 @@ make -k --output-sync=target T1
   "met": true
 }
 == end line
-target commit kiln_pin units verified vbo unchanged indet verify_rejected refused frozen broken wrong status stop_reason rounds movers moved moved_owned unobserved unread_headers pins wraps policy witnesses kept survey plan apply coord clang verify build link tests met wall rss_sum rss_max closed_world
+target commit kiln_pin units verified vbo unchanged indet verify_rejected refused frozen broken wrong status stop_reason rounds movers moved moved_owned unobserved unread_headers pins policy witnesses kept survey plan apply coord clang verify build link tests met wall rss_sum rss_max closed_world

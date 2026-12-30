@@ -7952,6 +7952,7 @@ fn wp480_real_slip_iteration_and_reuse_store() {
             slip.display().to_string(),
             "--reuse-store".to_owned(),
             reuse_arg.clone(),
+            "--judged-control".to_owned(),
         ];
         if iter {
             argv.push("--iteration".to_owned());

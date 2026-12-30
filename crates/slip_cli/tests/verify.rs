@@ -4521,15 +4521,17 @@ fn wp261_verifies(name: &str, pre: &str, post: &str, dep: Option<&str>) {
 /// lost and added, and the one the function reads is no finding.
 #[test]
 fn wp532_anonymous_union_field_rename_changes_the_indirect_field() {
-    let pre = "namespace acme { static union { int i; long l; }; }\n\
-               int read() { return acme::i; }\n";
-    let (out, report) = wp261_one("wp532-field", pre, &pre.replace("long l", "long k"), None);
+    let pre = "namespace other { static union { int i; long l; }; }\n\
+               int read() { return other::i; }\n\
+               namespace legacy { void moved() {} }\n";
+    let post = pre.replace("long l", "long k").replace("namespace legacy", "namespace acme");
+    let (out, report) = wp261_one("wp532-field", pre, &post, None);
     assert_verdict(&out, &report, "not_verified");
     let rows = groups(&report);
-    for row in [("removed", "acme::l"), ("added", "acme::k")] {
+    for row in [("removed", "other::l"), ("added", "other::k")] {
         assert!(rows.contains(&(row.0.to_owned(), row.1.to_owned())), "{row:?}: {rows:?}");
     }
-    assert!(!rows.iter().any(|(_, name)| name == "acme::i"), "{rows:?}");
+    assert!(!rows.iter().any(|(_, name)| name == "other::i"), "{rows:?}");
 }
 
 /// WP-318 reads the binding reached before a failed partial match.
