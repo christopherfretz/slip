@@ -23,6 +23,10 @@ pub const RELAXED_FRAME_TAG: &str = "slip.relaxed.frame.v1";
 /// `H("slip.relaxed.payload.v1", strict_payload)`.
 pub const RELAXED_PAYLOAD_TAG: &str = "slip.relaxed.payload.v1";
 
+/// Tag of the digest of a callee's form ([`CallForm::spelling`]) and of a frame
+/// with such forms ([`frame_with_forms`]).
+pub const RELAXED_CALL_TAG: &str = "slip.relaxed.call.v1";
+
 /// Tag of a literal's text digest: `H("slip.relaxed.text.v1", bytes)`.
 pub const RELAXED_TEXT_TAG: &str = "slip.relaxed.text.v1";
 
@@ -165,6 +169,21 @@ pub struct RelaxedSite {
     /// Kind 2 (string): the first gap of the printed argument. Part of no
     /// digest.
     pub gap: Option<Gap>,
+    /// Kind 1 (set): the form of the callee, at the set of a call's callee.
+    /// `stream'` has none of it, so step 2r compares it apart (WP-973). In
+    /// memory only.
+    pub call: Option<CallForm>,
+}
+
+/// How the callee of a dependent call is written, where the set that it found is
+/// a site (`spec/digest.md` §8.1, WP-973).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallForm {
+    /// Written with a path to a namespace, so that argument-dependent lookup
+    /// adds nothing to the set; else bare, and it does.
+    pub path: bool,
+    /// The digest of what the strict stream has of the form, and `stream'` not.
+    pub spelling: Digest,
 }
 
 impl RelaxedSite {
@@ -184,6 +203,7 @@ impl RelaxedSite {
             spaces: Vec::new(),
             text: None,
             gap: None,
+            call: None,
         }
     }
 }
@@ -215,7 +235,8 @@ pub struct RelaxedUnit {
     pub digest: Digest,
     /// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`.
     pub relaxed: Digest,
-    /// `H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))`.
+    /// `H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))`, through
+    /// [`frame_with_forms`].
     pub frame: Digest,
     /// Sites in the order of `stream'`, then `list'`.
     pub sites: Vec<RelaxedSite>,
@@ -327,6 +348,32 @@ pub fn frame_digest(stream_prime: &[u8], list_prime: &[u8]) -> Digest {
     let mut e = Encoder::new();
     e.bytes(stream_prime).bytes(list_prime);
     tagged_digest(RELAXED_FRAME_TAG, e.as_bytes())
+}
+
+/// The frame of a unit with these `sites`: `frame`, and where a site has a
+/// [`CallForm`], `H("slip.relaxed.call.v1", frame ‖ each spelling)`, since
+/// `stream'` has none of the form.
+pub fn frame_with_forms(frame: Digest, sites: &[RelaxedSite]) -> Digest {
+    let mut forms = sites.iter().filter_map(|s| s.call).peekable();
+    if forms.peek().is_none() {
+        return frame;
+    }
+    let mut e = Encoder::new();
+    e.digest(&frame);
+    for form in forms {
+        e.digest(&form.spelling);
+    }
+    tagged_digest(RELAXED_CALL_TAG, e.as_bytes())
+}
+
+/// [`CallForm::spelling`]: the parts of the strict stream that say the form, in
+/// order.
+pub fn spelling_digest<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> Digest {
+    let mut e = Encoder::new();
+    for part in parts {
+        e.bytes(part);
+    }
+    tagged_digest(RELAXED_CALL_TAG, e.as_bytes())
 }
 
 /// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).

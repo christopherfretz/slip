@@ -370,14 +370,33 @@ fn wp953_the_reason_of_a_unit_is_never_cut() {
 #[test]
 fn wp966_counts_owners_and_distinguishes_map_refusals() {
     let mut table = Table::default();
-    for kind in ["Redundant", "DifferentTargets", "DestinationAmbiguous"] {
-        let prefix = if kind == "DestinationAmbiguous" { "" } else { "DestinationCollision " };
-        let why = format!(
-            "source: the front end refuses the move of the plan: {prefix}{kind}: `a` and `b`"
-        );
-        table.add(&observer("/s/a.cpp"), Records::Undecided, Ok(&OutcomeDigest::unknown(&why)));
-        assert_eq!(table.refusals[kind], 1);
+    // The kind of a collision is counted without what it carries.
+    for (kind, said) in [
+        ("Clash", &["DestinationCollision Clash"][..]),
+        (
+            "OneEntity",
+            &[
+                "DestinationCollision OneEntity(Function)",
+                "DestinationCollision OneEntity(Variable)",
+                "DestinationCollision OneEntity(ClassOrEnum)",
+                "DestinationCollision OneEntity(TypedefName)",
+                "DestinationCollision OneEntity(NamespaceAlias)",
+            ],
+        ),
+        ("SpecializationMayRebind", &["DestinationCollision SpecializationMayRebind"]),
+        ("DestinationAmbiguous", &["DestinationAmbiguous"]),
+        ("DestinationInlineMismatch", &["DestinationInlineMismatch"]),
+        ("Unkeyable", &["Unkeyable"]),
+    ] {
+        for said in said {
+            let names = if kind == "Unkeyable" { "" } else { ": `a(int)` and `b(int)`" };
+            let why = format!("source: the front end refuses the move of the plan: {said}{names}");
+            let said = OutcomeDigest::unknown(&why);
+            table.add(&observer("/s/a.cpp"), Records::Undecided, Ok(&said));
+        }
+        assert_eq!(table.refusals.get(kind), Some(&(said.len() as u64)), "{:?}", table.refusals);
     }
+    assert_eq!(table.refusals.len(), 6, "{:?}", table.refusals);
     let name = "map_entries_dropped_not_at_namespace_scope.cxxrecord".to_owned();
     table.count_dropped(&[slip_model::Counter { name, value: 3 }]);
     assert_eq!(table.dropped["cxxrecord"], 3);

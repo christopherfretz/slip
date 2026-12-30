@@ -420,6 +420,9 @@ struct Index<'a> {
     survey: &'a Survey,
     image: &'a Overlay,
     movers: &'a BTreeSet<Digest>,
+    /// The callees that a path is written for and that go back to their name
+    /// (`Ladder::goes_to_name`), by the unit whose declaration holds them.
+    callees: BTreeMap<Digest, BTreeSet<&'a Site>>,
 }
 
 impl<'a> Index<'a> {
@@ -436,8 +439,14 @@ impl<'a> Index<'a> {
             survey,
             image,
             movers,
+            callees: BTreeMap::new(),
         };
         for (site, ladder) in &ladders.sites {
+            if ladder.goes_to_name() {
+                for &unit in &ladder.subjects {
+                    this.callees.entry(unit).or_default().insert(site);
+                }
+            }
             let (path, lo, hi, _) = coordinates(site);
             let edited = ladder.number() != 0;
             let post = if let Some(i) = image.find(path) {
@@ -700,6 +709,21 @@ impl<'a> Index<'a> {
         (!hits.is_empty()).then_some((via, hits))
     }
 
+    /// WP-973: the callees that are written with a path, in any declaration of the
+    /// unit of a finding that has no edit of its own, where the name alone is the
+    /// next form. A call in the signature of a function template is a part of its
+    /// key, so each image has a function that the other has not, and no place in it.
+    /// The declarations of one entity must agree in such a call, so all of them go
+    /// back together, in whatever file they are.
+    fn path_callees(&self, f: &Finding) -> BTreeSet<Site> {
+        if !matches!(f.kind, FindingKind::Changed | FindingKind::Added | FindingKind::Removed) {
+            return BTreeSet::new();
+        }
+        let units = self.survey.finding_units(f, self.image, self.movers);
+        let callees = units.iter().filter_map(|unit| self.callees.get(unit)).flatten();
+        callees.copied().cloned().collect()
+    }
+
     fn finding(&self, f: &Finding) -> Target {
         let Some(location) = &f.location else { return Target::Unattributed };
         let mut found = Matches::default();
@@ -871,7 +895,7 @@ pub(super) struct Round {
     /// The sites of each reader's diagnostics and findings, by their
     /// index in the evidence.
     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
-    pub finding_sites: BTreeMap<(Digest, usize), Site>,
+    pub finding_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -974,8 +998,19 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
+                let callees = match target.site() {
+                    Some(_) => BTreeSet::new(),
+                    None => index.path_callees(f),
+                };
+                if !callees.is_empty() {
+                    self.finding_sites.insert((id, i), callees.clone());
+                    for at in callees {
+                        self.add(Some(id), "finding", Target::Edited(at), finding_detail(f));
+                    }
+                    continue;
+                }
                 if let Some(at) = target.site() {
-                    self.finding_sites.insert((id, i), at.clone());
+                    self.finding_sites.insert((id, i), BTreeSet::from([at.clone()]));
                 }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
@@ -1559,6 +1594,58 @@ mod tests {
             post: Some(READER),
             name: String::new(),
             location: Some(Where { pre: mark(pre, PRE), post: mark(post, POST) }),
+        }
+    }
+
+    /// The fixture, in which the write at 4 is a path whose next form is its name. The
+    /// place is in the declarations of two units, as in a file that is included in both.
+    fn callee_of_two() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
+        let (survey, image, mut ladders, _) = fixture();
+        let mut proposals = Proposals::default();
+        let forms = [&b"::a::f"[..], b"f"].map(|t| Rung::replace(vec![Piece::Literal(t.to_vec())]));
+        proposals.add(Proposal {
+            site: range(4),
+            rungs: (0..).zip(forms).collect(),
+            subjects: vec![OUTER, INNER],
+            unit: vec![],
+        });
+        let callee = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        ladders.sites.extend(callee.sites);
+        (survey, image, ladders, BTreeSet::from([KEY, OUTER, INNER]))
+    }
+
+    /// WP-973 §4: a finding of either unit leads to the callee, and one of a unit
+    /// without a callee does not.
+    #[test]
+    fn wp973_a_callee_is_charged_for_each_unit_that_holds_it() {
+        let (survey, image, ladders, movers) = callee_of_two();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let callees = |key| index.path_callees(&Finding { key: Some(key), ..finding(0, 0) });
+        assert_eq!(callees(OUTER), BTreeSet::from([range(4)]));
+        assert_eq!(callees(INNER), BTreeSet::from([range(4)]));
+        assert_eq!(callees(KEY), BTreeSet::new());
+    }
+
+    /// WP-973 §4: only a declaration that differs, or that one image alone has, leads to the
+    /// callees of its unit.
+    #[test]
+    fn wp973_only_a_difference_of_a_declaration_charges_the_callees_of_its_unit() {
+        let (survey, image, ladders, movers) = callee_of_two();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let callees = |kind| {
+            let f = Finding { kind, key: Some(OUTER), ..finding(0, 0) };
+            index.path_callees(&f).len()
+        };
+        for kind in [FindingKind::Changed, FindingKind::Added, FindingKind::Removed] {
+            assert_eq!(callees(kind), 1, "{kind:?}");
+        }
+        for kind in [
+            FindingKind::DerivedChanged,
+            FindingKind::DerivedOnlyPre,
+            FindingKind::DerivedOnlyPost,
+            FindingKind::SideEffectUnplaced,
+        ] {
+            assert_eq!(callees(kind), 0, "{kind:?}");
         }
     }
 
