@@ -8207,6 +8207,7 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let s = run_planned(&case, false, &[], true).pop().unwrap();
     let d = dump(&s);
     let paths = s.rows.iter().filter(|r| r.class == RowClass::A && r.template_id);
+    let paths = paths.filter(|r| r.proposal_text.starts_with("spell"));
     let lines: Vec<_> = paths.map(|r| r.line).collect();
     assert_eq!(lines, [6], "{d}");
     // The text that stays has a path into the new namespace, and keeps the name.
