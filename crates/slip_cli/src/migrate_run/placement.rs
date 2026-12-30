@@ -1180,15 +1180,13 @@ impl Report {
                 discovered.insert(observer.id, proof);
             }
         }
-        let mut asked = cut_set.len();
         // Rediscovery can ask for A8 cuts the first check did not cover.
         let cuts = observed_candidates(&discovered);
         let extra_cuts: BTreeSet<Cut> =
             cuts.values().filter(|cut| !cut_set.contains(*cut)).cloned().collect();
+        let more = extra_cuts.len();
         if !extra.is_empty() || !extra_cuts.is_empty() {
             let dir = sites.join("placement-recheck");
-            let more = extra_cuts.len();
-            asked += more;
             create(&dir, &Pass::Check(BTreeSet::new(), extra, extra_cuts))?;
             run(probe_round + 3, &dir, observers)?;
             for observer in observers {
@@ -1204,7 +1202,7 @@ impl Report {
         let begun = Instant::now();
         let readers = Readers::new(&checked, observers);
         let observed = self.close_observed(&discovered, &checked, observers, &cuts, &readers);
-        note_answers(asked, &checked, begun.elapsed());
+        note_answers(cut_set.len() + more, &checked, begun.elapsed());
         let groups =
             self.close_groups(&discovered, &checked, observers, &cuts, &observed, &readers);
         let closed = Closed {
@@ -1431,12 +1429,12 @@ impl Report {
             let refusal = if group.iter().any(|key| !observed.contains_key(key)) {
                 Some("cut_not_closed")
             } else if readers.of(group.iter().filter_map(|key| cuts.get(key))).iter().any(|&at| {
-                let observer = &observers[at];
+                let id = observers[at].id;
                 let lives: BTreeSet<Option<&[bool]>> = group
                     .iter()
                     .map(|key| {
                         let cut = cuts.get(key)?;
-                        checked.get(&observer.id)?.liveness.get(cut)?.instances()
+                        checked.get(&id)?.liveness.get(cut)?.instances()
                     })
                     .collect();
                 lives.len() != 1 || lives.contains(&None)
