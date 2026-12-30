@@ -1985,7 +1985,7 @@ mod tests {
         let sm = SourceManager::new();
         let files = ["a.h", "b.h"].map(|name| sm.add_virtual(name, String::new()).unwrap());
         let at = |file: usize, lo, hi| {
-            let tier = slip_kiln::ranges::Tier::File;
+            let tier = ranges::Tier::File;
             FileRange { file: files[file], lo, hi, tier }
         };
         assert_eq!(in_front_of(at(1, 5, 11), at(1, 10, 11), true), Some((5, 10)));
