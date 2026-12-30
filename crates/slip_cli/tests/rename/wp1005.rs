@@ -666,3 +666,114 @@ fn wp1005_a_choice_that_only_both_change() {
         assert!(line.ends_with("refused in 1: mismatch"), "{out:?}");
     }
 }
+
+// Probes of the batch. Each name says what it expects.
+
+#[test]
+fn zz_unjudged_places_of_a_shared_old_name_do_not_follow_the_order_of_lines() {
+    let text = "#ifdef TRACE\n#define CHECK(x) (x)\n#else\n#define CHECK(x) 0\n#endif\n\
+        namespace a { inline int size(int x) { return x; } }\n\
+        namespace b { inline int size(int x) { return 2 * x; } }\n\
+        int main() { return a::size(1) + b::size(2) + CHECK(b::size(3)); }\n";
+    let a: Line<'_> = ("a::size", "length", "function");
+    let b: Line<'_> = ("b::size", "extent", "function");
+    let written = |name: &str, lines: &[Line<'_>]| {
+        let case = Case {
+            name,
+            files: &[("src/a.cpp", text)],
+            units: ONE,
+            lines,
+            more: &["--write-unjudged"],
+        };
+        let t = case.tree("batch");
+        let out = case.batch(&t);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        t.read("src/a.cpp")
+    };
+    let (ab, ba) = (written("zz-ab", &[a, b]), written("zz-ba", &[b, a]));
+    assert_eq!(ab, ba);
+    assert!(!ab.contains("b::length"), "{ab}");
+    assert!(!ba.contains("b::length"), "{ba}");
+}
+
+#[test]
+fn zz_a_declared_token_in_another_reader_refuses_as_one_after_the_other() {
+    let header = "#pragma once\nnamespace n { struct S { int probe() const { return 3; } }; \
+        inline int other(int x) { return x; } }\n";
+    let token = "#include \"s.h\"\ntemplate <class T> int use(const T &t) { return t.probe(); }\n\
+        int g() { return use(n::S{}); }\n";
+    let main = format!(
+        "{COMPARE}#include \"s.h\"\nint g();\n\
+         int main() {{ return n::S{{}}.probe() * 10 + g() + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "zz-token-elsewhere",
+        files: &[("src/s.h", header), ("src/t.cpp", token), ("src/u.cpp", &main)],
+        units: &["src/t.cpp", "src/u.cpp"],
+        lines: &[("n::S::probe", "sample", "function"), ("n::other", "extra", "function")],
+        ..Case::default()
+    };
+    case.refused(1);
+}
+
+#[test]
+fn zz_a_declared_token_in_a_skipped_group_refuses() {
+    let header = "#pragma once\nnamespace n { struct S { int probe() const { return 3; } }; \
+        inline int other(int x) { return x; } }\n\
+        #ifdef USE\ntemplate <class T> int use(const T &t) { return t.probe(); }\n#endif\n";
+    let token = "#define USE\n#include \"s.h\"\nint g() { return use(n::S{}); }\n";
+    let main = format!(
+        "{COMPARE}#include \"s.h\"\nint g();\n\
+         int main() {{ return n::S{{}}.probe() * 10 + g() + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "zz-token-skipped",
+        files: &[("src/s.h", header), ("src/t.cpp", token), ("src/u.cpp", &main)],
+        units: &["src/t.cpp", "src/u.cpp"],
+        lines: &[("n::S::probe", "sample", "function"), ("n::other", "extra", "function")],
+        ..Case::default()
+    };
+    case.refused(1);
+}
+
+#[test]
+fn zz_an_override_set_of_several_scopes_refuses() {
+    let text = format!(
+        "{COMPARE}namespace n {{\n\
+         struct B {{ virtual int f() {{ return 1; }} virtual ~B() = default; }};\n\
+         struct D : B {{ int f() override {{ return 2; }} }};\n\
+         inline int other(int x) {{ return x; }}\n}}\n\
+         int call(n::B &b) {{ return b.f(); }}\n\
+         int main() {{ n::D d; return call(d) * 10 + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "zz-override",
+        files: &[("src/a.cpp", &text)],
+        units: ONE,
+        lines: &[("n::B::f", "g", "function"), ("n::other", "extra", "function")],
+        ..Case::default()
+    };
+    case.refused(1);
+}
+
+#[test]
+fn zz_a_place_left_of_the_second_line_is_counted() {
+    let text = "#define DROP(x) 0\n\
+        namespace n { inline int alpha() { return 1; } inline int beta() { return 2; } }\n\
+        int main() { return n::alpha() + n::beta() + DROP(n::beta()); }\n";
+    let case = Case {
+        name: "zz-left",
+        files: &[("src/a.cpp", text)],
+        units: ONE,
+        lines: &[("n::alpha", "first", "function"), ("n::beta", "snd", "function")],
+        ..Case::default()
+    };
+    let t = case.tree("batch");
+    let out = case.batch(&t);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let places = [
+        "line 2: renamed 2 places; 0 written unjudged; 0 left",
+        "line 3: renamed 2 places; 0 written unjudged; 1 left",
+    ];
+    assert_eq!(starting(&out, "line "), places, "{out:?}");
+}
