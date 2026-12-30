@@ -27,6 +27,7 @@ use slip_model::{
 use crate::check::{
     front_end_line, kiln_switch_in_environment, not_modelled, program, utf8_command,
 };
+use crate::inclusions::Inclusions;
 use crate::kiln::ast::Ast;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
@@ -499,7 +500,7 @@ pub struct Unit<'r> {
     pp_record: Option<&'r PpRecord>,
     /// Extracted inclusion rows for units built without a live `PpRecord`
     /// (`Unit::of_snippet`, WP-180).
-    inclusions: Option<&'r crate::inclusions::Inclusions>,
+    inclusions: Option<&'r Inclusions>,
     lookups: Option<&'r Lookups>,
     /// The interner of the unit's identifiers and the lexer options of
     /// its preprocessor: what Kiln's lexer needs, read by
@@ -602,10 +603,7 @@ impl<'r> Unit<'r> {
         self
     }
 
-    pub(crate) fn with_inclusions(
-        mut self,
-        inclusions: &'r crate::inclusions::Inclusions,
-    ) -> Unit<'r> {
+    pub(crate) fn with_inclusions(mut self, inclusions: &'r Inclusions) -> Unit<'r> {
         self.inclusions = Some(inclusions);
         self
     }
@@ -704,7 +702,7 @@ impl<'r> Unit<'r> {
     /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
     /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
     /// parse); `None` when the preprocessing record was not requested.
-    pub fn inclusions(&self) -> Option<&'r crate::inclusions::Inclusions> {
+    pub fn inclusions(&self) -> Option<&'r Inclusions> {
         self.inclusions
     }
 
@@ -1500,8 +1498,7 @@ fn parse_observer_hooked<R: Send>(
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
         let inclusions = fe.pp.record().map(|rec| {
-            let mut inc =
-                crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+            let mut inc = Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
             if let Some(log) = fe.lookups {
                 inc.search_origins.clone_from(&log.list_origins);
             }
