@@ -200,7 +200,8 @@ pub struct Script {
 
 /// A transform request, kind `TRFM`, version 2, or 3 when
 /// `ownership.rebuilt` is not empty (`spec/edits.md` §3, WP-118), or 4 when
-/// the rename's `free_in` is not empty (WP-943). Its
+/// the rename's `free_in` is not empty (WP-943), or 5 when `batch` is not
+/// empty (WP-1005). Its
 /// content id is the request id a map job and a map shard name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Transform {
@@ -209,10 +210,64 @@ pub struct Transform {
     /// Every edit of the run is one atomic group (`spec/edits.md` §5.5);
     /// true for a rename.
     pub indivisible: bool,
-    /// Present iff `kind` is `Rename`.
+    /// Present iff `kind` is `Rename` and `batch` is empty.
     pub rename: Option<Rename>,
+    /// The renames of a request for several, in the order given: none, or
+    /// two or more (`spec/landed/edits/WP-1005.md`; one is `rename`). No two
+    /// have one target or one new name, and no new name is the last
+    /// component of a target.
+    pub batch: Vec<Rename>,
     /// Present iff `kind` is `Script`.
     pub script: Option<Script>,
+}
+
+impl Transform {
+    /// The request of each rename alone, in order, with this one's ownership:
+    /// this request itself for one rename, none for a script.
+    pub fn lines(&self) -> Vec<Transform> {
+        if self.batch.is_empty() {
+            return if self.rename.is_some() { vec![self.clone()] } else { Vec::new() };
+        }
+        self.batch
+            .iter()
+            .map(|r| Transform { rename: Some(r.clone()), batch: Vec::new(), ..self.clone() })
+            .collect()
+    }
+}
+
+/// Two renames of one request that no request may have together, by their
+/// indices (`spec/landed/edits/WP-1005.md` §2). The second is the one that
+/// breaks the rule; the first may come after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchClash {
+    /// Both have one target.
+    Target(usize, usize),
+    /// Both have one new name, in whatever scopes.
+    NewName(usize, usize),
+    /// The new name of the second is the last component of the first's
+    /// target.
+    Chain(usize, usize),
+}
+
+/// The first clash of `batch`, by the later of its two renames.
+pub fn batch_clash(batch: &[Rename]) -> Option<BatchClash> {
+    for (j, b) in batch.iter().enumerate() {
+        for (i, a) in batch[..j].iter().enumerate() {
+            if a.target == b.target {
+                return Some(BatchClash::Target(i, j));
+            }
+            if a.new_name == b.new_name {
+                return Some(BatchClash::NewName(i, j));
+            }
+            if a.target.last() == Some(&b.new_name) {
+                return Some(BatchClash::Chain(i, j));
+            }
+            if b.target.last() == Some(&a.new_name) {
+                return Some(BatchClash::Chain(j, i));
+            }
+        }
+    }
+    None
 }
 
 /// Every keyword of C++98 to C++26, and the alternative representations,

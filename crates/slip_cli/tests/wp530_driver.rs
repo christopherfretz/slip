@@ -19,6 +19,8 @@ mod built;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "wp530_driver/reread.rs"]
+mod reread;
 
 use std::{env, fs, path::Path, process::ExitCode};
 
@@ -29,7 +31,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 14] = [
+const CASES: [(&str, &str); 15] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -44,11 +46,19 @@ const CASES: [(&str, &str); 14] = [
     ("wp584_the_accepted_steps_are_those_of_the_control", "audit"),
     ("wp584_a_reader_that_answers_twice_in_two_ways_ends_the_run", "disagree"),
     ("wp584_a_reader_that_rejects_what_it_cannot_see_ends_the_run", "no_difference"),
+    ("wp1015_a_worker_without_an_answer_changes_nothing", "reread"),
 ];
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if ["WP530_CASE", "WP571_LOSE", "WP584_AUDIT"].iter().any(|v| env::var_os(v).is_some()) {
+    let drives = ["WP530_CASE", "WP571_LOSE", "WP584_AUDIT", "WP1015_LOSE"];
+    if drives.iter().any(|v| env::var_os(v).is_some()) {
+        // A worker for the definition sets that does not come up.
+        if env::var("WP1015_LOSE").is_ok_and(|v| v.starts_with("start:"))
+            && args.iter().any(|a| a == "--migrate-reread")
+        {
+            return ExitCode::from(3);
+        }
         let code = run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
         return slip_exec::signals::finish(code);
     }
@@ -74,6 +84,7 @@ fn main() -> ExitCode {
                 "audit" => check_audit(),
                 "disagree" => check_fault("1", "reader_retry_disagreed"),
                 "no_difference" => check_fault("2", "regression_without_difference"),
+                "reread" => reread::check(),
                 _ => check(case),
             }
             println!("test {name} ... ok");

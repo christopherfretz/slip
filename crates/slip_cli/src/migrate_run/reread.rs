@@ -4,7 +4,8 @@
 //! The pool runs over a store of its own in the scratch directory of the run's
 //! store, so the run's store gets no shard, no run record and no log of it.
 //! Beside that store lie one request, the sites of each reader and what each
-//! reader answered.
+//! reader answered. A reader without an answer there is read by the run itself
+//! (`spec/landed/migrate/WP-1015.md`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -220,9 +221,11 @@ impl Rereader {
         let name = observer.id.to_string();
         let answers = self.dir.join(ANSWERS);
         // The pool tries a failed job again. This one has its answer.
-        if answers.join(&name).exists() {
+        if answers.join(&name).is_file() {
             return Err("the reader was read before".to_owned());
         }
+        #[cfg(test)]
+        let answers = fault::before(answers, observer);
         let read =
             |path: PathBuf| std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()));
         if self.request.is_none() {
@@ -288,32 +291,53 @@ fn read_again(
 // ---------------------------------------------------------------------------
 // The run
 
-/// What the readers answered, on disk until this is dropped.
-pub(super) struct Answers {
+/// What the readers answered, on disk until this is dropped, and what it takes to
+/// read one that did not.
+pub(super) struct Answers<'a> {
     dir: PathBuf,
+    request: Request,
+    /// The run's store, as in `request`.
+    store: &'a Store,
+    rule: &'a MigrateRule,
+    round: u64,
+    /// Why the pool gave up a reader that left no answer.
+    lost: BTreeMap<Digest, String>,
 }
 
-impl Drop for Answers {
+impl Drop for Answers<'_> {
     fn drop(&mut self) {
         // What is left goes with the scratch directory of the run's store.
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
-impl Answers {
-    /// What `observer` answered. A reader whose worker was lost has no keys, as
-    /// one whose parse failed.
-    pub(super) fn of(&self, observer: &Observer, sites: &BTreeSet<DefinitionSite>) -> Result<Read> {
+impl Answers<'_> {
+    /// What `observer` answered. That no answer can be had from a worker says
+    /// nothing of the reader, so it is then read here, as every reader was before
+    /// there were workers for it, and `err` gets a line with the cause.
+    pub(super) fn of(
+        &self,
+        observer: &Observer,
+        sites: &BTreeSet<DefinitionSite>,
+        err: &mut dyn Write,
+    ) -> Result<Read> {
         let path = self.dir.join(ANSWERS).join(observer.id.to_string());
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((Vec::new(), Err(RecheckFailure::Unavailable)));
-            }
-            Err(e) => return Err(io_failure(&path, &e)),
+        let answer = match std::fs::read(&path) {
+            Ok(bytes) => decode_answer(&bytes, sites).map_err(|e| format!("its answer: {e}")),
+            Err(e) => Err(match self.lost.get(&observer.id) {
+                Some(why) => why.clone(),
+                None => format!("its answer: {e}"),
+            }),
         };
-        decode_answer(&bytes, sites)
-            .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?
+        let why = match answer {
+            Ok(answer) => return answer.map_err(Failure::Input),
+            Err(why) => why,
+        };
+        let _ = write!(err, "slip: definition sets: read in this process: ");
+        let _ = err.write_all(&observer.main.path);
+        let _ = writeln!(err, ": {why}");
+        read_again(&self.request, self.store, self.rule, observer, self.round, sites)
+            .map(|(_, read)| read)
             .map_err(Failure::Input)
     }
 }
@@ -324,36 +348,41 @@ fn io_failure(path: &Path, e: &std::io::Error) -> Failure {
 
 /// Reads every reader of `asked` once, as many at once as the run's `-j`, its job
 /// slots and its memory budget allow.
-pub(super) fn run(
-    basis: &Basis<'_>,
-    rule: &MigrateRule,
+pub(super) fn run<'a>(
+    basis: &Basis<'a>,
+    rule: &'a MigrateRule,
     live: &BTreeSet<Digest>,
     asked: &[Asked<'_>],
     err: &mut dyn Write,
-) -> Result<Answers> {
+) -> Result<Answers<'a>> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let failed = |store: &Store, e| commands::store_failure(store.root(), &e);
     let scratch = basis.store.scratch_dir().map_err(|e| failed(basis.store, e))?;
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let answers = Answers { dir: scratch.join(format!("reread.{n}")) };
+    let overlay = basis.pass.and_then(|p| p.bank).map(super::passes::Bank::entries);
+    let mut answers = Answers {
+        dir: scratch.join(format!("reread.{n}")),
+        request: Request {
+            store: basis.store.root().to_path_buf(),
+            plan: basis.plan_id,
+            live: live.clone(),
+            overlay: overlay
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(path, bytes)| (path.to_vec(), bytes))
+                .collect(),
+        },
+        store: basis.store,
+        rule,
+        round: basis.round,
+        lost: BTreeMap::new(),
+    };
     let dir = &answers.dir;
     for name in [SITES, ANSWERS] {
         let path = dir.join(name);
         std::fs::create_dir_all(&path).map_err(|e| io_failure(&path, &e))?;
     }
-    let overlay = basis.pass.and_then(|p| p.bank).map(super::passes::Bank::entries);
-    let request = Request {
-        store: basis.store.root().to_path_buf(),
-        plan: basis.plan_id,
-        live: live.clone(),
-        overlay: overlay
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(path, bytes)| (path.to_vec(), bytes))
-            .collect(),
-    };
-    publish_file(dir, REQUEST, request.encode()).map_err(Failure::Input)?;
-    drop(request);
+    publish_file(dir, REQUEST, answers.request.encode()).map_err(Failure::Input)?;
     let mut readers = Vec::with_capacity(asked.len());
     for (observer, sites) in asked {
         let path = dir.join(SITES).join(observer.id.to_string());
@@ -403,17 +432,13 @@ pub(super) fn run(
         PoolError::Store(e) => failed(&store, e),
         other => Failure::Input(format!("definition sets: {other}")),
     })?;
-    let mut done = 0;
-    for (observer, outcome) in readers.iter().zip(&summary.outcomes) {
-        if dir.join(ANSWERS).join(observer.id.to_string()).exists() {
-            done += 1;
-        } else {
+    for (observer, outcome) in readers.iter().zip(summary.outcomes) {
+        if !dir.join(ANSWERS).join(observer.id.to_string()).is_file() {
             debug_assert_eq!(outcome.status, Status::Failed, "a reader without an answer");
-            let _ = write!(err, "slip: definition sets: not re-read: ");
-            let _ = err.write_all(&observer.main.path);
-            let _ = writeln!(err, ": {}", outcome.message);
+            answers.lost.insert(observer.id, outcome.message);
         }
     }
+    let done = all - answers.lost.len();
     let _ = writeln!(
         err,
         "slip: definition sets: re-read {done} of {all} readers in {:.3} s, at most {} at once",
@@ -421,6 +446,36 @@ pub(super) fn run(
         summary.run.run.workers_max,
     );
     Ok(answers)
+}
+
+/// Jobs that end without an answer, for the `wp530_driver` test executable only.
+#[cfg(test)]
+mod fault {
+    use super::*;
+    use std::time::Duration;
+
+    /// `WP1015_LOSE` is `<how>:<end of the reader's path>`. The directory where the
+    /// answer is to be written, if the job gets that far.
+    pub(super) fn before(answers: PathBuf, observer: &Observer) -> PathBuf {
+        let Ok(lose) = std::env::var("WP1015_LOSE") else { return answers };
+        let (how, reader) = lose.split_once(':').unwrap();
+        if !observer.main.path.ends_with(reader.as_bytes()) {
+            return answers;
+        }
+        match how {
+            "write" => return answers.join("missing"),
+            "crash" => std::process::abort(),
+            // The pool ends these two.
+            "time" => std::thread::sleep(Duration::from_mins(2)),
+            "memory" => {
+                let held = vec![1u8; 1 << 30];
+                std::thread::sleep(Duration::from_mins(2));
+                assert_eq!(std::hint::black_box(held)[1 << 29], 1);
+            }
+            _ => panic!("WP1015_LOSE={lose}"),
+        }
+        panic!("the pool did not end the job: {lose}")
+    }
 }
 
 #[cfg(test)]
@@ -469,70 +524,193 @@ mod tests {
         assert!(decode_answer(&[9, 0], &sites).is_err());
     }
 
-    /// A reader without an answer is one that could not be read. One that ends the
-    /// run ends it with its line.
-    #[test]
-    fn wp1008_a_lost_reader_has_no_keys() {
-        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp1008-lost").unwrap();
-        let files = [("a.cpp", &b""[..]), ("b.cpp", b"")];
-        let tree = slip_kiln::tree::Tree::new(&scratch, "shared", &files).unwrap();
-        let [lost, ends] = ["a.cpp", "b.cpp"].map(|f| tree.observer(f, "c++20", &[]));
-        let answers = Answers { dir: scratch.join("reread") };
-        let dir = answers.dir.join(ANSWERS);
-        std::fs::create_dir_all(&dir).unwrap();
-        let why = encode_answer(&Err("b.cpp: why".to_owned()), &sites());
-        publish_file(&dir, &ends.id.to_string(), why).unwrap();
-        let (files, keys) = answers.of(&lost, &sites()).unwrap();
-        assert_eq!((files.len(), keys), (0, Err(RecheckFailure::Unavailable)));
-        let Err(Failure::Input(why)) = answers.of(&ends, &sites()) else { panic!("it ends") };
-        assert_eq!(why, "b.cpp: why");
-        let left = answers.dir.clone();
-        drop(answers);
-        assert!(!left.exists());
+    const TEXT: &[u8] = b"namespace legacy { template<class T> int pick(T t) { return int(t); } }
+template<class T> int f(T t) { return legacy::pick(t); }
+";
+
+    /// The readers `t.cpp` and `u.cpp`, and the step's directory for `t.cpp` before a
+    /// worker has it.
+    struct Step {
+        // Its sources are there as long as it is.
+        _tree: slip_kiln::tree::Tree,
+        scratch: crate::case_scratch::Scratch,
+        reader: Observer,
+        other: Observer,
+        rule: MigrateRule,
+        /// Of `t.cpp`: the name in the dependent call.
+        sites: BTreeSet<DefinitionSite>,
     }
+
+    impl Step {
+        fn new(tag: &str) -> Self {
+            let scratch = crate::case_scratch::Scratch::in_test_root_or_temp(tag).unwrap();
+            let files = [("t.cpp", TEXT), ("u.cpp", b"int u;")];
+            let tree = slip_kiln::tree::Tree::new(&scratch, "shared", &files).unwrap();
+            let [reader, other] = ["t.cpp", "u.cpp"].map(|f| tree.observer(f, "c++20", &[]));
+            let map = slip_kiln::parse_observer(&reader, Phase::Map, 1).unwrap();
+            let file = map.inputs.unwrap().into_iter().find(|f| f.path.ends_with(b"/t.cpp"));
+            let name = b"legacy::pick";
+            let lo = TEXT.windows(name.len()).position(|w| w == name).unwrap();
+            let lo = u32::try_from(lo).unwrap();
+            let sites = BTreeSet::from([(file.unwrap().path, lo, lo + 12)]);
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            Self { _tree: tree, scratch, reader, other, rule, sites }
+        }
+
+        fn store(&self, name: &str, original: Option<&Shard>) -> Store {
+            let store = Store::open(&self.scratch.join(name), Access::Shared).unwrap();
+            if let Some(shard) = original {
+                let bytes = shard.to_bytes();
+                store.publish_shard(&PLAN, Phase::Map, 1, &self.reader.id, &bytes).unwrap();
+            }
+            store
+        }
+
+        /// The step as [`run`] leaves it to the pool.
+        fn begin<'a>(
+            &'a self,
+            name: &str,
+            store: &'a Store,
+            overlay: &[(&[u8], &[u8])],
+        ) -> Answers<'a> {
+            let dir = self.scratch.join(name);
+            for part in [SITES, ANSWERS] {
+                std::fs::create_dir_all(dir.join(part)).unwrap();
+            }
+            let overlay = overlay.iter().map(|(p, b)| (p.to_vec(), Arc::from(*b))).collect();
+            let live = BTreeSet::new();
+            let request = Request { store: store.root().to_path_buf(), plan: PLAN, live, overlay };
+            publish_file(&dir, REQUEST, request.encode()).unwrap();
+            let id = self.reader.id.to_string();
+            publish_file(&dir.join(SITES), &id, encode_sites(&self.sites)).unwrap();
+            Answers { dir, request, store, rule: &self.rule, round: 1, lost: BTreeMap::new() }
+        }
+
+        fn worker(&self, answers: &Answers<'_>) -> Rereader {
+            Rereader::new(answers.dir.clone(), self.rule.clone())
+        }
+
+        /// The answer for `t.cpp`, and what the run says of it.
+        fn of(&self, answers: &Answers<'_>) -> (std::result::Result<Read, String>, String) {
+            let mut said = Vec::new();
+            let read = answers.of(&self.reader, &self.sites, &mut said).map_err(line);
+            (read, String::from_utf8(said).unwrap())
+        }
+    }
+
+    const PLAN: Digest = Digest([1; 32]);
 
     /// The answers of a worker for `t.cpp`: with the map's shard, with one of other
     /// inputs, and without one. A reader that has its answer is not read again.
     #[test]
     fn wp1008_a_worker_reads_a_reader_once_and_against_its_map() {
-        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp1008-job").unwrap();
-        let text =
-            b"template<class T> int pick(T); template<class T> int f(T t) { return pick(t); }";
-        let files = [("t.cpp", &text[..]), ("u.cpp", b"int u;")];
-        let tree = slip_kiln::tree::Tree::new(&scratch, "shared", &files).unwrap();
-        let [reader, other] = ["t.cpp", "u.cpp"].map(|f| tree.observer(f, "c++20", &[]));
+        let step = Step::new("wp1008-job");
         let map = |o: &Observer| slip_kiln::parse_observer(o, Phase::Map, 1).unwrap();
-        let same = map(&reader);
+        let same = map(&step.reader);
         let mut changed = same.clone();
         changed.inputs.as_mut().unwrap()[0].content = Digest([9; 32]);
-        assert_ne!(map(&other).inputs, same.inputs);
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        assert_ne!(map(&step.other).inputs, same.inputs);
         for (n, original, keyed) in
             [(0, Some(same), true), (1, Some(changed), false), (2, None, false)]
         {
-            let store = Store::open(&scratch.join(format!("store{n}")), Access::Shared).unwrap();
-            let plan = Digest([1; 32]);
-            if let Some(shard) = original {
-                let bytes = shard.to_bytes();
-                store.publish_shard(&plan, Phase::Map, 1, &reader.id, &bytes).unwrap();
+            let store = step.store(&format!("store{n}"), original.as_ref());
+            let answers = step.begin(&format!("reread{n}"), &store, &[]);
+            let mut worker = step.worker(&answers);
+            assert_eq!(worker.job(&step.reader, 1).unwrap().outcome.status, Status::Ok);
+            let (read, said) = step.of(&answers);
+            let (files, keys) = read.unwrap();
+            assert_eq!((files.len(), said), (1, String::new()));
+            match keys {
+                Ok(keys) => assert!(keyed && keys.keys().eq(&step.sites), "{n}: {keys:?}"),
+                Err(e) => assert!(!keyed && e == RecheckFailure::Unavailable, "{n}: {e:?}"),
             }
-            let answers = Answers { dir: scratch.join(format!("reread{n}")) };
-            let dir = answers.dir.clone();
-            let name = reader.id.to_string();
-            for part in [SITES, ANSWERS] {
-                std::fs::create_dir_all(dir.join(part)).unwrap();
-            }
-            let store = store.root().to_path_buf();
-            let request = Request { store, plan, live: BTreeSet::new(), overlay: Vec::new() };
-            publish_file(&dir, REQUEST, request.encode()).unwrap();
-            let sites = BTreeSet::new();
-            publish_file(&dir.join(SITES), &name, encode_sites(&sites)).unwrap();
-            let mut worker = Rereader::new(dir, rule.clone());
-            assert_eq!(worker.job(&reader, 1).unwrap().outcome.status, Status::Ok);
-            let (_, keys) = answers.of(&reader, &sites).unwrap();
-            let want = if keyed { Ok(BTreeMap::new()) } else { Err(RecheckFailure::Unavailable) };
-            assert_eq!(keys, want, "{n}");
-            assert_eq!(worker.job(&reader, 1), Err("the reader was read before".to_owned()));
+            let again = worker.job(&step.reader, 1);
+            assert_eq!(again, Err("the reader was read before".to_owned()));
         }
+    }
+
+    /// WP-1015, `spec/landed/migrate/WP-1015.md` section 1. Whatever keeps a job from
+    /// leaving an answer, the run has the one that a worker would have given, and
+    /// says why it read the reader itself.
+    #[test]
+    fn wp1015_a_reader_without_an_answer_is_read_by_the_run() {
+        let step = Step::new("wp1015-lost");
+        let map = slip_kiln::parse_observer(&step.reader, Phase::Map, 1).unwrap();
+        let store = step.store("store", Some(&map));
+        let id = step.reader.id.to_string();
+        let given = step.begin("given", &store, &[]);
+        step.worker(&given).job(&step.reader, 1).unwrap();
+        let (want, said) = step.of(&given);
+        assert!(said.is_empty(), "{said}");
+        assert_eq!(want.as_ref().unwrap().1.as_ref().unwrap().len(), 1);
+
+        for case in ["request", "sites", "store", "answers", "torn", "none"] {
+            let mut answers = step.begin(&format!("lost-{case}"), &store, &[]);
+            let dir = answers.dir.clone();
+            let kept = dir.join("kept");
+            // What the worker is given, or its answer, is spoiled after the run wrote it.
+            let part = match case {
+                "request" => Some(dir.join(REQUEST)),
+                "sites" => Some(dir.join(SITES).join(&id)),
+                "answers" => Some(dir.join(ANSWERS)),
+                _ => None,
+            };
+            if let Some(part) = &part {
+                std::fs::rename(part, kept).unwrap();
+            }
+            if case == "store" {
+                let gone = Request {
+                    store: step.scratch.join("gone"),
+                    plan: PLAN,
+                    live: BTreeSet::new(),
+                    overlay: Vec::new(),
+                };
+                publish_file(&dir, REQUEST, gone.encode()).unwrap();
+            }
+            let cause = match case {
+                "torn" => {
+                    let bytes = encode_answer(&want, &step.sites);
+                    let torn = bytes[..bytes.len() - 1].to_vec();
+                    publish_file(&dir.join(ANSWERS), &id, torn).unwrap();
+                    "its answer: ".to_owned()
+                }
+                // No worker had it, and nothing is known of why.
+                "none" => "its answer: ".to_owned(),
+                _ => {
+                    let why = step.worker(&answers).job(&step.reader, 1).unwrap_err();
+                    let named = part.unwrap_or_else(|| step.scratch.join("gone"));
+                    assert!(why.contains(named.to_str().unwrap()), "{case}: {why}");
+                    // As the pool says it.
+                    answers.lost.insert(step.reader.id, why.clone());
+                    why
+                }
+            };
+            let (read, said) = step.of(&answers);
+            assert_eq!(read, want, "{case}");
+            let reader = String::from_utf8_lossy(&step.reader.main.path);
+            let start = format!("slip: definition sets: read in this process: {reader}: {cause}");
+            assert!(said.starts_with(&start) && said.lines().count() == 1, "{case}: {said}");
+        }
+        let left = given.dir.clone();
+        drop(given);
+        assert!(!left.exists());
+    }
+
+    /// WP-1015, section 2. The front end refuses the image of the request, which has a
+    /// file that is not there. That ends the run with the front end's line, whether a
+    /// worker read the reader or the run.
+    #[test]
+    fn wp1015_an_error_of_the_front_end_in_a_worker_ends_the_run() {
+        let step = Step::new("wp1015-ends");
+        let store = step.store("store", None);
+        let missing = step.scratch.join("missing.h");
+        let overlay = [(missing.as_os_str().as_encoded_bytes(), &b"int a;"[..])];
+        let given = step.begin("given", &store, &overlay);
+        let why = step.worker(&given).job(&step.reader, 1).unwrap_err();
+        assert!(why.contains("overlay: ") && why.contains(missing.to_str().unwrap()), "{why}");
+        assert_eq!(step.of(&given), (Err(why.clone()), String::new()));
+        let lost = step.begin("lost", &store, &overlay);
+        let (read, said) = step.of(&lost);
+        assert_eq!((read, said.lines().count()), (Err(why), 1));
     }
 }

@@ -734,7 +734,7 @@ impl Offers {
     ) -> crate::commands::Result<Rechecked> {
         self.recheck_readers(basis.selected, affected, |asked| {
             let answers = super::reread::run(basis, rule, live, asked, err)?;
-            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites))
+            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites, err))
         })
     }
 
@@ -1434,6 +1434,8 @@ pub(super) mod tests {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         };
         shard.validate().unwrap();

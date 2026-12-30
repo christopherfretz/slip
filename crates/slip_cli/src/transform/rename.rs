@@ -14,10 +14,11 @@ use slip_model::transform_run::StepName;
 use slip_verify::conclude::Allow;
 
 use super::apply::{self, Applied, apply_result, refused_name};
+use super::batch;
 use super::check::{CheckInput, check, status_with};
 use super::lines::edit_set_summary;
-use super::map::{MapInput, map, request_of, start};
-use super::reduce::reduce_round;
+use super::map::{MapInput, map, request_of_input, start};
+use super::reduce::{line_sets, publish_batch, reduce_round};
 use super::report::{Details, details};
 use super::run_record::{Clock, Record, begin_write, install_signals, interrupted};
 use super::unjudged::{self, Places};
@@ -43,7 +44,8 @@ pub(crate) fn main(
     reason = "one sequence of steps over a dozen locals: map, reduce, check, write, the lines"
 )]
 fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> commands::Result<u8> {
-    let request = request_of(&a.target, &a.options)?;
+    let (request, numbers) = request_of_input(&a.target, &a.options)?;
+    let lines = request.lines();
     let relative_to = match &a.options.relative_to {
         None => None,
         Some(d) => Some(
@@ -111,26 +113,35 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             }
         }
         let threads = held.len().max(1);
-        let reduced = reduce_round(
-            &store,
-            s.plan_id,
-            &s.plan,
-            s.round,
-            &s.selected,
-            (s.transform_id, &request),
-            threads,
-        );
+        let (plan, round, named) = (&s.plan, s.round, (s.transform_id, &request));
+        // WP-1005: of a batch, the set of each rename, then the one set.
+        let mut sets = Vec::new();
+        let reduced = if numbers.is_empty() {
+            reduce_round(&store, s.plan_id, plan, round, &s.selected, named, threads)
+        } else {
+            line_sets(&store, s.plan_id, plan, round, &s.selected, named, threads).and_then(|of| {
+                sets = of;
+                publish_batch(&store, &sets, &request)
+            })
+        };
         drop(held);
         let mut reduced = reduced?;
         let places = if every_build {
-            let (plan, round) = (&s.plan, s.round);
-            let places = Places::read(&store, &s.plan_id, plan, round, &s.selected, &request)?;
+            let read =
+                |(i, line)| Places::read(&store, &s.plan_id, plan, round, &s.selected, line, i);
+            let places = lines.iter().enumerate().map(read).collect::<Result<Vec<_>, _>>()?;
             // §8.4 (WP-962): a place no build compiles is edited only when
             // asked for.
-            if a.options.write_unjudged
-                && let Some(set) = places.unjudged(&reduced.1, &request)
+            if !a.options.write_unjudged {
+            } else if numbers.is_empty() {
+                if let Some(set) = places[0].unjudged(&reduced.1, &request) {
+                    reduced = unjudged::publish(&store, set, &request)?;
+                }
+            } else if reduced.1.state == SetState::Accepted
+                && let Some(with) = batch::unjudged(&places, &lines, &sets)
             {
-                reduced = unjudged::publish(&store, set, &request)?;
+                sets = with;
+                reduced = publish_batch(&store, &sets, &request)?;
             }
             Some(places)
         } else {
@@ -161,7 +172,7 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             set: &set,
             declared,
             options: &a.options,
-            places: places.as_ref(),
+            places: places.as_deref(),
             report: a.report.as_deref(),
             findings: a.findings,
             locate: a.locate,
@@ -171,6 +182,26 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
         };
         let checked = check(&input, &mut record, out, err)?;
         let listed = every_build && unjudged::only_uncompiled(&checked.result, &set);
+        // Before anything is written: it reads the places left.
+        let told = if numbers.is_empty() || interrupted() {
+            None
+        } else {
+            let run = batch::Run {
+                store: &store,
+                plan_id: &s.plan_id,
+                plan,
+                round,
+                selected: &s.selected,
+                transform: &request,
+                numbers: &numbers,
+                sets: &sets,
+                set: &set,
+                residue: &checked.result.residue,
+                scanned: checked.scanned,
+                report: checked.report.as_ref(),
+            };
+            Some(batch::Lines::of(&run)?)
+        };
         let applied = match &a.output {
             Some(action) if begin_write() => {
                 progress::begin("write", set.edits.len(), "edits");
@@ -200,11 +231,11 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             let relative_to = a.options.relative_to.as_deref();
             apply::write_candidate(&store, checked.result_id, file, relative_to, out, err);
         }
-        Ok((set_id, set, checked, applied, listed))
+        Ok((set_id, set, checked, applied, listed, told))
     })();
     let published_record = record.publish(&store, s.plan_id, s.round, s.transform_id);
     drop(published);
-    let (set_id, set, checked, applied, listed) = run.map_err(failure)?;
+    let (set_id, set, checked, applied, listed, told) = run.map_err(failure)?;
     published_record.map_err(failure)?;
     if interrupted() {
         return Err(Failure::Interrupted);
@@ -256,11 +287,14 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
             report: checked.report.as_ref(),
             report_file: a.report.as_deref(),
             relative_to: relative_to.as_deref(),
-            listed: every_build,
+            listed: every_build || told.is_some(),
             scanned: checked.scanned,
         },
         out,
     );
+    if let Some(told) = &told {
+        told.write(relative_to.as_deref(), out);
+    }
     // The plan's exclusions are its lines' (`plan`), not the result's.
     Ok(status_with(&checked.result, &set, wrote, listed))
 }

@@ -698,6 +698,7 @@ fn run_steps(
         ownership: ownership.clone(),
         indivisible: true,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: content_digest(
                 format!(
