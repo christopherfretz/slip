@@ -1,0 +1,78 @@
+{
+  "spelling_query": {
+    "asked": 1,
+    "answered": 1,
+    "refused": 0,
+    "refused_by_word": {},
+    "failed": 0,
+    "not_asked": {
+      "no_row": 0,
+      "no_declaration": 0,
+      "several_declarations": 0,
+      "set_key": 0
+    },
+    "calibration": {
+      "Agrees": 0,
+      "Blocked": 0,
+      "Skipped/FoundByAdl": 0,
+      "Skipped/Unresolved": 1,
+      "Skipped/NoRow": 0
+    },
+    "with_binding_candidate": 1,
+    "with_binding_candidate_first": 1,
+    "in_macro_argument": 0,
+    "selection_at_instantiation": 0,
+    "in_a_clean_image": {
+      "asked": 0,
+      "answered": 0,
+      "refused": 0,
+      "refused_by_word": {},
+      "failed": 0,
+      "not_asked": {
+        "no_row": 0,
+        "no_declaration": 0,
+        "several_declarations": 0,
+        "set_key": 0
+      },
+      "calibration": {
+        "Agrees": 0,
+        "Blocked": 0,
+        "Skipped/FoundByAdl": 0,
+        "Skipped/Unresolved": 0,
+        "Skipped/NoRow": 0
+      },
+      "with_binding_candidate": 0,
+      "with_binding_candidate_first": 0,
+      "in_macro_argument": 0,
+      "selection_at_instantiation": 0
+    },
+    "in_a_diagnosed_image": {
+      "asked": 1,
+      "answered": 1,
+      "refused": 0,
+      "refused_by_word": {},
+      "failed": 0,
+      "not_asked": {
+        "no_row": 0,
+        "no_declaration": 0,
+        "several_declarations": 0,
+        "set_key": 0
+      },
+      "calibration": {
+        "Agrees": 0,
+        "Blocked": 0,
+        "Skipped/FoundByAdl": 0,
+        "Skipped/Unresolved": 1,
+        "Skipped/NoRow": 0
+      },
+      "with_binding_candidate": 1,
+      "with_binding_candidate_first": 1,
+      "in_macro_argument": 0,
+      "selection_at_instantiation": 0
+    },
+    "images": 208,
+    "images_failed": 0,
+    "unanswered_in_a_diagnosed_image": 46618,
+    "refuted_by_macro_expansions": 0
+  }
+}
