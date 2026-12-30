@@ -714,3 +714,7 @@ template<class T> int f(T t) { return legacy::pick(t); }
         assert_eq!((read, said.lines().count()), (Err(why), 1));
     }
 }
+
+#[cfg(test)]
+#[path = "zz_wp1015_keys.rs"]
+mod zz_wp1015_keys;
