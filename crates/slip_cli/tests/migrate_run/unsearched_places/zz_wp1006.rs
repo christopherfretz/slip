@@ -73,3 +73,16 @@ int main() { two::Q<legacy::L<int>> q; return q == 7 ? 7 : 50; }
         assert_eq!(ran.patch, "", "{}", ran.at);
     }
 }
+
+/// The place is the class, whose first declaration is not its definition: the friend is read
+/// from the definition.
+#[test]
+fn zz_a_friend_of_a_class_declared_before_its_definition_stops_the_run() {
+    let main = "template <class T> int check(void (T::*)(), long) { return 7; }
+int check(int, int) { return 50; }
+namespace legacy { struct Node; }
+namespace legacy { struct Node { friend int ::check(int, int); void f() {} void f() const {} }; }
+int main() { return check(&legacy::Node::f, 0); }
+";
+    refused("zz-declared-first", &[("m.cpp", main)], &[]);
+}
