@@ -200,6 +200,11 @@ impl FakeSampler {
     }
 }
 
+/// A process of this size that was never larger.
+fn flat(size: u64) -> Sample {
+    Sample { rss: size, hwm: size }
+}
+
 impl Sampler for FakeSampler {
     fn sample(&self, pid: u32) -> Sample {
         // The image first, then the reads, then the same image again: a check
@@ -222,14 +227,8 @@ impl Sampler for FakeSampler {
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
-            Mode::Until { gate, rss } => {
-                let v = if gate.exists() { MIB } else { *rss };
-                Sample { rss: v, hwm: v }
-            }
-            Mode::AfterScratch { log, rss } => {
-                let v = if scratch_logged(log) { *rss } else { MIB };
-                Sample { rss: v, hwm: v }
-            }
+            Mode::Until { gate, rss } => flat(if gate.exists() { MIB } else { *rss }),
+            Mode::AfterScratch { log, rss } => flat(if scratch_logged(log) { *rss } else { MIB }),
             Mode::AfterScratchBarrier { tmp, rss, gate, max_overlap_samples } => {
                 let has_scratch = tmp.join(format!("{pid}.d")).exists();
                 let mut st = self.barrier.lock().unwrap();
