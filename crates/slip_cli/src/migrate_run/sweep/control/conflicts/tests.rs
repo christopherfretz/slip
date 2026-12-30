@@ -1172,6 +1172,15 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
     }
 }
 
+/// The compiled comparison refuses the reader, in which one spelled text differs.
+fn emitted(m: &mut Measured) {
+    let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+    let texts = [text_row(Components::SPELLED_TEXT)].into();
+    let mut refusal = Refusal::default();
+    (refusal.texts, refusal.digest) = (texts, Some(over.digest));
+    m.verdict.emitted.insert(READER, refusal);
+}
+
 /// §1, of a reader that the compiled comparison refuses and that verify does not refuse:
 /// a row that is more than undecided, and a name that finds another entity, keep it refused.
 #[test]
@@ -1184,13 +1193,6 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
             Applied::Wrong(_, why) => panic!("{why}"),
         })
     };
-    fn emitted(m: &mut Measured) {
-        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
-        let texts = [text_row(Components::SPELLED_TEXT)].into();
-        let mut refusal = Refusal::default();
-        (refusal.texts, refusal.digest) = (texts, Some(over.digest));
-        m.verdict.emitted.insert(READER, refusal);
-    }
     assert!(accepted(emitted));
     assert!(!accepted(|m| {
         emitted(m);
