@@ -666,9 +666,10 @@ fn decode_hazards<'a>(
 /// A waived finding over the database: the cuts that carry it, as ascending
 /// numbers of [`Report::hazard_keys`], and the number of commands and of
 /// their instances that read it. Its size does not grow with the commands.
+/// A copy of the report (a proposed plan keeps one) shares the cuts.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct HazardTotal {
-    cuts: Vec<u32>,
+    cuts: Arc<[u32]>,
     commands: u64,
     instances: u64,
 }
@@ -688,7 +689,7 @@ impl HazardTotal {
             return;
         }
         let mut joined = Vec::with_capacity(self.cuts.len() + missing);
-        let (mut a, mut b) = (self.cuts.as_slice(), more);
+        let (mut a, mut b) = (&*self.cuts, more);
         while let ([x, ..], [y, ..]) = (a, b) {
             joined.push(*x.min(y));
             a = &a[usize::from(x <= y)..];
@@ -696,7 +697,7 @@ impl HazardTotal {
         }
         joined.extend_from_slice(a);
         joined.extend_from_slice(b);
-        self.cuts = joined;
+        self.cuts = joined.into();
     }
 }
 
@@ -1264,7 +1265,7 @@ impl Report {
         for (record, (number, total)) in round {
             let cuts = total.cuts.len() as u64;
             cost.carried += cuts;
-            for cut in &total.cuts {
+            for cut in total.cuts.iter() {
                 seen[*cut as usize] = true;
             }
             let HazardTotal { commands, instances, .. } = total;
@@ -1296,7 +1297,7 @@ impl Report {
         round: &mut BTreeMap<Arc<str>, (u32, HazardTotal)>,
         frame: &mut Encoder,
     ) -> Result<(), String> {
-        let known = &mut self.hazard_keys;
+        let (known, texts) = (&mut self.hazard_keys, &self.hazards);
         let numbers = std::cell::RefCell::new(Vec::new());
         let mut cuts = Vec::new();
         decode_hazards(
@@ -1315,7 +1316,9 @@ impl Report {
                 cuts.sort_unstable();
                 if !round.contains_key(record) {
                     let number = u32::try_from(round.len()).map_err(|err| err.to_string())?;
-                    round.insert(Arc::from(record), (number, HazardTotal::default()));
+                    let text = texts.get_key_value(record).map(|(text, _)| text.clone());
+                    let text = text.unwrap_or_else(|| Arc::from(record));
+                    round.insert(text, (number, HazardTotal::default()));
                 }
                 if let Some((number, total)) = round.get_mut(record) {
                     total.carry(&cuts);
@@ -1907,6 +1910,7 @@ mod tests {
     impl Before {
         /// Joins one round and gives its `placement-hazards.N`.
         fn round(&mut self, commands: &[(Observer, Hazards)]) -> String {
+            use std::fmt::Write as _;
             let mut round: BTreeMap<String, (BTreeSet<Digest>, u64, u64)> = BTreeMap::new();
             for (record, (keys, instances)) in commands.iter().flat_map(|(_, found)| found) {
                 let total = round.entry(record.clone()).or_default();
@@ -1922,10 +1926,9 @@ mod tests {
             }
             let mut text = String::new();
             for (record, (keys, commands, instances)) in &round {
-                text += &format!(
-                    "cuts={} commands={commands} instances={instances} {record}\n",
-                    keys.len()
-                );
+                let n = keys.len();
+                writeln!(text, "cuts={n} commands={commands} instances={instances} {record}")
+                    .unwrap();
             }
             if round.is_empty() {
                 return text;
@@ -1935,7 +1938,7 @@ mod tests {
                 for (record, (_, instances)) in found {
                     let n = round.keys().position(|known| known == record).unwrap() + 1;
                     for instance in instances {
-                        text += &format!("command={} record={n} {instance}\n", observer.id);
+                        writeln!(text, "command={} record={n} {instance}", observer.id).unwrap();
                     }
                 }
             }
@@ -1997,6 +2000,9 @@ mod tests {
         ];
         let report = rounds_as_before("wp1025-equal", &[round.clone(), round]);
         assert_eq!(report.hazards["many"].cuts.len(), 3);
+        // A proposed plan keeps a copy of the report: it shares the cuts.
+        let copy = report.clone();
+        assert!(Arc::ptr_eq(&copy.hazards["many"].cuts, &report.hazards["many"].cuts));
         assert_eq!(report.hazards["other"].cuts.len(), 1);
         assert_eq!(report.hazard_keys.len(), 3);
         let line = report.hazard_cost().unwrap();
@@ -2091,7 +2097,7 @@ mod tests {
                 waived(&[8, 3], &["raised=/src/u.cpp#0"]),
             )]))
         );
-        assert_eq!(read(good.clone()).unwrap()["rule"].cuts, [0, 1]);
+        assert_eq!(*read(good.clone()).unwrap()["rule"].cuts, [0, 1]);
         for (bytes, why) in [
             (shard(1, &[3, 8], &[0]), "shard of version 1, not 2"),
             (shard(HAZARDS_VERSION, &[3, 8], &[2]), "key 2 is outside the table of 2"),
