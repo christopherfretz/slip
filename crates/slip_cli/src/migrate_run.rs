@@ -528,7 +528,7 @@ fn run_steps(
     // plans one pass has such units.
     let mut lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
     // WP-1007, WP-1028: the readers that the plan is made without, if they are listed.
-    let mut unread = 0usize;
+    let mut factless = BTreeSet::new();
     let mut unparsed = unparsed::Unparsed::default();
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
@@ -555,7 +555,7 @@ fn run_steps(
         {
             track.round0_status = shard.outcome.status;
             if lists_plan_gaps && let Some(why) = slip_reduce::fold::left_out(&shard) {
-                unread += 1;
+                factless.insert(obs.id);
                 unparsed.observe(why.kind, &shard);
             }
             if !renames.is_empty() {
@@ -608,7 +608,7 @@ fn run_steps(
 
     // Before any judgment: a rename that was not done would be one more cause.
     if too_many.is_none() {
-        declared.check(&renames, (selected.len(), unread), &rule, a)?;
+        declared.check(&renames, (selected.len(), factless.len()), &rule, a)?;
     }
 
     // Fail closed on owned non-header files read by no unit of the run (from
@@ -641,15 +641,21 @@ fn run_steps(
         }
         // WP-1007: what a unit without facts reads can be unrecorded, and such a run
         // publishes nothing.
-        if unread == 0 {
+        if factless.is_empty() {
             progress::failed(why);
             return Ok(status::USAGE);
         }
         progress::note(why);
     }
 
-    let round0_statuses: Vec<(&[u8], Status)> =
-        tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    // WP-1028: the units that the plan is made without give no placement evidence either.
+    let without = |id: &Digest| lists_plan_gaps && factless.contains(id);
+    let placed: Vec<_> = selected.iter().filter(|obs| !without(&obs.id)).cloned().collect();
+    let round0_statuses: Vec<(&[u8], Status)> = tracks
+        .iter()
+        .filter(|track| !without(&track.observer))
+        .map(|track| (track.main_path.as_slice(), track.round0_status))
+        .collect();
     let (excluded, peaks) = placement::excluded::survey(
         &store,
         &key,
@@ -683,7 +689,7 @@ fn run_steps(
                 Ok::<_, Failure>(shards)
             };
             fact_placement =
-                placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
+                placement_report.prepare(0, &sites, &placed, |round, dir, readers| {
                     begin_placements("survey", dir, readers);
                     survey(round, dir, readers).map(drop)
                 })?;
@@ -692,9 +698,9 @@ fn run_steps(
                 survey_round = 1 << 61;
                 progress::begin("survey, with placements", selected.len(), "units");
                 let expected = survey(survey_round, &sites, &selected)?;
-                placement_report.validate_plan(&sites, &selected, &fact_placement)?;
+                placement_report.validate_plan(&sites, &placed, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
-                    placement_report.write_plan_hazards(&sites, &selected, out)
+                    placement_report.write_plan_hazards(&sites, &placed, out)
                 })?;
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
@@ -821,7 +827,7 @@ fn run_steps(
     };
     // WP-1007: whether a line of the steps file is about something that such a reader alone
     // may declare.
-    let mut steps_unchecked = unread > 0 && !renames.is_empty();
+    let mut steps_unchecked = !factless.is_empty() && !renames.is_empty();
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -1036,7 +1042,7 @@ fn run_steps(
         };
         let planned = (|| {
             let allowed =
-                placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
+                placement_report.prepare(round, &sites_dir, &placed, |probe, dir, readers| {
                     begin_placements("plan", dir, readers);
                     map(probe, dir, (false, false), readers).map(drop)
                 })?;
@@ -1046,10 +1052,10 @@ fn run_steps(
             progress::next("plan");
             progress::begin("plan #", selected.len(), "units");
             let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &selected)?;
-            placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
+            placement_report.validate_plan(&sites_dir, &placed, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
-                    placement_report.write_plan_hazards(&sites_dir, &selected, out)
+                    placement_report.write_plan_hazards(&sites_dir, &placed, out)
                 })?;
             }
             Ok(summary)

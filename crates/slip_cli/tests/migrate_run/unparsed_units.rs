@@ -78,7 +78,7 @@ fn wp1028_a_command_that_the_front_end_refuses_is_the_same_item() {
     let ran = run_after("wp1028-command", STANDARD, "", &files, &[], |db| {
         let commands = fs::read_to_string(db).unwrap();
         let one = commands.lines().find(|line| line.contains("m.cpp")).unwrap();
-        let bad = one.replace("\"-c\"", "\"-fdiagnostics-color=bogus\", \"-c\"");
+        let bad = one.replace("\"-c\"", "\"-fvisibility=bogus\", \"-c\"");
         fs::write(db, commands.replace(one, &bad)).unwrap();
     });
     let list = unparsed(&ran, 1);
@@ -87,7 +87,7 @@ fn wp1028_a_command_that_the_front_end_refuses_is_the_same_item() {
     assert!(others.is_empty(), "{list:?}");
     let said = get_str(gap, "message").unwrap();
     assert!(said.starts_with("the front end refused the command: "), "{said}");
-    assert!(said.contains("bogus"), "{said}");
+    assert!(said.contains("-fvisibility=bogus"), "{said}");
 }
 
 /// §3: with the unit repaired the run publishes, and the program has its value.
@@ -242,7 +242,8 @@ fn wp1028_a_run_without_a_list_ends_as_before() {
         let (code, said) = run_text(&root, "40", BROKEN, "", &files, (&options, STANDARD), |_| ());
         assert_eq!(code, 1, "{tag}: {said}");
         assert!(said.contains("(fold_error), plan refused"), "{tag}: {said}");
-        assert!(said.contains(&format!("has errors: {SAID}\n")), "{tag}: {said}");
+        let first = said.lines().find(|line| line.contains(" has errors: ")).unwrap();
+        assert!(first.ends_with(SAID), "{tag}: {said}");
         for not in ["plan gaps", "this unit did not parse", "selected units did not"] {
             assert!(!said.contains(not), "{tag}: {said}");
         }
@@ -273,10 +274,10 @@ fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
     let seen = |name: &str, main: &str| {
         let ran = wp1028(name, steps, &[&[("m.cpp", main)][..], &good].concat(), DIGEST);
         let list = ran.list();
-        let src = ran.root.join("src").canonicalize().unwrap();
+        let root = ran.root.canonicalize().unwrap();
         let others = items(&list).iter().filter(|i| get_str(i, "class") != Some("plan"));
         let others = others.map(|item| {
-            let said = json::write_pretty(item).unwrap().replace(src.to_str().unwrap(), "SRC");
+            let said = json::write_pretty(item).unwrap().replace(root.to_str().unwrap(), "ROOT");
             said.replace(id(item), "ID").replace(get_str(item, "evidence").unwrap(), "EVIDENCE")
         });
         let line = ran.said.lines().find(|line| line.starts_with("migrate run: ")).unwrap();

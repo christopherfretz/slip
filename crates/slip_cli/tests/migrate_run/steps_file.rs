@@ -741,7 +741,6 @@ fn wp952_a_declaration_without_a_record_is_not_checkable() {
         ("member", "neu", "struct S { int x(); int y(); };", "S::x y function", place),
         ("union", "old", "static union { int x; int z; };", "x y", "can be a data member"),
         ("lambda", "old", &format!("struct S {{ {lambda} int y(); }};"), "S::x y function", digest),
-        ("diagnosed", "old", "int x(); int z = nope;", "x y", "no declaration of 1 reader"),
     ] {
         let root = test_root(&format!("wp952-unrecorded-{tag}"));
         let main = format!(
@@ -771,6 +770,23 @@ fn wp1007_a_rename_of_what_the_extract_refuses_is_not_checked() {
     assert_eq!((text(item, "class"), text(item, "kind")), ("plan", "unit_unknown"));
     let why = "unit_unknown: ownership_unkeyed: made entity old::x at ";
     assert!(text(item, "message").starts_with(why), "{item:?}");
+    let unchecked = "the lines of the steps file could not be checked for this reader";
+    assert_eq!(text(item, "steps_file"), unchecked);
+}
+
+/// WP-1028 §2: the same where the front end does not parse the unit.
+#[test]
+fn wp1028_a_rename_of_what_a_unit_with_an_error_declares_is_not_checked() {
+    let main = "namespace old { int x(); int z = nope; int y(int) { return 0; } }\n\
+                namespace old { int moves() { return 0; } }\n\
+                int main() { return old::moves(); }\n";
+    let root = test_root("wp1028-unrecorded-diagnosed");
+    let [item] = &renaming(&root, "c++20", main).refused("rename old::x y\n")[..] else {
+        panic!("not one item")
+    };
+    assert_eq!((text(item, "class"), text(item, "kind")), ("plan", "unit_not_parsed"));
+    let why = "m.cpp:1:34: use of undeclared identifier 'nope'";
+    assert_eq!(text(item, "message"), format!("this unit did not parse: {why}"));
     let unchecked = "the lines of the steps file could not be checked for this reader";
     assert_eq!(text(item, "steps_file"), unchecked);
 }
