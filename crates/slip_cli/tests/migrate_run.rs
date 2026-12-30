@@ -79,7 +79,7 @@ fn run_slip_switched(
     harness: Option<&str>,
     friend_lines: Option<&str>,
 ) -> (i32, String, String) {
-    let args = &back_out::given(args);
+    let args = &back_out::given(&one_pass::given(args));
     refused::run(args, |args| run_slip_once(args, harness, friend_lines))
 }
 
@@ -3533,6 +3533,8 @@ mod wp636_rejected_readers;
 
 #[path = "migrate_run/one_loop.rs"]
 mod one_loop;
+#[path = "migrate_run/one_pass.rs"]
+mod one_pass;
 #[path = "migrate_run/outcome_digest.rs"]
 mod outcome_digest;
 #[path = "migrate_run/wp636_stays.rs"]
