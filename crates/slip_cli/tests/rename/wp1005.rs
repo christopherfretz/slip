@@ -523,9 +523,11 @@ fn wp1005_a_file_of_one_rename_is_the_single_form() {
     };
     let t = case.tree("both");
     t.write("renames.txt", "\n# one\nrename n::Alpha First class # the class\n");
+    // `--quiet`: the lines that say where a run is carry seconds and sizes, which differ
+    // between two runs; all else on standard error is compared.
     let run = |store: &str, names: &[&str]| {
         let mut args = vec!["rename", "--db", "cdb.json", "--store", store, "--owned", "src"];
-        args.extend(["-j", "2", "--patch", "out.patch", "--relative-to", "."]);
+        args.extend(["-j", "2", "--patch", "out.patch", "--relative-to", ".", "--quiet"]);
         args.extend(names);
         let out = t.slip(&args);
         assert_eq!(out.code(), Some(0), "{out:?}");

@@ -89,7 +89,7 @@ fn run_slip_once(
     friend_lines: Option<&str>,
 ) -> (i32, String, String) {
     let mut cmd = proc::program(slip_bin());
-    cmd.args(args);
+    cmd.args(run_progress::given(args));
     cmd.env_remove("SLIP_HARNESS");
     // The refusal-chain census is off unless a test turns it on
     // (`migrate_run/requal_chains.rs`).
@@ -3888,6 +3888,8 @@ mod printed_name_spaces;
 mod refused_units;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
+#[path = "migrate_run/run_progress.rs"]
+mod run_progress;
 #[path = "migrate_run/spelling_query.rs"]
 mod spelling_query;
 #[path = "migrate_run/static_init_5584.rs"]

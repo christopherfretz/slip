@@ -1344,7 +1344,7 @@ fn execute_run(
     }
     let m_out = slip_run::output_child(&mut m_cmd)
         .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
-    let stderr = String::from_utf8_lossy(&m_out.stderr);
+    let stderr = without_progress(&String::from_utf8_lossy(&m_out.stderr));
     if m_out.status.code() == Some(2)
         && stderr.starts_with("slip: migrate run: fold: unlisted_declaring_file:")
     {
@@ -4396,6 +4396,12 @@ pub(crate) fn git_kiln_pin(repo: &Path) -> String {
         }
     }
     "unknown".to_owned()
+}
+
+/// What a run says on standard error without the lines that tell how far it is
+/// (WP-1009). Those are in `run.log` of its rounds directory.
+fn without_progress(stderr: &str) -> String {
+    stderr.split_inclusive('\n').filter(|line| !line.starts_with("slip: [")).collect()
 }
 
 /// Formats the current UTC wall clock as `YYYY-MM-DDTHH:MM:SSZ` using Howard

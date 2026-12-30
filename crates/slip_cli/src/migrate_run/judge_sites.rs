@@ -770,6 +770,14 @@ impl Offers {
             asked.push((observer, sites.iter().map(at).collect()));
             wanted.push(sites);
         }
+        let of = "definition sets, re-read";
+        slip_exec::progress::next(of);
+        slip_exec::progress::begin(&format!("{of} #"), asked.len(), "readers");
+        slip_exec::progress::note(|| {
+            let affected = affected.len();
+            let sites: usize = wanted.iter().map(BTreeSet::len).sum();
+            format!("for units that stay: {affected} readers affected, {sites} sites to look up")
+        });
         let mut rechecked = Rechecked { keys: Vec::new() };
         if asked.is_empty() {
             return Ok(rechecked);
