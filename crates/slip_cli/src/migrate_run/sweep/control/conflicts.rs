@@ -1550,10 +1550,11 @@ impl Judged<'_> {
         out
     }
 
-    /// What the front end says at the place of a `spelling` item in the last image.
+    /// What the front end says at the place of a `spelling` item in the last image that
+    /// asked there.
     fn front_end_words(&self, item: &Item) -> Option<Vec<Value>> {
         let of = self.front_end.filter(|_| item.row.class == Class::Spelling)?;
-        let (row, said) = (&item.row, &self.m.front_end);
+        let row = &item.row;
         let place = match &row.at {
             Some(At::Offset(path, lo)) => Some((self.root.whole(path), *lo)),
             _ => None,
@@ -1561,12 +1562,7 @@ impl Judged<'_> {
         let here = |at: &Site| {
             row.sites.contains(at) || place.as_ref().is_some_and(|(path, lo)| covers(at, path, *lo))
         };
-        let mut words = BTreeSet::new();
-        for (at, answers) in said.at.iter().filter(|(at, _)| here(at)) {
-            words.extend(of.words(Some(at), answers));
-        }
-        let nowhere = place.as_ref().and_then(|place| said.nowhere.get(place));
-        words.extend(nowhere.into_iter().flat_map(|answers| of.words(None, answers)));
+        let words = of.last_words(here, place.as_ref());
         Some(words.into_iter().map(|word| Value::Str(word.into())).collect())
     }
 
@@ -2027,13 +2023,16 @@ pub(super) enum Applied {
     Wrong(Listed, String),
 }
 
-/// How many items of a list have each word of the front end.
+/// How many items of a list have each word of the front end: one with two words is
+/// counted for both, and one where no image asked as `not_asked`.
 pub(super) fn front_end_words(list: &Value) -> BTreeMap<String, u64> {
     let items = list.get("items").and_then(Value::as_array).into_iter().flatten();
-    let words = items.filter_map(|item| item.get("front_end")?.as_array()).flatten();
     let mut out = BTreeMap::new();
-    for word in words.filter_map(Value::as_str) {
-        *out.entry(word.to_owned()).or_default() += 1;
+    for words in items.filter_map(|item| item.get("front_end")?.as_array()) {
+        let none = words.is_empty().then_some("not_asked");
+        for word in words.iter().filter_map(Value::as_str).chain(none) {
+            *out.entry(word.to_owned()).or_default() += 1;
+        }
     }
     out
 }

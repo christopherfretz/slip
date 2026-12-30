@@ -99,6 +99,8 @@ struct Place {
     left: VecDeque<Text>,
     /// Why nothing was given at the last look with the bytes of the plan there.
     fell_back: Option<&'static str>,
+    /// Another place of the name had no text then, or this one had none and another had.
+    partial: bool,
 }
 
 #[derive(Default)]
@@ -110,6 +112,8 @@ pub(super) struct FrontEnd {
     /// The texts that each image has, and the names that it refutes.
     images: BTreeMap<protocol::ImageId, BTreeSet<(Site, usize)>>,
     judged: BTreeMap<protocol::ImageId, BTreeSet<Site>>,
+    /// The answers of the last image that asked at each place.
+    asked: Said,
 }
 
 impl FrontEnd {
@@ -141,10 +145,25 @@ impl FrontEnd {
 
     pub fn judged(&mut self, image: protocol::ImageId, m: &Measured) {
         self.judged.insert(image, refuted(m));
+        self.asked.at.extend(m.front_end.at.clone());
+        self.asked.nowhere.extend(m.front_end.nowhere.clone());
+    }
+
+    /// The words of the last image that asked at a place for which `here` holds, or at
+    /// `nowhere`. None if no image did.
+    pub fn last_words(
+        &self,
+        here: impl Fn(&Site) -> bool,
+        nowhere: Option<&(Vec<u8>, u64)>,
+    ) -> BTreeSet<&'static str> {
+        let at = self.asked.at.iter().filter(|(at, _)| here(at));
+        let at = at.flat_map(|(at, answers)| self.words(Some(at), answers));
+        let nowhere = nowhere.and_then(|place| self.asked.nowhere.get(place));
+        at.chain(nowhere.into_iter().flat_map(|answers| self.words(None, answers))).collect()
     }
 
     /// The words of what the front end says at `at`, and why nothing came of a list.
-    pub fn words(&self, at: Option<&Site>, answers: &Answers) -> BTreeSet<&'static str> {
+    fn words(&self, at: Option<&Site>, answers: &Answers) -> BTreeSet<&'static str> {
         let given = at.and_then(|at| self.places.get(at)).is_some_and(|p| !p.given.is_empty());
         let word = |answer: &Answer| match answer {
             Answer::NotAsked(why) => why.word(),
@@ -183,6 +202,11 @@ impl FrontEnd {
                 Some(why) => uses.fell_back.insert(at.clone(), why),
                 None => uses.fell_back.remove(at),
             };
+            if place.partial {
+                uses.partial_name.insert(at.clone());
+            } else {
+                uses.partial_name.remove(at);
+            }
         }
     }
 }
@@ -235,75 +259,166 @@ impl Engine<'_, '_> {
         units.map(|unit| unit.deltas.clone()).collect()
     }
 
-    /// The next text of the front end for each refuted name, one unit each. As for the
-    /// other spellings of kept names, half of the judgments are for what goes on without.
+    /// The next text of the front end for each refuted name. A name whose places do not all
+    /// have one gets none ([`whole_names`]). As for the other spellings of kept names, half
+    /// of the judgments are for what goes on without.
     pub(super) fn next_of_front_end(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
-    ) -> Result<Vec<Unit>> {
+    ) -> Result<Texts> {
         if !self.basis.args.spelling_query.uses() {
-            return Ok(Vec::new());
+            return Ok(Texts::default());
         }
         m.frame.restore(self.p);
         self.front_end.nowhere.extend(m.front_end.nowhere.keys().cloned());
-        let mut wanted = Vec::new();
+        let mut names = Names::new();
         for at in refuted(m) {
-            // A place where nothing was asked is looked at only while a text stands.
+            // A place where nothing was asked is looked at only while a text stands. It is
+            // a place of its name all the same.
             let stands = self.front_end.stands(&self.p.ladders, &at).is_some();
             let answers = m.front_end.at.get(&at);
-            if !stands && answers.is_none() {
-                continue;
-            }
+            let looked_at = stands || answers.is_some();
             // Without an offer no reader says what the name is to bind.
-            let Some((base, _)) = self.group(&at)? else {
-                if let Site::Range(r) = &at {
+            let Some((base, key)) = self.group(&at)? else {
+                if let Site::Range(r) = &at
+                    && looked_at
+                {
                     self.front_end.nowhere.insert((r.path.clone(), r.lo));
                 }
                 continue;
             };
+            let name = names.entry(key).or_default();
+            if !looked_at {
+                name.insert(at, VecDeque::new());
+                continue;
+            }
             let mut place = self.front_end.places.remove(&at).unwrap_or_default();
             let next = next_texts(&self.p.ladders, &m.image, answers, &at, &base, &mut place);
             let next = if self.late_is_over() { next.and(Err("judgments")) } else { next };
-            place.fell_back = match next.as_ref().err() {
+            if next.as_ref().err() == Some(&"not_at_base") {
                 // Another spelling stands there since, because of the first reason.
-                Some(&"not_at_base") => place.fell_back.or(Some("not_at_base")),
-                why => why.copied(),
-            };
+                let first = place.fell_back.is_some() || place.partial;
+                place.fell_back = place.fell_back.or((!first).then_some("not_at_base"));
+            } else {
+                place.fell_back = next.as_ref().err().copied();
+                place.partial = false;
+            }
             let ladders = &self.p.ladders;
             let steps = next.unwrap_or_default().into_iter();
             let steps = steps.map(|text| (step(ladders, &at, &text.rung), at.clone(), text.rung));
-            wanted.push(steps.filter(|(delta, ..)| ledger.available(delta)).collect());
+            name.insert(at.clone(), steps.filter(|(delta, ..)| ledger.available(delta)).collect());
             self.front_end.places.insert(at, place);
         }
-        self.propose_texts(m, wanted)
+        self.texts(m, names)
     }
 
-    fn propose_texts(&mut self, m: &Measured, wanted: Vec<VecDeque<Step>>) -> Result<Vec<Unit>> {
-        for (delta, at, rung) in wanted.iter().flatten() {
+    fn texts(&mut self, m: &Measured, mut names: Names) -> Result<Texts> {
+        for (delta, at, rung) in names.values().flat_map(BTreeMap::values).flatten() {
             self.steps.insert(delta.clone(), (at.clone(), rung.clone()));
             self.front_end.steps.insert(delta.clone());
         }
-        let (taken, left) = fit(wanted, |steps| {
-            self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
-            Ok(self.prepare(None)?.err().map(|refused| refused.why))
-        })?;
-        let left = left.into_iter().map(|(step, why)| (step, Some(why)));
-        let all = left.chain(taken.iter().cloned().map(|step| (step, None)));
-        for ((delta, at, rung), why) in all {
-            if let Some(place) = self.front_end.places.get_mut(&at) {
-                let given = place.left.iter().find(|text| text.rung == rung).cloned();
-                place.given.extend(given.map(|text| Text { proposed: why.is_none(), ..text }));
+        loop {
+            self.without_texts(whole_names(&mut names));
+            let wanted = names.values().flat_map(BTreeMap::values).cloned().collect();
+            let (taken, left) = fit(wanted, |steps| {
+                self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
+                Ok(self.prepare(None)?.err().map(|refused| refused.why))
+            })?;
+            for ((delta, at, rung), why) in left {
+                self.given(&at, &rung, false);
+                for steps in names.values_mut().filter_map(|places| places.get_mut(&at)) {
+                    steps.retain(|(of, ..)| *of != delta);
+                }
+                self.unavailable.insert(delta, why);
             }
-            self.unavailable.extend(why.map(|why| (delta, why)));
+            // No image can hold any text of some place: its name has none.
+            if names.values().all(|places| places.values().all(|steps| !steps.is_empty())) {
+                return Ok(Texts { steps: taken, names: names.into_keys().collect() });
+            }
         }
-        if !taken.is_empty() {
-            // The next image is not that of the last choice of the groups.
-            m.frame.restore(self.p);
-            self.read_trial();
-        }
-        Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect())
     }
+
+    /// The units that write these texts, one for each place. If a refuted name has none,
+    /// it takes the step that it has without the option in the same image, and all is one
+    /// unit: an image with a part of it can have an error that is at no name, and then
+    /// nothing would lead to the rest. None if `others` have a step, which go before those
+    /// of kept names, or if no image can hold all of it.
+    pub(super) fn propose_texts(
+        &mut self,
+        m: &Measured,
+        texts: Texts,
+        others: bool,
+    ) -> Result<Vec<Unit>> {
+        m.frame.restore(self.p);
+        // The next image is not that of the last choice of the groups.
+        self.read_trial();
+        let beside = self.choices(m, &texts.names)?;
+        let beside: Vec<_> = beside.into_iter().filter(|steps| !steps.is_empty()).collect();
+        let alone = beside.is_empty();
+        if !alone && others {
+            return Ok(Vec::new());
+        }
+        let (taken, left) = self.fit_choices(m, &texts.steps, beside)?;
+        if !left.is_empty() {
+            self.without_texts(texts.steps.into_iter().map(|(_, at, _)| at));
+            return Ok(Vec::new());
+        }
+        for (_, at, rung) in &texts.steps {
+            self.given(at, rung, true);
+        }
+        let units = texts.steps.iter().map(|(delta, at, _)| m.unit(delta.clone(), at));
+        if alone {
+            return Ok(units.collect());
+        }
+        let mut whole = self.choice(m, taken);
+        units.for_each(|unit| late::add(&mut whole, unit));
+        self.late.beside = true;
+        Ok(vec![whole])
+    }
+
+    /// Notes that these places get no text because of another one.
+    fn without_texts(&mut self, places: impl IntoIterator<Item = Site>) {
+        for at in places {
+            self.front_end.places.entry(at).or_default().partial = true;
+        }
+    }
+
+    /// Notes that a text was tried at its place: an image is asked for with it, or none can
+    /// hold it.
+    fn given(&mut self, at: &Site, rung: &Rung, proposed: bool) {
+        if let Some(place) = self.front_end.places.get_mut(at) {
+            let given = place.left.iter().find(|text| text.rung == *rung).cloned();
+            place.given.extend(given.map(|text| Text { proposed, ..text }));
+        }
+    }
+}
+
+/// A text for each refuted place of some names.
+#[derive(Default)]
+pub(super) struct Texts {
+    pub steps: Vec<Step>,
+    names: BTreeSet<Digest>,
+}
+
+/// The texts that are left for the refuted places of each name. A name is the entity that
+/// its places have to bind, as in the groups of the other spellings (`late`).
+type Names = BTreeMap<Digest, BTreeMap<Site, VecDeque<Step>>>;
+
+/// Leaves only the names that have a text at each place: a kept name is written by the
+/// front end at all of its refuted places or at none, since an image with some of them
+/// can have an error that is at no name, which nothing cures. The places of those that
+/// had some.
+fn whole_names(names: &mut Names) -> Vec<Site> {
+    let mut partial = Vec::new();
+    names.retain(|_, places| {
+        let without = places.values().filter(|steps| steps.is_empty()).count();
+        if 0 < without && without < places.len() {
+            partial.extend(places.keys().cloned());
+        }
+        without == 0
+    });
+    partial
 }
 
 /// The texts that are left for a place, at most [`TRIES`] with those that it had.

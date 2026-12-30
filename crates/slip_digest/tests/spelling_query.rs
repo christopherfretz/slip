@@ -67,6 +67,7 @@ fn ask_with(
         .unwrap();
     let (text, marks) = unmark(text);
     std::fs::write(dir.join("m.cpp"), &text).unwrap();
+    std::fs::write(dir.join("front.inc"), "lib::\n").unwrap();
     let words = ["clang++", "-std=c++20", "-c", "m.cpp"];
     let observer = Observer {
         id: Digest([5; 32]),
@@ -339,6 +340,18 @@ namespace a { namespace lib { int f(int); } int f(int); }
         assert!(text[hi as usize..].starts_with('f'), "{inside}");
         assert_eq!(list.site.written_components > 0, lo < hi, "{inside}");
     }
+}
+
+/// The qualifier is the text of an included file, and the name is not. No bytes of the
+/// file of the name are what a text would replace.
+#[test]
+fn wp987_a_qualifier_of_another_file_has_no_range() {
+    let text = "namespace lib { int f(int); }
+namespace a { namespace lib { int f(int); } int g() { return
+#include \"front.inc\"
+«f»(1); } }\n";
+    let list = listed_at_the_last(text, "lib::f(int)");
+    assert_eq!((list.site.written_components, list.written), (1, None));
 }
 
 /// The list of the one name of `text`, which may have an error.

@@ -146,22 +146,31 @@ pub(super) struct Uses {
     pub unread: u64,
     /// Why a place was given no text at the last look.
     pub fell_back: BTreeMap<Site, &'static str>,
+    /// Places of a name that got no text because one of them had none.
+    pub partial_name: BTreeSet<Site>,
     /// Refuted names that no site with an offer has.
     pub no_site: BTreeSet<(Vec<u8>, u64)>,
-    /// How many `spelling` items of the list have each word.
+    /// How many `spelling` items of the list have each word. One with two is counted for
+    /// each, and one with none as `not_asked`.
     pub gaps_by_word: BTreeMap<String, u64>,
 }
 
 impl Uses {
+    /// How many places had no text for this reason.
+    pub fn fell_back(&self, why: &str) -> u64 {
+        let places = match why {
+            "no_site" => self.no_site.len(),
+            "partial_name" => self.partial_name.len(),
+            why => self.fell_back.values().filter(|of| **of == why).count(),
+        };
+        places as u64
+    }
+
     fn json(&self) -> Value {
         let words = |of: &BTreeMap<&'static str, u64>| {
             json_obj(of.iter().map(|(word, n)| (*word, json_u64(*n))).collect())
         };
         let refuted = self.refuted_by_calibration.values().sum::<u64>();
-        let fell_back = |why| match why {
-            "no_site" => self.no_site.len() as u64,
-            why => self.fell_back.values().filter(|of| **of == why).count() as u64,
-        };
         let reasons = [
             "no_list",
             "no_usable",
@@ -171,6 +180,7 @@ impl Uses {
             "not_at_base",
             "tries",
             "judgments",
+            "partial_name",
         ];
         let gaps = self.gaps_by_word.iter().map(|(word, n)| (word.clone(), json_u64(*n)));
         json_obj(vec![
@@ -183,7 +193,9 @@ impl Uses {
             ("refuted_by_proved", words(&self.refuted_by_proved)),
             (
                 "fell_back",
-                json_obj(reasons.into_iter().map(|why| (why, json_u64(fell_back(why)))).collect()),
+                json_obj(
+                    reasons.into_iter().map(|why| (why, json_u64(self.fell_back(why)))).collect(),
+                ),
             ),
             ("gaps_by_word", Value::Object(gaps.collect())),
         ])

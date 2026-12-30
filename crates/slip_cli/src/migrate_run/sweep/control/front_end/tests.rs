@@ -147,6 +147,117 @@ fn wp987_a_text_replaces_the_range_and_nothing_else() {
     assert_eq!((bytes(14, 21), bytes(15, 23)), (None, None));
 }
 
+/// The bytes in front of the site are written by another edit. A range that starts in
+/// them is not inside the site, though its start has a place before the edits that is.
+#[test]
+fn wp987_a_range_that_starts_in_the_edit_before_the_site_gives_nothing() {
+    let (mut image, at) = moved();
+    image.files[0].spans = vec![OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 15 }];
+    assert_eq!(blame::before(&image, FILE, 12), 10);
+    let bytes = |lo| {
+        let said = (Calibration::Agrees, Proved::Entity);
+        let of = Offered { text: text(1, true, &["util"]), range: (lo, 21), said };
+        replaced(&image, &at, b"util::f", &of)
+    };
+    assert_eq!(bytes(15).as_deref(), Some(&b"::util::f"[..]));
+    assert_eq!(bytes(12), None);
+}
+
+/// `spec/landed/migrate/WP-987.md` §2: a text that is what the place has is not proposed.
+#[test]
+fn wp987_the_text_that_the_place_has_is_not_proposed() {
+    let (image, at) = moved();
+    let mut proposals = Proposals::default();
+    proposals.observe(at.clone(), &[Digest([1; 32])], Reason::None);
+    let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+    let mut qualified = list(21, &[text(1, false, &["util"]), text(1, true, &["util"])]);
+    qualified.site.written_components = 1;
+    qualified.written = Some((15, 21));
+    let answers = answers(vec![Answer::Listed(qualified)]);
+    let mut place = Place::default();
+    let next = next_texts(&ladders, &image, Some(&answers), &at, b"util::f", &mut place).unwrap();
+    let next: Vec<_> = next.into_iter().map(|text| text.rung).collect();
+    assert_eq!(next, [given(b"::util::f").rung]);
+}
+
+/// `spec/landed/migrate/WP-987.md` §2. Two places of one name: a text of the front end
+/// stands at the first, and nothing of the second has a spelling left. That one gets its
+/// text back, and the first keeps what it has.
+#[test]
+fn wp987_a_text_that_holds_stays_when_the_name_goes_back() {
+    use super::super::tests::{at, kept_names, measured, with_groups};
+    let mut p = kept_names();
+    let text = given(b"x::f");
+    assert!(p.ladders.choose_late(&at(10), &text.rung));
+    let other = Rung::replace(vec![Piece::Literal(b"a::f".to_vec())]);
+    assert!(p.ladders.retry(&at(30), &other));
+    let m = measured(&p, &[at(30)], &[]);
+    with_groups(p, |engine| {
+        let place = Place { given: vec![text], ..Place::default() };
+        engine.front_end.places.insert(at(10), place);
+        let unit = engine.back(&m, &protocol::Ledger::default()).unwrap().unwrap();
+        let back: Vec<_> = unit.deltas.iter().map(|delta| engine.steps[delta].clone()).collect();
+        assert_eq!(back, [(at(30), Rung::Base)]);
+    });
+}
+
+/// `spec/landed/migrate/WP-987.md` §4: a refuted name that no site with an offer has.
+#[test]
+fn wp987_a_refuted_name_without_a_site_is_counted() {
+    use super::super::tests::{measured, with_engine_over};
+    crate::migrate_run::judge::tests::with_basis("wp987-no-site", |basis| {
+        let mut args = basis.args.clone();
+        args.spelling_query = crate::args::SpellingQuery::Use;
+        let basis = Basis { args: &args, ..*basis };
+        let p = Projection::default();
+        let mut m = measured(&p, &[], &[]);
+        let said = answers(vec![Answer::NotAsked(NotAsked::NoRow)]);
+        m.front_end.nowhere.insert((FILE.to_vec(), 7), said);
+        with_engine_over(&basis, &[], p, &|_, _| panic!("no image is built"), |engine| {
+            let ledger = protocol::Ledger::default();
+            assert!(engine.next_of_front_end(&m, &ledger).unwrap().steps.is_empty());
+            let mut uses = spelling_query::Uses::default();
+            engine.front_end.count(Some(&m), &mut uses);
+            assert_eq!(uses.no_site, BTreeSet::from([(FILE.to_vec(), 7)]));
+            assert_eq!(uses.fell_back("no_site"), 1);
+        });
+    });
+}
+
+/// `spec/landed/migrate/WP-987.md` §3: the words at a place are those of the last image
+/// that asked there. There are none only if no image did.
+#[test]
+fn wp987_the_words_are_of_the_last_image_that_asked() {
+    let (_, at) = moved();
+    let image = |n| protocol::ImageId { overlay: [n; 32], declared: [0; 32], plan: [0; 32] };
+    let mut front = FrontEnd::default();
+    let mut judge = |n, answer: Option<Answer>| {
+        let mut m = super::super::tests::measured(&Projection::default(), &[], &[]);
+        m.front_end.at.extend(answer.map(|answer| (at.clone(), answers(vec![answer]))));
+        front.judged(image(n), &m);
+        front.last_words(|of| *of == at, None).into_iter().collect::<Vec<_>>()
+    };
+    assert!(judge(1, None).is_empty());
+    let refused = Refusal { word: RefusalWord::MacroBody, disproofs: vec![] };
+    assert_eq!(judge(2, Some(Answer::Refused(refused))), ["MacroBody"]);
+    assert_eq!(judge(3, None), ["MacroBody"]);
+    let listed = Answer::Listed(list(15, &paths(&["a"])));
+    assert_eq!(judge(4, Some(listed)), ["no_usable_candidate"]);
+    assert_eq!(judge(5, None), ["no_usable_candidate"]);
+    assert!(front.last_words(|of| *of != at, Some(&(FILE.to_vec(), 10))).is_empty());
+}
+
+/// `spec/landed/migrate/WP-987.md` §4: an item is counted once for each of its words, and
+/// one without a word as `not_asked`. An item of another kind has no such field.
+#[test]
+fn wp987_an_item_is_counted_for_each_of_its_words() {
+    let list = br#"{"items":[{"front_end":["MacroBody","no_row"]},{"front_end":["no_row"]},
+        {"front_end":[]},{"kind":"rejected"}]}"#;
+    let words = conflicts::front_end_words(&slip_model::json::parse(list).unwrap());
+    let words: Vec<_> = words.iter().map(|(word, n)| (&**word, *n)).collect();
+    assert_eq!(words, [("MacroBody", 1), ("no_row", 2), ("not_asked", 1)]);
+}
+
 /// `spec/landed/migrate/WP-987.md` §2: at most four texts at one place, each once, and
 /// none where the ladder has left its base for another spelling.
 #[test]

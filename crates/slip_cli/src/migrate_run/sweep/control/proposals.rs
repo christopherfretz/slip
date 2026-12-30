@@ -112,10 +112,14 @@ impl Engine<'_, '_> {
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
         let texts = self.next_of_front_end(m, ledger)?;
-        if !texts.is_empty() {
-            return Ok(texts);
-        }
         let wanted = self.wanted(m, ledger);
+        if !texts.steps.is_empty() {
+            let others = wanted.iter().any(|steps| !steps.is_empty());
+            let units = self.propose_texts(m, texts, others)?;
+            if !units.is_empty() {
+                return Ok(units);
+            }
+        }
         let (taken, left) = fit(wanted, |steps| {
             self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
             Ok(self.prepare(None)?.err().map(|refused| refused.why))
@@ -138,7 +142,7 @@ fn refuted(m: &Measured) -> BTreeSet<Site> {
 }
 
 /// The steps to try, and those no image can take, with the reason.
-type Fit<S> = (Vec<S>, Vec<(S, String)>);
+pub(super) type Fit<S> = (Vec<S>, Vec<(S, String)>);
 
 /// Take the first step of each site that an image can hold together with
 /// those taken before it. `refused` answers for a set of steps. The usual
