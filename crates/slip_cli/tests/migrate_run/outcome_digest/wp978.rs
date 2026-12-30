@@ -260,7 +260,7 @@ int main() { return ag() - 1 + acme::there(); }\n";
             vec![("lib.h", lib), ("m.cpp", inside)],
             "source",
             "different",
-            "2 live row(s) are not equal, first declared `alias_v` added",
+            "2 live row(s) are not equal, first declared `alias_v` added; the records accept this reader",
         ),
         (
             "alias",

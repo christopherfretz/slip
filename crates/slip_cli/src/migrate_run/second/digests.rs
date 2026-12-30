@@ -115,6 +115,14 @@ impl TextClass {
         (!rows.is_empty()).then_some(if name { Self::Name } else { Self::Spelled })
     }
 
+    /// The component of the digest.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Name => "name_text",
+            Self::Spelled => "spelled_text",
+        }
+    }
+
     /// Whether a text of the class differs in `row`.
     pub fn is_in(self, row: &OutcomeRow) -> bool {
         match self {

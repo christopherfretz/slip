@@ -13,6 +13,10 @@ const FINDS: &str = "a name of it finds another entity";
 const UNLISTED: &str = "not every row of it is recorded";
 const IMAGE: &str = "the image is refused for more than its readers";
 
+/// A reader that is accepted for the texts in its digest, their class, and the rows of the
+/// records that refuse it.
+pub(super) type InCore = (Digest, TextClass, BTreeSet<Refusing>);
+
 impl Judged<'_> {
     /// What verify's records may have against a reader that its digest accepts, equal or
     /// for its texts (`spec/landed/migrate/WP-990.md` §1): rows of the class `proof` alone.
@@ -108,7 +112,8 @@ impl Judged<'_> {
         let mut by_rule = waive::by_rule(texts.into_iter());
         // With nobody else against it the image has to be one that could be published.
         let of_texts = by_rule.readers();
-        self.list_overruled(&mut out, &of_texts, refusing);
+        refusing.retain(|reader, _| of_texts.contains(reader));
+        self.list_overruled(&mut out, refusing);
         let is = |reader: &Digest| out.is(*reader) || of_texts.contains(reader);
         let left = !refused.iter().all(is);
         let but_for = self.m.but_for.as_ref().filter(|_| agree);
@@ -123,17 +128,31 @@ impl Judged<'_> {
         Ok((out, by_rule))
     }
 
+    /// The refused readers that are accepted for the texts in their digests, with the class
+    /// of these (WP-984): without a line, or by `line`. Each by itself, so also in an image
+    /// that another reader or something else holds back. With the rows of the records that
+    /// each is accepted over (WP-990).
+    pub fn in_core(&self, line: Option<&ClassWaiver>) -> Result<Vec<InCore>> {
+        let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
+        let mut out = Vec::new();
+        for reader in self.refused() {
+            let Some((.., rows)) = self.changed_texts(reader, &index)? else { continue };
+            let class = waive::class_of(reader, &self.said_of(reader, false), true, line);
+            out.extend(class.map(|class| (reader, class, rows)));
+        }
+        Ok(out)
+    }
+
     /// Adds to `out` those of `accepted`, which are accepted for their texts, that verify's
-    /// records refuse, each with its `rows` (WP-990). One of which they only leave rows
+    /// records refuse, each with its rows (WP-990). One of which they only leave rows
     /// undecided is not of them, as where the digest is equal.
-    fn list_overruled(
+    pub(super) fn list_overruled(
         &self,
         out: &mut Overruled,
-        accepted: &BTreeSet<Digest>,
-        rows: BTreeMap<Digest, BTreeSet<Refusing>>,
+        accepted: impl IntoIterator<Item = (Digest, BTreeSet<Refusing>)>,
     ) {
-        for (id, rows) in rows {
-            if accepted.contains(&id) && !rows.is_empty() {
+        for (id, rows) in accepted {
+            if !rows.is_empty() {
                 out.accepted.insert(id, (self.main(&id), rows));
                 out.for_texts.insert(id);
             }
@@ -147,13 +166,10 @@ impl Judged<'_> {
         accepted: &waive::Accepted,
     ) -> Result<()> {
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
-        let readers: BTreeSet<_> = accepted.by_texts().collect();
-        let mut rows = BTreeMap::new();
-        for &reader in &readers {
+        for reader in accepted.by_texts() {
             let texts = self.changed_texts(reader, &index)?;
-            rows.extend(texts.map(|(.., rows)| (reader, rows)));
+            self.list_overruled(out, texts.map(|(.., rows)| (reader, rows)));
         }
-        self.list_overruled(out, &readers, rows);
         Ok(())
     }
 

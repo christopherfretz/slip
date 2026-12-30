@@ -68,6 +68,9 @@ struct Asked {
     end: End,
     /// Whether verify's list has the reader still.
     unaccepted: bool,
+    /// Whether it is counted as one that verify's records accept and the digest is
+    /// against, and as one that it does not know.
+    told: [bool; 2],
     words: String,
 }
 
@@ -113,7 +116,12 @@ fn ask_of(
     } else {
         End::Compiled
     };
-    Asked { end, unaccepted: verdict.unaccepted.contains(&id), words: digests[&id].words() }
+    Asked {
+        end,
+        unaccepted: verdict.unaccepted.contains(&id),
+        told: [&settled.over_records, &settled.not_known].map(|of| of.contains(&id)),
+        words: digests[&id].words(),
+    }
 }
 
 /// Only `equal` accepts a reader, whether verify can decide it or not. Any
@@ -694,5 +702,47 @@ fn wp981_a_row_of_no_known_place_bars_the_line() {
         let how = (DigestUse::Only, true, false);
         let accepted = by_texts(&digest, how, Some(Left::Rows(&rows)), None);
         assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
+    }
+}
+
+/// The first two rows of the table of `spec/landed/migrate/WP-984.md` §1, by made answers:
+/// a reader that verify accepts and one that it cannot decide end alike. What the digest
+/// refuses of the first is counted, a difference apart from what is not known.
+#[test]
+fn wp984_the_digest_judges_where_it_speaks() {
+    use RowVerdict::{Added, Different, Equal, EqualInCore, Removed, Unknown};
+    // What the front end says of a unit whose variables start in another order.
+    let order = |unit, rows: &[RowVerdict]| OutcomeDigest {
+        reason: "init_order: the unit starts its variables in another order, or other ones".into(),
+        ..made(unit, rows)
+    };
+    let (different, unknown) = (Some(Kind::Different), Some(Kind::Unknown));
+    let cases = [
+        ("equal", equal(), None),
+        ("core", made(UnitVerdict::EqualInCore, &[EqualInCore]), different),
+        ("name_text without its line", core(&[NAME]), different),
+        ("different", made(UnitVerdict::Different, &[Different]), different),
+        ("added", made(UnitVerdict::Different, &[Equal, Added]), different),
+        ("removed", made(UnitVerdict::Different, &[Removed]), different),
+        ("order", order(UnitVerdict::EqualInCore, &[Equal]), different),
+        ("unknown", made(UnitVerdict::Unknown, &[Equal, Unknown]), unknown),
+        ("no unit", OutcomeDigest::unknown("source: UnitHasErrors"), unknown),
+        ("order and unknown", order(UnitVerdict::Unknown, &[Unknown]), unknown),
+    ];
+    for (what, said, refused) in cases {
+        for marked in [false, true] {
+            let at = format!("{what}, undecided: {marked}");
+            let ask = |uses, closed, hold| ask(&said, (uses, closed, hold), (marked, true));
+            let only = ask(DigestUse::Only, true, false);
+            assert_eq!(only.end, refused.map_or(End::Accepted, End::Refused), "{at}");
+            let told = [different, unknown].map(|kind| !marked && refused == kind);
+            assert_eq!(only.told, told, "{at}");
+            // The other ways tell nothing of it, and `first` asks the compiler.
+            let open = ask(DigestUse::Only, false, false);
+            assert_eq!(open.told, [false; 2], "{at}");
+            let first = ask(DigestUse::First, true, false);
+            let end = if refused.is_none() { End::Accepted } else { End::Compiled };
+            assert_eq!((first.end, first.told), (end, [false; 2]), "{at}");
+        }
     }
 }
