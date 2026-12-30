@@ -97,6 +97,22 @@ fn wp992_an_unplaced_unit_that_a_lookup_finds_is_listed() {
     let [gap] = &out.plan_gaps[..] else { panic!("{:?}", out.plan_gaps) };
     assert_eq!((gap.what, &gap.file, &gap.name), (GHOST, &None, &None));
     assert!(gap.words.contains("unit_unknown"), "{}", gap.words);
+    // A member that is no unit of its own has a name, and is not exported either.
+    let member = OwnershipEntry {
+        is_unit: false,
+        unit: Some(KNOWN),
+        ..owned(GHOST, KeyKind::Function, "legacy::K::m", false)
+    };
+    let entities = vec![owned(KNOWN, KeyKind::Class, "legacy::K", false), member];
+    let rows = vec![
+        OwnershipFact { entities, local: Vec::new() }.into_row(),
+        members_row(&[KNOWN]),
+        holds_row(vec![hold]),
+    ];
+    let out = fold_rows(rows, &mut options(true)).unwrap();
+    let [gap] = &out.plan_gaps[..] else { panic!("{:?}", out.plan_gaps) };
+    assert_eq!((gap.what, gap.name.as_deref()), (GHOST, Some("legacy::K::m")));
+    assert!(!out.stay_set.kept.contains(&GHOST));
 }
 
 /// A reader whose extract refused it, or that failed with `said`.

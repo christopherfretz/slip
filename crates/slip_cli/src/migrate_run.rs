@@ -5120,6 +5120,23 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// WP-992: one unit that the plan was made without is enough.
+    #[test]
+    fn wp992_no_image_of_a_plan_with_a_gap_may_be_written() {
+        let gap = |kind| PlanGap {
+            kind,
+            what: Digest([1; 32]),
+            name: None,
+            file: None,
+            words: String::new(),
+        };
+        for kind in [PlanGapKind::Observer, PlanGapKind::Stayer, PlanGapKind::Mover] {
+            assert!(!may_write(false, &[gap(kind)]), "{kind:?}");
+        }
+        assert!(may_write(false, &[]));
+        assert!(!may_write(true, &[]));
+    }
+
     #[test]
     fn wp511_replay_counts_only_imports_in_the_published_declaration() {
         let root = content_digest(b"legacy");
