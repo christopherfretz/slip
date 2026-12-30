@@ -176,3 +176,87 @@ fn row_of<'b>(
     }
     if names == 0 { Row::Open(NotAnswered::NoRow) } else { Row::Known(known) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ParseOptions;
+    use crate::case_scratch::Scratch;
+    use crate::tree::Tree;
+
+    /// The positions in the question of what is spelled, and of what is there for a tag.
+    type Said = Result<(Vec<usize>, Vec<usize>), NotAnswered>;
+
+    /// Asks for the movers `asked` in the names of `rows`, each by its plain name.
+    fn ask(tag: &str, source: &str, written: bool, asked: &[&str], rows: &[&str]) -> Vec<Said> {
+        let scratch = Scratch::in_test_root_or_temp(&format!("wp1004-deps-{tag}")).unwrap();
+        let tree = Tree::new(&scratch, "roots", &[("a.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("a.cpp", "c++20", &[]);
+        let options = ParseOptions { written, ..ParseOptions::default() };
+        let (_, ran) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0, "{tag}");
+                let ast = unit.ast();
+                let find = |name: &&str| {
+                    let named = |d: &DeclId| {
+                        let ident = ast.decls.get(*d).name().as_ident();
+                        ident.is_some_and(|n| n.as_str(ast.symbols()) == *name)
+                    };
+                    let d = ast.decls.ids().find(named).unwrap_or_else(|| panic!("no {name}"));
+                    ast.first(ast.described_template(d).unwrap_or(d))
+                };
+                let list: Vec<DeclId> = asked.iter().map(find).collect();
+                let question = Asked::new(ast, unit.sm(), &list);
+                let record = unit.name_dependencies().unwrap();
+                let at = |found: Vec<DeclId>| {
+                    found.iter().map(|d| list.iter().position(|l| l == d).unwrap()).collect()
+                };
+                rows.iter()
+                    .map(|row| record.named(find(row), &question))
+                    .map(|said| said.map(|n| (at(n.spelled), at(n.tag_only))))
+                    .collect()
+            })
+            .unwrap();
+        ran.unwrap()
+    }
+    const SOURCE: &str = "namespace n {
+        struct Arg {}; struct Other {};
+        struct [[gnu::abi_tag(\"t\")]] Tagged {};
+        template <class T> struct Box {};
+        void take(Box<Arg> *);
+        void plain(int);
+        Tagged result(Arg);
+        extern Tagged variable;
+        extern \"C\" void c_name(Arg);
+        inline auto deduced(Arg) { return 0; }
+    }";
+
+    /// `spec/landed/migrate/WP-1004.md` §1: declarations without a definition have a
+    /// row; a tag is told apart; a C name holds nothing.
+    #[test]
+    fn the_record_names_what_is_in_a_name() {
+        let rows = ["take", "plain", "result", "variable", "c_name", "deduced"];
+        let said = ask("names", SOURCE, true, &["Tagged", "Box", "Arg", "Other"], &rows);
+        assert_eq!(
+            said,
+            [
+                Ok((vec![1, 2], vec![])),
+                Ok((vec![], vec![])),
+                Ok((vec![2], vec![0])),
+                Ok((vec![], vec![0])),
+                Ok((vec![], vec![])),
+                Ok((vec![2], vec![])),
+            ]
+        );
+    }
+
+    /// §1: what the record does not have is not answered, and never "none".
+    #[test]
+    fn what_the_record_does_not_have_is_not_answered() {
+        let said = ask("open", SOURCE, false, &["Arg"], &["take", "c_name", "Other"]);
+        assert_eq!(
+            said,
+            [Err(NotAnswered::Attribution), Ok((vec![], vec![])), Err(NotAnswered::NoRow)]
+        );
+    }
+}

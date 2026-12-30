@@ -25,11 +25,16 @@ struct Answers {
 /// Moves `movers` of `legacy` to `acme` in `source` and asks for each of `staying`,
 /// named as `display_name` begins. The cross-check is on for every row.
 fn ask(tag: &str, source: &str, movers: &[&str], staying: &[&str]) -> Answers {
+    ask_with(tag, source, true, movers, staying)
+}
+
+/// [`ask`], where `written` says whether the front end keeps its record of names.
+fn ask_with(tag: &str, source: &str, written: bool, movers: &[&str], staying: &[&str]) -> Answers {
     let scratch = Scratch::in_test_root_or_temp(&format!("wp1004-{tag}")).unwrap();
     let tree = Tree::new(&scratch, "roots", &[("a.cpp", source.as_bytes())]).unwrap();
     let observer = tree.observer("a.cpp", "c++20", &[]);
     let mut options = ParseOptions::default();
-    options.written = true;
+    options.written = written;
     options.pp_record = true;
     let (_, ran) = tree
         .parse(&observer, &options, |unit| {
@@ -256,4 +261,36 @@ fn a_mover_in_one_name_is_tried_for_every_row() {
         got.rows,
         [said(&["legacy::Tag"]), said(&["legacy::Tag"]), said(&["legacy::Tag", "legacy::Other"])]
     );
+}
+
+/// §2: a row that the record does not answer is searched among all movers.
+#[test]
+fn a_row_without_an_answer_is_found_by_trial() {
+    let source = "namespace legacy {
+        struct Tag {}; struct A {}; struct B {};
+        void take(Tag, B);
+    }";
+    let movers = ["legacy::Tag", "legacy::A", "legacy::B"];
+    let got = ask_with("open", source, false, &movers, &["legacy::take"]);
+    assert!(got.whole);
+    let culprits = &["legacy::Tag", "legacy::B"];
+    assert_eq!(got.rows, [Said { open: vec!["attribution"], ..said(culprits) }]);
+}
+
+/// §2: a mover that is in a name only for its ABI tag is no culprit by that.
+#[test]
+fn a_mover_in_a_name_for_its_tag_is_no_culprit() {
+    let source = "namespace legacy {
+        struct [[gnu::abi_tag(\"t\")]] Tagged {}; struct Tag {};
+        Tagged result(Tag);
+        void take(Tagged);
+    }";
+    let got = ask(
+        "abi-tag",
+        source,
+        &["legacy::Tagged", "legacy::Tag"],
+        &["legacy::result", "legacy::take"],
+    );
+    assert!(got.whole);
+    assert_eq!(got.rows, [said(&["legacy::Tag"]), said(&["legacy::Tagged"])]);
 }
