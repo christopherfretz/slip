@@ -123,6 +123,33 @@ int main() { Counter c; legacy::proj::W w(c); w.write(1); return c.n == 1 ? 0 : 
 
 Run it once and write what you get; if it differs from the text above, write what you saw.
 
+### T12. `spec/landed/migrate/WP-996.md` section 2 (near line 43), the first line of `docs/wp/WP-996.md`, its PR text is left alone
+ONLY IF `spec/landed/migrate/WP-996.md` is on `origin/main` when you reach the texts (fetch; then merge
+`origin/main` into your branch as a merge commit). The sentences on a macro whose text names the moving
+namespace ("the image does not parse ... nothing is published ... one `spelling` item of kind
+`sema_undeclared_var_use`"; "is refused with a `spelling` item") hold only for the tested shape.
+Replacement for the spec's section 2; the WP file gets the same limit:
+
+> A macro whose text names the namespace that moves keeps that text, since no edit reaches it. Where no
+> namespace `legacy` is left in the image, the image does not parse where the macro is expanded, nothing
+> is published, and the list has an item of the class `spelling` with the place in the header and the
+> place of the expansion (`a_macro_that_names_the_moving_namespace_is_a_spelling_item`). Where a
+> `legacy` is left, the reader is judged as any other: a program whose macro names an entity that stays
+> was published, and one where another entity of that name is left had a `proof` item.
+
+### T13. `docs/wp/WP-996.md` near line 20 (the first limit), and the row of the spec's table for it
+Same condition as T12. False: "A unit whose own name the text of a read-only macro spells ... still
+stays, and the program is refused with one `spelling` item". Replacement:
+
+> A unit whose own name the text of a read-only macro spells still stays in `legacy`, a template as a
+> function. In an unnamed namespace, a program that calls it unqualified is refused with one `spelling`
+> item (a test holds it), and one that does not use it ends with the digest unknown
+> (`StayInUnnamedNamespace`). In a named namespace, the programs tried with non-dependent uses were
+> published, those uses requalified to `::legacy::`; a dependent call in a template (`fixed(T(3))`) was
+> refused with a `spelling` item (at `main` too).
+
+In the spec's table row ("refused, one `spelling` item") add "in an unnamed namespace, and used".
+
 ### T7. One reader for commands that differ in the output alone
 `spec/landed/migrate/WP-992.md`: keep the sentence that two commands of one file that differ only in
 `-o`, `--output=`, `-MF`, `-MT`, `-MQ`, `-MJ` are ONE reader and so one item (this was accepted).
