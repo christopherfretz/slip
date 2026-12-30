@@ -97,6 +97,19 @@ impl Judged<'_> {
         Ok((out, by_rule))
     }
 
+    /// The refused readers that are accepted for the texts in their digests, with the class
+    /// of these (WP-984): without a line, or by `line`. Each by itself, so also in an image
+    /// that another reader or something else holds back.
+    pub fn in_core(&self, line: Option<&ClassWaiver>) -> Vec<(Digest, TextClass)> {
+        let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
+        let of = |reader| {
+            let alone = self.changed_texts(reader, &index).is_some();
+            let class = waive::class_of(reader, &self.said_of(reader, false), alone, line)?;
+            Some((reader, class))
+        };
+        self.refused().into_iter().filter_map(of).collect()
+    }
+
     /// Every row for which verify refuses `reader`: the ones that it left undecided do
     /// not. The error says why they cannot all be named.
     fn refusing(&self, reader: Digest) -> Result<std::result::Result<BTreeSet<Refusing>, String>> {

@@ -20,11 +20,13 @@ use slip_exec::store::Store;
 use slip_kiln::unit_symbols::Family;
 use slip_model::formats::content_id;
 use slip_model::migrate::symbols::Owners;
-use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key};
+use slip_model::migrate::{
+    ClassWaiver, FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key,
+};
 use slip_model::outcome_digest::UnitVerdict;
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
-use slip_model::{Counter, Digest, Observer, Phase, Shard};
+use slip_model::{Counter, Digest, Observer, Phase, Plan, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, LITERAL_TABLE_COUNTER};
@@ -399,7 +401,9 @@ impl Covered {
 }
 
 /// Whether the digest judges a move: with `only`, in a closed world
-/// (`spec/landed/migrate/WP-984.md`).
+/// (`spec/landed/migrate/WP-984.md`). The one place that says it: whether the compilers of
+/// the readers are looked up, what becomes of a reader and what is reported ask here, each
+/// with the world of the plan ([`every_build_is_seen`]).
 fn digest_judges((uses, closed_world, _): (DigestUse, bool, bool)) -> bool {
     uses == DigestUse::Only && closed_world
 }
@@ -667,6 +671,8 @@ pub(super) struct Second {
     /// `--hold-unseen-rows`.
     hold: bool,
     digests: Use,
+    /// The line `waive-class name-text`, if there is one.
+    name_text: Option<ClassWaiver>,
 }
 
 fn main_of(observer: &Observer) -> String {
@@ -737,6 +743,7 @@ fn shard(
 /// Looks up the compiler of every command, before the run does any work.
 pub(super) fn judge(
     args: &MigrateRunArgs,
+    plan: &Plan,
     store: &Store,
     readers: (&[Observer], &[Outside]),
     err: &mut dyn Write,
@@ -755,7 +762,7 @@ pub(super) fn judge(
     };
     let dir = scratch.join("emitted");
     // Nobody asks the compiler of a reader then, so it need not be there (WP-984).
-    let judges = digest_judges((args.outcome_digest, args.closed_world, false));
+    let judges = digest_judges((args.outcome_digest, every_build_is_seen(plan), false));
     let idle = judges && !args.cross_check_compiled;
     Judge::with(dir, readers, (&args.compilers, idle), pool, limits, budget, &mut say)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
@@ -889,9 +896,10 @@ impl Second {
         ownership: &Ownership,
         entities: Entities,
         released: BTreeSet<Digest>,
-        (hold, digests): (bool, Use),
+        (hold, digests, name_text): (bool, Use, Option<ClassWaiver>),
     ) -> Self {
-        Self { judge, ownership: ownership.clone(), entities, released, hold, digests }
+        let ownership = ownership.clone();
+        Self { judge, ownership, entities, released, hold, digests, name_text }
     }
 
     /// Asks about the readers of an image that moves the units `movers`,
@@ -933,7 +941,7 @@ impl Second {
             readers.partition(|r| !refused.contains(&r.observer.id));
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
-        let closed_world = every_build_is_seen(basis);
+        let closed_world = every_build_is_seen(basis.plan);
         let mut digests = self.read_digests(basis, round, refused, verdict);
         let how = (self.digests.digest, closed_world, self.hold);
         let texts = spelled_texts(how, &digests.of, (readers.iter().chain(&against), &changed));
@@ -1142,6 +1150,12 @@ impl Second {
             // No option publishes a reader of which two judges say different things.
             if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);
+                // Nobody asks about it later, and its cell of the table is the same.
+                let texts = waive::Refused { judged: true, texts: of.texts, ..Default::default() };
+                let class = waive::class_of(*observer, &texts, true, self.name_text.as_ref());
+                if let (Some(decides), Some(class)) = (&mut said.decides, class) {
+                    decides.by_text(*observer, class);
+                }
                 continue;
             }
             let reader = basis.selected.iter().find(|o| o.id == *observer);
@@ -1390,8 +1404,8 @@ fn over_records(
 /// that the front end does not take holds the image by itself
 /// ([`Images::outside_passes`]); one that an option releases is no evidence
 /// for or against a reader, which is judged by its own code.
-fn every_build_is_seen(basis: &Basis<'_>) -> bool {
-    basis.plan.closed_world
+fn every_build_is_seen(plan: &Plan) -> bool {
+    plan.closed_world
 }
 
 impl Images {
@@ -1464,9 +1478,6 @@ impl Images {
             said.against.remove(&reader);
             said.barred.remove(&reader);
             said.reading_only.remove(&reader);
-            if let Some(decides) = &mut said.decides {
-                decides.forget(reader);
-            }
             said.texts.remove(&reader);
             if let Some(over) = &mut said.over_records {
                 over.accepted.remove(&reader);
@@ -1518,13 +1529,27 @@ impl Images {
         let asked = |id: &Digest| {
             matches!(said.answers.get(id), Some(Answer::Same(_) | Answer::Refused { .. }))
         };
-        let alone: Vec<_> = readers.clone().filter(|id| !asked(id)).collect();
+        let alone: Vec<_> = readers.filter(|id| !asked(id)).collect();
         said.reading_only.extend(alone);
-        if let Some(decides) = &mut said.decides {
-            for reader in readers {
-                let spelled = said.texts.get(&reader).map(|rows| TextClass::of(rows));
-                decides.by_text(reader, spelled.flatten().unwrap_or(TextClass::Name));
-            }
+    }
+
+    /// Whether the digest judged the readers of `image` ([`digest_judges`]).
+    pub fn digest_judges(&self, image: Digest) -> bool {
+        self.said.get(&image).is_some_and(|said| said.decides.is_some())
+    }
+
+    /// Notes the readers of `image` that are accepted for the texts in their digests,
+    /// whoever else holds the image back, and of which class these are (WP-984). It is for
+    /// the report.
+    pub fn note_in_core(
+        &mut self,
+        image: Digest,
+        readers: impl IntoIterator<Item = (Digest, TextClass)>,
+    ) {
+        let decides = self.said.get_mut(&image).and_then(|said| said.decides.as_mut());
+        let Some(decides) = decides else { return };
+        for (reader, class) in readers {
+            decides.by_text(reader, class);
         }
     }
 

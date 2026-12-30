@@ -1213,6 +1213,75 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
     }));
 }
 
+/// `spec/landed/migrate/WP-984.md` §1, the accepted classes in each row of the table: a
+/// reader that the records accept, one that they cannot decide, one that rows of the class
+/// `proof` alone refuse, and one with more against it. It is counted for its class where
+/// it is accepted, and also where something else is wrong with the image.
+#[test]
+fn wp984_an_accepted_class_in_each_row_of_the_table() {
+    fn row<const NAME: bool>() -> Arc<OutcomeRow> {
+        text_row(if NAME { Components::NAME_TEXT } else { Components::SPELLED_TEXT })
+    }
+    // The digest alone refuses it.
+    fn told<const NAME: bool>(m: &mut Measured) {
+        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+        let mut refusal = Refusal::default();
+        (refusal.texts, refusal.digest) = ([row::<NAME>()].into(), Some(over.digest));
+        m.verdict.emitted.insert(READER, refusal);
+    }
+    // Verify leaves no row open.
+    fn accept<const NAME: bool>(m: &mut Measured) {
+        m.verdict.undecided.clear();
+        told::<NAME>(m);
+    }
+    fn more<const NAME: bool>(m: &mut Measured) {
+        let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+        m.rows.add(READER, OTHER, "diagnostic", Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind: ("diagnostic", None), place });
+        told::<NAME>(m);
+    }
+    // Verify refuses it, and the digest is asked over that.
+    fn proof<const NAME: bool>(of: &mut Refused) {
+        of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+        of.over = Some(Over { texts: [row::<NAME>()].into(), ..over });
+    }
+    fn check<const NAME: bool>(class: TextClass) {
+        let line = ClassWaiver { line: 1, reason: "names in the log".into() };
+        let rows: [(&str, Change<'_>, bool); 4] = [
+            ("accept", &|of| of.more_of = accept::<NAME>, true),
+            ("cannot decide", &|of| of.more_of = told::<NAME>, true),
+            ("proof rows", &proof::<NAME>, true),
+            ("more", &|of| of.more_of = more::<NAME>, false),
+        ];
+        for (row, change, accepted) in rows {
+            for image in [true, false] {
+                let made = |of: &mut Refused| {
+                    change(of);
+                    of.but_for = of.but_for.take().filter(|_| image);
+                };
+                with_refused(made, |judged, stop| {
+                    let at = format!("{row}, {class:?}, the image is not wrong: {image}");
+                    let wanted = Vec::from_iter(accepted.then_some((READER, class)));
+                    assert_eq!(judged.in_core(Some(&line)), wanted, "{at}");
+                    let by_rule = usize::from(accepted && !NAME);
+                    assert_eq!(judged.in_core(None).len(), by_rule, "{at}");
+                    // The item that the line is about needs a reader of the plan, and the made
+                    // plan has none: runs show what the line accepts.
+                    if NAME {
+                        return;
+                    }
+                    let applied = judged.apply((&[], None), stop).unwrap();
+                    let published = matches!(applied, Applied::Accepted(..));
+                    assert_eq!(published, accepted && image, "{at}");
+                });
+            }
+        }
+    }
+    check::<false>(TextClass::Spelled);
+    check::<true>(TextClass::Name);
+}
+
 /// WP-979: a reader in which a name finds another entity is not offered to the line
 /// `waive-class name-text`, though only a name's text differs in its digest.
 #[test]

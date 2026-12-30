@@ -18,7 +18,8 @@ pub struct Decides {
     refused: Named,
     /// Those that they accept and that it refuses because it does not know them.
     not_known: Named,
-    /// Those that are accepted for the texts that their digest has, and for which.
+    /// Those that are accepted for the texts that their digest has, and for which. Another
+    /// reader can hold the image back all the same.
     in_core: BTreeMap<Digest, TextClass>,
 }
 
@@ -45,12 +46,6 @@ impl Decides {
 
     fn of_class(&self, class: TextClass) -> usize {
         self.in_core.values().filter(|of| **of == class).count()
-    }
-
-    pub fn forget(&mut self, reader: Digest) {
-        self.refused.remove(&reader);
-        self.not_known.remove(&reader);
-        self.in_core.remove(&reader);
     }
 
     /// The fields of the summary. `equal`: the readers that an equal digest accepts.
@@ -111,8 +106,8 @@ impl Decides {
 mod tests {
     use super::*;
 
-    /// `spec/landed/migrate/WP-984.md` §3: a reader that is judged anew is in no count of
-    /// before, and one that the line accepts is no longer refused.
+    /// `spec/landed/migrate/WP-984.md` §3: a reader that is accepted for its texts is not
+    /// among those that the digest refuses, and one that is told twice is counted once.
     #[test]
     fn wp984_a_reader_is_counted_once() {
         let of = |n: u8| (Digest([n; 32]), (format!("/s/{n}.cpp"), "why".to_owned()));
@@ -130,10 +125,9 @@ mod tests {
         assert_eq!(decides.line(4), line(4, name, 1, 1));
         decides.by_text(Digest([2; 32]), TextClass::Spelled);
         assert_eq!(decides.line(4), line(4, both, 0, 1));
-        for n in 1..=3 {
-            decides.forget(Digest([n; 32]));
-        }
-        assert_eq!(decides.line(0), line(0, "0 equal_in_core", 0, 0));
-        assert!(decides.lines().is_empty());
+        decides.by_text(Digest([2; 32]), TextClass::Spelled);
+        assert_eq!(decides.line(4), line(4, both, 0, 1));
+        let unknown = "accepted by the records, refused for an unknown outcome digest";
+        assert_eq!(decides.lines(), [format!("{unknown}: /s/3.cpp: why")]);
     }
 }

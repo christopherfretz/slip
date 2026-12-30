@@ -162,6 +162,11 @@ int main() { return legacy::ag() - 5 + acme::there(); }\n";
         assert_eq!(ended.table("accepted", "unknown"), 1, "{}", ended.out);
         assert_eq!(who(&ended), [0, 0, 0, 1]);
         assert_eq!(named(&ended, "records_accept_digest_unknown"), [("m.cpp", why)]);
+        let line = |l: &str| {
+            let of = "accepted by the records, refused for an unknown outcome digest: ";
+            l.starts_with(of) && l.ends_with(&format!("m.cpp: {why}"))
+        };
+        assert!(ended.out.lines().any(line), "{}", ended.out);
     }
     for options in [&FIRST[..], &["--outcome-digest", "off"]] {
         let ended = run_by("alias-compiled", &case, of_clang, options);
@@ -250,6 +255,90 @@ fn wp984_only_needs_no_compiler_on_the_machine() {
     }
 }
 
+/// The exit code, the output and the patch of a move whose command names a program that is
+/// not on this machine. `closed`: the option `--closed-world` is given, to `slip plan` if
+/// the run has its plan from there (`planned`), and to the run itself if not.
+fn in_a_world(planned: bool, closed: bool) -> (i32, String, String) {
+    let root = test_root(&format!("wp984-world-{planned}-{closed}"));
+    let [src, store, patch] = ["src", "store", "final.patch"].map(|name| root.join(name));
+    fs::create_dir_all(&src).unwrap();
+    let main = "namespace legacy { inline int g() { return 7; } }\n\
+                int main() { return legacy::g() - 7; }\n";
+    fs::write(src.join("a.cpp"), main).unwrap();
+    let own = oracle::oracle().as_command_word();
+    let db = write_cdb_standard(&src, own, &["a.cpp"], STANDARD);
+    compiled_by(&db, ABSENT);
+    let world = if closed { &["--closed-world"][..] } else { &[] };
+    let with = |words: &[&str], paths: &[(&str, &Path)]| {
+        let mut args = os(words);
+        args.extend(paths.iter().flat_map(|(flag, path)| [(*flag).into(), path.into()]));
+        run_slip_env(&args, Some("1"))
+    };
+    let run = ["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme", JUDGED[0]];
+    let run = [&run[..], &ONLY].concat();
+    let paths = [("--owned", &*src), ("--store", &*store), ("--patch", &*patch)];
+    let (code, out, err) = if planned {
+        let words = [&["plan"], world].concat();
+        let (code, out, err) = with(&words, &[("--db", &db), ("--store", &store)]);
+        assert_eq!(code, 0, "{out}{err}");
+        let id = out.lines().next().unwrap().split_whitespace().last().unwrap();
+        with(&[&run[..], &["--plan", id]].concat(), &paths)
+    } else {
+        with(&[&run[..], world].concat(), &[&paths[..], &[("--db", &db)]].concat())
+    };
+    (code, format!("{out}{err}"), fs::read_to_string(patch).unwrap_or_default())
+}
+
+/// §2: the closed world is the one of the plan, wherever the plan is from. In it no
+/// compiler is looked up, and the digest judges.
+#[test]
+fn wp984_a_plan_of_a_closed_world_needs_no_compiler() {
+    let [given, planned] = [false, true].map(|planned| in_a_world(planned, true));
+    for (code, out, patch) in [&given, &planned] {
+        assert_eq!(*code, 0, "{out}");
+        assert!(out.contains("; decided by the outcome digest: 1 equal, "), "{out}");
+        assert!(patch.contains("+namespace acme {"), "{patch}");
+    }
+    // The first two lines name the file, which is another one for each run.
+    let hunks = |patch: &str| patch.lines().skip(2).map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(hunks(&given.2), hunks(&planned.2));
+}
+
+/// §2: in an open world a compiler can be asked, so one has to be there, as before WP-984.
+#[test]
+fn wp984_an_open_world_needs_the_compiler() {
+    for planned in [false, true] {
+        let (code, out, patch) = in_a_world(planned, false);
+        assert_eq!((code, &*patch), (3, ""), "{out}");
+        assert!(out.contains("no compiler on this machine for "), "{out}");
+    }
+}
+
+/// §2: a command that the front end does not take has no digest, so its compiler is looked
+/// up, and is the only one that is missed.
+#[test]
+fn wp984_a_command_that_the_front_end_does_not_take_needs_its_compiler() {
+    let root = test_root("wp984-outside");
+    let options = [&JUDGED[..], &ONLY].concat();
+    let files = [DEP, ("low.S", ".text\n")];
+    let (code, out) = run_text(&root, "40", CALL, "", &files, (&options, STANDARD), |db| {
+        compiled_by(db, ABSENT);
+        let raw = fs::read_to_string(db).unwrap();
+        let src = db.parent().unwrap().display();
+        let low = format!(
+            ",{{\"directory\":\"{src}\",\"file\":\"low.S\",\"arguments\":[\"/nowhere/bin/cc\",\
+             \"-c\",\"low.S\"]}}]"
+        );
+        fs::write(db, raw.trim_end().strip_suffix(']').unwrap().to_owned() + &low).unwrap();
+    });
+    assert_eq!((code, root.join("final.patch").exists()), (3, false), "{out}");
+    assert!(
+        out.contains("no compiler on this machine for `/nowhere/bin/cc` (1 commands)"),
+        "{out}"
+    );
+    assert!(!out.contains(ABSENT), "{out}");
+}
+
 /// §2: beside `only` the cross-check asks the compiler of each reader that the digest
 /// accepts, and other code refuses it.
 #[test]
@@ -279,6 +368,52 @@ fn wp984_two_readers_that_the_digest_judges_otherwise() {
     assert_eq!(main, "m.cpp");
     let [over] = rows(&ended.ran.summary, "overruled_records") else { panic!("{}", ended.out) };
     assert!(get_str(over, "reader").unwrap().ends_with("other.cpp"), "{over:?}");
+}
+
+/// §3: each reader is counted by its own cell. One is accepted for a text, by the line or
+/// by the rule of WP-982, and another one is refused over the records and holds the image
+/// back, or is published unconfirmed. The first is in the same count each time.
+#[test]
+fn wp984_a_reader_is_counted_by_its_own_cell() {
+    let column = "namespace legacy { inline int c() { return 7; } }
+int fa();
+int main() { return legacy::c() - 7 + __builtin_COLUMN() + fa(); }\n";
+    let name =
+        "namespace legacy { inline int g() { if (false) (void)__PRETTY_FUNCTION__[0]; return 7; } }
+int fa() { return legacy::g() - 7; }\n";
+    let spelled = "#define STR(x) (sizeof(x) ? #x : \"\")
+inline void report(const char *) {}
+namespace legacy { struct T { int n; }; inline int g() { report(STR(legacy::T)); return 7; } }
+int fa() { return legacy::g() - 7; }\n";
+    let column_reader = "--publish-unconfirmed=MAIN";
+    let own = "--publish-unconfirmed=ROOT/src/a.cpp";
+    for (tag, policy, text, core) in [
+        ("name", LINE, name, [1, 0]),
+        ("no-line", "", name, [0, 0]),
+        ("spelled", "", spelled, [0, 1]),
+        ("spelled-line", LINE, spelled, [0, 1]),
+    ] {
+        let files = [("m.cpp", column), ("a.cpp", text)];
+        let case = Case::with_policy(&format!("wp984-cell-{tag}"), policy, &files);
+        let over = 2 - core[0] - core[1];
+        let wanted = [0, core[0], core[1], over, 0];
+        let ended = without_a_compiler(&format!("cell-{tag}"), &case, &ONLY);
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{tag}: {}", ended.out);
+        assert_eq!(who_spelled(&ended), wanted, "{tag}: {}", ended.out);
+        let mut refused = named(&ended, "refused_over_records");
+        refused.sort_unstable();
+        let refused: Vec<_> = refused.iter().map(|(main, _)| *main).collect();
+        assert_eq!(refused, ["a.cpp", "m.cpp"][2 - usize::try_from(over).unwrap()..], "{tag}");
+
+        // Released itself, the reader of the class is in the same count.
+        for (n, released) in [&[column_reader][..], &[column_reader, own]].iter().enumerate() {
+            let options = [&ONLY[..], released].concat();
+            let ended = without_a_compiler(&format!("cell-{tag}-released-{n}"), &case, &options);
+            assert_eq!(who_spelled(&ended), wanted, "{tag}, released: {}", ended.out);
+            let held = tag == "no-line" && n == 0;
+            assert_eq!(ended.ran.patch.is_empty(), held, "{tag}: {}", ended.out);
+        }
+    }
 }
 
 /// §4, a known limit, and the end is WRONG: the length of a string made from a name is a

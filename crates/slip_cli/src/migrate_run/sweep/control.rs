@@ -367,9 +367,14 @@ pub(super) fn run(
                     } else {
                         (&driver.waivers[..], driver.name_text.as_ref())
                     };
-                    match judged.apply(lines, result.stop)? {
+                    // The report counts each reader by itself, also where no line is asked.
+                    let image = Digest(c.id.overlay);
+                    let line = driver.name_text.as_ref();
+                    let in_core = driver.images.digest_judges(image).then(|| judged.in_core(line));
+                    let applied = judged.apply(lines, result.stop)?;
+                    driver.images.note_in_core(image, in_core.into_iter().flatten());
+                    match applied {
                         conflicts::Applied::Accepted(waived, over) => {
-                            let image = Digest(c.id.overlay);
                             for reader in waived.each() {
                                 m.verdict.waive(reader);
                             }
@@ -384,7 +389,6 @@ pub(super) fn run(
                             let accepted = |id| over.is(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let why = m.unpublished(&held, basis.tracks, &p);
-                            let image = Digest(c.id.overlay);
                             driver.images.overrule(image, over, &mut m.verdict.over);
                             driver.note_waived(image, by_rule, &mut m.verdict.over);
                             unpublished = Some((why, list));
