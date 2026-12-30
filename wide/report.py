@@ -9,6 +9,7 @@ kind of item. Paths are printed below ROOT, so the text may be published for
 public code.
 """
 import collections
+import glob
 import json
 import os
 import re
@@ -69,7 +70,9 @@ for status, unit, message in refused:
     groups[(status, shape(message))].append((unit, message))
 
 # The memory.
-rows = [x.split('\t') for x in text('samples.tsv').splitlines()[1:] if not x.startswith('#')]
+# A watcher started again during the run writes samples-2.tsv and so on.
+rows = [x.split('\t') for f in sorted(glob.glob(os.path.join(out, 'samples*.tsv')))
+        for x in text(os.path.basename(f)).splitlines()[1:] if not x.startswith('#')]
 peak = lambda i: max([int(r[i]) for r in rows] or [0]) / 1024  # noqa: E731
 
 s, c = load('summary.json'), load('rounds/conflicts.json')
@@ -97,7 +100,8 @@ head = ('section run %s, %s units: ended %s, %s, survey %.1f min, whole pass %.1
             (re.search(r': (\d+) units', result) or [0, '?'])[1],
             'exit ' + status.group(1) if status else 'no exit', s.get('stop_reason', 'no summary'),
             survey[0] / 60, pass_[0] / 60, (survey[1] + pass_[1]) / 3600, peak(2), peak(5), len(refused),
-            s.get('plan_gaps', len(gaps)), readers, dict(classes) or 'none'))
+            s.get('plan_gaps', len(gaps) if c or s else 'not known'), readers,
+            dict(classes) or ('none' if c or s else 'not known')))
 say(head)
 say('CPU: survey %.0f s, pass %.0f s; largest sum of all slip processes %.2f GiB (sampled)' % (
     survey[1], pass_[1], peak(6)))
