@@ -802,8 +802,10 @@ mod tests {
     #[test]
     fn a_waived_finding_is_written_once_for_all_its_cuts() {
         use crate::openings::PlacementOptions;
-        let header = "#ifdef HIDDEN\n#define OPEN namespace hidden {\nOPEN\n}\n#endif\n\
-                      #if MODE\nint dead;\n#else\nint live;\n#endif\n\
+        // The arm that is not taken opens and closes a namespace through one
+        // macro name: the observed-unit claim waives it for every cut after it.
+        let header = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+                      #define WRAP }\nWRAP\n#endif\n\
                       namespace legacy {\nint a;\nint b;\nint c;\nint d;\n}\n";
         let parent =
             crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-hazard-lines").unwrap();
@@ -821,35 +823,33 @@ mod tests {
             let path = tree.root().join("h.h").into_os_string().into_encoded_bytes();
             let file = sm.file_ids().find(|&f| unit.real_path(f) == Some(path.as_slice())).unwrap();
             let a8 = PlacementOptions::off().with_observed_unit_scope();
-            let (mut lines, mut again, mut asked) = (HazardLines::default(), Hazards::new(), 0);
-            let mut cut = |lines: &mut HazardLines, text: &str| {
+            let record = unit.pp_record().unwrap();
+            let cuts = ["int a;", "int b;", "int c;", "int d;"].map(|text| {
                 let at = u32::try_from(header.find(text).unwrap()).unwrap();
-                let key = direct(unit, file, at).unwrap();
-                let record = unit.pp_record().unwrap();
                 let report = kiln_driver::placement_hazards(unit.ast(), sm, record, file, at, &a8);
-                assert!(report.verdict.is_ok(), "{:?}", report.verdict);
+                assert!(report.verdict.is_ok(), "{text}: {:?}", report.verdict);
+                (direct(unit, file, at).unwrap(), report)
+            });
+            let count = cuts[0].1.waived_hazards().count();
+            assert!(count > 0, "the program has a waived finding");
+            let (mut lines, mut again) = (HazardLines::default(), Hazards::new());
+            for (n, (key, report)) in cuts.iter().enumerate() {
+                if n == 3 {
+                    sm.add_virtual(sm.file_name(file), String::new()).unwrap();
+                }
+                assert_eq!(report.waived_hazards().count(), count);
                 for hazard in report.waived_hazards() {
-                    asked += 1;
-                    record_hazard(lines, unit, hazard, key);
+                    record_hazard(&mut lines, unit, hazard, *key);
                     let mut names = FileNames::default();
                     names.update(sm);
                     let text = hazard_record(unit, &mut names, Finding::of(hazard));
                     let entry = again.entry(text.record).or_default();
-                    entry.0.insert(key);
+                    entry.0.insert(*key);
                     entry.1.insert(text.instance);
                 }
-                asked
-            };
-            let first = cut(&mut lines, "int a;");
-            assert!(first > 0, "the program has a waived finding");
-            assert_eq!(lines.lines.len(), first);
-            cut(&mut lines, "int b;");
-            assert_eq!(cut(&mut lines, "int c;"), 3 * first);
-            assert_eq!(lines.lines.len(), first, "each finding is written once");
-
-            sm.add_virtual(sm.file_name(file), String::new()).unwrap();
-            assert_eq!(cut(&mut lines, "int d;"), 4 * first);
-            assert_eq!(lines.lines.len(), 2 * first, "and once more under the changed name");
+                // Once for the first three cuts, once more under the changed name.
+                assert_eq!(lines.lines.len(), if n < 3 { count } else { 2 * count });
+            }
 
             let mut folded = Hazards::new();
             lines.fold(&mut folded);
