@@ -96,6 +96,11 @@ pub struct ParseOptions<'a> {
     /// parse whose digest is stored or compared
     /// (`spec/landed/exec/WP-651.md`).
     pub start_up: bool,
+    /// Keep Kiln's table of the literals that a builtin macro made (Kiln
+    /// `FrontEndOptions::builtin_literals`, Kiln `spec/ast.md` §22). With it the
+    /// outcome digest tells `__LINE__` and `__FILE__` from the result of `#` and
+    /// `##` ([`Unit::literal_table`]). It changes nothing else.
+    pub builtin_literals: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -514,6 +519,8 @@ pub struct Unit<'r> {
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
+    /// [`ParseOptions::builtin_literals`], in a unit that imports nothing.
+    literal_table: bool,
 }
 
 type OutcomeOf<'r> = dyn Fn(OutcomeMap<'_>) -> UnitOutcome + 'r;
@@ -559,6 +566,7 @@ impl<'r> Unit<'r> {
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
             outcome: None,
+            literal_table: false,
         }
     }
 
@@ -609,6 +617,14 @@ impl<'r> Unit<'r> {
     /// parse that was kept.
     pub fn outcome(&self, map: OutcomeMap<'_>) -> Option<UnitOutcome> {
         self.outcome.map(|of| of(map))
+    }
+
+    /// Whether [`Self::outcome`] tells a place that a builtin macro wrote from the
+    /// text that `#` or `##` made. Without the table of these literals both are its
+    /// `spelled_text`, and so are those of an imported unit, which has no table (Kiln
+    /// `spec/ast.md` §22.4).
+    pub fn literal_table(&self) -> bool {
+        self.literal_table
     }
 
     /// The constant evaluator's state.
@@ -1474,6 +1490,7 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
             outcome: Some(&outcome),
+            literal_table: options.builtin_literals && fe.ast.modules.units.len() <= 1,
         };
         let value = Some(f(&unit));
         let diagnostic_inputs =
@@ -1757,6 +1774,7 @@ fn fe_options(
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
     fe.static_init_facts = options.start_up;
+    fe.builtin_literals = options.builtin_literals;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;
@@ -2407,9 +2425,12 @@ mod tests {
     // contexts, schema hash only), WP-6279 (405, three diagnostic ids),
     // WP-5941 (409, where a private module fragment begins), WP-6441 (410,
     // the kept braces of a list), WP-5584 (411, the evaluator's memo key),
-    // WP-6865 (413, the places an argument-dependent lookup left unsearched), and
+    // WP-6865 (413, the places an argument-dependent lookup left unsearched),
     // WP-5787 (414, the attributes that were dropped and what pragmas and
-    // file-scope `asm` can do).
+    // file-scope `asm` can do), WP-6895 (415, a pragma that names a symbol
+    // and changed no declaration), WP-6909 (416, the classes that a
+    // recording notes, schema hash only), and WP-6958 (417, the warning for
+    // a macro right after a literal, schema hash only).
     fn pch_load_note(base: &std::path::Path, pch_path: &std::path::Path) -> String {
         use std::io;
         use std::sync::{Arc, Mutex};
@@ -2489,7 +2510,7 @@ mod tests {
 
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-414");
+        let base = test_dir("pch-417");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -2508,12 +2529,12 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &414u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x7d7d_ad12_b8df_3b58u64.to_le_bytes());
+        assert_eq!(&header[..4], &417u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x9a04_300e_5da0_46f8u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
         // The attempt-evidence policy is "6" since format 352 (WP-548). Verify that
-        // the current PCH is loaded while stale format 413 and policy "5"
+        // the current PCH is loaded while stale format 416 and policy "5"
         // snapshots are not reused.
         let attempt_policy = b"written-reference attempt evidence";
         assert!(
@@ -2524,19 +2545,19 @@ mod tests {
         let fresh_note = pch_load_note(&base, &output);
         assert!(
             fresh_note.contains("snapshot matches; restoring it"),
-            "expected current format 414 PCH to be used, got:\n{fresh_note}"
+            "expected current format 417 PCH to be used, got:\n{fresh_note}"
         );
 
-        let old_pch = base.join("p_old_413.pch");
+        let old_pch = base.join("p_old_416.pch");
         let stale_ver = rewrite_pch_snapshot_section(&bytes, |sec| {
-            sec[8..12].copy_from_slice(&413u32.to_le_bytes());
+            sec[8..12].copy_from_slice(&416u32.to_le_bytes());
         });
         std::fs::write(&old_pch, &stale_ver).unwrap();
         let old_ver_note = pch_load_note(&base, &old_pch);
         assert!(
-            old_ver_note.contains("not used: its section has format version 413, expected 414")
+            old_ver_note.contains("not used: its section has format version 416, expected 417")
                 && !old_ver_note.contains("snapshot matches; restoring it"),
-            "expected stale format 413 PCH not to be reused, got:\n{old_ver_note}"
+            "expected stale format 416 PCH not to be reused, got:\n{old_ver_note}"
         );
 
         let old_pol_pch = base.join("p_old_pol5.pch");

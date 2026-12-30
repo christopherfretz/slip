@@ -45,6 +45,28 @@ fn run_by(
     compiler: impl FnOnce(&Path) -> String,
     options: &[&str],
 ) -> Ended {
+    run_with(tag, case, STANDARD, compiler, options)
+}
+
+/// The same with another standard.
+fn run_with(
+    tag: &str,
+    case: &Case,
+    standard: &str,
+    compiler: impl FnOnce(&Path) -> String,
+    options: &[&str],
+) -> Ended {
+    run_at(tag, case, compiler, options, (standard, "\"-c\""))
+}
+
+/// [`run_by`] with the standard and the words that stand for `-c` in the commands.
+fn run_at(
+    tag: &str,
+    case: &Case,
+    compiler: impl FnOnce(&Path) -> String,
+    options: &[&str],
+    (standard, level): (&str, &str),
+) -> Ended {
     let tools = test_root(&format!("wp953-tools-{tag}"));
     let absent = Compiler { path: ABSENT.into(), ..clang() };
     let instead = format!("{ABSENT}={}", compiler(&tools));
@@ -53,7 +75,7 @@ fn run_by(
     let judged = if options.contains(&OPEN_WORLD) { &JUDGED[..1] } else { &JUDGED[..] };
     let options = options.iter().copied().filter(|option| *option != OPEN_WORLD);
     let options: Vec<_> = judged.iter().copied().chain(own).chain(options).collect();
-    let (code, _, ran) = case.run_beside(&absent, STANDARD, &options, "\"-c\"", &[]);
+    let (code, _, ran) = case.run_beside(&absent, standard, &options, level, &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
     let conflicts = fs::read(rounds.join("conflicts.json")).ok();
     let conflicts = conflicts.map(|list| json::parse(&list).unwrap());
@@ -137,6 +159,9 @@ fn wp953_off_writes_nothing_of_a_digest() {
         let new = [
             "decided_by_digest",
             "digest_table",
+            "digest_rows_not_live_unequal",
+            "map_entries_dropped",
+            "map_refusals",
             "digest_unknown_reasons",
             "digest_different",
             "digest_panics",
@@ -410,7 +435,11 @@ fn wp953_an_unknown_digest_accepts_nothing() {
 }
 
 /// Why the digest does not know [`UNNAMED_CLASS`].
-const UNNAMED_REASONS: [&str; 2] = ["Unkeyable(UnnamedClass)", "RefersToUnkeyable(UnnamedClass)"];
+const UNNAMED_REASONS: [&str; 3] = [
+    "image: Unkeyable(UnnamedClass)",
+    "source: RefersToUnkeyable(UnnamedClass)",
+    "source: Unkeyable(UnnamedClass)",
+];
 
 /// The compiler of the command decides this reader without the option, for the
 /// constant that a lambda asks for. The digest knows what the lambda resolves to.
@@ -465,7 +494,8 @@ int main() { return legacy::g() - 7; }\n";
 
 /// The name that a function has of itself is other text after the move. It is in no
 /// code here, so the records and the compiler accept the reader. The digest is equal
-/// only in its core, which accepts nothing, and `only` refuses.
+/// only in its core, which accepts nothing, and `only` refuses. The item is the one
+/// of WP-963.
 #[test]
 fn wp956_equal_in_core_accepts_nothing() {
     let case = program("core", CORE);
@@ -474,7 +504,15 @@ fn wp956_equal_in_core_accepts_nothing() {
     first.published();
     assert_eq!(first.count("decided_by_digest"), Some(0), "{}", first.out);
     assert_eq!(first.table("accepted", "equal_in_core"), 1, "{}", first.out);
-    refused_for(&run_by("core-only", &case, clang, &ONLY), "digest_different", "equal_in_core");
+    refused_for_a_name(&run_by("core-only", &case, clang, &ONLY));
+}
+
+/// Nothing is published, and the only item is that a name's text differs (WP-963).
+fn refused_for_a_name(ended: &Ended) {
+    let item = ended.refused();
+    assert_eq!(what(item), ["change/name_text", "name_text"], "{item:?}");
+    let [row] = rows(get_field(item, "evidence").unwrap(), "digest") else { panic!("{item:?}") };
+    assert_eq!(get_str(row, "verdict"), Some("equal_in_core"));
 }
 
 /// The members of an unnamed namespace move with the namespace around it, also
@@ -631,13 +669,13 @@ fn wp971_a_reader_that_was_not_compiled_is_on_the_front_ends_reading() {
 }
 
 /// `only` with a compiler that finds the image equal: what the digest refuses stays
-/// refused, for the digest.
+/// refused, for the digest. The item is the one of WP-963.
 #[test]
 fn wp971_the_cross_check_accepts_nobody_that_the_digest_refuses() {
     let clang = |_: &Path| clang().path.display().to_string();
     let options = [&ONLY[..], &[CROSS]].concat();
     let ended = run_by("core-cross", &program("core-cross", CORE), clang, &options);
-    refused_for(&ended, "digest_different", "equal_in_core");
+    refused_for_a_name(&ended);
 }
 
 /// The summary says of such a reader that it is refused, whether a compiler was asked
@@ -660,3 +698,24 @@ mod wp958;
 
 #[path = "outcome_digest/wp967.rs"]
 mod wp967;
+
+#[path = "outcome_digest/wp978.rs"]
+mod wp978;
+
+#[path = "outcome_digest/wp979.rs"]
+mod wp979;
+
+#[path = "outcome_digest/wp982.rs"]
+mod wp982;
+
+#[path = "outcome_digest/wp984.rs"]
+mod wp984;
+
+#[path = "outcome_digest/wp986.rs"]
+mod wp986;
+
+#[path = "outcome_digest/wp986_engine.rs"]
+mod wp986_engine;
+
+#[path = "outcome_digest/wp990.rs"]
+mod wp990;

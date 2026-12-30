@@ -3,7 +3,7 @@
 //! move, in the same file, in the files that share a header with it, and in those
 //! that use it. A unit that names what a read-only file adds to a namespace stayed
 //! too. Since WP-896 the name is written with its path, and the unit moves.
-use super::wp571_split::migrate_at;
+use super::wp571_split::{listed_first, migrate_at};
 use super::wp584_operators::write_image;
 use super::wp636_stays::{gccs, same_value, stays};
 use super::*;
@@ -125,17 +125,23 @@ int main() { return legacy::u() + legacy::k(); }\n",
 const EXT: &str = "#pragma once
 namespace acme { namespace ext { inline int z() { return 9; } } }\n";
 
-/// At C++17, C++20 and C++23, linked by Clang and GCC before and after.
+/// At C++17, C++20 and C++23, linked by Clang and GCC before and after. What stays for an
+/// opening that is not written has to be declared (WP-980).
 #[test]
 fn wp636_one_unit_stays_and_the_other_files_move() {
     for standard in ["c++17", "c++20", "c++23"] {
         for p in PROGRAMS {
             let tag = format!("programs-{}", p.name);
-            let run = migrate_at(standard, &tag, p.main, p.extra, "", &["--judged-control"], None);
+            let judged = ["--judged-control"];
+            let declared = p.stays.map_or_else(String::new, |unit| {
+                let (first, lines) =
+                    listed_first(standard, &tag, p.main, p.extra, "", &judged, &[unit]);
+                assert_eq!(stays(&first), [(vec![unit], "opening", vec![])], "{tag}");
+                lines
+            });
+            let run = migrate_at(standard, &tag, p.main, p.extra, &declared, &judged, None);
             assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-            let stayed = stays(&run.summary);
-            let units: Vec<_> = stayed.iter().flat_map(|(units, ..)| units).copied().collect();
-            assert_eq!(units, Vec::from_iter(p.stays), "{tag}");
+            assert!(stays(&run.summary).is_empty(), "{tag}: {:?}", run.summary);
             assert_eq!(run.side("movers").len(), p.movers, "{tag}");
             same_value(standard, &run.root, &run.summary, p.value);
         }

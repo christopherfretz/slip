@@ -138,6 +138,7 @@ Two ways of using it:
 | `slip.unit.kept.v1` | what a successful substitution keeps, in no other digest and in no shard | `landed/verify/WP-937.md` §1 |
 | `slip.relaxed.v1` | `lp(stream') ‖ lp(list') ‖ lp(sel)`: a unit's relaxed digest | `digest.md` §8.1 |
 | `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
+| `slip.relaxed.call.v1` | the parts of a strict stream that say the form of a callee; or a unit's relaxed frame digest and these digests of its sites | `digest.md` §8.1 |
 | `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |
 | `slip.relaxed.text.v1` | a literal's bytes without its terminator, in no other digest | §8.11 |
 | `slip.relaxed.pattern.v1` | `class`, `key`, `frame`, `count`, per set site and statement site `(pre payload, post payload)` | §8.11 |
@@ -169,11 +170,13 @@ it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
   translation units (the header's declaration is one text, shared); one
   declared in `a.cpp` before the header redeclares it has `a.cpp`'s there
   and the header's elsewhere. A unit is TU-local when its entity has
-  internal linkage or is inside an unnamed namespace (Kiln's
-  `Ast::linkage`, `Ast::in_anonymous_namespace`); a using-declaration in an
-  unnamed namespace, with no linkage of its own, is TU-local by the
-  second clause. A TU-local unit whose first declaration is in no file has
-  no unit id.
+  internal linkage (Kiln's `Ast::linkage`), or has no linkage of its own and
+  is inside an unnamed namespace (`Ast::in_anonymous_namespace`), as a
+  using-declaration or a typedef there. An entity with external linkage is
+  not TU-local, also inside an unnamed namespace: a function or variable with
+  C language linkage is one entity for every file that declares it
+  ([WP-991](landed/migrate/WP-991.md)). A TU-local unit whose first
+  declaration is in no file has no unit id.
 - **Any other unit** (a part unit, a namespace-scope using-declaration or
   namespace alias outside unnamed namespaces): its `KeyId`.
 
@@ -1965,7 +1968,7 @@ OutcomeDigest := unit: UnitVerdict       equal = 0 | equal_in_core = 1 | differe
                  live: RowCounts         the pairs of rows with something that lives in the unit
                  not_live: RowCounts     the other ones, which decide nothing
                  reasons: list<(str, uv)>  why live rows are unknown, with the number of rows
-                 rows: list<OutcomeRow>  50 live pairs that are not equal, or all of fewer
+                 rows: list<OutcomeRow>  50 live pairs that are not equal, or all of fewer, or all (below)
 RowCounts     := equal, equal_in_core, different, unknown, added, removed: uv
 OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_initializer = 3 | class = 4
                                          | enumeration = 5 | declared = 6
@@ -1981,6 +1984,8 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   is first declared: in the source, or in the image for an `added` row. `file` is
   empty for an entity that no file declares. `key` is absent for one that the front
   end cannot key. `rows` has first the pairs with a known difference (`different`, `added`, `removed`), and in both parts the front end's order.
+- **The side of an unknown.** The front end's reason has `source: ` or `image: ` in front
+  (`spec/landed/migrate/WP-978.md` §1).
 - **The class of the target.** On some targets each unit has the front end's own
   class `std::__va_list`. The reason of such a row has the words
   ``, `std::__va_list` of the target`` at its end in `reasons`, so that it is not
@@ -1993,7 +1998,9 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   `equal_in_core` has no other unequal live pair, and one `unknown` has none that is
   `different`, `added` or `removed`; `reasons` strictly ascending by text, none
   empty, each with a row, and together as many as `live.unknown`; `rows` has the
-  unequal live pairs, 50 at most; no listed row is `equal`; a component is set
+  unequal live pairs, 50 at most, or all of them if the unit is `equal_in_core` and each
+  has `name_text`, `spelled_text` or both and no `position` (WP-963, WP-982); no listed row is
+  `equal`; a component is set
   exactly for `equal_in_core`, and `reason` is not empty exactly for `unknown`.
 - The section is part of no digest.
 - JSON form: the fields in this order. The counts are an object by verdict, an

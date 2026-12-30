@@ -7,8 +7,11 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use slip_model::outcome_digest::{OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
+use slip_model::outcome_digest::{
+    OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, UnitVerdict,
+};
 use slip_model::{Digest, Observer};
 
 use super::super::{Value, json_obj, json_u64};
@@ -85,25 +88,91 @@ pub struct Digested {
     /// Its first live rows that are not equal, and the number of all.
     pub rows: Vec<OutcomeRow>,
     pub unequal: u64,
+    /// All of these, if the texts of strings are all that differs in each and the unit
+    /// has nothing else against it ([`texts`]); else none.
+    pub texts: TextRows,
+}
+
+/// The rows of a reader in which only the texts of strings differ. Many readers have
+/// the rows of one header, so a row is kept once.
+pub type TextRows = Arc<[Arc<OutcomeRow>]>;
+
+/// What it takes to accept a reader for its [`TextRows`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextClass {
+    /// The compiler made one of them from a name: the line `waive-class name-text`
+    /// (`spec/landed/migrate/WP-963.md`).
+    Name,
+    /// The preprocessor made each from written tokens, which only the edits of the run
+    /// can have changed: nothing (`spec/landed/migrate/WP-982.md`).
+    Spelled,
+}
+
+impl TextClass {
+    /// `None` if there are no rows. One text of a name asks for the line.
+    pub fn of(rows: &[Arc<OutcomeRow>]) -> Option<Self> {
+        let name = rows.iter().any(|row| Self::Name.is_in(row));
+        (!rows.is_empty()).then_some(if name { Self::Name } else { Self::Spelled })
+    }
+
+    /// The component of the digest.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Name => "name_text",
+            Self::Spelled => "spelled_text",
+        }
+    }
+
+    /// Whether a text of the class differs in `row`.
+    pub fn is_in(self, row: &OutcomeRow) -> bool {
+        match self {
+            Self::Name => row.components.name_text,
+            Self::Spelled => row.components.spelled_text,
+        }
+    }
+}
+
+/// The rows of `said` if they can be accepted (`spec/landed/migrate/WP-963.md` §2,
+/// `spec/landed/migrate/WP-982.md` §1): the unit is equal in core, nothing is against it
+/// beside its rows, and each live row that is not equal is listed and differs in the
+/// texts of strings alone. `tells_places`: a `spelled_text` has no place in it.
+fn texts(said: &OutcomeDigest, tells_places: bool) -> &[OutcomeRow] {
+    let place = !tells_places && said.rows.iter().any(|row| TextClass::Spelled.is_in(row));
+    if said.reason.is_empty() && said.lists_all() && !place { &said.rows } else { &[] }
 }
 
 impl Digested {
-    pub fn of(said: &OutcomeDigest) -> Self {
-        // One that names a difference says more than one that is not known.
+    /// `tells_places`: the shard has the counter [`LITERAL_TABLE_COUNTER`].
+    pub fn of(said: &OutcomeDigest, tells_places: bool) -> Self {
+        // The message has the first row alone. In a unit that is not known it is one
+        // with a reason; in another one a row that names a difference says more.
+        let open = said.unit == UnitVerdict::Unknown;
         let mut rows: Vec<_> = said.rows.iter().collect();
-        rows.sort_by_key(|row| row.verdict == RowVerdict::Unknown);
+        rows.sort_by_key(|row| (row.verdict == RowVerdict::Unknown) != open);
         Self {
             unit: said.unit,
             kind: None,
             reason: said.reason.clone(),
             rows: rows.into_iter().take(SHOWN).cloned().collect(),
             unequal: said.live.unequal().unwrap_or(u64::MAX),
+            texts: texts(said, tells_places).iter().cloned().map(Arc::new).collect(),
         }
+    }
+
+    /// The same with the rows that `pool` has of other readers.
+    fn shared(mut self, pool: &mut Pool) -> Self {
+        let one = |row: &Arc<OutcomeRow>| {
+            let same = pool.entry((row.key, row.offset)).or_insert_with(|| row.clone());
+            if same == row { same.clone() } else { row.clone() }
+        };
+        self.texts = self.texts.iter().map(one).collect();
+        self
     }
 
     pub fn unknown(why: impl Into<String>) -> Self {
         let (unit, reason) = (UnitVerdict::Unknown, why.into());
-        Self { unit, kind: None, reason, rows: Vec::new(), unequal: 0 }
+        let (rows, texts) = (Vec::new(), TextRows::default());
+        Self { unit, kind: None, reason, rows, unequal: 0, texts }
     }
 
     /// What the digest has against the reader if no other judge is asked; `None`:
@@ -138,6 +207,9 @@ impl Digested {
         out
     }
 }
+
+/// The rows of [`Digested::texts`] by their key and offset, of all readers.
+type Pool = BTreeMap<(Option<u128>, u64), Arc<OutcomeRow>>;
 
 /// How the judge is to use the digests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,12 +255,61 @@ pub struct Table {
     /// The main files of the readers on which the front end panicked, each with
     /// the message.
     panics: Vec<[String; 2]>,
+    /// The entries that the map left to an owner that is no namespace, by the
+    /// kind of the owner.
+    dropped: BTreeMap<String, u64>,
+    /// The readers whose move the front end refuses, by the kind of refusal.
+    refusals: BTreeMap<String, u64>,
+    /// The rows that live on neither side and are known to be unequal, and the
+    /// readers with one. They decide nothing.
+    not_live: NotLive,
     /// The first reader that the records accept and the digest calls
     /// different: its main file, and what differs.
     hole: Option<(String, String)>,
 }
 
+/// Counts of rows that are not live, by verdict.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NotLive {
+    readers: u64,
+    different: u64,
+    added: u64,
+    removed: u64,
+}
+
+impl NotLive {
+    fn count(&mut self, of: RowCounts) {
+        let RowCounts { different, added, removed, .. } = of;
+        if [different, added, removed] == [0; 3] {
+            return;
+        }
+        self.readers += 1;
+        self.different = self.different.saturating_add(different);
+        self.added = self.added.saturating_add(added);
+        self.removed = self.removed.saturating_add(removed);
+    }
+
+    fn json(self) -> Value {
+        json_obj(vec![
+            ("readers", json_u64(self.readers)),
+            ("different", json_u64(self.different)),
+            ("added", json_u64(self.added)),
+            ("removed", json_u64(self.removed)),
+        ])
+    }
+}
+
 impl Table {
+    pub fn count_dropped(&mut self, counters: &[slip_model::Counter]) {
+        for counter in counters {
+            if let Some(kind) =
+                counter.name.strip_prefix("map_entries_dropped_not_at_namespace_scope.")
+            {
+                *self.dropped.entry(kind.to_owned()).or_default() += counter.value;
+            }
+        }
+    }
+
     pub fn add(
         &mut self,
         observer: &Observer,
@@ -204,6 +325,14 @@ impl Table {
             Ok(_) => None,
             Err(why) => Some(why),
         };
+        if let Some(reason) = whole.and_then(|why| {
+            why.strip_prefix("source: the front end refuses the move of the plan: ")
+        }) {
+            *self.refusals.entry(refusal_kind(reason).to_owned()).or_default() += 1;
+        }
+        if let Ok(said) = said {
+            self.not_live.count(said.not_live);
+        }
         let rows = said.map_or(&[][..], |said| &said.reasons);
         for (why, n) in rows {
             let [rows, readers] = self.reasons.entry(why.clone()).or_default();
@@ -217,7 +346,8 @@ impl Table {
             }
         }
         if records == Records::Accepted && unit == UnitVerdict::Different && self.hole.is_none() {
-            let words = said.map_or_else(|_| String::new(), |said| Digested::of(said).words());
+            let words =
+                said.map_or_else(|_| String::new(), |said| Digested::of(said, false).words());
             self.hole = Some((main_of(observer), words));
         }
     }
@@ -225,6 +355,17 @@ impl Table {
     /// The readers that verify's records accept and the digest calls different.
     fn holes(&self) -> u64 {
         self.counts[Records::Accepted as usize][UnitVerdict::Different as usize]
+    }
+
+    fn summary_counts(counts: &BTreeMap<String, u64>) -> Value {
+        Value::Array(
+            counts
+                .iter()
+                .map(|(kind, count)| {
+                    json_obj(vec![("kind", Value::Str(kind.clone())), ("count", json_u64(*count))])
+                })
+                .collect(),
+        )
     }
 
     /// The fields of the summary.
@@ -256,6 +397,10 @@ impl Table {
         let holes = json_obj(vec![("readers", json_u64(self.holes())), ("first", first)]);
         let mut fields = vec![
             ("digest_table", json_obj(counts.collect())),
+            ("digest_rows_not_live_unequal", self.not_live.json()),
+            ("map_entries_dropped_not_at_namespace_scope", json_u64(self.dropped.values().sum())),
+            ("map_entries_dropped_by_owner", Self::summary_counts(&self.dropped)),
+            ("map_refusals", Self::summary_counts(&self.refusals)),
             ("digest_unknown_reasons", Value::Array(reasons.collect())),
             ("accepted_by_records_digest_different", holes),
         ];
@@ -287,6 +432,13 @@ impl Table {
             format!("accepted by records, digest different: {} reader(s){first}", self.holes()),
         ]
     }
+}
+
+/// The word of a refused move under which the summary counts it: the kind of a
+/// collision without what it carries, or the name of another error.
+fn refusal_kind(reason: &str) -> &str {
+    let kind = reason.strip_prefix("DestinationCollision ").unwrap_or(reason);
+    kind.split([':', '(']).next().unwrap_or(kind)
 }
 
 fn kind_name(kind: RowKind) -> &'static str {
@@ -348,6 +500,15 @@ pub fn row_json(row: &OutcomeRow) -> Value {
 pub struct Digests {
     pub of: BTreeMap<Digest, Digested>,
     pub table: Table,
+    pool: Pool,
+}
+
+impl Digests {
+    /// What the front end says of `reader`, and whether it tells places from texts.
+    pub fn add(&mut self, reader: Digest, said: Result<OutcomeDigest, &str>, tells_places: bool) {
+        let said = said.map_or_else(Digested::unknown, |said| Digested::of(&said, tells_places));
+        self.of.insert(reader, said.shared(&mut self.pool));
+    }
 }
 
 #[cfg(test)]

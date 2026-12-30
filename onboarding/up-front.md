@@ -5,10 +5,11 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.10, 2026-12-29. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The loop
-below was run as written on a small program with a populated destination (GCC 13, `-std=gnu++23`), and the
-rename of Step 3 on a larger open-source code base built with `-DNDEBUG`. If a step is wrong for your code,
-report the form that worked. For a first run over a whole code base, read
+Status: v0.11, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
+`-std=gnu++23`, 104 translation units, a steps file of 4 `stay` lines): it published, and the result builds,
+links and passes the same tests as before the move. The rename of Step 3 was run on a larger open-source code
+base built with `-DNDEBUG`. If a step is wrong for your code, report the form that worked. For a first run over a whole code base, read
 ["A whole code base: measure first"](#a-whole-code-base-measure-first) before Step 1.
 
 ## Rules (they outrank every step)
@@ -37,7 +38,9 @@ Do these parts of [first-look.md](first-look.md) first. They are not repeated he
 - The set-up of Part B: the compiler wrapper and the `compilers` array, the `ownership` array, and `S`, `K`,
   `ROOT`, `OUT`, `OLD`, `NEW`, `JOBS`. Use a **new** `OUT` outside the checkout. Use absolute paths.
 
-You do not need the runs of Parts B and C. Two more settings:
+You do not need the runs of Parts B and C. Since v0.11 the pass asks no compiler (see Step 1), so the wrapper
+and the `compilers` array are needed only for the optional cross-check of Step 4 and for your own build of the
+result. Two more settings:
 
 ```bash
 owned=(--owned "$ROOT/component" --owned "$ROOT/tests")   # the --owned pairs of `ownership`, alone
@@ -53,6 +56,7 @@ export SLIP_HARNESS=1
 unset SLIP_REQUAL_CENSUS SLIP_MUT_ADL SLIP_TRIAL_REACH_HOLDS
 "$S" migrate run --db db-b.json --from "$OLD" --to "$NEW" \
   --closed-world --placement-assumptions --judged-control --max-rounds 12 \
+  --outcome-digest only \
   "${compilers[@]}" --relative-to "$ROOT" "${ownership[@]}" --unlisted-readonly \
   --steps "$OUT/steps" \
   --store "$OUT/store" --patch "$OUT/final.patch" --vfs "$OUT/vfs.json" --declared "$OUT/declared" \
@@ -68,6 +72,12 @@ The differences from Part B of the first look:
   An empty file decides nothing.
 - `SLIP_TRIAL_REACH_HOLDS` is unset. It made Slip look for stays by itself. The one pass runs without it:
   what stays is what you declare.
+- `--outcome-digest only` is new in v0.11. **The front end's digest of the resolved program is the judge.** For
+  each translation unit the front end parses the source and the result, and compares what every function that
+  is defined or instantiated, every initializer and every class resolved to. An equal digest accepts the unit,
+  also where the records could not decide. A digest that differs or is unknown refuses it, also where the
+  records accept. The records explain a refusal and name its place. No compiler is asked: the one in your
+  commands need not be on the machine, and the `compilers` array can be left out or stay as it is.
 
 Do not add `--publish-unconfirmed` or `--allow-not-compiled` to get past the list. They publish what was not
 confirmed, and only the owner of the code can decide that.
@@ -121,8 +131,9 @@ That is a defect of the tool, and a step only works around it. One mislabel is k
 |---|---|---|
 | `collision/declaration` | two entities would have one name after the move | `rename`, else `stay` |
 | `collision/binding` | a name in the code would find another entity after the move | `rename` or `stay` |
-| `spelling` | Slip wrote a name in a way that does not parse there | report; `stay` works around it |
+| `spelling` | Slip wrote a name in a way that does not parse there, or cannot write a namespace block | report; `stay` works around it |
 | `proof` | the code parses, but a result differs or could not be decided | report; `stay` or `rename` works around it |
+| `change/name_text` | nothing changes but strings that the compiler makes from a name | `waive-class name-text` |
 | `unattributed` | a reader is blocked, and Slip cannot name the place or the entity | report; often there is no step |
 
 The **kind** is one word for what was observed:
@@ -134,7 +145,12 @@ The **kind** is one word for what was observed:
 | `ownership_…`, `split` | two entities became one, one became two, or Slip cannot tell which entity a declaration belongs to |
 | `Changed`, `Removed`, `Added`, `Derived…` | a compared result differs, disappeared or is new |
 | `Indeterminate`, `unverified`, `no_answer`, `no_verdict` | there is no decision |
-| `compiled`, `compiled/…` | the build compiler emits other code, rejects the result, or was not able to compare |
+| `digest_different` | the front end's digest of the result differs from that of the source |
+| `digest_unknown` | the front end could not digest the unit. **Report it first**, see "A gap is a defect of the tool" |
+| `opening_not_written` | Slip cannot write one of the namespace blocks of an entity (limit 13) |
+| `name_text` | a string that the compiler makes from a name changes (limit 6) |
+| `digest_disagrees`, `cross_check_…` | only with the cross-check of Step 4: the build compiler's code differs, it failed, or it gave no usable answer |
+| `compiled`, `compiled/…` | only without `--outcome-digest only`: the build compiler emits other code, rejects the result, or was not able to compare |
 
 The fields of an item in `conflicts.json` that help most:
 
@@ -150,17 +166,20 @@ The fields of an item in `conflicts.json` that help most:
 - `resolutions`: the steps. `line` goes into the steps file, `command` is what you run, `effect` says what
   follows. `workaround` marks a step that hides a gap. `needs` says that this tool cannot do the step yet.
 
-**Who decided.** Four counts add up to all readers of the first judged result:
+**Who decided.** These counts add up to all readers of the first judged result:
 
 | Count | Readers that |
 |---|---|
-| `decided_by_records` | the front end's records alone accepted |
-| `decided_by_compiler_equal_rows` | needed the build compiler's equal code, with no differing record |
-| `decided_by_compiler_differing_rows` | were accepted by equal code although a record differs |
+| `decided_by_records` | were accepted with no row of the records against them. `decided_by_digest` says how many of these the digest accepted; it is not added |
+| `decided_by_digest_over_records` | the digest accepted although a row of the records refuses them or differs. The summary names the rows (`overruled_records`) |
+| `decided_by_compiler_equal_rows`, `decided_by_compiler_differing_rows` | 0 with `--outcome-digest only` |
 | `not_decided` | nobody accepted. This has to reach 0 |
 
-In this version the move is judged by the records and by comparing the code that your build's compiler emits.
-That comparison covers only what the commands compile.
+In this version the move is judged by the front end's digest alone. It is the front end's own reading of the
+program, and it covers what the commands compile: code that no command instantiates or emits is not judged.
+The summary has more: `digest_table` (the records' verdict against the digest's, for every reader),
+`decided_by_digest_as` (equal, or equal but for accepted texts), `refused_over_records` (the records accept,
+the digest refuses) and `records_accept_digest_unknown`. `counts.py` prints all of them as numbers.
 
 ## Step 3: resolve
 
@@ -173,7 +192,8 @@ Go through **every** root item, then run once. One run per item wastes a whole p
 - **Stay** when the entity must keep its name, or its users outside the component need it under `OLD`. It
   remains in `OLD`. A stay can create new items for code that used it, so prefer a rename where both are
   possible.
-- **Waive** nothing in this procedure. See below.
+- **`waive-class name-text`** when the list has items of the class `change/name_text` and the owner accepts
+  that these strings change. See below.
 
 Names are the owner's decision. Take the proposed name only if nobody has a better one.
 
@@ -246,13 +266,29 @@ rename touched what they are made from. A rename changes the text of `typeid(T).
 If the refusal is `name_taken`, choose another name. If it is `not_owned`, a file you may not edit uses the
 name: use `stay`. After any other refusal use `stay` and report the cause.
 
+### `waive-class name-text`
+
+A move changes the names of what moves, and so each string that the compiler makes from such a name:
+`__PRETTY_FUNCTION__`, `__func__` of some entities, the name of a type at run time. No edit and no `stay` of a
+caller keeps such a string. A reader in which nothing else changes is in an item of the class
+`change/name_text`, with the label `conflict`: the program does change, and someone has to say that this is
+meant. One line of the steps file says it for all such items:
+
+```text
+waive-class name-text "the logs may show the new names"
+```
+
+The reason must not be empty. The line is never proposed, and it can stay in the file. A run that publishes
+with it lists every such place (`waived_name_text` in the summary, and lines in the log). A changed line or
+column number (`position`) is never accepted by it. See limit 6 for what the line cannot see.
+
 ### `waive`
 
-The steps file also has `waive <id> <evidence> "<reason>"`. It accepts readers whose compiled code was compared
-and found equal. With `--closed-world` the pass accepts those by itself, so **there is nothing to waive here**.
-A waiver never applies to a collision, a spelling or a differing result. The similar line `accept-change` is
-reserved and is refused as `not available`. If you need to accept a change that is real, report the class of the
-item: this version has no step for it.
+The steps file also has `waive <id> <evidence> "<reason>"`, for rows that the records could not decide. With
+`--closed-world` the pass settles those by itself, so **there is nothing to waive with it here**. It never
+applies to a collision, a spelling or a differing result. The similar line `accept-change` is reserved and is
+refused as `not available`. If you need to accept a change that is real and is no string made from a name,
+report the class and the kind of the item: this version has no step for it.
 
 ### Write the steps file
 
@@ -284,9 +320,11 @@ from the last list, with its parameters.
 
 Compare the new list with the last by counts. There are three ways to end:
 
-1. **Published.** Exit status 0. The log says `moved M/N, declared stays S, waived W`. `plan_state` in the
-   summary is `complete`; `declared_partial` if your stays kept something; or `partial` if something stays for a
-   rule of its own, for example because a read-only library declares it.
+1. **Published.** Exit status 0. The log says `moved M/N, declared stays S, waived W`, then what was accepted
+   over the records or for its texts (`records_overruled`, `waived_name_text`, `spelled_text`), then `decided by
+   the outcome digest: …` and the number of readers that were accepted on the front end's reading alone.
+   `plan_state` in the summary is `complete`; `declared_partial` if your stays kept something; or `partial` if
+   something stays for a rule of its own, for example because a read-only library declares it.
 2. **A shorter list.** Go to Step 2. A few new roots are normal, since an error can hide another one.
 3. **No fewer open roots in two runs in a row.** Stop. This is a finding, not a reason for a third turn.
 
@@ -300,9 +338,12 @@ Build, link and run the tests. Report the three results. For a run on the moved 
 lines out of the steps file first: they are done, and their names are in `NEW` now (with them the run ends
 with status 3, `not applied`). With the `stay` lines alone it ends with status 0 and `nothing to publish`.
 
-The option `--outcome-digest first` is **experimental** and not part of this procedure. It lets the front end
-accept a reader without the build compiler when its own digest of the results is equal, and adds the count
-`decided_by_digest`. Leave it off unless you are asked to try it.
+**An optional cross-check.** `--cross-check-compiled`, added to the command of Step 1, also asks the build's
+compiler about every reader that the digest accepts: it compiles both sides and refuses the reader if the code
+differs. It needs the wrapper and the `compilers` array, and it costs two compilations for each reader. What
+the digest refuses stays refused whatever the compiler says. The procedure does not need it: your build of the
+patched copy, with its link and its tests, is the check. If you run it and it refuses a reader, report that
+first, with the kind of the item.
 
 ## Known limits of this version
 
@@ -320,13 +361,19 @@ accept a reader without the build compiler when its own digest of the results is
 5. **An entity of the destination without its name.** The other side of a `collision/binding` can appear as a
    key with the side `unknown` in place of its qualified name. The place and the message still say which it is.
 6. **Printed names.** A string that the compiler makes from a name (`__PRETTY_FUNCTION__`, the name in
-   run-time type information) changes with a move. A reader that keeps such a string is refused by the compiled
-   comparison, as a `proof` item. This version has no step that accepts it: report the count.
+   run-time type information) changes with a move. Such a reader is an item of the class `change/name_text`,
+   and the line `waive-class name-text` accepts all of them (changed in v0.11, Step 3). The line accepts more
+   than the text: a program that computes with such a string, for instance with its length, or that compares
+   it, behaves otherwise after the move and is published all the same. Report the counts
+   (`waived_name_text readers` and `rows`).
 7. **Gaps that only follow a collision.** The first list can hold `gap` items that are there only because a
    collision is: they are marked `after` that item, and they go when it is resolved. Do not resolve them and do
    not report them as gaps. Read and report the root counts (`conflicts root_label`, `conflicts root_class`).
-8. **A `proof` item of the kind `compiled`** counts and names the symbols that differ (`symbols_differing`,
-   changed in v0.10). The message names the first three; the count is whole.
+8. **A `proof` item of the kind `digest_different` or `digest_unknown`** (changed in v0.11; the kind `compiled`
+   is of runs without `--outcome-digest only`). `digest_different`: the front end resolved something in the
+   result to something else, and the item names the first rows and the entities around them. `digest_unknown`:
+   the front end could not digest the unit, and the message has its reason. Neither has a step that accepts
+   it. A `stay` of the entities named can work around the first.
 9. **Two rare shapes of the list.** A function with internal linkage that a header defines can be shown with
    the side of another entity of the same name and type. One text that is included inside two different
    namespaces gives one item for both. In both cases the verdict of the run is right; only the item is not.
@@ -336,12 +383,28 @@ accept a reader without the build compiler when its own digest of the results is
 11. **A renamed name written qualified inside a printing macro's argument** (`CHECK(old::f(x))`) refuses the
     rename (`finding changed`). Written unqualified, the rename is accepted since v0.10.
 12. **A text that the preprocessor makes from a name** (`#x` of an argument that names a moved entity, the
-    message of an assertion) changes with a move. Where such a text reaches a type or a constant that the
-    records compare, the reader is refused with `Changed` items of the class `proof` and no step. Report the
-    count; the next version judges these readers by the front end's digest of the resolved program.
-13. **An entity can stay although no `stay` line names it,** when Slip cannot write one of the namespace blocks
-    that hold it (the log says `not written`, the census of rules `S6:pin`). The run can still publish. Report
-    the number; the next version lists each such block as a gap and proposes the `stay` lines.
+    message of an assertion) changes with a move. Since v0.11 such a reader is accepted by rule, without a
+    line, and every text is listed (`accepted_spelled_text` in the summary; the log says `spelled_text R
+    readers / N rows`). A value that the compiler computes from such a text is no text: a `sizeof`, the bound
+    of an array, a template argument. That reader is refused as `digest_different`. A program that reads its
+    own stringized text at run time behaves otherwise after the move.
+13. **A namespace block that Slip cannot write** (changed in v0.11). The entities that would have to stay for
+    it no longer stay silently. Each such block is an item of the class `spelling` with the kind
+    `opening_not_written` and the label `gap`, with a `stay` line for each of these entities, and **nothing is
+    published until the lines are declared**. Declaring them can uncover another such block; the next run
+    lists it. A header with a list of macro calls that each write a namespace with a `static_assert` in it
+    ends this way, or with its entities under `-:stay_not_honoured` in the census: report both counts. Still
+    without a line: a name that Slip cannot write at one place can keep an entity back (`unwritten_names` in
+    the summary, `S6:pin` in the census).
+14. **A string literal directly followed by a name** (`"text"NAME`, with no space). Since v0.11 the front end
+    reads it as the build compiler does when `NAME` is a macro. Not yet when the name is `__FILE__`, another
+    macro whose name begins with two underscores, or a macro named like a literal suffix of the standard
+    library: such a unit does not parse. Report how many units of Part A stop at such a place.
+15. **A function with C linkage that is declared in an unnamed namespace** of `OLD` and defined elsewhere
+    stays, and its callers move (changed in v0.11: it stopped the pass with `fold_error`). Where Slip can
+    write the call, it is written with the path `OLD::…::name`. Where it cannot (the name is in a macro, the
+    call depends on a template parameter, a using-declaration names the function, an overload of the same name
+    stays beside the block), the run ends with `conflicts` and a `stay` line for the caller that works.
 
 ## A whole code base: measure first
 
@@ -363,8 +426,9 @@ process), and report the phase it was in, the last `wall` and `peak_rss` lines a
 command does not parse, the pass stops before judging: report Part A's counts, take those commands out as
 "Between A and B" says, and run the pass on the rest.
 
-The number of blocked readers of such a run is an upper bound, not the state of the tool: limits 6, 12 and 13
-block readers that the next version accepts.
+The number of blocked readers of such a run is an upper bound. In v0.11 the readers of limits 6 and 12 are no
+longer blocked (limit 6 with its line), so a run of v0.10 over the same commands is not comparable: run the
+measurement again, with a new output directory.
 
 ## A gap is a defect of the tool
 
@@ -375,6 +439,11 @@ Each `gap` is worth more to the tool than to your migration. For each class and 
   `NEW` namespace, every identifier renamed, nothing of the code base left. Check that the build's compiler
   accepts it, and that the one pass on it alone gives the same class and kind;
 - its compiler flags, without paths, and whether the `stay` worked around it.
+
+**Report every `digest_unknown` first.** It means that the front end cannot judge a unit at all, and each
+reason is one piece of work for the front end. Send the number of readers
+(`records_accept_digest_unknown readers`, `conflicts kind digest_unknown`), the reason from the item's message
+with every identifier and path replaced, and a minimized program.
 
 The `report` field of an item holds paths and names. Do not send it from code that is not public.
 
@@ -396,6 +465,10 @@ Leave out `--conflicts` for a run that published. Read the output before you sen
 | `readers …`, `blocked_readers_distinct` | readers of the first judged result; those that are blocked, each counted once |
 | `blocked_readers_summed_over_items` | the items' reader counts added up. A reader under two items counts twice |
 | `decided_by_…`, `not_decided` | who decided, as in Step 2 |
+| `run decided_by_…`, `digest_table …`, `decided_by_digest_as …` | the same from the summary, and the records' verdict against the digest's, for every reader |
+| `refused_over_records readers`, `records_accept_digest_unknown readers` | readers that the records accept and the digest does not |
+| `waived_name_text …`, `accepted_spelled_text …` | readers and rows of the accepted texts (limits 6 and 12) |
+| `run openings_not_written` | the blocks of limit 13 |
 | `ready_step …`, `ready_step_workaround …` | items with a usable line, by kind of step. An item can have several |
 | `without_ready_step` | items that no line resolves |
 
@@ -412,7 +485,8 @@ Leave out `--conflicts` for a run that published. Read the output before you sen
 
 | What you see | What to do |
 |---|---|
-| `stop_reason` `fold_error` | a unit does not parse (`observer_errors`), or a `stay` line is bad: see Step 4 |
+| `stop_reason` `fold_error` | a unit does not parse (`observer_errors`), or a `stay` line is bad: see Step 4. Anything else under that word is a defect: report the text of the `fold_error` with every name replaced |
+| exit status 3 at a `waive-class` line | the line needs `--outcome-digest only`, as in Step 1, and a reason that is not empty |
 | `judged_control.stop` in the summary is `budget_exhausted` | the list may be incomplete. Resolve it, or run again with `--judge-rounds 80` |
 | status 1 and no `conflicts.json` | look for the three stops above; also check that `--rounds-dir` was given |
 | `slip rename` refuses with `not_compiled` places | you used `--db`: use the plan made with `--closed-world`. Else see which places the log lists |

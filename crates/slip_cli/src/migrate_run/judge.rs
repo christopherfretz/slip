@@ -12,7 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, Edit, EditSet, SetState};
-use slip_model::migrate::WaiverStep;
+use slip_model::migrate::{ClassWaiver, WaiverStep};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -28,7 +28,7 @@ use super::census::Follows;
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
-use super::second::{Images, Second};
+use super::second::{Images, Over, Overruled, Second};
 use super::unaccepted::Unaccepted;
 use super::waive::Accepted;
 use super::{
@@ -70,6 +70,8 @@ pub(super) struct Driver {
     pub(super) images: Images,
     /// The `waive` lines of the steps file (WP-952).
     pub(super) waivers: Vec<WaiverStep>,
+    /// Its line `waive-class name-text` (WP-963).
+    pub(super) name_text: Option<ClassWaiver>,
     /// What they accepted, by image.
     waived: BTreeMap<Digest, Accepted>,
     /// Why the last search ended with nothing left to keep back (WP-919).
@@ -106,6 +108,7 @@ impl Default for Driver {
             second: None,
             images: Images::default(),
             waivers: Vec::new(),
+            name_text: None,
             waived: BTreeMap::new(),
             ended: Vec::new(),
         }
@@ -168,12 +171,39 @@ impl Driver {
 
     /// Notes that `image` may be published because of what `accepted` waives.
     pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
+        // The digests alone can be what accepts the image.
+        if accepted.is_empty() {
+            return;
+        }
         self.accepted.insert(image);
         self.unaccepted.remove(&image);
+        self.note_waived(image, accepted);
+    }
+
+    /// Notes whom `accepted` accepts of `image`, which somebody else can hold back.
+    pub(super) fn note_waived(&mut self, image: Digest, accepted: Accepted) {
+        if accepted.is_empty() {
+            return;
+        }
+        self.images.note_texts(image, accepted.by_texts());
         self.waived.insert(image, accepted);
     }
 
-    /// What the steps file waived for `image`.
+    /// Notes that `image` may be published because the digests in `over` accept the
+    /// readers `of` it that verify's records refuse (WP-979).
+    pub(super) fn accept_over(
+        &mut self,
+        image: Digest,
+        of: Overruled,
+        over: &mut BTreeMap<Digest, Over>,
+    ) {
+        self.accepted.insert(image);
+        self.unaccepted.remove(&image);
+        self.images.overrule(image, of, over);
+    }
+
+    /// What the steps file waived for `image`, with what is accepted without a line for the
+    /// texts that it changes. Another reader can still hold the image back.
     pub fn waived(&self, image: Option<Digest>) -> Option<&Accepted> {
         self.waived.get(&image?)
     }

@@ -639,3 +639,30 @@ fn wp896_a_late_rung_reserves_no_range() {
     assert_eq!((ls.sites[&kept].number(), ls.sites[&written].number()), (0, 1));
     assert_eq!(ls.sites[&kept].late().len(), 1);
 }
+
+/// WP-973: the name is the next form only after a path that ends in it.
+#[test]
+fn wp973_a_path_goes_to_its_last_component() {
+    let s = site(1, 2);
+    let goes_to_name = |forms: &[&[u8]]| {
+        let mut p = Proposals::default();
+        p.add(Proposal {
+            rungs: (1..).zip(forms.iter().map(|text| write(text))).collect(),
+            ..offer(&s, 1, b"", 1)
+        });
+        p.reduce(terminal).sites[&s].goes_to_name()
+    };
+    for (forms, goes) in [
+        (&[&b"::a::f"[..], b"f"][..], true),
+        (&[b"a::f", b"f"], true),
+        (&[b"::f", b"f"], true),
+        (&[b"::a::f"], false),
+        (&[b"::a::f", b"g"], false),
+        (&[b"::a::f", b"a::f", b"f"], false),
+        (&[b"a::of", b"f"], false),
+        (&[b"f", b"::a::f"], false),
+        (&[b"::a::", b""], false),
+    ] {
+        assert_eq!(goes_to_name(forms), goes, "{forms:?}");
+    }
+}

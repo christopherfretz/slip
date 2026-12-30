@@ -180,7 +180,7 @@ impl Program {
     }
 }
 
-fn apply(root: &Path) {
+pub(super) fn apply(root: &Path) {
     let mut patch = proc::tool("patch");
     patch.args(["-s", "-p0", "-d"]).arg(root.join("src"));
     assert!(patch.arg("-i").arg(root.join("final.patch")).status().unwrap().success());
@@ -703,50 +703,58 @@ fn wp967_a_moved_using_declaration_that_hides_an_overload_is_not_published() {
     }
 }
 
-/// Wrong twins of that program. The comparison of the two images has to refuse. `better`: the old
-/// root has an overload that fits better, beside the using-declaration.
-/// `hides`: the using-declaration that moves names another function than the
-/// one the using-directive gives. `reader`: only `c.cpp` reads the overload.
-///
-/// The ladders of `reader` ended `base_verified` before WP-967, with both rows in
-/// their report. The earlier end rested on a refused construction of the move. Now
-/// the last image is one in which a place has no answer, and no image that the
-/// ladders judge gets as far as the two rows. Nothing is published, as before.
-#[test]
-fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
-    let _back_out = back_out::back_out();
+const CLOSER: &str = "template <class To> bool isa(const Token &f) { return f.kind != To::K; }\n";
+
+/// `acme` has `third::isa` through a using-directive, and `fourth` has another `isa`.
+fn directive(name: &'static str, own: &str) -> Program {
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
          namespace fourth {{ {} }}\nnamespace acme {{ {OPT} }}\n",
         ISA.replace("==", "!=")
     );
-    let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
-    let overload = "template <class To> bool isa(const Token &f) { return f.kind != To::K; }\n";
-    let program = |name, own: &str| Program::new(name, "", own, go).with("dep/d.h", dep.as_str());
-    let used = format!("using acme::isa;\n{TOKEN}");
-    let better = program("directive-better", &format!("{used}{overload}")).value(7);
-    let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
-    let hides = program("directive-hides", &nested).value(7);
-    let other = format!("#pragma once\n#include \"t.h\"\nnamespace legacy {{\n{overload}}}\n");
-    let reader = program("directive-reader", &used)
+    Program::new(name, "", own, CALLS_ISA).with("dep/d.h", dep)
+}
+
+/// Only `c.cpp` reads the overload that fits better.
+fn directive_reader() -> Program {
+    let other = format!("#pragma once\n#include \"t.h\"\nnamespace legacy {{\n{CLOSER}}}\n");
+    directive("directive-reader", &format!("using acme::isa;\n{TOKEN}"))
         .with("o.h", other)
         .with("m.cpp", MAIN.replace("legacy::go(t)", "t.kind"))
         .with(
             "c.cpp",
             "#include \"o.h\"\n#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
              int two() { legacy::Token t{3}; legacy::Opt o{3}; return o.x + legacy::go(t); }\n",
-        );
-    let unobserved = Nothing("verify_rejected");
-    for (program, wrong, ladders) in
-        [(better, 6, REFUSED), (hides, 6, REFUSED), (reader, 7, unobserved)]
-    {
+        )
+}
+
+/// The files of that program, for `outcome_digest/wp986_engine.rs`.
+pub(super) fn directive_reader_files() -> Vec<(&'static str, String)> {
+    directive_reader().files
+}
+
+/// Wrong twins of that program. The comparison of the two images has to refuse. `better`: the old
+/// root has an overload that fits better, beside the using-declaration.
+/// `hides`: the using-declaration that moves names another function than the
+/// one the using-directive gives. `reader`: only `c.cpp` reads the overload.
+///
+/// The ladders of `reader` end `base_verified`, with both rows in their report, as
+/// before WP-967. Between that and WP-986 they ended `verify_rejected`, without
+/// them: the front end refused the partial moves of `legacy::isa` for what a
+/// using-directive of `acme` shows, and no image that the ladders judge got as far.
+/// It does not compare that any more. Old search only; not cured. Nothing is
+/// published, as before.
+#[test]
+fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
+    let _back_out = back_out::back_out();
+    let better = directive("directive-better", &format!("using acme::isa;\n{TOKEN}{CLOSER}"));
+    let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
+    let hides = directive("directive-hides", &nested);
+    for (program, wrong) in [(better.value(7), 6), (hides.value(7), 6), (directive_reader(), 7)] {
         program.by_hand(ALL, Some(wrong));
-        program.ends(ALL, [REFUSED, ladders]);
+        program.ends(ALL, [REFUSED; 2]);
         for std in ALL {
             for mode in MODES {
-                if (program.name, mode.0) == ("directive-reader", "ladders") {
-                    continue;
-                }
                 let mut rows = BTreeSet::new();
                 collect(&program.report(mode, std), &mut rows);
                 // The lookup in the template, and the function that the
@@ -845,20 +853,20 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
     }
 }
 
-/// A known limit of the engine, not of this rule: `legacy` has a
-/// using-declaration of a function of a third namespace, a template names it as
-/// `legacy::isa`, and `acme` has that name too. In `same-using` the ladders keep
-/// the using-declaration back and move the rest. In `better-overload` it must stay:
-/// with all of the old root renamed by hand the program gives 1.
+/// `legacy` has a using-declaration of a function of a third namespace, a template names
+/// it as `legacy::isa`, and `acme` has that name too. Neither mode publishes anything, so
+/// the program keeps its value. In `better-overload` that is needed: with all of the old
+/// root renamed by hand the program gives 1.
 ///
-/// Old loop only: the ladders published the last three as well before WP-967. The
-/// front end refused the movement of the using-declaration, so it stayed. Now it
-/// moves with the rest. In `other-overload` and `better-overload` the call then
-/// finds two functions in place of one. That is another set, and it is refused as
-/// it has to be. In `same-directive` the set is the same, and the comparison
-/// refuses the namespace in front of the name, `legacy` before and `acme` after.
+/// The using-declaration moves with the rest. In `other-overload` and `better-overload`
+/// the call then finds two functions in place of one. That is another set, and it is
+/// refused as it has to be. In `same-using` and `same-directive` the set is the same, and
+/// the comparison refuses the namespace in front of the name, `legacy` before and `acme`
+/// after. The front end took no move of the using-declaration of `same-using` before
+/// WP-978, and that of the other three before WP-967. So the ladders kept it back and
+/// moved the rest.
 #[test]
-fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
+fn wp801_a_call_by_the_old_name_beside_two_using_declarations_publishes_nothing() {
     const OTHER: &str = "#pragma once\nnamespace other {";
     let _back_out = back_out::back_out();
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
@@ -871,7 +879,8 @@ fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
             .with("c.cpp", "int two() { return 5; }\n")
             .value(2)
     };
-    program("same-using", "using other::isa;").ends(ALL, [REFUSED, MOVED]);
+    // The ladders moved `Token` and `go`: old search only; not cured.
+    program("same-using", "using other::isa;").ends(ALL, [REFUSED; 2]);
     program("same-directive", "using namespace other;").ends(ALL, [REFUSED; 2]);
     let unlike = "template <class To> bool isa(int f) { return f == To::K; }";
     program("other-overload", unlike).ends(ALL, [REFUSED; 2]);

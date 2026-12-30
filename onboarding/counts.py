@@ -283,14 +283,16 @@ ROW_PLACES = (
 LIST_LABELS = words("conflict gap")
 LIST_CLASSES = words("""
     collision/declaration collision/binding spelling proof unattributed search_budget
+    change/name_text
 """)
 LIST_STATES = words("open waived looked_past")
-LIST_STEPS = words("rename stay waive rerun")
+LIST_STEPS = words("rename stay waive waive-class rerun")
 LIST_READERS = ("total", "accepted", "not_parsed", "refused", "no_verdict")
 LIST_BLOCKED = ("not_parsed", "refused", "no_verdict")
 LIST_DECIDED = (
     "decided_by_records", "decided_by_compiler_equal_rows",
     "decided_by_compiler_differing_rows", "not_decided", "decided_by_digest",
+    "decided_by_digest_over_records",
 )
 # The kind of an item is a word of the judge or the front end's name of an error.
 LIST_KINDS = words("""
@@ -298,6 +300,7 @@ LIST_KINDS = words("""
     ownership_pending split spelling slot not_publishable no_answer no_verdict map_failed
     definition_recheck unverified error diagnostic compiled compiled/image_rejected
     compiled/not_compared digest_different digest_unknown digest_disagrees
+    cross_check_failed cross_check_unanswered name_text opening_not_written
     Changed Removed Added Indeterminate DerivedChanged DerivedIndeterminate DerivedOnlyPre
     DerivedOnlyPost SideEffectUnplaced
     sema_redefinition sema_redefinition_different_concept sema_redefinition_different_kind
@@ -314,6 +317,20 @@ LIST_KINDS = words("""
     sema_static_assert_failed sema_static_assert_failed_msg
     sema_static_assert_requirement_failed sema_static_assert_requirement_failed_msg
 """)
+
+# The outcome digest in the summary: verify's records against the digest, who
+# decided, and the texts that were accepted. Counts only: the readers that these
+# fields name never become labels.
+DIGEST_RECORDS = ("accepted", "undecided", "refused")
+DIGEST_SAYS = ("equal", "equal_in_core", "different", "unknown")
+TEXT_CLASSES = ("name_text", "spelled_text")
+RUN_COUNTS = LIST_DECIDED + ("front_end_reading_only", "openings_not_written")
+DIGEST_READERS = (
+    "refused_over_records", "records_accept_digest_unknown", "digest_equal_but_refused",
+)
+TEXT_FIELDS = ("waived_name_text", "accepted_spelled_text")
+DIGEST_WORDS = words("digest_table decided_by_digest_as rows").union(
+    DIGEST_RECORDS, DIGEST_SAYS, TEXT_CLASSES, RUN_COUNTS, DIGEST_READERS, TEXT_FIELDS)
 
 # The words that this script puts around those.
 OWN = words("""
@@ -337,6 +354,7 @@ ALL_WORDS = frozenset().union(
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
     CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
     LIST_LABELS, LIST_CLASSES, LIST_STATES, LIST_STEPS, LIST_READERS, LIST_DECIDED, LIST_KINDS,
+    DIGEST_WORDS,
 )
 
 # The first word of the lines of one judgment.
@@ -573,6 +591,27 @@ def count_comparison(summary):
         emit_number("released_rows " + field, places.get(field))
 
 
+def count_digest(summary):
+    """Who decided, and what the outcome digest said, if the run asked for it."""
+    for field in RUN_COUNTS:
+        emit_number("run " + field, summary.get(field))
+    table = obj(summary.get("digest_table"))
+    for records in DIGEST_RECORDS:
+        for says in DIGEST_SAYS:
+            emit_number("digest_table %s %s" % (records, says),
+                        obj(table.get(records)).get(says))
+    split = obj(summary.get("decided_by_digest_as"))
+    emit_number("decided_by_digest_as equal", split.get("equal"))
+    for name in TEXT_CLASSES:
+        emit_number("decided_by_digest_as equal_in_core " + name,
+                    obj(split.get("equal_in_core")).get(name))
+    for field in DIGEST_READERS:
+        emit_number(field + " readers", obj(summary.get(field)).get("readers"))
+    for field in TEXT_FIELDS:
+        for part in ("readers", "rows"):
+            emit_number("%s %s" % (field, part), obj(summary.get(field)).get(part))
+
+
 def count_summary(summary):
     rounds = rows(summary.get("rounds"))
     emit("run_stop " + known(STOPS, summary.get("stop_reason")), 1)
@@ -595,6 +634,7 @@ def count_summary(summary):
                        map_keys(replans[0].get("counts"), lambda key: known(PLACES, key)))
     count_sides("census", obj(summary.get("stayer_census")))
     count_comparison(summary)
+    count_digest(summary)
     for i, item in enumerate(rounds, 1):
         ladders = obj(item.get("site_ladders"))
         control = ladders.get("judged_control")

@@ -36,7 +36,7 @@ fn cause<'a>(class: &'a str, sides: &[Side]) -> Cause<'a> {
 
 fn of(cause: &Cause<'_>, taken: &[&str], cxx20: bool) -> Vec<Resolution> {
     let (args, names) = (run(), Names::of(taken));
-    Rules { args: &args, names: &names, root: "old", cxx20 }.of(cause)
+    Rules { args: &args, kept: BTreeMap::new(), names: &names, root: "old", cxx20 }.of(cause)
 }
 
 /// Each entry in a few words: its line, else its step, and its marks.
@@ -148,7 +148,8 @@ fn wp951_a_name_that_is_declared_in_a_file_only_read_has_no_rename() {
     let v = side(1, "a::old::f", KeyKind::Variable, MOVES);
     let (args, mut names) = (run(), Names::default());
     names.foreign.insert((true, ["a", "old", "f"].map(|p| p.as_bytes().to_vec()).to_vec()));
-    let rules = Rules { args: &args, names: &names, root: "old", cxx20: false };
+    let rules =
+        Rules { args: &args, kept: BTreeMap::new(), names: &names, root: "old", cxx20: false };
     assert_eq!(said(&rules.of(&cause("collision/binding", &[f]))), ["stay a::old::f"]);
     assert_eq!(rules.of(&cause("collision/binding", &[v])).len(), 2);
 }
@@ -295,4 +296,35 @@ fn wp951_the_steps_files_have_each_line_once() {
     assert_eq!(next(given, "stay c\n"), format!("{given}\nstay c\n"));
     assert_eq!(next("", "stay c\n"), "stay c\n");
     assert_eq!(next("stay b\n", ""), "stay b\n");
+}
+
+/// WP-980 §1. The line has the name only if that binds what stays with the name, and
+/// nothing else. A mover that the policy cannot name at all has no line.
+#[test]
+fn wp980_a_line_names_what_stays_and_nothing_else() {
+    let key = |n| Digest([n; 32]);
+    let entry = |line: &str| Policy::parse(line).unwrap().entries.remove(0);
+    let bound_to = |line: &str, bound: &[u8]| PinNames {
+        by_name: Some((entry(line), bound.iter().copied().map(key).collect())),
+        by_id: true,
+    };
+    let nameless = |by_id| PinNames { by_name: None, by_id };
+    let lines = |kept: &[u8], names: &[(u8, PinNames)]| -> Vec<_> {
+        let names = names.iter().map(|(n, of)| (key(*n), of.clone())).collect();
+        let lines = stay_lines(&kept.iter().copied().map(key).collect(), &names);
+        lines.into_iter().map(|(key, line)| (key.0[0], line)).collect()
+    };
+    let id = |n| (n, format!("stay @{}", key(n)));
+    let f = |n| (n, "stay old::f".to_owned());
+    let both = [(1, bound_to("stay old::f", &[1, 2])), (2, bound_to("stay old::f", &[1, 2]))];
+    // The name binds what moves too.
+    assert_eq!(lines(&[1], &both), [id(1)]);
+    // All that it binds stays.
+    assert_eq!(lines(&[1, 2], &both), [f(1), f(2)]);
+    // Something else with this name stays, and the name does not bind it.
+    let other = [(1, bound_to("stay old::f", &[1])), (2, bound_to("stay old::f", &[1]))];
+    assert_eq!(lines(&[1, 2], &other), [id(1), id(2)]);
+    assert_eq!(lines(&[1], &other), [f(1)]);
+    // The policy refuses the name, and then the id too.
+    assert_eq!(lines(&[1, 2, 3], &[(1, nameless(true)), (2, nameless(false))]), [id(1)]);
 }

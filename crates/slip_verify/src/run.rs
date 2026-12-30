@@ -1141,6 +1141,12 @@ pub const EQUAL_UNDECIDED_COUNTER: &str = "verify.outcome.equal_undecided";
 /// comparison of compiled code accepts an observer without a 0.
 pub const FOUND_DIFFERS_COUNTER: &str = "verify.relaxed.found_differs";
 
+/// §7.2 (WP-982): 1 for an observer whose outcome digest (`spec/model.md` §8.16) was
+/// taken of two parses that kept the table of the literals that builtin macros made. Then
+/// no component `spelled_text` has a place in it. A digest without this counter, such as
+/// one of an earlier version, does not say so. No verdict and no tier reads it.
+pub const LITERAL_TABLE_COUNTER: &str = "verify.outcome_digest.literal_table";
+
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
 /// with no witness reaching a moved declaration (nothing looks a moved

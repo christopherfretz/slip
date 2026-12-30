@@ -4,7 +4,8 @@
 //! move's name map and in the image under none, and compares the two. This is
 //! its answer, not a reading of it. Part of no digest.
 
-/// At most this many rows are listed; the counts have all.
+/// At most this many rows are listed, but for a unit of which
+/// [`OutcomeDigest::lists_all`] says that all are; the counts have all.
 pub const LISTED_MAX: usize = 50;
 
 /// The front end's comparison of the two outcomes of one reader.
@@ -22,13 +23,23 @@ pub struct OutcomeDigest {
     /// Why live rows are unknown, each with its number of rows: strictly
     /// ascending by the words, at most 4096 bytes each.
     pub reasons: Vec<(String, u64)>,
-    /// Live pairs that are not equal, at most [`LISTED_MAX`]: first those with a
-    /// known difference, then the others, both in the front end's order. `live`
-    /// says how many there are.
+    /// Live pairs that are not equal: first those with a known difference, then the
+    /// others, both in the front end's order. `live` says how many there are. At
+    /// most [`LISTED_MAX`], or all if each differs in nothing but the texts of strings.
     pub rows: Vec<OutcomeRow>,
 }
 
 impl OutcomeDigest {
+    /// Whether the unit is equal in core and `rows` are all of its live pairs that
+    /// are not equal, each with no other difference than the text of a string: one made
+    /// from a name (WP-963), or from written tokens (WP-982). Its list has no end, since
+    /// a report names each of them.
+    pub fn lists_all(&self) -> bool {
+        self.unit == UnitVerdict::EqualInCore
+            && self.live.unequal() == Some(self.rows.len() as u64)
+            && self.rows.iter().all(OutcomeRow::is_text)
+    }
+
     /// Of a reader that has no comparison, for the reason `why`.
     pub fn unknown(why: &str) -> Self {
         Self {
@@ -135,6 +146,16 @@ pub struct Components {
 }
 
 impl Components {
+    /// Strings made from names, and nothing else.
+    pub const NAME_TEXT: Self = Self { position: false, name_text: true, spelled_text: false };
+    /// Strings made from written tokens, and nothing else.
+    pub const SPELLED_TEXT: Self = Self { position: false, name_text: false, spelled_text: true };
+
+    /// Only texts of strings differ, and at least one.
+    pub fn is_text(self) -> bool {
+        !self.position && self.any()
+    }
+
     pub fn any(self) -> bool {
         self.position || self.name_text || self.spelled_text
     }
@@ -169,4 +190,11 @@ pub struct OutcomeRow {
     pub offset: u64,
     /// The front end's key of the row; `None` for an entity that it cannot key.
     pub key: Option<u128>,
+}
+
+impl OutcomeRow {
+    /// Nothing differs but the texts of strings.
+    pub fn is_text(&self) -> bool {
+        self.verdict == RowVerdict::EqualInCore && self.components.is_text()
+    }
 }

@@ -3,6 +3,7 @@
 //! the front end says of the two. It changes neither the verdict nor its
 //! records; the coordinator decides what it is asked for.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,7 +13,7 @@ use slip_exec::worker::Job;
 use slip_kiln::{ParseOptions, Unit};
 use slip_model::migrate::MigrateRule;
 use slip_model::outcome_digest::OutcomeDigest;
-use slip_model::{Phase, Shard, Status};
+use slip_model::{Counter, Phase, Shard, Status};
 use slip_refactor::relocate::requalify::{ReaderOutcome, with_judged_move};
 
 use super::{Params, Side, first_difference, pre_image_parse_options, read_pre, show_path};
@@ -28,6 +29,7 @@ type Outcome = Result<ReaderOutcome, String>;
 pub(super) struct Sides<'a> {
     params: &'a Params,
     rule: &'a MigrateRule,
+    dropped: Mutex<BTreeMap<String, u64>>,
     image: Mutex<Option<Outcome>>,
     source: Mutex<Option<Outcome>>,
 }
@@ -45,13 +47,21 @@ impl<'a> Sides<'a> {
     /// and it says the rule.
     pub fn asked(params: &'a Params) -> Option<Self> {
         let rule = params.moved.as_ref().filter(|_| params.outcome_digest)?;
-        Some(Self { params, rule, image: Mutex::default(), source: Mutex::default() })
+        Some(Self {
+            params,
+            rule,
+            dropped: Mutex::default(),
+            image: Mutex::default(),
+            source: Mutex::default(),
+        })
     }
 
     /// The front end digests the pragmas in their order, which it records with
-    /// the declaration extents. So both parses need them, or neither.
+    /// the declaration extents. So both parses need them, or neither. The table of the
+    /// literals that builtin macros made tells a place from a stringized text (WP-982).
     pub fn recording(asked: Option<&Self>, options: &mut ParseOptions<'_>) {
         options.decl_extents_only |= asked.is_some();
+        options.builtin_literals |= asked.is_some();
     }
 
     /// The image's, from its last parse, with errors or without. It is the last
@@ -71,7 +81,9 @@ impl<'a> Sides<'a> {
             let params = self.params;
             let files = ReadOnlyFiles::new(params.declared.files(), input.sm, input.subject_path);
             let files = ReadOnly::files(&files);
-            with_judged_move(input, self.rule, params.declared.kept(), files, |map| {
+            let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+            dropped.clear();
+            with_judged_move(input, self.rule, params.declared.kept(), files, &mut dropped, |map| {
                 caught(|| ReaderOutcome::moved(unit, map))
             })
         });
@@ -83,8 +95,9 @@ impl<'a> Sides<'a> {
     }
 
     /// What the front end says of the reader. It parses the source if no parse
-    /// of this job gave its outcome. The parse of the image is over by then.
-    pub fn record(self, store: &Store, job: &Job, image: &Shard) -> Option<OutcomeDigest> {
+    /// of this job gave its outcome. The parse of the image is over by then. With it is
+    /// whether its `spelled_text` has no place in it ([`ReaderOutcome::tells_places`]).
+    pub fn record(&self, store: &Store, job: &Job, image: &Shard) -> Option<(OutcomeDigest, bool)> {
         if image.outcome.status == Status::Failed {
             return None;
         }
@@ -92,19 +105,33 @@ impl<'a> Sides<'a> {
         let gone = || format!("the image is {} and gave no unit", status.name());
         let after = match take(&self.image).unwrap_or_else(|| Err(gone())) {
             // An outcome of a unit that is not used otherwise either.
-            Ok(outcome) if status != Status::Ok && outcome.has_rows() => Err(gone()),
+            Ok(outcome) => match outcome.no_rows() {
+                Some(why) => Err(why),
+                None if status != Status::Ok => Err(gone()),
+                None => Ok(outcome),
+            },
             other => other,
         };
         let after = match after {
-            Ok(outcome) if outcome.has_rows() => outcome,
-            Ok(outcome) => return Some(outcome.compare(&outcome)),
-            Err(why) => return Some(OutcomeDigest::unknown(&of_side("image", why))),
+            Ok(outcome) => outcome,
+            Err(why) => return Some((OutcomeDigest::unknown(&of_side("image", why)), false)),
         };
         let before = take(&self.source).unwrap_or_else(|| self.parse_source(store, job));
         Some(match before {
-            Ok(before) => before.compare(&after),
-            Err(why) => OutcomeDigest::unknown(&of_side("source", why)),
+            Ok(before) => (before.compare(&after), before.tells_places(&after)),
+            Err(why) => (OutcomeDigest::unknown(&of_side("source", why)), false),
         })
+    }
+
+    /// Attach the measurement only after any fallback source parse.
+    pub fn record_counts(self, shard: &mut Shard) {
+        let dropped = self.dropped.into_inner().unwrap_or_else(PoisonError::into_inner);
+        for (kind, value) in dropped {
+            shard.counters.push(Counter {
+                name: format!("map_entries_dropped_not_at_namespace_scope.{kind}"),
+                value,
+            });
+        }
     }
 
     fn parse_source(&self, store: &Store, job: &Job) -> Outcome {

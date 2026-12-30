@@ -842,6 +842,27 @@ pub(super) fn renamed_qualifier(
     Some((replacement, rooted))
 }
 
+/// The path of `view` for the bare callee of a dependent call `name<...>(...)`, and
+/// the name as it is written (`spec/landed/migrate/WP-973.md`). The path has the
+/// conditions that a callee with one function has: the lookup of it must answer.
+/// `None` where it has none, and then the name stays as it is.
+pub(super) fn dependent_callee(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    side: Side,
+    view: DeclId,
+) -> Option<(Replacement, Vec<u8>)> {
+    let anchor = anchor_piece(ask, keys, true).ok()?;
+    let Piece::Identifier { text, .. } = &anchor.piece else { return None };
+    let bare = text.clone();
+    let image = image_path(ask, side, view).ok()?;
+    image.lookup.ok()?;
+    let (lead, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let replacement = spelled(lead, path, anchor, 3);
+    argument_writable(ask, &replacement).ok()?;
+    Some((replacement, bare))
+}
+
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
     fn parts(path: &[Vec<u8>]) -> Option<Vec<&str>> {
         path.iter().map(|part| std::str::from_utf8(part).ok()).collect()
@@ -2236,17 +2257,61 @@ impl ImageLookupError {
     }
 }
 
+/// Whether the site uses an entity that stays and is not local to the translation
+/// unit ([`slip_digest::query::is_tu_local`]), and found it in an unnamed namespace.
+/// One of the declarations that the name found, as the front end recorded them for this
+/// use, has to be in one: the others of the entity do not count, because another
+/// reader of the file can have them in another order. Without that record the
+/// entity's first declaration answers. A declarator is no use, it keeps its name.
+fn uses_shared_stayer(ask: &Ask<'_>, side: Side) -> bool {
+    let ast = ask.unit.ast();
+    let refs = &ast.written_refs;
+    let row = refs.get(ask.anchor);
+    side == Side::S
+        && !function_or_variable_declarator(ast, ask.terminal)
+        && row.entity.is_some_and(|entity| {
+            !slip_digest::query::is_tu_local(ast, entity)
+                && match found_decls(refs, ask.anchor, row) {
+                    Some(found) => found.iter().any(|&d| ast.in_anonymous_namespace(d)),
+                    None => ast.in_anonymous_namespace(ast.first(entity)),
+                }
+        })
+}
+
+/// The bare name of a use that has its path from [`uses_shared_stayer`], if the entity
+/// is declared outside the unnamed namespace first. The path can name an overload that
+/// stays beside the block, and the name can find the outer declaration then. It is the
+/// form after the path, for the judge.
+pub(super) fn shared_stayer_name(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    side: Side,
+) -> Option<Vec<u8>> {
+    let ast = ask.unit.ast();
+    let first = ast.first(ast.written_refs.get(ask.anchor).entity?);
+    if !uses_shared_stayer(ask, side) || ast.in_anonymous_namespace(first) {
+        return None;
+    }
+    let (_, lo, hi) = ask.site;
+    match anchor_piece(ask, keys, false).ok()?.piece {
+        Piece::Spelled { text, .. } | Piece::Identifier { text, .. } => {
+            (u32::try_from(text.len()).ok()? == hi.checked_sub(lo)?).then_some(text)
+        }
+        _ => None,
+    }
+}
+
 /// The view's path in the image (row 111): its own names for a view that
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
 /// root for a view that moves (`M`). An unnamed namespace has no component
 /// ([`ImageLookupError::Unnamed`]), and a view in one that does not move has
-/// no path here. The path and its lookup are separate so D-1 can pass a known
+/// a path here only for [`uses_shared_stayer`]. The path and its lookup are separate so D-1 can pass a known
 /// spelling to the post-parse judge.
 fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why> {
     let ast = ask.unit.ast();
     let mut path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
     let unnamed = path.iter().any(|c| c.name.is_none());
-    if unnamed && side != Side::M {
+    if unnamed && side != Side::M && !uses_shared_stayer(ask, side) {
         return Err(Reason::UnnamedView.into());
     }
     path.retain(|c| c.name.is_some());
@@ -2257,9 +2322,13 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
     match side {
         Side::S | Side::Out => {
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
-            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
-                .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup));
+            let lookup = if unnamed {
+                Err(ImageLookupError::Unnamed)
+            } else {
+                resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                    .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
+                    .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup))
+            };
             let components = path
                 .iter()
                 .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })

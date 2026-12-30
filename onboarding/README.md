@@ -1,6 +1,6 @@
 # Onboarding: procedures for trying Slip on a code base
 
-This branch is Slip's `main` of 2026-12-29 (every unit reviewed on its own) plus this folder.
+This branch is Slip's `main` of 2026-12-30 (every unit reviewed on its own) plus this folder.
 Start with [first-look.md](first-look.md) to build and try it. To run a migration, go on with
 [up-front.md](up-front.md).
 
@@ -41,6 +41,34 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
 git rev-parse HEAD
 ```
+
+**v0.11, 2026-12-30.** Update as above (the front end's revision changed), rebuild, and use a new output
+directory: stores of an earlier version cannot be used. Run [up-front.md](up-front.md). Its command has one
+new option, and `counts.py` is new too.
+
+- **The front end's digest judges the move, and no compiler is asked.** The pass runs with `--outcome-digest
+  only`. For each translation unit the front end compares what the source and the result resolved to: every
+  function that is defined or instantiated, every initializer, every class. Equal accepts, different or
+  unknown refuses, whatever the records say; the records explain. The compiled comparison is an optional
+  cross-check (`--cross-check-compiled`). On the open-source stand-in (a component moved into a populated
+  namespace, GCC 13, `-std=gnu++23`, 104 translation units, 4 declared stays) this pass published, and the
+  result builds, links and passes the same tests as before.
+- **Strings made from names have a step.** `waive-class name-text "<reason>"` in the steps file accepts every
+  reader in which only `__PRETTY_FUNCTION__`, a type's run-time name or a like string changes, and the run
+  lists each place (limit 6).
+- **Texts that the preprocessor makes** (`#x` of an argument with a moved name) are accepted by rule and
+  listed (limit 12).
+- **A namespace block that Slip cannot write is a list item** (`opening_not_written`) with `stay` lines, and
+  nothing is published until they are declared (limit 13). A header's unnamed namespace that another file
+  includes inside a namespace block no longer stops the plan.
+- **A string literal directly followed by a macro name** is read as the build compiler reads it. A
+  `-Wno-reserved-user-defined-literal` that was added to the database copy for this can go. Limit 14 names
+  the three forms that still do not parse and asks for a count.
+- **A function with C linkage declared in an unnamed namespace** no longer stops the pass with `fold_error`
+  (limit 15).
+- **Report first:** an item of the kind `digest_unknown`, and any refusal of the cross-check.
+- `counts.py` prints the digest's counts and knows the new words of the list. Limits 6, 8, 12 and 13 of
+  `up-front.md` changed; limits 14 and 15 are new.
 
 **v0.10, 2026-12-29 (afternoon).** The tool is now Slip's `main` branch. Update as above, rebuild, and use a new
 output directory. Run [up-front.md](up-front.md); the procedure is the same.

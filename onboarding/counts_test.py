@@ -109,6 +109,31 @@ SUMMARY = {
     "phases": {"plan": {"wall_ns": 5000000, "peak_rss_max": 1048576, "peak_rss_sum": 1}},
 }
 
+# What a run with `--outcome-digest only` adds to its summary.
+DIGEST = {
+    "decided_by_records": 0, "decided_by_compiler_equal_rows": 0,
+    "decided_by_compiler_differing_rows": 0, "not_decided": 1, "decided_by_digest": 5,
+    "decided_by_digest_over_records": 3, "front_end_reading_only": 8,
+    "digest_table": {
+        "accepted": {"equal": 5, "equal_in_core": 0, "different": 0, "unknown": 1},
+        "undecided": {"equal": 2, "equal_in_core": 1, "different": 0, "unknown": 0},
+        "refused": {"equal": 0, "equal_in_core": 2, "different": 0, "unknown": 0},
+        "secret": {"equal": 9},
+    },
+    "decided_by_digest_as": {"equal": 5, "equal_in_core": {"name_text": 1, "spelled_text": 2,
+                                                           "secret": 4}},
+    "refused_over_records": {"readers": 0, "named": []},
+    "records_accept_digest_unknown": {"readers": 1,
+                                      "named": [{"reader": "secret.cpp", "why": "secret"}]},
+    "digest_equal_but_refused": {"readers": 0, "named": []},
+    "digest_unknown_reasons": [{"reason": "secret", "rows": 0, "readers": 1}],
+    "openings_not_written": 2, "openings_not_written_movers": ["secretns::secret"],
+    "waived_name_text": {"readers": 1, "rows": 4, "reason": "secret",
+                         "items": [{"reader": "secret.cpp", "name": "secret"}]},
+    "accepted_spelled_text": {"readers": 2, "rows": 30,
+                              "items": [{"reader": "secret.cpp", "name": "secret"}]},
+}
+
 LADDERS = {"map_round": 1, "verify_round": 4, "site_ladders": {"secret": "secret"}}
 
 SHARDS = [
@@ -413,6 +438,60 @@ class Values(Case):
         self.assertEqual(got["unconfirmed_now unchanged"], "1")
         self.assertEqual(got["released_rows compiled_here"], "4")
         self.assertEqual(got["released_rows not_known_compiled"], "2")
+
+    def test_digest(self):
+        self.fill(summary=dict(SUMMARY, **DIGEST))
+        got = self.lines(self.RUN)
+        want = {"run decided_by_records": 0, "run not_decided": 1, "run decided_by_digest": 5,
+                "run decided_by_digest_over_records": 3, "run front_end_reading_only": 8,
+                "run openings_not_written": 2,
+                "digest_table accepted equal": 5, "digest_table accepted unknown": 1,
+                "digest_table undecided equal_in_core": 1, "digest_table refused equal_in_core": 2,
+                "decided_by_digest_as equal": 5,
+                "decided_by_digest_as equal_in_core name_text": 1,
+                "decided_by_digest_as equal_in_core spelled_text": 2,
+                "refused_over_records readers": 0, "records_accept_digest_unknown readers": 1,
+                "digest_equal_but_refused readers": 0,
+                "waived_name_text readers": 1, "waived_name_text rows": 4,
+                "accepted_spelled_text readers": 2, "accepted_spelled_text rows": 30}
+        self.assertEqual({k: got.get(k) for k in want}, {k: str(v) for k, v in want.items()})
+        self.assertEqual(len([k for k in got if k.startswith("digest_table ")]), 12)
+        self.check_clean(self.RUN)
+        # A run that did not ask for the digest has none of these lines.
+        self.fill()
+        got = self.lines(self.RUN)
+        self.assertFalse([k for k in got if "digest" in k or k.startswith("run decided")], got)
+
+    def test_the_digest_fields_do_not_leak(self):
+        for text in HOSTILE:
+            for summary in spoil(DIGEST, text):
+                if isinstance(summary, dict):
+                    self.fill(summary=summary)
+                    self.check_clean(self.RUN)
+
+    def test_the_new_words_of_the_list(self):
+        items = [
+            {"class": "spelling", "kind": "opening_not_written", "label": "gap", "state": "open",
+             "order": 1, "readers": {"count": 0},
+             "resolutions": [{"step": "stay", "line": "stay secret::a", "workaround": True}]},
+            {"class": "change/name_text", "kind": "name_text", "label": "conflict",
+             "state": "waived", "order": 1, "readers": {"count": 2},
+             "resolutions": [{"step": "waive-class", "line": "waive-class name-text \"secret\""}]},
+            {"class": "proof", "kind": "digest_unknown", "label": "gap", "state": "open",
+             "order": 1, "readers": {"count": 1}, "resolutions": []},
+        ]
+        self.write("conflicts", json.dumps(dict(CONFLICTS, items=items,
+                                                decided_by_digest=3,
+                                                decided_by_digest_over_records=1)))
+        got = self.lines(self.LIST)
+        want = {"kind opening_not_written": 1, "kind name_text": 1, "kind digest_unknown": 1,
+                "class change/name_text": 1, "root_class change/name_text": 1,
+                "ready_step waive-class": 1, "ready_step_workaround stay": 1,
+                "decided_by_digest": 3, "decided_by_digest_over_records": 1}
+        self.assertEqual({k: got.get("conflicts " + k) for k in want},
+                         {k: str(v) for k, v in want.items()})
+        self.assertFalse([k for k in got if "other" in k.split()], got)
+        self.check_clean(self.LIST)
 
     def test_unpublished_comparison(self):
         self.fill(summary={"emitted": None, "unconfirmed": [

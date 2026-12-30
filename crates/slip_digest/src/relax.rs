@@ -8,13 +8,15 @@
 //! before its payload (`0` not a site, `1` set site, `2` string site), while
 //! the strict stream `s`, its digest, `digest.bytes`, keys, memos, names, and
 //! causes remain byte-identical to a walk without `Relax`. The operator list of
-//! a dependent range-for is a candidate too, with the byte `4` (WP-876).
+//! a dependent range-for is a candidate too, with the byte `4` (WP-876). Where
+//! the set of a call's callee is a site, what the strict stream says of the
+//! callee's form, bare or with a path, is left out too (WP-973).
 //!
 //! In production (WP-187), [`Relax::production`] installs no site predicate
 //! (every candidate gets byte `0`, so no `RelaxedUnit` is ever produced and no
 //! verdict changes). Tests drive the splice via [`Relax::with_predicate`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId, StringLitId};
@@ -22,10 +24,10 @@ use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
-pub use slip_model::relaxed::{Gap, RelaxedSite, RelaxedUnit, SetElem, SiteKind};
+pub use slip_model::relaxed::{CallForm, Gap, RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
-    SCOPED_UNRELATED, frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
-    text_digest,
+    SCOPED_UNRELATED, frame_digest, frame_with_forms, payload_digest, relaxed_digest,
+    set_payload_digest_checked, spelling_digest, text_digest,
 };
 use slip_model::wire::Encoder;
 
@@ -645,6 +647,18 @@ pub(crate) enum PendingEdit {
         end: usize,
         decls: Vec<DeclId>,
         join: SetJoin,
+        /// The callee whose set it is, and whether it is written with a path
+        /// (WP-973).
+        callee: Option<(ExprId, bool)>,
+    },
+    /// A part of the strict stream that says how `callee` is written, bare or
+    /// with a path. Where the callee's set is a site, `mark` stands for it:
+    /// a byte that the strict stream does not have there (WP-973).
+    CallForm {
+        start: usize,
+        end: usize,
+        callee: ExprId,
+        mark: u8,
     },
     /// The operator list of a dependent range-for (WP-876).
     Statement {
@@ -740,6 +754,9 @@ pub(crate) struct UnitRelax {
     pending_facts: Vec<PendingFact>,
     pending_list_due: bool,
     has_pending_site: bool,
+    /// The callees of the calls written so far whose set can be a site
+    /// (production G-pat mode).
+    callees: HashSet<ExprId>,
 }
 
 /// Finalized relaxed digests and sites of a unit (before class/key/digest are
@@ -767,6 +784,7 @@ impl UnitRelax {
             pending_facts: Vec::new(),
             pending_list_due: false,
             has_pending_site: false,
+            callees: HashSet::new(),
         }
     }
 
@@ -946,7 +964,11 @@ impl Walk<'_> {
             state.sites_not_admitted += 1;
             return SetJoin::NotAdmitted;
         }
-        let join = crate::gpat::join_set_entries(self.ast, kind, expr, decls);
+        let callee = kind == CandidateKind::UnresolvedLookup && self.is_relax_callee(expr);
+        let Some(state) = &mut self.relax else {
+            return SetJoin::NotAdmitted;
+        };
+        let join = crate::gpat::join_set_entries(self.ast, kind, expr, decls, callee);
         if matches!(join, SetJoin::NotAdmitted) {
             state.sites_not_admitted += 1;
         }
@@ -1088,6 +1110,10 @@ impl Walk<'_> {
         }
         if self.unit.relax.as_ref().is_some_and(UnitRelax::is_production) {
             let s6 = self.is_s6_excluded();
+            let path = self.is_relax_callee(expr).then(|| {
+                crate::gpat::callee_form(self.ast, expr) == Some(crate::gpat::CalleeForm::Path)
+            });
+            let callee = path.map(|path| (expr, path));
             let join = self.eval_production_set_join(kind, expr, decls, s6);
             let Some(ur) = &mut self.unit.relax else { return };
             match join {
@@ -1101,6 +1127,7 @@ impl Walk<'_> {
                         end,
                         decls: decls.to_vec(),
                         join,
+                        callee,
                     });
                 }
             }
@@ -1129,6 +1156,7 @@ impl Walk<'_> {
                     spaces: Vec::new(),
                     text: None,
                     gap: None,
+                    call: None,
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1137,6 +1165,34 @@ impl Walk<'_> {
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Strict });
             }
         }
+    }
+
+    /// Whether `e` is the callee of a call that the unit's own stream has.
+    fn is_relax_callee(&self, e: ExprId) -> bool {
+        self.unit.relax.as_ref().is_some_and(|ur| ur.callees.contains(&e))
+    }
+
+    /// Records that the flags of a call whose callee is `callee` are at the end
+    /// of `s`, from `start` on. `mark`: [`PendingEdit::CallForm`].
+    pub(crate) fn relax_call(&mut self, s: &Stream, callee: ExprId, start: usize, mark: u8) {
+        if !self.relax_in_unit_stream(s) {
+            return;
+        }
+        if let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) {
+            ur.callees.insert(callee);
+            self.relax_callee_part(s, callee, start, mark);
+        }
+    }
+
+    /// As [`Walk::relax_call`], for a part of the expression `e` itself, if it is
+    /// such a callee.
+    pub(crate) fn relax_callee_part(&mut self, s: &Stream, e: ExprId, start: usize, mark: u8) {
+        if !self.is_relax_callee(e) || !self.relax_in_unit_stream(s) {
+            return;
+        }
+        let end = s.as_bytes().len();
+        let Some(ur) = &mut self.unit.relax else { return };
+        ur.pending_edits.push(PendingEdit::CallForm { start, end, callee: e, mark });
     }
 
     /// Records the operator list `decls` of the dependent range-for `st`, whose
@@ -1250,6 +1306,7 @@ impl Walk<'_> {
                             spaces: data.spaces,
                             text,
                             gap: data.gap,
+                            call: None,
                         }),
                     });
                 }
@@ -1287,6 +1344,7 @@ impl Walk<'_> {
                     spaces: data.spaces,
                     text,
                     gap: data.gap,
+                    call: None,
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1331,6 +1389,7 @@ impl Walk<'_> {
                     spaces: Vec::new(),
                     text: None,
                     gap: None,
+                    call: None,
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1501,9 +1560,24 @@ fn finalize_pending_unit(
     let mut sites: Vec<RelaxedSite> = Vec::new();
     let mut set_sels: Vec<Vec<Vec<u8>>> = Vec::new();
     let mut has_stream_site = false;
+    // The flags of a call stand before the set of its callee.
+    let callees = callee_sites(w, pending, scope);
 
     for edit in &pending.edits {
         match edit {
+            PendingEdit::CallForm { start, end, callee, mark } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                if callees.contains_key(callee) {
+                    stream_prime.push(*mark);
+                } else {
+                    stream_prime.extend_from_slice(&strict[*start..*end]);
+                }
+                cursor = *end;
+            }
             PendingEdit::Strict { start, end } => {
                 assert!(
                     *start >= cursor && *end >= *start && *end <= strict.len(),
@@ -1514,7 +1588,7 @@ fn finalize_pending_unit(
                 stream_prime.extend_from_slice(&strict[*start..*end]);
                 cursor = *end;
             }
-            PendingEdit::Candidate { start, end, decls, join } => {
+            PendingEdit::Candidate { start, end, decls, join, callee } => {
                 assert!(
                     *start >= cursor && *end >= *start && *end <= strict.len(),
                     "relaxed splice out of order"
@@ -1528,9 +1602,13 @@ fn finalize_pending_unit(
                     cursor = *end;
                     continue;
                 };
-                if let Some((site, sel_rows)) =
-                    finalize_set_site(w, payload_bytes, decls, join, rule_scope, specs_by_entry)
-                {
+                let site = match callee {
+                    Some((callee, _)) => callees.get(callee).cloned(),
+                    None => {
+                        finalize_set_site(w, payload_bytes, decls, join, rule_scope, specs_by_entry)
+                    }
+                };
+                if let Some((site, sel_rows)) = site {
                     if let Some(st) = &mut w.relax {
                         st.sites_sets += 1;
                     }
@@ -1677,9 +1755,43 @@ fn finalize_pending_unit(
     };
 
     let sel = encode_sel(&set_sels);
-    let frame = frame_digest(&stream_prime, &list_prime);
+    let frame = frame_with_forms(frame_digest(&stream_prime, &list_prime), &sites);
     let relaxed = relaxed_digest(&stream_prime, &list_prime, &sel);
     Some(RelaxedDraft { relaxed, frame, sites })
+}
+
+/// The sites of the callees of `pending` with their selection rows, each with
+/// the form of its callee (WP-973). Empty without `scope`: G-pat is off.
+fn callee_sites(
+    w: &mut Walk<'_>,
+    pending: &PendingUnitRelax,
+    scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
+) -> HashMap<ExprId, (RelaxedSite, Vec<Vec<u8>>)> {
+    let mut out = HashMap::new();
+    let Some((rule_scope, specs_by_entry)) = scope else { return out };
+    let mut parts: HashMap<ExprId, Vec<&[u8]>> = HashMap::new();
+    for edit in &pending.edits {
+        if let PendingEdit::CallForm { start, end, callee, .. } = edit {
+            parts.entry(*callee).or_default().push(&pending.strict_stream[*start..*end]);
+        }
+    }
+    for edit in &pending.edits {
+        if let PendingEdit::Candidate { start, end, decls, join, callee: Some((e, path)) } = edit
+            && let Some((mut site, sel_rows)) = finalize_set_site(
+                w,
+                &pending.strict_stream[*start..*end],
+                decls,
+                join,
+                rule_scope,
+                specs_by_entry,
+            )
+        {
+            let spelling = spelling_digest(parts.get(e).into_iter().flatten().copied());
+            site.call = Some(CallForm { path: *path, spelling });
+            out.insert(*e, (site, sel_rows));
+        }
+    }
+    out
 }
 
 /// The member list of a class with its assertions as sites (`spec/digest.md`
@@ -1780,6 +1892,7 @@ fn finalize_set_site(
                     spaces: Vec::new(),
                     text: None,
                     gap: None,
+                    call: None,
                 },
                 sel_rows,
             ))
@@ -1852,6 +1965,7 @@ fn finalize_stmt_site(
         spaces: Vec::new(),
         text: None,
         gap: None,
+        call: None,
     };
     Ok((site, sel_rows))
 }
@@ -1904,6 +2018,7 @@ mod tests {
             spaces: Vec::new(),
             text: None,
             gap: None,
+            call: None,
         }
     }
 

@@ -2,7 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use slip_digest::DeclId;
 use slip_kiln::ParseOptions;
-use slip_kiln::kiln::outcome::{Digest, Row, UnknownReason};
+use slip_kiln::kiln::outcome::{Digest, Order, Row, RowState, UnknownReason};
 use slip_kiln::tree::Tree;
 
 use super::*;
@@ -86,7 +86,7 @@ fn wp953_each_verdict_is_told_as_it_is() {
 
     let open = of(&[(unknown, LIVE)]);
     assert_eq!((open.unit, open.live.unknown), (UnitVerdict::Unknown, 1));
-    let why = UnknownReason::Reflection.to_string();
+    let why = format!("image: {}", UnknownReason::Reflection);
     assert_eq!(open.rows[0].reason, why);
     assert_eq!(open.reasons, [(why, 1)]);
 }
@@ -173,7 +173,7 @@ fn wp956_the_order_of_the_start_is_part_of_the_verdict() {
     let why = UnknownReason::Reflection;
     let said = compared(&of(digest(1, 0)), &of(RowState::Unknown(why)));
     assert_eq!(said.unit, UnitVerdict::Unknown);
-    assert!(said.reason.ends_with(&why.to_string()), "{}", said.reason);
+    assert_eq!(said.reason, format!("init_order: image: {why}"));
 }
 
 /// A unit without rows names its reason, whichever side it is. So does one
@@ -183,10 +183,12 @@ fn wp956_the_order_of_the_start_is_part_of_the_verdict() {
 fn wp953_a_unit_without_a_verdict_names_its_reason() {
     let one = unit(&[(digest(1, 1), LIVE)]);
     let errors = no_unit(UnknownReason::UnitHasErrors);
-    for (before, after) in [(&errors, &one), (&one, &errors), (&errors, &errors)] {
+    for (before, after, side) in
+        [(&errors, &one, "source"), (&one, &errors, "image"), (&errors, &errors, "source")]
+    {
         let said = compared(before, after);
         assert_eq!(said.unit, UnitVerdict::Unknown);
-        assert_eq!(said.reason, UnknownReason::UnitHasErrors.to_string());
+        assert_eq!(said.reason, format!("{side}: {}", UnknownReason::UnitHasErrors));
         assert_eq!(said.live, RowCounts::default());
     }
     let other = UnitOutcome { config: 2, ..one.clone() };
@@ -262,7 +264,297 @@ fn wp953_the_class_of_the_target_is_named_apart() {
     let mut one = unit(&[(unknown, LIVE), (unknown, LIVE)]);
     one.entities.get_mut(&DeclId::new(1)).unwrap().name = VA_LIST.to_owned();
     let said = compared(&one, &one);
-    let why = UnknownReason::Reflection.to_string();
+    let why = format!("source: {}", UnknownReason::Reflection);
     let apart = format!("{why}, `{VA_LIST}` of the target");
     assert_eq!(said.reasons, [(why, 1), (apart, 1)]);
+}
+
+/// What the front end would say of two units with the rows `rows`.
+fn said(unit: KilnUnit, init_order: KilnVerdict, rows: &[KilnVerdict]) -> Comparison {
+    let row = |(n, &verdict): (usize, &KilnVerdict)| RowPair {
+        key: Some(n as u128 + 1),
+        kind: KilnKind::Function,
+        before: (verdict != KilnVerdict::Added).then(|| DeclId::new(1)),
+        after: (verdict != KilnVerdict::Removed).then(|| DeclId::new(1)),
+        live: true,
+        verdict,
+    };
+    let rows = rows.iter().enumerate().map(row).collect();
+    Comparison { unit, rows, non_live_unequal: 0, init_order }
+}
+
+/// The two outcomes give names and places, and what is told is the comparison's.
+fn told_of(said: &Comparison) -> OutcomeDigest {
+    let one = unit(&[(digest(1, 1), LIVE)]);
+    told(said, &one, &one)
+}
+
+/// WP-978 §1, R2. The unit and the order of the start are both equal, or the reader
+/// is not. Each of the front end's other verdicts on the order is tried, also beside
+/// a unit that is called equal, which the front end does not do.
+#[test]
+fn wp978_equal_needs_an_equal_order_of_the_start() {
+    let equal = [KilnVerdict::Equal];
+    let both = told_of(&said(KilnUnit::Equal, KilnVerdict::Equal, &equal));
+    assert_eq!((both.unit, &*both.reason), (UnitVerdict::Equal, ""));
+    let unknown = KilnVerdict::Unknown(EditSide::Before, UnknownReason::Reflection);
+    let in_core = KilnVerdict::EqualInCore(KilnComponents { position: true, ..Default::default() });
+    for order in [
+        KilnVerdict::Different,
+        unknown,
+        in_core,
+        KilnVerdict::Added,
+        KilnVerdict::Removed,
+        KilnVerdict::LiveOnOneSide,
+        KilnVerdict::NotCompared,
+    ] {
+        for of in [KilnUnit::Equal, KilnUnit::EqualInCore, KilnUnit::Unknown(None)] {
+            let one = told_of(&said(of, order, &equal));
+            assert_ne!(one.unit, UnitVerdict::Equal, "{of:?} {order:?}");
+            assert!(one.reason.starts_with("init_order: "), "{of:?} {order:?}: {}", one.reason);
+        }
+    }
+    // No verdict but `Equal` is ever told as it.
+    let changed = Some((EditSide::After, UnknownReason::Reflection));
+    for (of, told) in [
+        (KilnUnit::EqualInCore, UnitVerdict::EqualInCore),
+        (KilnUnit::Unknown(None), UnitVerdict::Unknown),
+        (KilnUnit::Unknown(changed), UnitVerdict::Unknown),
+        (KilnUnit::Different, UnitVerdict::Different),
+    ] {
+        assert_eq!(told_of(&said(of, KilnVerdict::Equal, &equal)).unit, told, "{of:?}");
+    }
+}
+
+/// WP-978 §1, R3. A live row that one side has alone is a difference, whatever the
+/// comparison calls the unit. It is in the counts and in the list, under its key.
+#[test]
+fn wp978_a_row_of_one_side_is_a_difference() {
+    let alone =
+        [(KilnVerdict::Added, RowVerdict::Added), (KilnVerdict::Removed, RowVerdict::Removed)];
+    for (verdict, told) in alone {
+        for of in
+            [KilnUnit::Equal, KilnUnit::EqualInCore, KilnUnit::Unknown(None), KilnUnit::Different]
+        {
+            let one = told_of(&said(of, KilnVerdict::Equal, &[KilnVerdict::Equal, verdict]));
+            assert_eq!(one.unit, UnitVerdict::Different, "{of:?} {verdict:?}");
+            assert_eq!(one.live.unequal(), Some(1));
+            let [row] = &one.rows[..] else { panic!("{:?}", one.rows) };
+            assert_eq!((row.verdict, row.key), (told, Some(2)));
+        }
+    }
+    // One of each is no pair, though both have one name.
+    let two = [KilnVerdict::Removed, KilnVerdict::Added];
+    let one = told_of(&said(KilnUnit::Different, KilnVerdict::Equal, &two));
+    assert_eq!((one.unit, one.live.removed, one.live.added), (UnitVerdict::Different, 1, 1));
+}
+
+/// WP-978 §1, R4. The front end's words for what is not known are told as they are,
+/// after the side: of the unit, of the order of the start and of a row.
+#[test]
+fn wp978_the_reason_of_an_unknown_has_its_side() {
+    let why = UnknownReason::DuplicateKey;
+    for (side, name) in [(EditSide::Before, "source"), (EditSide::After, "image")] {
+        let want = format!("{name}: {why}");
+        let open = KilnVerdict::Unknown(side, why);
+        let unit = told_of(&said(KilnUnit::Unknown(Some((side, why))), KilnVerdict::Equal, &[]));
+        assert_eq!((unit.unit, &unit.reason), (UnitVerdict::Unknown, &want));
+        let start = told_of(&said(KilnUnit::Unknown(None), open, &[]));
+        assert_eq!(
+            (start.unit, start.reason),
+            (UnitVerdict::Unknown, format!("init_order: {want}"))
+        );
+        let row = told_of(&said(KilnUnit::Unknown(None), KilnVerdict::Equal, &[open]));
+        assert_eq!((row.unit, &row.rows[0].reason), (UnitVerdict::Unknown, &want));
+        assert_eq!(row.reasons, [(want, 1)]);
+    }
+}
+
+/// WP-978 §1, R1. The front end folds the order of the declarations into its verdict.
+/// Another sequence is its `Unknown`, with its reason. The model of the effects is
+/// read by nobody: with equal sequences the unit is equal, whatever the model says.
+#[test]
+fn wp978_the_order_of_the_declarations_is_the_front_ends_verdict() {
+    let one = unit(&[(digest(1, 1), LIVE)]);
+    let of = |sequence, effects| UnitOutcome { order: Order { sequence, effects }, ..one.clone() };
+    let open = RowState::Unknown(UnknownReason::Reflection);
+    for effects in [digest(3, 0), digest(4, 0), open] {
+        let before = of(digest(1, 0), digest(3, 0));
+        let same = compared(&before, &of(digest(1, 0), effects));
+        assert_eq!((same.unit, &*same.reason), (UnitVerdict::Equal, ""), "{effects:?}");
+        let other = compared(&before, &of(digest(2, 0), effects));
+        assert_eq!(other.unit, UnitVerdict::Unknown, "{effects:?}");
+        assert_eq!(other.reason, "image: NotCovered(order of declarations changed)");
+    }
+}
+
+/// WP-978 §1, R1. A unit that the front end calls different stays that beside an order
+/// of the start that is not known. The shard takes both.
+#[test]
+fn wp978_a_difference_beside_an_unknown_stays_one() {
+    let open = KilnVerdict::Unknown(EditSide::After, UnknownReason::Reflection);
+    let one = told_of(&said(KilnUnit::Different, open, &[KilnVerdict::Different]));
+    assert_eq!((one.unit, one.live.different), (UnitVerdict::Different, 1));
+    assert!(one.reason.starts_with("init_order: image: "), "{}", one.reason);
+}
+
+/// WP-978 §1, R1. The image instantiates another specialization: the front end calls
+/// the caller different and has a row on each side alone. What either outcome says of
+/// the effects of the order takes none of that away.
+#[test]
+fn wp978_unknown_effects_take_no_row_away() {
+    let one = unit(&[(digest(1, 1), LIVE)]);
+    let of = |sequence, effects| UnitOutcome { order: Order { sequence, effects }, ..one.clone() };
+    let open = RowState::Unknown(UnknownReason::Reflection);
+    let rows = [KilnVerdict::Different, KilnVerdict::Removed, KilnVerdict::Added];
+    let said = said(KilnUnit::Different, KilnVerdict::Equal, &rows);
+    for (before, after) in [(open, open), (open, digest(3, 0)), (digest(3, 0), open)] {
+        for sequence in [digest(1, 0), digest(2, 0)] {
+            let one = told(&said, &of(digest(1, 0), before), &of(sequence, after));
+            assert_eq!((one.unit, &*one.reason), (UnitVerdict::Different, ""));
+            let kept: Vec<_> = one.rows.iter().map(|row| (row.key, row.verdict)).collect();
+            let want = [
+                (Some(1), RowVerdict::Different),
+                (Some(2), RowVerdict::Removed),
+                (Some(3), RowVerdict::Added),
+            ];
+            assert_eq!(kept, want);
+        }
+    }
+}
+
+/// WP-978 §1. The image has the moved namespace without its attribute. With
+/// `-fvisibility=hidden` what is in it is exported no more. The front end does not call
+/// that equal, on either standard. With the attribute it does.
+#[test]
+fn wp978_another_visibility_is_not_equal() {
+    use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+
+    let program = |name: &str, api: &str| {
+        format!(
+            "namespace {name} {api} {{\nstruct S {{ static int n; int v; }};\n\
+             inline int f() {{ static int c = 3; return ++c; }}\n}}\n\
+             int {name}::S::n = 3;\nint main() {{ return {name}::S::n + {name}::f() - 7; }}\n"
+        )
+    };
+    let visible = "__attribute__((visibility(\"default\")))";
+    let outcome = |standard: &str, text: &str, moves: bool| {
+        let scratch = Scratch::in_test_root_or_temp("wp978-visibility").unwrap();
+        let tree = Tree::new(&scratch, "case", &[("m.cpp", text.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", standard, &["-fvisibility=hidden"]);
+        let mut options = ParseOptions::default();
+        options.decl_extents_only = true;
+        let of = |unit: &Unit<'_>| {
+            if !moves {
+                return unit.outcome(OutcomeMap::Identity).unwrap();
+            }
+            let ast = unit.ast();
+            let named = |&d: &DeclId| slip_digest::display_name(ast, d) == "legacy";
+            let from = ast.decls.ids().find(named).unwrap();
+            let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+            let map = DeclIdentityMove::with_stays(ast, unit.sm(), rename, &[from], &[], &[]);
+            unit.outcome(OutcomeMap::Move(&map.unwrap())).unwrap()
+        };
+        tree.parse(&observer, &options, of).unwrap().1.unwrap()
+    };
+    for standard in ["c++17", "gnu++23"] {
+        let before = outcome(standard, &program("legacy", visible), true);
+        let same = compared(&before, &outcome(standard, &program("acme", visible), false));
+        assert_eq!((same.unit, &*same.reason), (UnitVerdict::Equal, ""), "{standard}");
+        let hidden = compared(&before, &outcome(standard, &program("acme", ""), false));
+        assert_eq!(hidden.unit, UnitVerdict::Different, "{standard}: {hidden:?}");
+        let named = |name| hidden.rows.iter().any(|row| row.name.contains(name));
+        assert!(named("f()") && named("::n"), "{standard}: {:?}", hidden.rows);
+    }
+}
+
+/// WP-978 §1. A row that is live on one side alone explains a unit that is different, so
+/// the reason does not say that no row has the difference.
+#[test]
+fn wp978_a_row_live_on_one_side_explains_the_difference() {
+    let one =
+        told_of(&said(KilnUnit::Different, KilnVerdict::Equal, &[KilnVerdict::LiveOnOneSide]));
+    assert_eq!((one.unit, &*one.reason), (UnitVerdict::Different, ""));
+}
+
+/// WP-978 §1. So does an order of the start that is equal in core explain a unit that is.
+#[test]
+fn wp978_the_order_of_the_start_explains_equal_in_core() {
+    let in_core = KilnVerdict::EqualInCore(KilnComponents { position: true, ..Default::default() });
+    let one = told_of(&said(KilnUnit::EqualInCore, in_core, &[KilnVerdict::Equal]));
+    assert!(one.reason.starts_with("init_order: "), "{}", one.reason);
+    assert!(!one.reason.contains("items that no row has"), "{}", one.reason);
+}
+
+/// `spec/landed/migrate/WP-982.md` §1: with the table of the literals that builtin macros
+/// made, a stringized place is a place. Without it, it is a spelled text, and a comparison
+/// with such a side says so.
+#[test]
+fn wp982_the_table_tells_a_stringized_place_from_a_spelled_text() {
+    let scratch = Scratch::in_test_root_or_temp("wp982-table").unwrap();
+    let text = "#define STR_I(x) #x\n#define STR(x) STR_I(x)\nconst char *f() { return ";
+    let of = |case: &str, line: &str, what: &str, table: bool| {
+        let source = format!("{line}{text}{what}; }}\n");
+        let tree = Tree::new(&scratch, case, &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        (options.decl_extents_only, options.builtin_literals) = (true, table);
+        let (_, outcome) = tree.parse(&observer, &options, ReaderOutcome::plain).unwrap();
+        outcome.unwrap().unwrap()
+    };
+    for (table, place) in [(true, "position"), (false, "spelled_text")] {
+        let case = |name: &str| format!("{name}-{table}");
+        let before = of(&case("a"), "", "STR(__LINE__)", table);
+        let after = of(&case("b"), "\n", "STR(__LINE__)", table);
+        assert_eq!(before.compare(&after).rows[0].components.names(), [place]);
+        assert_eq!(before.tells_places(&after), table);
+        let [before, after] =
+            [("c", "STR(a)"), ("d", "STR(b)")].map(|(name, what)| of(&case(name), "", what, table));
+        assert_eq!(before.compare(&after).rows[0].components.names(), ["spelled_text"]);
+    }
+    let [with, without] = [true, false].map(|table| of(&format!("e-{table}"), "", "\"\"", table));
+    assert!(!with.tells_places(&without) && !without.tells_places(&with));
+}
+
+/// `spec/landed/migrate/WP-963.md` §3, `spec/landed/migrate/WP-982.md` §2: each row is told of
+/// a unit in which nothing differs but the texts of strings. With any other row the list
+/// ends.
+#[test]
+fn wp963_the_rows_that_differ_by_a_text_are_all_listed() {
+    for (name, spelled) in [(1, 0), (0, 1), (1, 1)] {
+        texts_are_all_listed(|position, text| {
+            let [name_text, spelled_text] = [name * text, spelled * text];
+            let of = Digest { core: 1, position, name_text, ..Digest::default() };
+            RowState::Digest(Digest { spelled_text, ..of })
+        });
+    }
+}
+
+fn texts_are_all_listed(state: impl Fn(u128, u128) -> RowState) {
+    let of = |name, last| {
+        let mut rows = vec![(state(0, name), LIVE); LISTED_MAX + 3];
+        rows.extend(last);
+        unit(&rows)
+    };
+    let said = compared(&of(1, None), &of(2, None));
+    assert_eq!((said.unit, said.rows.len()), (UnitVerdict::EqualInCore, LISTED_MAX + 3));
+    assert!(said.lists_all());
+    // An equal row, and one that is not live, change nothing.
+    let not_live = |core| Some((digest(core, 0), !LIVE));
+    assert!(compared(&of(1, not_live(1)), &of(2, not_live(2))).lists_all());
+    assert!(
+        compared(&of(1, Some((digest(1, 1), LIVE))), &of(2, Some((digest(1, 1), LIVE))))
+            .lists_all()
+    );
+    let unknown = RowState::Unknown(UnknownReason::Reflection);
+    for (what, before, after) in [
+        ("a position", state(1, 0), state(2, 0)),
+        ("both", state(1, 1), state(2, 2)),
+        ("another core", digest(1, 0), digest(2, 0)),
+        ("not known", unknown, unknown),
+    ] {
+        let said = compared(&of(1, Some((before, LIVE))), &of(2, Some((after, LIVE))));
+        assert_eq!(said.rows.len(), LISTED_MAX, "{what}");
+        assert!(!said.lists_all(), "{what}");
+    }
 }

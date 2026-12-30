@@ -702,10 +702,10 @@ impl Policy {
     }
 }
 
-/// The three kinds of line of a steps file that decide nothing about the plan
+/// The four kinds of line of a steps file that decide nothing about the plan
 /// (`spec/landed/migrate/WP-952.md`), so they are no [`PolicyEntry`] and not in the
 /// basis.
-const STEPS: [&str; 3] = ["rename", "waive", "accept-change"];
+const STEPS: [&str; 4] = ["rename", "waive", "accept-change", ClassWaiver::DIRECTIVE];
 
 /// `rename <qualified> <identifier> [kind]`: a rename that was done before the run.
 /// The run checks that it was, and never does it.
@@ -776,6 +776,22 @@ impl WaiverStep {
     }
 }
 
+/// `waive-class name-text "<reason>"`: someone decided that a string which the
+/// compiler makes from a name may change with the name, wherever nothing else of a
+/// reader does (`spec/landed/migrate/WP-963.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassWaiver {
+    /// 1-based line number.
+    pub line: usize,
+    pub reason: String,
+}
+
+impl ClassWaiver {
+    pub const DIRECTIVE: &str = "waive-class";
+    /// The one class that a line can accept.
+    pub const CLASS: &str = "name-text";
+}
+
 /// A steps file: the policy, and what was decided besides it. In the order of
 /// the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -783,13 +799,16 @@ pub struct Steps {
     pub policy: Policy,
     pub renames: Vec<RenameStep>,
     pub waivers: Vec<WaiverStep>,
+    /// The one line `waive-class name-text`.
+    pub name_text: Option<ClassWaiver>,
 }
 
 impl Steps {
     /// Parses a steps file (`spec/landed/migrate/WP-952.md` §1). A policy file is one
-    /// without the three kinds of line, and [`Policy::parse`] reads all the others.
+    /// without the four kinds of line, and [`Policy::parse`] reads all the others.
     pub fn parse(text: &str) -> Result<Steps, PolicyParseError> {
         let (mut renames, mut waivers) = (Vec::<RenameStep>::new(), Vec::<WaiverStep>::new());
+        let mut name_text = None;
         // The lines keep their numbers.
         let mut policy = String::with_capacity(text.len());
         for (idx, raw) in text.lines().enumerate() {
@@ -806,6 +825,12 @@ impl Steps {
                     return Err(failed(format!("a second `rename` of `{}`", step.from)));
                 }
                 renames.push(step);
+            } else if word == ClassWaiver::DIRECTIVE {
+                let step = parse_class_waiver(line, rest);
+                let step = step.map_err(|e| failed(format!("`{word}` {e}")))?;
+                if name_text.replace(step).is_some() {
+                    return Err(failed(format!("a second `{word} {}`", ClassWaiver::CLASS)));
+                }
             } else {
                 let step = parse_waiver(line, word == "accept-change", rest);
                 let step = step.map_err(|e| failed(format!("`{word}` {e}")))?;
@@ -816,7 +841,7 @@ impl Steps {
             }
             policy.push('\n');
         }
-        Ok(Steps { policy: Policy::parse(&policy)?, renames, waivers })
+        Ok(Steps { policy: Policy::parse(&policy)?, renames, waivers, name_text })
     }
 }
 
@@ -848,16 +873,9 @@ fn parse_rename(line: usize, rest: &str) -> Result<RenameStep, String> {
 }
 
 fn parse_waiver(line: usize, differs: bool, rest: &str) -> Result<WaiverStep, String> {
-    let form = || "needs `<id> <evidence> \"<reason>\"`".to_owned();
-    // The reason can hold a `#`, so nothing is cut before it is read.
-    let (head, quoted) = rest.split_once('"').ok_or_else(form)?;
-    let (reason, after) = quoted.split_once('"').ok_or_else(form)?;
-    let words: Vec<_> = head.split_whitespace().collect();
-    let [id, evidence] = words[..] else { return Err(form()) };
-    let after = after.trim();
-    if !after.is_empty() && !after.starts_with('#') {
-        return Err(format!("has `{after}` after its reason"));
-    }
+    let form = "needs `<id> <evidence> \"<reason>\"`";
+    let (words, reason) = parse_reason(rest, form)?;
+    let [id, evidence] = words[..] else { return Err(form.to_owned()) };
     let hex = |word: &str| word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if !hex(id) || id.len() != WaiverStep::ID {
         return Err(format!("needs the 16 lower-case hexadecimal digits of an id, not `{id}`"));
@@ -869,14 +887,41 @@ fn parse_waiver(line: usize, differs: bool, rest: &str) -> Result<WaiverStep, St
             "needs 8 to 64 lower-case hexadecimal digits of the evidence, not `{evidence}`"
         ));
     }
+    let [id, evidence, reason] = [id, evidence, checked_reason(reason)?].map(str::to_owned);
+    Ok(WaiverStep { line, differs, id, evidence, reason })
+}
+
+fn parse_class_waiver(line: usize, rest: &str) -> Result<ClassWaiver, String> {
+    let form = "needs `name-text \"<reason>\"`";
+    let (words, reason) = parse_reason(rest, form)?;
+    let [class] = words[..] else { return Err(form.to_owned()) };
+    if class != ClassWaiver::CLASS {
+        return Err(format!("of `{class}`: the one class is `{}`", ClassWaiver::CLASS));
+    }
+    Ok(ClassWaiver { line, reason: checked_reason(reason)?.to_owned() })
+}
+
+/// The words before the reason in double quotes, and the reason. After it only a
+/// comment can come. `form` is the error for a line that has no such reason.
+fn parse_reason<'a>(rest: &'a str, form: &str) -> Result<(Vec<&'a str>, &'a str), String> {
+    // The reason can hold a `#`, so nothing is cut before it is read.
+    let (head, quoted) = rest.split_once('"').ok_or(form)?;
+    let (reason, after) = quoted.split_once('"').ok_or(form)?;
+    let after = after.trim();
+    if !after.is_empty() && !after.starts_with('#') {
+        return Err(format!("has `{after}` after its reason"));
+    }
+    Ok((head.split_whitespace().collect(), reason))
+}
+
+fn checked_reason(reason: &str) -> Result<&str, String> {
     if reason.trim().is_empty() {
         return Err("needs a reason that is not empty".to_owned());
     }
     if reason.chars().any(char::is_control) {
         return Err("has a control character in its reason".to_owned());
     }
-    let [id, evidence, reason] = [id, evidence, reason.trim()].map(str::to_owned);
-    Ok(WaiverStep { line, differs, id, evidence, reason })
+    Ok(reason.trim())
 }
 
 fn parse_policy_target(
@@ -1722,18 +1767,26 @@ pub struct UnnamedUnit {
     /// File byte offset immediately after that span (`lo < hi`).
     pub hi: u64,
     /// The unit's raw pre-image `KeyId` (for a TU-local unit, before
-    /// `local_unit_key(key, file)` scopes it by this blob's file).
+    /// `local_unit_key(key, file)` scopes it by [`UnnamedUnit::scope_file`]).
     pub key: Digest,
     /// [`UnnamedUnit::USING_DIRECTIVE`] | [`UnnamedUnit::TU_LOCAL`]; bits 2..7 zero.
     pub flags: u8,
+    /// The file that scopes the unit id of a TU-local unit
+    /// (`slip_digest::query::Keys::unit_id_and_file`) where it is not this blob's file:
+    /// a header included inside the opening writes the unit (WP-988). `None` when it is
+    /// this blob's file, and for a unit that is not TU-local.
+    pub scope: Option<Vec<u8>>,
 }
 
 impl UnnamedUnit {
     /// Bit 0: Kiln's declaration kind is a using-directive.
     pub const USING_DIRECTIVE: u8 = 1;
     /// Bit 1: `slip_digest::query::is_tu_local` of the unit: its unit id is
-    /// `local_unit_key(key, file)`, `file` this blob's file.
+    /// `local_unit_key(key, file)`, `file` its [`UnnamedUnit::scope_file`].
     pub const TU_LOCAL: u8 = 2;
+    /// Bit 2 of the stored byte only: [`UnnamedUnit::scope`] follows it. A reader from
+    /// before the bit rejects the row (the bit was reserved zero).
+    const SCOPED: u8 = 4;
     /// Every flag bit defined; any other bit set is malformed.
     pub const KNOWN: u8 = Self::USING_DIRECTIVE | Self::TU_LOCAL;
 
@@ -1743,10 +1796,48 @@ impl UnnamedUnit {
         self.flags & Self::USING_DIRECTIVE != 0
     }
 
-    /// Whether the unit is TU-local (its unit id is scoped by the blob's file).
+    /// Whether the unit is TU-local (its unit id is scoped by a file).
     #[must_use]
     pub fn tu_local(&self) -> bool {
         self.flags & Self::TU_LOCAL != 0
+    }
+
+    /// The file that scopes the unit id, for a unit of the blob of `file`: `None` exactly
+    /// for a unit that is not TU-local.
+    #[must_use]
+    pub fn scope_file<'a>(&'a self, file: &'a [u8]) -> Option<&'a [u8]> {
+        self.tu_local().then(|| self.scope.as_deref().unwrap_or(file))
+    }
+
+    /// The unit id (`spec/model.md` §3.1) of a unit of the blob of `file`.
+    #[must_use]
+    pub fn unit_id(&self, file: &[u8]) -> Digest {
+        self.scope_file(file).map_or(self.key, |scope| local_unit_key(&self.key, scope))
+    }
+
+    /// Checks the flags and the scoping file, and the place after `prior`.
+    fn check(&self, prior: Option<&UnnamedUnit>) -> Result<(), &'static str> {
+        if self.flags & !Self::KNOWN != 0 {
+            return Err("NamespaceOpening unnamed unit flags have a bit above 1 set");
+        }
+        if let Some(scope) = &self.scope {
+            if !self.tu_local() {
+                return Err("NamespaceOpening unnamed unit has a scope and is not TU-local");
+            }
+            if !is_file_path(scope) {
+                return Err("NamespaceOpening unnamed unit scope is not a canonical file path");
+            }
+        }
+        let Some(prior) = prior else { return Ok(()) };
+        if unnamed_order(prior) >= unnamed_order(self) {
+            return Err("NamespaceOpening unnamed units are not strictly ascending");
+        }
+        if (prior.lo, prior.hi, prior.key) == (self.lo, self.hi, self.key)
+            && prior.flags != self.flags
+        {
+            return Err("NamespaceOpening unnamed units of one key and span differ in flags");
+        }
+        Ok(())
     }
 }
 
@@ -1836,19 +1927,19 @@ pub struct NamespaceOpening {
     /// Keyed units written at member level that are never stayers by themselves (`09`
     /// M6: a namespace-scope using-directive, `static_assert`, file-scope `asm`,
     /// consteval block, the unnamed object of an anonymous union), strictly ascending by
-    /// `(lo, hi, key)` (WP-232, design 232r §3.1). They change no disposition; a unit
+    /// `(lo, hi, key, scope)` (WP-232, design 232r §3.1). They change no disposition; a unit
     /// stays iff its text stays, and the fold exports a staying one (`StaySetPart.kept`
-    /// by key, or `local_kept` by `(key, file)` when TU-local). Encoded after `unkeyed`
+    /// by key, or `local_kept` by `(key, scope_file)` when TU-local). Encoded after `unkeyed`
     /// when bit 3 of the flags byte is set (empty in blobs written before WP-232).
     pub unnamed: Vec<UnnamedUnit>,
     /// File-paste evidence for macro-spelled members of this opening, ordered by range.
     pub macro_placements: Vec<MemberPlacement>,
 }
 
-/// The order of [`NamespaceOpening::unnamed`]: `(lo, hi, key)`; two entries equal in
-/// it (whatever their flags) are malformed.
-fn unnamed_order(u: &UnnamedUnit) -> (u64, u64, &Digest) {
-    (u.lo, u.hi, &u.key)
+/// The order of [`NamespaceOpening::unnamed`]: `(lo, hi, key, scope)`; two entries equal
+/// in it (whatever their flags) are malformed.
+fn unnamed_order(u: &UnnamedUnit) -> (u64, u64, &Digest, Option<&[u8]>) {
+    (u.lo, u.hi, &u.key, u.scope.as_deref())
 }
 
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
@@ -1952,12 +2043,7 @@ impl MembersFact {
                         "NamespaceOpening unnamed unit range is empty or outside opening body",
                     );
                 }
-                if u.flags & !UnnamedUnit::KNOWN != 0 {
-                    return Err("NamespaceOpening unnamed unit flags have a bit above 1 set");
-                }
-                if j > 0 && unnamed_order(&op.unnamed[j - 1]) >= unnamed_order(u) {
-                    return Err("NamespaceOpening unnamed units are not strictly ascending");
-                }
+                u.check(j.checked_sub(1).map(|prior| &op.unnamed[prior]))?;
             }
         }
         Ok(())
@@ -2001,7 +2087,11 @@ impl MembersFact {
             if !op.unnamed.is_empty() {
                 e.count(op.unnamed.len());
                 for u in &op.unnamed {
-                    e.uv(u.lo).uv(u.hi).digest(&u.key).u8(u.flags);
+                    let scoped = if u.scope.is_some() { UnnamedUnit::SCOPED } else { 0 };
+                    e.uv(u.lo).uv(u.hi).digest(&u.key).u8(u.flags | scoped);
+                    if let Some(scope) = &u.scope {
+                        e.bytes(scope);
+                    }
                 }
             }
             if !op.macro_placements.is_empty() {
@@ -2163,33 +2253,27 @@ impl MembersFact {
                         "NamespaceOpening has unnamed flag set with empty unnamed list",
                     ));
                 }
-                let mut list = Vec::with_capacity(u_len.min(256));
-                for j in 0..u_len {
+                let mut list: Vec<UnnamedUnit> = Vec::with_capacity(u_len.min(256));
+                for _ in 0..u_len {
                     let u_at = d.offset();
                     let lo = d.uv()?;
                     let hi = d.uv()?;
                     let key = d.digest()?;
-                    let flags_at = d.offset();
-                    let flags = d.u8()?;
+                    let stored = d.u8()?;
+                    let scope = if stored & UnnamedUnit::SCOPED == 0 {
+                        None
+                    } else {
+                        Some(d.bytes()?.to_vec())
+                    };
                     if !(body_lo <= lo && lo < hi && hi <= body_hi) {
                         return Err(malformed(
                             u_at,
                             "NamespaceOpening unnamed unit range is empty or outside opening body",
                         ));
                     }
-                    if flags & !UnnamedUnit::KNOWN != 0 {
-                        return Err(malformed(
-                            flags_at,
-                            "NamespaceOpening unnamed unit flags have a bit above 1 set",
-                        ));
-                    }
-                    let unit = UnnamedUnit { lo, hi, key, flags };
-                    if j > 0 && unnamed_order(&list[j - 1]) >= unnamed_order(&unit) {
-                        return Err(malformed(
-                            u_at,
-                            "NamespaceOpening unnamed units are not strictly ascending",
-                        ));
-                    }
+                    let flags = stored & !UnnamedUnit::SCOPED;
+                    let unit = UnnamedUnit { lo, hi, key, flags, scope };
+                    unit.check(list.last()).map_err(|what| malformed(u_at, what))?;
                     list.push(unit);
                 }
                 list
