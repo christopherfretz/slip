@@ -260,9 +260,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let before = observer_frontend_runs();
     let (mut shard, judged) =
         step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
-    let digest = sides.and_then(|sides| sides.record(store, job, &shard));
-    let tells_places = digest.as_ref().is_some_and(|(_, tells)| *tells);
-    shard.outcome_digest = digest.map(|(said, _)| said);
+    let mut tells_places = false;
+    if let Some(sides) = sides {
+        let digest = sides.record(store, job, &shard);
+        tells_places = digest.as_ref().is_some_and(|(_, tells)| *tells);
+        shard.outcome_digest = digest.map(|(said, _)| said);
+        if shard.outcome.status == Status::Ok {
+            sides.record_counts(&mut shard);
+        }
+    }
     work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {

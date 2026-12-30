@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use super::unplanned_reader::{run_files, verified};
 use super::wp438_judge::run_fixture;
 use super::*;
 
@@ -314,6 +315,15 @@ impl Program {
         )
     }
 
+    /// Only `c.cpp` makes an instance of `go`. The program is 5 and what `go` gives.
+    fn called_by_c(self) -> Program {
+        self.with("m.cpp", MAIN.replace("legacy::go(t)", "t.kind")).with(
+            "c.cpp",
+            "#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
+             int two() { legacy::Token t{3}; legacy::Opt o{2}; return o.x + legacy::go(t); }\n",
+        )
+    }
+
     /// The report of the engine.
     fn engine(&self, std: &str) -> Value {
         self.report(MODES[0], std)
@@ -582,40 +592,126 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
 
 /// The call finds `third::isa` only through a using-directive of `acme`, and
 /// `legacy` has a using-declaration of the same function, by the name in `acme`
-/// or in `third`. The using-declaration and `Token` move, and the caller stays.
-/// A front end that counts the moved using-declaration as a declaration of
-/// `acme` changes what the call finds there, and this end with it. The ladders
-/// publish nothing. The moved using-declaration stands in `acme` and answers
-/// the call before the using-directive does, so no reader may state the set as
-/// it is (WP-798). In the `-whole` programs the using-declaration alone leaves
-/// the readers without a movement: the front end finds `third::isa` in `acme`
-/// and counts it as declared there. No class collides.
+/// or in `third`. All of it moves. The using-declaration then stands in `acme` and
+/// answers the call before the using-directive does, with the same function
+/// (WP-967). In the `-whole` programs no class collides.
+///
+/// The caller stayed before WP-967, and the ladders published nothing. The earlier
+/// end rested on a refused construction of the move: the front end counted the
+/// using-declaration as a collision, so a reader had no movement and no answer.
+/// Now it has both, and the function is the one the source calls. Both modes publish
+/// the same places, and the program keeps its value.
 #[test]
-fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
+fn wp801_a_call_that_a_using_directive_answers_moves_with_the_using_declaration() {
     let _back_out = back_out::back_out();
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
          namespace acme {{ {OPT} }}\n"
     );
-    let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
-    let stays = In(&[("struct Token", "acme"), ("int go(", "legacy")]);
-    for (name, whole, using) in [
-        ("directive", "directive-whole", "using acme::isa;\n"),
-        ("directive-third", "directive-third-whole", "using third::isa;\n"),
+    for (name, whole, using, moved) in [
+        ("directive", "directive-whole", "using acme::isa;\n", USING_ACME_MOVED),
+        ("directive-third", "directive-third-whole", "using third::isa;\n", USING_THIRD_MOVED),
     ] {
         let own = format!("{using}{TOKEN}");
-        let partial = Program::new(name, "", &own, go).with("dep/d.h", dep.clone()).value(7);
-        partial.ends(ALL, [stays, Nothing("verify_rejected")]);
-        let whole = Program::new(whole, "", &own, go).with("dep/d.h", dep.clone()).value(7);
-        whole.with("c.cpp", "int two() { return 5; }\n").ends(ALL, [stays, REFUSED]);
+        let partial = Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep.clone()).value(7);
+        partial.ends(ALL, [moved; 2]);
+        let whole = Program::new(whole, "", &own, CALLS_ISA).with("dep/d.h", dep.clone()).value(7);
+        whole.with("c.cpp", "int two() { return 5; }\n").ends(ALL, [moved; 2]);
     }
 }
 
-/// Wrong twins of that program. No reader without a movement has a key at the
-/// call, so the comparison of the two images has to refuse. `better`: the old
+const CALLS_ISA: &str =
+    "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
+/// The caller is found by its whole text, so the call is as it was.
+const USING_ACME_MOVED: End = In(&[
+    ("struct Token", "acme"),
+    ("int go(const T &v) { return acme::isa<Token>(v) + 1; }", "acme"),
+    ("using acme::isa;", "acme"),
+]);
+const USING_THIRD_MOVED: End = In(&[
+    ("struct Token", "acme"),
+    ("int go(const T &v) { return acme::isa<Token>(v) + 1; }", "acme"),
+    ("using third::isa;", "acme"),
+]);
+const USING_MID_MOVED: End = In(&[
+    ("struct Token", "acme"),
+    ("int go(const T &v) { return acme::isa<Token>(v) + 1; }", "acme"),
+    ("using mid::isa;", "acme"),
+]);
+
+/// `c.cpp` makes the instance and has a class that collides, so its reader has a
+/// selective move and states what the call finds: `third::isa` itself, through a
+/// using-directive. The image finds it through the using-declaration that moved.
+/// That is the same choice. In `same-choice-chain` the using-declaration names
+/// another one. `slip verify` accepts the image too.
+#[test]
+fn wp967_a_function_found_through_the_moved_using_declaration_is_the_same_choice() {
+    let _back_out = back_out::back_out();
+    let dep = format!(
+        "#pragma once\nnamespace third {{ {ISA} }}\nnamespace mid {{ using third::isa; }}\n\
+         namespace acme {{ using namespace third; }}\nnamespace acme {{ {OPT} }}\n"
+    );
+    for (name, using, moved) in [
+        ("same-choice", "using third::isa;\n", USING_THIRD_MOVED),
+        ("same-choice-chain", "using mid::isa;\n", USING_MID_MOVED),
+    ] {
+        let program = Program::new(name, "", &format!("{using}{TOKEN}"), CALLS_ISA)
+            .with("dep/d.h", dep.as_str())
+            .called_by_c()
+            .value(7);
+        program.by_hand(ALL, Some(7));
+        program.ends(ALL, [moved; 2]);
+        for mode in MODES {
+            let tag = format!("kept-callee-{name}-{}-verified", mode.0);
+            let (root, summary, _) = run_files(&tag, &program.files, "", mode, "c++17");
+            verified(&root, &summary, false, &tag);
+        }
+    }
+}
+
+/// The destination reaches two overloads through using-directives. The
+/// using-declaration of the old root names one of them. In `acme` it would answer
+/// the call alone and hide the other. In `hides-better` the hidden one is the
+/// better match, and the program with all of the old root renamed by hand gives 7
+/// in place of 6. In `hides-other` no value changes. The set is a smaller one in
+/// both, and that image is refused.
+#[test]
+fn wp967_a_moved_using_declaration_that_hides_an_overload_is_not_published() {
+    let _back_out = back_out::back_out();
+    let dep = |first: &str, second: &str| {
+        format!(
+            "#pragma once\nnamespace third {{\n{first}}}\nnamespace fourth {{\n{second}}}\n\
+             namespace acme {{ using namespace third; using namespace fourth; }}\n\
+             namespace acme {{ {OPT} }}\n"
+        )
+    };
+    let plain = "template <class To, class From> bool isa(From &f) { return f.kind == To::K; }\n";
+    let better =
+        "template <class To, class From> bool isa(const From &f) { return f.kind != To::K; }\n";
+    let pointer =
+        "template <class To, class From> bool isa(const From *f) { return f->kind != To::K; }\n";
+    let own = format!("using third::isa;\n{TOKEN}");
+    for (name, dep, value) in
+        [("hides-better", dep(plain, better), 6), ("hides-other", dep(plain, pointer), 7)]
+    {
+        let program =
+            Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep).called_by_c().value(value);
+        program.by_hand(ALL, Some(7));
+        program.ends(ALL, [REFUSED; 2]);
+        let rows = program.rows("c++23");
+        assert!(rows.contains("Changed UnresolvedLookupExpr"), "{name}: {rows:?}");
+    }
+}
+
+/// Wrong twins of that program. The comparison of the two images has to refuse. `better`: the old
 /// root has an overload that fits better, beside the using-declaration.
 /// `hides`: the using-declaration that moves names another function than the
 /// one the using-directive gives. `reader`: only `c.cpp` reads the overload.
+///
+/// The ladders of `reader` ended `base_verified` before WP-967, with both rows in
+/// their report. The earlier end rested on a refused construction of the move. Now
+/// the last image is one in which a place has no answer, and no image that the
+/// ladders judge gets as far as the two rows. Nothing is published, as before.
 #[test]
 fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
     let _back_out = back_out::back_out();
@@ -640,11 +736,17 @@ fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_pub
             "#include \"o.h\"\n#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
              int two() { legacy::Token t{3}; legacy::Opt o{3}; return o.x + legacy::go(t); }\n",
         );
-    for (program, wrong) in [(better, 6), (hides, 6), (reader, 7)] {
+    let unobserved = Nothing("verify_rejected");
+    for (program, wrong, ladders) in
+        [(better, 6, REFUSED), (hides, 6, REFUSED), (reader, 7, unobserved)]
+    {
         program.by_hand(ALL, Some(wrong));
-        program.ends(ALL, [REFUSED; 2]);
+        program.ends(ALL, [REFUSED, ladders]);
         for std in ALL {
             for mode in MODES {
+                if (program.name, mode.0) == ("directive-reader", "ladders") {
+                    continue;
+                }
                 let mut rows = BTreeSet::new();
                 collect(&program.report(mode, std), &mut rows);
                 // The lookup in the template, and the function that the
@@ -743,13 +845,20 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
     }
 }
 
-/// A known limit of the engine, not of this rule: `legacy` has a
-/// using-declaration of a function of a third namespace, a template names it as
-/// `legacy::isa`, and `acme` has that name too. The ladders keep the
-/// using-declaration back and move the rest. In `better-overload` it must stay:
-/// with all of the old root renamed by hand the program gives 1.
+/// `legacy` has a using-declaration of a function of a third namespace, a template names
+/// it as `legacy::isa`, and `acme` has that name too. Neither mode publishes anything, so
+/// the program keeps its value. In `better-overload` that is needed: with all of the old
+/// root renamed by hand the program gives 1.
+///
+/// The using-declaration moves with the rest. In `other-overload` and `better-overload`
+/// the call then finds two functions in place of one. That is another set, and it is
+/// refused as it has to be. In `same-using` and `same-directive` the set is the same, and
+/// the comparison refuses the namespace in front of the name, `legacy` before and `acme`
+/// after. The front end took no move of the using-declaration of `same-using` before
+/// WP-978, and that of the other three before WP-967. So the ladders kept it back and
+/// moved the rest.
 #[test]
-fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
+fn wp801_a_call_by_the_old_name_beside_two_using_declarations_publishes_nothing() {
     const OTHER: &str = "#pragma once\nnamespace other {";
     let _back_out = back_out::back_out();
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
@@ -762,13 +871,14 @@ fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
             .with("c.cpp", "int two() { return 5; }\n")
             .value(2)
     };
-    program("same-using", "using other::isa;").ends(ALL, [REFUSED, MOVED]);
-    program("same-directive", "using namespace other;").ends(ALL, [REFUSED, MOVED]);
+    // The ladders moved `Token` and `go`: old search only; not cured.
+    program("same-using", "using other::isa;").ends(ALL, [REFUSED; 2]);
+    program("same-directive", "using namespace other;").ends(ALL, [REFUSED; 2]);
     let unlike = "template <class To> bool isa(int f) { return f == To::K; }";
-    program("other-overload", unlike).ends(ALL, [REFUSED, MOVED]);
+    program("other-overload", unlike).ends(ALL, [REFUSED; 2]);
     let better = "template <class To, class From> requires (sizeof(From) > 1) \
                   bool isa(const From &f) { return false; }";
     let better = program("better-overload", better);
     better.by_hand(CONCEPTS, Some(1));
-    better.ends(CONCEPTS, [REFUSED, MOVED]);
+    better.ends(CONCEPTS, [REFUSED; 2]);
 }

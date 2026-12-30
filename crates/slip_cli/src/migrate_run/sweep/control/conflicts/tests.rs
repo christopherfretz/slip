@@ -421,7 +421,7 @@ fn wp945_a_reason_without_a_reader_is_an_item() {
         assert_eq!((&item.row.kind[..], item.readers.len()), ("ownership", 0));
         assert_eq!(item.subjects, BTreeSet::from([MOVER]));
         // What an item of a reader names already is not said again.
-        assert!(judged.others(std::slice::from_ref(item), false, false).is_empty());
+        assert!(judged.others(&[item], false, false).is_empty());
     });
 }
 
@@ -486,7 +486,15 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
                 Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
             let names = Names::default();
             let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
-            judged.item((item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+            judged
+                .item(
+                    (item, false, &LeftOut::default()),
+                    &name,
+                    &BTreeMap::new(),
+                    &mut texts,
+                    &rules,
+                )
+                .0
         });
         get(&list, "evidence")
     };
@@ -511,32 +519,89 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
     assert_eq!(row.said.as_deref(), Some("library mismatch"));
 }
 
+/// The item of a reader that the comparison refuses for these symbols, and its fields.
+fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
+    let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
+    refusal.first = Some("_Z1fv".into());
+    // Units that are held back are no symbols, and `near` has them.
+    refusal.movers = [MOVER, OTHER].into();
+    refusal.symbols = symbols;
+    refusal.digest = digest;
+    let mut m = nothing();
+    m.rows.add(
+        reader(1),
+        rows::named("compiled", Digest([0; 32])),
+        "unverified",
+        Value::Str(refusal.text()),
+    );
+    m.verdict.emitted.insert(reader(1), refusal);
+    let mut items = group(rows_of(&m, &Physical::default()), &name);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let item = items.remove(0);
+    let fields = of(&nothing(), &Physical::default(), |judged| {
+        let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+        let names = Names::default();
+        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        judged
+            .item((&item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
+            .0
+    });
+    (item, fields)
+}
+
+const EMITTED: &str = "the compiler emits something else: `a` became `b`, first at `_Z1fv`";
+
+/// `_Z1fv` and other symbols, `n` in all.
+fn symbols(n: usize, differ: bool) -> SymbolList {
+    let first = (1..n).map(|n| format!("_Z2s{n}v")).take(2);
+    let first = ["_Z1fv".to_owned()].into_iter().chain(first).take(n).collect();
+    SymbolList { differ, count: n as u64, first }
+}
+
 /// The comparison refuses a reader once, however many of its symbols differ. The one item
-/// has the first three of them and how many there are.
+/// has the first three of them and how many there are (`spec/landed/migrate/WP-968.md`).
 #[test]
 fn wp961_a_refused_reader_is_one_item_with_its_symbols() {
-    let of_symbols = |n: usize| {
-        let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
-        refusal.first = Some("_Z1fv".into());
-        refusal.nameless = (0..n).map(|n| format!("_Z2s{n}v")).collect();
-        let mut m = nothing();
-        m.rows.add(
-            reader(1),
-            rows::named("compiled", Digest([0; 32])),
-            "unverified",
-            Value::Str(refusal.text()),
-        );
-        m.verdict.emitted.insert(reader(1), refusal);
-        let items = group(rows_of(&m, &Physical::default()), &name);
-        let [item] = &items[..] else { panic!("{items:?}") };
+    for (n, list) in [
+        // Only what has no symbol differs.
+        (0, ""),
+        (1, ""),
+        (2, "; 2 symbols differ: `_Z1fv`, `_Z2s1v`"),
+        (3, "; 3 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`"),
+        (4, "; 4 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ..."),
+        (9, "; 9 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ..."),
+    ] {
+        let (item, fields) = of_symbols(symbols(n, true), None);
         assert_eq!((item.row.class.name(), &item.row.kind[..]), ("proof", "compiled"));
-        item.row.message.clone()
+        assert_eq!(get(&fields, "message"), format!("{EMITTED}{list}"));
+        assert_eq!(fields.get("symbols_differing").and_then(Value::as_u64), Some(n as u64));
+        assert!(item.near.is_superset(&[MOVER, OTHER].into()), "{item:?}");
+    }
+}
+
+/// Of a symbol for which the comparison has no answer nobody knows whether it differs, and
+/// an item of another kind has no such number.
+#[test]
+fn wp968_only_what_is_known_to_differ_is_counted() {
+    let (item, fields) = of_symbols(symbols(4, false), None);
+    assert_eq!(&item.row.kind[..], "compiled");
+    let list = "; 4 symbols named: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ...";
+    assert_eq!(get(&fields, "message"), format!("{EMITTED}{list}"));
+    assert_eq!(fields.get("symbols_differing"), None);
+    let (item, fields) = of_symbols(symbols(4, true), Digested::unknown("").beside());
+    assert_eq!(&item.row.kind[..], "digest_unknown");
+    assert!(!get(&fields, "message").contains("symbols differ"), "{fields:?}");
+    assert_eq!(fields.get("symbols_differing"), None);
+}
+
+/// The symbols are in neither the id nor the evidence of an item.
+#[test]
+fn wp968_the_symbols_change_no_id() {
+    let of = |n| {
+        let (_, fields) = of_symbols(symbols(n, true), None);
+        [get(&fields, "id"), get(&fields, "evidence")]
     };
-    let one = "the compiler emits something else: `a` became `b`, first at `_Z1fv`";
-    assert_eq!(of_symbols(1), one);
-    assert_eq!(of_symbols(3), format!("{one}; 3 symbols named: `_Z2s0v`, `_Z2s1v`, `_Z2s2v`"));
-    let all = format!("{one}; 9 symbols named: `_Z2s0v`, `_Z2s1v`, `_Z2s2v`, ...");
-    assert_eq!(of_symbols(9), all);
+    assert_eq!(of(1), of(6));
 }
 
 fn get(item: &Value, key: &str) -> String {
@@ -560,7 +625,9 @@ fn wp945_a_bucket_names_its_witness() {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
         let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
-        judged.item((item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+        judged
+            .item((item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
+            .0
     });
     let readers = list.get("readers").unwrap();
     let named = readers.get("named").and_then(Value::as_array).unwrap();
@@ -642,6 +709,151 @@ fn wp951_one_row_that_differs_makes_an_item_differ() {
         let items = group(rows, &name);
         let [item] = &items[..] else { panic!("{items:?}") };
         assert_eq!(item.equal, equal);
+    }
+}
+
+/// WP-974: a closed world leaves out the items whose rows are only not certified, but
+/// none of a reader that is in no other item. Such an item stays for all its readers.
+#[test]
+fn wp974_a_reader_with_no_other_item_keeps_its_equal_rows() {
+    let row = |id: u8, equal, lo| Row {
+        error: None,
+        equal,
+        ..Row { class: Class::Proof, ..error(id, 0, lo) }
+    };
+    let left_out = |rows: Vec<Row>| {
+        let items = group(rows, &name);
+        let out = LeftOut::of(&items);
+        let listed: Vec<_> = items.iter().filter(|i| !out.items.contains(&i.id)).collect();
+        let readers: BTreeSet<_> = listed.iter().flat_map(|i| &i.readers).copied().collect();
+        let all: BTreeSet<_> = items.iter().flat_map(|i| &i.readers).copied().collect();
+        assert_eq!(readers, all, "each reader is in the list");
+        (listed.len(), out.rows.into_iter().map(|(id, n)| (id.0[0], n)).collect::<Vec<_>>())
+    };
+    // Nothing but such rows: they stay.
+    assert_eq!(left_out(vec![row(1, true, 7), row(1, true, 8)]), (2, vec![]));
+    // Beside a row that differs, and beside an error.
+    let differs = vec![row(1, true, 7), row(1, true, 8), row(1, false, 9)];
+    assert_eq!(left_out(differs.clone()), (1, vec![(1, 2)]));
+    assert_eq!(left_out(vec![row(1, true, 7), error(1, 0, 9)]), (1, vec![(1, 1)]));
+    // The second reader has no other cause, so the item that both are in stays whole.
+    let mut shared = differs;
+    shared.push(row(2, true, 7));
+    assert_eq!(left_out(shared.clone()), (2, vec![(1, 1)]));
+    shared.push(row(2, false, 9));
+    assert_eq!(left_out(shared), (1, vec![(1, 2), (2, 1)]));
+    // A cause is equal only if it is in each of its readers.
+    assert_eq!(left_out(vec![row(1, true, 7), row(2, false, 7)]), (1, vec![]));
+    // `waive` is offered for the class `proof` alone.
+    let nowhere = Row { class: Class::Unattributed, ..row(1, true, 7) };
+    assert_eq!(left_out(vec![nowhere, row(1, false, 9)]), (2, vec![]));
+}
+
+/// WP-974: the number of rows in an item is that of its witness, not of another reader.
+#[test]
+fn wp974_an_item_has_the_equal_rows_of_its_witness() {
+    let row = |id: u8, equal, lo| Row {
+        error: None,
+        equal,
+        ..Row { class: Class::Proof, ..error(id, 0, lo) }
+    };
+    let number = |rows: Vec<Row>, witness: u8| {
+        let items = group(rows, &name);
+        let left_out = LeftOut::of(&items);
+        let listed: Vec<_> = items.iter().filter(|item| left_out.lists(item)).collect();
+        let [item] = listed[..] else { panic!("{listed:?}") };
+        assert_eq!((item.readers.len(), item.witness), (2, Some(reader(witness))));
+        let value = of(&nothing(), &Physical::default(), |judged| {
+            let mut texts = judged.texts();
+            let names = Names::default();
+            let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+            judged.item((item, false, &left_out), &name, &BTreeMap::new(), &mut texts, &rules).0
+        });
+        value.get("equal_uncertified_rows").and_then(Value::as_u64)
+    };
+    // The witness is the reader with the fewest rows. Here it has no equal row.
+    let mut rows = vec![row(1, false, 9), row(1, true, 7), row(2, false, 9)];
+    assert_eq!(number(rows.clone(), 2), None);
+    // Here it has one, and the other reader two.
+    rows.extend([row(2, true, 7), row(2, true, 8)]);
+    assert_eq!(number(rows, 1), Some(1));
+}
+
+/// WP-974 §1: an item that is left out names an entity. A reason against the image that
+/// is about this entity and has no reader is in the list then, for nothing else says it.
+#[test]
+fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
+    const K: u8 = 2;
+    // The kinds in the list, and whether the waivers are decided on the reason too.
+    let run = |closed_world, with_equal: bool, source: &dyn Fn(Digest) -> Source, key: u8| {
+        let mut one_image = open_finding(FindingKind::Indeterminate, 9, 5);
+        one_image.post = Some(Digest([5; 32]));
+        let mut findings = vec![one_image];
+        if with_equal {
+            // What is open has the same name in both images.
+            let mut equal = open_finding(FindingKind::Indeterminate, K, 3);
+            let at = equal.location.as_mut().unwrap();
+            (at.pre.what, at.post.what) = ("w".into(), "w".into());
+            findings.insert(0, equal);
+        }
+        let rows = judged_rows(&findings);
+        let (_, shard) = mismatching_reader(READER, findings);
+        let p = projection();
+        let mut m = Measured { rows, ..measured(&p, &[], &[]) };
+        m.verdict.verify_round = 1;
+        m.verdict.unaccepted.insert(READER);
+        let key = Digest([key; 32]);
+        m.verdict.issues.push(Issue {
+            cause: "ownership",
+            source: source(key),
+            evidence: Value::Null,
+            entity: Some(key),
+        });
+        let (overlay, none) = (no_edits(), BTreeSet::new());
+        with_basis("wp974-image-reason", |basis| {
+            let bytes = shard.to_bytes();
+            basis.store.publish_shard(&basis.plan_id, Phase::Verify, 1, &READER, &bytes).unwrap();
+            let mut plan = basis.plan.clone();
+            plan.closed_world = closed_world;
+            let basis = Basis { plan: &plan, ..*basis };
+            let judged = Judged {
+                m: &m,
+                refused: BTreeSet::from([READER]),
+                image: (&overlay, &none),
+                proposed: &none,
+                plan: &fold_with_movers(&[]),
+                owned: &none,
+                decided: Decided::default(),
+                equal_by: &|_| None,
+                table: &Physical::default(),
+                p: &p,
+                basis: &basis,
+                root: Root::default(),
+                tried: &Tried::new(),
+                accepted: false,
+            };
+            let causes = judged.causes(&[], Default::default()).unwrap();
+            let for_waivers = judged.for_waivers(&causes);
+            let (list, ..) = judged.list(&causes, &BTreeSet::new()).unwrap();
+            let items = list.get("items").and_then(Value::as_array).unwrap();
+            let kinds: Vec<_> = items.iter().map(|item| get(item, "kind")).collect();
+            (kinds.join(" "), for_waivers.iter().any(|cause| cause.readers.is_empty()))
+        })
+    };
+    let missing = |_: Digest| Source::Missing;
+    let made = |key: Digest| Source::Made { file: b"/src/t.h".to_vec(), key };
+    let sources: [&dyn Fn(Digest) -> Source; 3] = [&missing, &Source::Unit, &made];
+    for source in sources {
+        let run = |closed_world, with_equal, key| run(closed_world, with_equal, source, key);
+        let says = |kinds: &str, decided| (kinds.to_owned(), decided);
+        // Nothing else names the entity.
+        assert_eq!(run(true, false, K), says("Indeterminate ownership", true));
+        assert_eq!(run(true, true, 77), says("Indeterminate ownership", true));
+        // An item that is listed names it.
+        assert_eq!(run(true, true, 9), says("Indeterminate", false));
+        assert_eq!(run(false, true, K), says("Indeterminate Indeterminate", false));
+        // Only the item that is left out names it.
+        assert_eq!(run(true, true, K), says("Indeterminate ownership", false));
     }
 }
 

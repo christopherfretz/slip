@@ -42,6 +42,15 @@ const MESSAGE_ROWS: [&str; 3] = [
     "Removed legacy::Ctx::<static_assert>",
 ];
 
+/// The same, with a string made from a name.
+const NAMED: &str = "#include \"dep/dep.h\"
+void fail(const char *) {}
+namespace legacy {
+struct Ctx { METHOD(bool, blocked, (const vend::Handle &)) };
+int check(int x) { if (x) fail(__PRETTY_FUNCTION__); return x; }
+}
+int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) ? 1 : legacy::check(0); }\n";
+
 /// A run of one program, whose commands have the standard `standard`.
 struct Run<'a> {
     tag: &'a str,
@@ -235,17 +244,10 @@ fn wp979_the_cross_check_can_refuse() {
 /// decide.
 #[test]
 fn wp979_a_name_in_a_string_needs_the_line() {
-    let main = "#include \"dep/dep.h\"
-void fail(const char *) {}
-namespace legacy {
-struct Ctx { METHOD(bool, blocked, (const vend::Handle &)) };
-int check(int x) { if (x) fail(__PRETTY_FUNCTION__); return x; }
-}
-int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) ? 1 : legacy::check(0); }\n";
     let dep = format!("void fail(const char *);\n{TEXT}{METHOD}{STAYS}");
     for standard in STANDARDS {
         for mode in MODES {
-            let mut run = Run::new("name", standard, &dep, main);
+            let mut run = Run::new("name", standard, &dep, NAMED);
             let ended = run.by(of_clang, &mode);
             assert_eq!(ended.table("refused", "equal_in_core"), 1, "{}", ended.out);
             assert_eq!(items(&ended), [["change/name_text", "name_text"]], "{}", ended.out);
@@ -498,8 +500,9 @@ fn wp979_known_limit_code_no_build_emits_is_not_judged() {
     }
 }
 
-/// The other half: a reader that uses the entity emits it, so its own digest differs.
-/// It is refused, and nothing is published for the one that does not use it either.
+/// The other half: a reader that emits code which depends on what changed (it reads the
+/// value, calls the function, instantiates the template) has a digest that differs. It is
+/// refused, and nothing is published for the reader that does not use the entity either.
 #[test]
 fn wp979_a_reader_that_uses_it_is_refused() {
     for (tag, entity, uses) in [
@@ -528,4 +531,97 @@ fn wp979_a_reader_that_uses_it_is_refused() {
             }
         }
     }
+}
+
+/// Between the two (spec section 3): a use that emits nothing from the constant leaves
+/// the digest equal. The image is published, and it builds and returns what the source
+/// does. An assertion that the image breaks is no such use: the front end finds the error
+/// when it parses the image, and nothing is published.
+#[test]
+fn wp979_a_use_that_emits_nothing_leaves_the_digest_equal() {
+    let lib = unused(LIMIT);
+    for (tag, user) in [
+        ("holds", "static_assert(legacy::kLimit > 0, \"\"); int n() { return 0; }"),
+        ("sizeof", "int n() { return int(sizeof(legacy::kLimit)); }"),
+    ] {
+        let user = format!("#include \"lib.h\"\n{user}\n");
+        let files = [("lib.h", &*lib), ("n.cpp", &*user)];
+        for standard in STANDARDS {
+            let run = Run::new(tag, standard, RIVAL, LIVE);
+            for mode in MODES {
+                let ended = run.beside(of_clang, &mode, &files);
+                run.published(&ended);
+                assert_eq!(ended.table("refused", "equal"), 2, "{tag}: {}", ended.out);
+                assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [2, 0, 0, 0], "{tag}");
+                let mut mains: Vec<_> = overruled(&ended).iter().map(|of| of.0).collect();
+                mains.sort_unstable();
+                assert_eq!(mains, ["m.cpp", "n.cpp"], "{tag}: {}", ended.out);
+            }
+            let off = run.beside(of_clang, &["--outcome-digest", "off"], &files);
+            assert!(listed_kinds(&off).contains(&"Changed".to_owned()), "{tag}: {}", off.out);
+        }
+    }
+    let user =
+        "#include \"lib.h\"\nstatic_assert(legacy::kLimit == 1, \"\");\nint n() { return 0; }\n";
+    for standard in STANDARDS {
+        let run = Run::new("breaks", standard, RIVAL, LIVE);
+        for mode in MODES {
+            let ended = run.beside(of_clang, &mode, &[("lib.h", &lib), ("n.cpp", user)]);
+            let failed = [["spelling", "sema_static_assert_requirement_failed_msg"]];
+            assert_eq!(items(&ended), failed, "{}", ended.out);
+            let list = ended.conflicts.as_ref().unwrap();
+            let readers = get_field(list, "readers").unwrap();
+            let readers = ["accepted", "not_parsed"].map(|key| get_u64(readers, key));
+            assert_eq!(readers, [Some(1); 2], "{}", ended.out);
+            let blocks = get_str(&rows(list, "items")[0], "blocks");
+            assert_eq!(blocks, Some("not_parsed"), "{}", ended.out);
+            // Its digest is no judge: there is no outcome of an image with an error.
+            assert_eq!(ended.table("refused", "unknown"), 1, "{}", ended.out);
+        }
+    }
+}
+
+/// Under the cross-check a command that is not compiled confirms nobody, so a reader that
+/// verify refuses stays refused (WP-953 §3). `--allow-not-compiled` does not release it.
+/// Without the cross-check the digest decides alone, and the image is published.
+#[test]
+fn wp979_a_command_that_is_not_compiled_confirms_nobody() {
+    for (n, (run, expected)) in Run::equal("absent", STANDARD).into_iter().enumerate() {
+        let files = [("m.cpp", run.main), ("dep/dep.h", &*run.dep)];
+        let case = Case::new(&format!("wp979-absent-{n}"), &files);
+        for mode in MODES {
+            let ended = not_compiled("over", &case, &[&mode[..], &[CROSS]].concat());
+            assert_eq!(listed_kinds(&ended), kinds(expected), "{}", ended.out);
+            let words = format!(
+                "the outcome digest is equal, and the cross-check has no answer: {ABSENT} is not \
+                 on this machine"
+            );
+            assert_eq!(but_refused(&ended), [words], "{}", ended.out);
+            assert!(overruled(&ended).is_empty(), "{}", ended.out);
+            for key in ["decided_by_digest_over_records", "front_end_reading_only"] {
+                assert_eq!(ended.count(key), Some(0), "{key}: {}", ended.out);
+            }
+            let alone = not_compiled("over-alone", &case, &mode);
+            run.published(&alone);
+            for key in ["decided_by_digest_over_records", "front_end_reading_only"] {
+                assert_eq!(alone.count(key), Some(1), "{key}: {}", alone.out);
+            }
+            let named = expected.iter().map(|row| (*row).to_owned()).collect();
+            assert_eq!(overruled(&alone), [("m.cpp", named)], "{}", alone.out);
+        }
+    }
+}
+
+/// Nor does the line `waive-class name-text` accept such a reader under the cross-check.
+#[test]
+fn wp979_no_line_accepts_what_the_cross_check_does_not_confirm() {
+    let dep = format!("#pragma once\nvoid fail(const char *);\n{TEXT}{METHOD}{STAYS}");
+    let line = "waive-class name-text \"names in the log only\"\n";
+    let case = Case::with_policy("wp979-line", line, &[("m.cpp", NAMED), ("dep/dep.h", &dep)]);
+    for mode in MODES {
+        let ended = not_compiled("line", &case, &[&mode[..], &[CROSS]].concat());
+        assert_eq!(listed_kinds(&ended), kinds(&MESSAGE_ROWS), "{}", ended.out);
+    }
+    let alone = not_compiled("line-alone", &case, &ONLY);
+    assert_eq!((alone.code, &alone.conflicts), (0, &None), "{}", alone.out);
 }

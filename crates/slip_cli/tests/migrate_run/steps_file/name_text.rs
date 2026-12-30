@@ -10,6 +10,7 @@ const FIRST: &str = "first";
 const ONLY: &str = "only";
 const MODES: [&str; 2] = [FIRST, ONLY];
 const DIGEST: &str = "--outcome-digest";
+const CROSS: &str = "--cross-check-compiled";
 /// Reduced from real code: a read-only template that names its own function.
 const LIB: &str = "#pragma once\n\
     void fail(const char *where);\n\
@@ -203,6 +204,65 @@ fn wp963_a_reader_that_verify_leaves_open_is_accepted_where_a_digest_is() {
         assert!(items.iter().all(|item| what(item) != CLASS), "{items:?}");
         assert!(states(&items).iter().all(|state| *state == "open"), "{items:?}");
     }
+}
+
+/// Verify cannot decide a row of the reader, so under the cross-check an answer has to
+/// confirm it, as it has to for an equal digest (WP-971). The line accepts it if the
+/// compiler finds the strings alone, and not if nothing was compiled. Without the
+/// cross-check nobody asks.
+#[test]
+fn wp981_the_line_accepts_no_reader_that_the_cross_check_does_not_confirm() {
+    let allowed = format!("--allow-not-compiled={ABSENT}");
+    for (tag, absent, more, published) in [
+        ("compiled", false, &[CROSS][..], true),
+        ("absent", true, &[CROSS, &allowed], false),
+        ("not-asked", true, &[&allowed], true),
+    ] {
+        let root = root(&format!("cross-{tag}"), "c++17", ONLY);
+        let mut program = equal(&root, "c++17", "other");
+        program.main += "namespace legacy { const char *who() { return __PRETTY_FUNCTION__; } }\n";
+        program.options = [&[DIGEST, ONLY], more].concat();
+        if absent {
+            program.compiler = Rc::new(Compiler { path: ABSENT.into(), ..clang() });
+        }
+        if published {
+            let (_, summary) = program.published(LINE);
+            assert_eq!(waived(&summary).0, [1, 1], "{tag}");
+            continue;
+        }
+        let items = program.refused(LINE);
+        assert_eq!(items, program.refused(""));
+        assert!(items.iter().all(|item| what(item) != CLASS), "{items:?}");
+        assert!(states(&items).iter().all(|state| *state == "open"), "{items:?}");
+    }
+}
+
+/// Verify accepts the reader. Under the cross-check a command that was not compiled is
+/// released by its option, as without the line, and one with other code is refused.
+#[test]
+fn wp981_the_cross_check_counts_for_the_line_where_verify_accepts() {
+    let root_of = |tag: &str| root(tag, "c++17", ONLY);
+    let allowed = format!("--allow-not-compiled={ABSENT}");
+    let absent = root_of("cross-released");
+    let mut released = program(&absent, "c++17", ONLY, JOB);
+    released.compiler = Rc::new(Compiler { path: ABSENT.into(), ..clang() });
+    released.options.extend([CROSS, &allowed]);
+    let (code, out) = released.run(LINE);
+    assert_eq!(code, 4, "{out}");
+    let patch = fs::read_to_string(absent.join("final.patch")).unwrap();
+    assert!(patch.starts_with(&format!("NOT COMPILED: 1 commands, {ABSENT}\n")), "{patch}");
+
+    let value = "#ifndef VALUE\n#define VALUE 7\n#endif\nint value() { return VALUE; }\nint main()";
+    let main = JOB.replace("int main()", value);
+    let other = root_of("cross-code");
+    let instead = format!("{ABSENT}={}", clang_for_images(&other, "-DVALUE=8"));
+    let mut refused = program(&other, "c++17", ONLY, &main);
+    refused.compiler = Rc::new(Compiler { path: ABSENT.into(), ..clang() });
+    refused.options.extend(["--compiler", &instead]);
+    refused.published(LINE);
+    refused.options.push(CROSS);
+    let items = refused.refused(LINE);
+    assert!(items.iter().all(|item| what(item) != CLASS), "{items:?}");
 }
 
 /// The line is there, and the reader has one more difference: it is refused with the

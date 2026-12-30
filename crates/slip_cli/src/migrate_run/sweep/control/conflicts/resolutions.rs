@@ -70,6 +70,13 @@ pub(super) struct Resolution {
     of: Option<String>,
 }
 
+/// Whether a `waive` line is offered: each row of the item is equal on both sides and
+/// only not certified. This is the one place that asks, for the steps of an item and
+/// for what a closed world leaves out of the list (WP-974).
+pub(super) fn only_uncertified(class: &str, equal: bool) -> bool {
+    class == "proof" && equal
+}
+
 impl Resolution {
     pub fn json(&self) -> Value {
         let mut fields = vec![
@@ -307,7 +314,7 @@ impl Rules<'_> {
         for one in out.iter_mut().filter(|one| one.step != "rerun") {
             one.workaround = true;
         }
-        if cause.class == "proof" && cause.equal {
+        if only_uncertified(cause.class, cause.equal) {
             let reason = "every row is equal on both sides and only not certified";
             out.push(Resolution {
                 step: "waive",

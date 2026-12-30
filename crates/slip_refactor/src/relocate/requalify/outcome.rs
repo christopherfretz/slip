@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use slip_kiln::Unit;
 use slip_kiln::kiln::definition_lookup::DeclIdentityMove;
 use slip_kiln::kiln::outcome::{
-    Components as KilnComponents, OutcomeMap, RowKind as KilnKind, RowPair, RowState,
-    RowVerdict as KilnVerdict, UnitOutcome, UnitVerdict as KilnUnit, compare,
+    Comparison, Components as KilnComponents, EditSide, OutcomeMap, RowKind as KilnKind, RowPair,
+    RowVerdict as KilnVerdict, UnitOutcome, UnitVerdict as KilnUnit, UnknownReason, compare,
 };
 use slip_model::formats::clip_message;
 use slip_model::outcome_digest::{
@@ -30,23 +30,49 @@ pub struct ReaderOutcome {
 impl ReaderOutcome {
     /// Of a unit as it is; `None` without a live front end.
     pub fn plain(unit: &Unit<'_>) -> Option<Self> {
-        Self::under(unit, OutcomeMap::Identity)
+        unit.outcome(OutcomeMap::Identity).map(|out| Self::measured(unit, out, "image"))
     }
 
     /// Of a unit under the names that `map` gives it; `None` without a live
     /// front end.
     pub fn moved(unit: &Unit<'_>, map: &DeclIdentityMove<'_>) -> Option<Self> {
-        Self::under(unit, OutcomeMap::Move(map))
+        unit.outcome(OutcomeMap::Move(map)).map(|out| Self::measured(unit, out, "source"))
     }
 
-    fn under(unit: &Unit<'_>, map: OutcomeMap<'_>) -> Option<Self> {
-        let literal_table = unit.literal_table();
-        unit.outcome(map).map(|of| Self { of, literal_table })
+    // Measurement only. Resolve each declaration in the parse that owns its ID.
+    // The worker log keeps the job and side apart. No ID leaves the parse.
+    fn measured(unit: &Unit<'_>, out: UnitOutcome, side: &str) -> Self {
+        use std::fmt::Write as _;
+        use std::io::Write as _;
+
+        if std::env::var_os("SLIP_MEASURE_UNKEYABLE").is_some_and(|v| v == "1") {
+            let mut log = String::new();
+            for (key, row) in out
+                .rows
+                .iter()
+                .map(|(k, r)| (Some(k), r))
+                .chain(out.unkeyed.iter().map(|r| (None, r)))
+            {
+                let Some(reason) = row.state.unknown() else { continue };
+                let Some(id) = reason.decl() else { continue };
+                let kind = unit.ast().decls.get(id).kind();
+                let place = out.entity(id).and_then(|e| e.place.as_ref());
+                let (file, offset) = place.map_or(("-", 0), |p| (p.file.as_ref(), p.offset));
+                let key = key.map_or_else(|| "-".to_owned(), |k| format!("{k:032x}"));
+                let _ = writeln!(
+                    log,
+                    "unkeyable\\t{side}\\t{key}\\t{reason}\\t{kind:?}\\t{file}\\t{offset}"
+                );
+            }
+            let _ = std::io::stderr().lock().write_all(log.as_bytes());
+        }
+        Self { of: out, literal_table: unit.literal_table() }
     }
 
-    /// Whether the unit was digested. One that has errors, say, was not.
-    pub fn has_rows(&self) -> bool {
-        self.of.unknown.is_none()
+    /// Why the whole unit was not digested, in the front end's words, if it was
+    /// not. One that has errors, say, was not.
+    pub fn no_rows(&self) -> Option<String> {
+        self.of.unknown.map(|why| why.to_string())
     }
 
     /// The front end's comparison of the source with the image `after`.
@@ -60,7 +86,14 @@ impl ReaderOutcome {
     }
 }
 
-/// The front end's comparison of two outcomes, as the shard keeps it. The front
+/// The front end's comparison of two outcomes, as the shard keeps it.
+fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
+    told(&compare(before, after), before, after)
+}
+
+/// The comparison `said` of two outcomes, as the shard keeps it. Its verdicts
+/// are taken as they are (`spec/landed/migrate/WP-978.md` §1): the outcomes give
+/// the names and places of the rows, and no state of theirs is read. The front
 /// end gets more verdicts, kinds and components: what this version does not know
 /// is `unknown`, in the front end's own words, and never equal. So is a row that
 /// lives on one side alone: the front end has no digest for the other.
@@ -69,25 +102,25 @@ impl ReaderOutcome {
     clippy::match_wildcard_for_single_variants,
     reason = "a later front end has more variants"
 )]
-fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
-    let said = compare(before, after);
-    let unit = match said.unit {
-        KilnUnit::Equal => UnitVerdict::Equal,
-        KilnUnit::EqualInCore => UnitVerdict::EqualInCore,
-        KilnUnit::Different => UnitVerdict::Different,
-        KilnUnit::Unknown(Some(why)) => return OutcomeDigest::unknown(&why.to_string()),
-        KilnUnit::Unknown(None) => UnitVerdict::Unknown,
+fn told(said: &Comparison, before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
+    let (unit, why) = match said.unit {
+        KilnUnit::Equal => (UnitVerdict::Equal, None),
+        KilnUnit::EqualInCore => (UnitVerdict::EqualInCore, None),
+        KilnUnit::Different => (UnitVerdict::Different, None),
+        KilnUnit::Unknown(None)
+            if before.scheme != after.scheme || before.config != after.config =>
+        {
+            return OutcomeDigest::unknown(
+                "the front end ran with other settings for the source than for the image",
+            );
+        }
+        KilnUnit::Unknown(why) => (UnitVerdict::Unknown, why),
         other => {
             return OutcomeDigest::unknown(&format!(
                 "the front end's verdict on the unit is {other:?}"
             ));
         }
     };
-    if before.scheme != after.scheme || before.config != after.config {
-        return OutcomeDigest::unknown(
-            "the front end ran with other settings for the source than for the image",
-        );
-    }
     let (mut live, mut not_live) = (RowCounts::default(), RowCounts::default());
     let mut reasons = BTreeMap::<String, u64>::new();
     // The list has an end, and a difference says more than what is not known. Where
@@ -135,27 +168,8 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     }
     rows.append(&mut later);
     rows.truncate(most);
-    // The unit is judged by its rows and by what it has beside them.
-    let beside = match (before.unit, after.unit) {
-        (RowState::Digest(b), RowState::Digest(a)) if b == a => String::new(),
-        (RowState::Digest(_), RowState::Digest(_)) => {
-            "the items of the unit that no row has are not equal".to_owned()
-        }
-        (RowState::Unknown(why), _) | (_, RowState::Unknown(why)) => {
-            format!("the items of the unit that no row has: {why}")
-        }
-        states => format!("the items of the unit that no row has: {states:?}"),
-    };
-    // Compared apart from them, and the front end's verdict on the unit has it.
-    let order = match said.init_order {
-        KilnVerdict::Equal => String::new(),
-        KilnVerdict::Different => {
-            "the unit starts its variables in another order, or other ones".to_owned()
-        }
-        KilnVerdict::Unknown(why) => format!("the order in which the unit starts variables: {why}"),
-        other => format!("the order in which the unit starts variables: {other:?}"),
-    };
-    let beside: Vec<_> = [beside, order].into_iter().filter(|why| !why.is_empty()).collect();
+    let beside = [why.map(|(side, why)| of_side(side, &why)), start(said), items(said, live)];
+    let beside: Vec<_> = beside.into_iter().flatten().collect();
     let beside = beside.join("; ");
     let unit = no_nearer(unit, live, !beside.is_empty());
     OutcomeDigest {
@@ -166,6 +180,57 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         reasons: reasons.into_iter().collect(),
         rows,
     }
+}
+
+/// The front end's words for why something is not known, after the side that it
+/// is of.
+fn of_side(side: EditSide, why: &UnknownReason) -> String {
+    let side = match side {
+        EditSide::Before => "source",
+        EditSide::After => "image",
+    };
+    format!("{side}: {why}")
+}
+
+/// What the front end has against the order in which the unit starts its
+/// variables. It compares the order apart from the rows; `None` if it is equal,
+/// or if the front end compared nothing of the unit.
+#[allow(
+    unreachable_patterns,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a later front end has more verdicts"
+)]
+fn start(said: &Comparison) -> Option<String> {
+    Some(match said.init_order {
+        KilnVerdict::Equal => return None,
+        KilnVerdict::NotCompared if matches!(said.unit, KilnUnit::Unknown(Some(_))) => return None,
+        KilnVerdict::Different => {
+            "init_order: the unit starts its variables in another order, or other ones".to_owned()
+        }
+        KilnVerdict::Unknown(side, why) => format!("init_order: {}", of_side(side, &why)),
+        other => format!("init_order: {other:?}"),
+    })
+}
+
+/// The front end counts the items of the unit that no row has, such as `asm` at
+/// namespace scope, in its verdict alone. So a verdict that no live row and no
+/// order of the start explains is theirs.
+fn items(said: &Comparison, live: RowCounts) -> Option<String> {
+    let one_side = || {
+        said.rows.iter().any(|pair| pair.live && matches!(pair.verdict, KilnVerdict::LiveOnOneSide))
+    };
+    let what = match said.unit {
+        KilnUnit::Different if live.different + live.added + live.removed == 0 && !one_side() => {
+            "different"
+        }
+        KilnUnit::EqualInCore
+            if live.equal_in_core == 0 && matches!(said.init_order, KilnVerdict::Equal) =>
+        {
+            "equal in core"
+        }
+        _ => return None,
+    };
+    Some(format!("unit (items that no row has): {what}"))
 }
 
 /// The verdict on a unit, but not one that is nearer to equal than what is
@@ -216,7 +281,7 @@ fn verdict(of: KilnVerdict) -> (RowVerdict, Components, String) {
             let components = Components { position, name_text, spelled_text };
             (RowVerdict::EqualInCore, components, String::new())
         }
-        KilnVerdict::Unknown(why) => open(&why.to_string()),
+        KilnVerdict::Unknown(side, why) => open(&of_side(side, &why)),
         other => open(&format!("{other:?}")),
     }
 }

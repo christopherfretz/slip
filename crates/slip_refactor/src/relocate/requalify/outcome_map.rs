@@ -8,7 +8,7 @@
 //! side gives rows that are not equal, or a map that Kiln refuses; it cannot
 //! make two entities one.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use slip_digest::query::{Keys, NoKey};
 use slip_digest::{Input, ReadOnly};
@@ -26,7 +26,8 @@ use super::{spell, world};
 
 /// Calls `f` with the move of the judged plan in the source `input`: `kept` are
 /// the keys that stay (`Declared::kept`), and `read_only` says which files the
-/// run does not own.
+/// run does not own. `dropped` counts entries placed by a non-namespace
+/// owner, by the kind of that owner, even if constructing the move fails.
 ///
 /// # Errors
 ///
@@ -37,14 +38,32 @@ pub fn with_judged_move<R>(
     rule: &MigrateRule,
     kept: &[Digest],
     read_only: ReadOnly<'_>,
+    dropped: &mut BTreeMap<String, u64>,
     f: impl FnOnce(&DeclIdentityMove<'_>) -> R,
 ) -> Result<R, String> {
     let ast = input.ast;
     let (from, to) = spell::namespace_paths(rule).ok_or("the move's namespaces are not UTF-8")?;
     let mut keys = Keys::with_read_only(input, read_only);
-    let Sides { moved, stays, retained } = sides(ast, rule, kept, &mut keys)?;
+    let Sides { moved, mut stays, retained } = sides(ast, rule, kept, &mut keys)?;
+    // The only explicit movers are the root namespace openings themselves.
+    // They belong to the translation unit. The separate specialization list
+    // is selected by the template rules of with_stays.
+    let mut listed = Vec::with_capacity(stays.len());
+    for d in stays.drain(..) {
+        let owner = DeclIdentityMove::owners_of(ast, d)
+            .and_then(|owners| owners.first().copied())
+            .ok_or_else(|| {
+                format!("no placement owner for `{}`", slip_digest::display_name(ast, d))
+            })?;
+        let kind = ast.decls.get(owner).kind();
+        if kind == DeclKind::Namespace {
+            listed.push(d);
+        } else {
+            *dropped.entry(format!("{kind:?}").to_ascii_lowercase()).or_default() += 1;
+        }
+    }
     let rename = NamespaceRename { from: &from, to: &to };
-    let map = DeclIdentityMove::with_stays(ast, input.sm, rename, &moved, &stays, &retained)
+    let map = DeclIdentityMove::with_stays(ast, input.sm, rename, &moved, &listed, &retained)
         .map_err(|e| format!("the front end refuses the move of the plan: {}", refusal(ast, &e)))?;
     Ok(f(&map))
 }
@@ -64,8 +83,13 @@ fn refusal(ast: &Ast, error: &DeclIdentityMoveError) -> String {
             format!("DestinationCollision {kind:?}: `{}` and `{}`", name(incoming), name(existing))
         }
         DestinationInlineMismatch { .. } => "DestinationInlineMismatch".into(),
-        DestinationAmbiguous { .. } => "DestinationAmbiguous".into(),
+        DestinationAmbiguous { incoming, existing, .. } => format!(
+            "DestinationAmbiguous: `{}` and `{}`",
+            slip_digest::display_name(ast, incoming),
+            slip_digest::display_name(ast, existing)
+        ),
         InvalidNamespacePath => "InvalidNamespacePath".into(),
+        DeclIdentityMoveError::UndecidedQualifier { .. } => "UndecidedQualifier".into(),
         InvalidSelection(_) => "InvalidSelection".into(),
         InvalidStay(_) => "InvalidStay".into(),
         StayInUnnamedNamespace(_) => "StayInUnnamedNamespace".into(),

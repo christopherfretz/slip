@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use slip_model::outcome_digest::{OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
+use slip_model::outcome_digest::{
+    OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, UnitVerdict,
+};
 use slip_model::{Digest, Observer};
 
 use super::super::{Value, json_obj, json_u64};
@@ -134,9 +136,11 @@ fn texts(said: &OutcomeDigest, tells_places: bool) -> &[OutcomeRow] {
 impl Digested {
     /// `tells_places`: the shard has the counter [`LITERAL_TABLE_COUNTER`].
     pub fn of(said: &OutcomeDigest, tells_places: bool) -> Self {
-        // One that names a difference says more than one that is not known.
+        // The message has the first row alone. In a unit that is not known it is one
+        // with a reason; in another one a row that names a difference says more.
+        let open = said.unit == UnitVerdict::Unknown;
         let mut rows: Vec<_> = said.rows.iter().collect();
-        rows.sort_by_key(|row| row.verdict == RowVerdict::Unknown);
+        rows.sort_by_key(|row| (row.verdict == RowVerdict::Unknown) != open);
         Self {
             unit: said.unit,
             kind: None,
@@ -243,12 +247,61 @@ pub struct Table {
     /// The main files of the readers on which the front end panicked, each with
     /// the message.
     panics: Vec<[String; 2]>,
+    /// The entries that the map left to an owner that is no namespace, by the
+    /// kind of the owner.
+    dropped: BTreeMap<String, u64>,
+    /// The readers whose move the front end refuses, by the kind of refusal.
+    refusals: BTreeMap<String, u64>,
+    /// The rows that live on neither side and are known to be unequal, and the
+    /// readers with one. They decide nothing.
+    not_live: NotLive,
     /// The first reader that the records accept and the digest calls
     /// different: its main file, and what differs.
     hole: Option<(String, String)>,
 }
 
+/// Counts of rows that are not live, by verdict.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NotLive {
+    readers: u64,
+    different: u64,
+    added: u64,
+    removed: u64,
+}
+
+impl NotLive {
+    fn count(&mut self, of: RowCounts) {
+        let RowCounts { different, added, removed, .. } = of;
+        if [different, added, removed] == [0; 3] {
+            return;
+        }
+        self.readers += 1;
+        self.different = self.different.saturating_add(different);
+        self.added = self.added.saturating_add(added);
+        self.removed = self.removed.saturating_add(removed);
+    }
+
+    fn json(self) -> Value {
+        json_obj(vec![
+            ("readers", json_u64(self.readers)),
+            ("different", json_u64(self.different)),
+            ("added", json_u64(self.added)),
+            ("removed", json_u64(self.removed)),
+        ])
+    }
+}
+
 impl Table {
+    pub fn count_dropped(&mut self, counters: &[slip_model::Counter]) {
+        for counter in counters {
+            if let Some(kind) =
+                counter.name.strip_prefix("map_entries_dropped_not_at_namespace_scope.")
+            {
+                *self.dropped.entry(kind.to_owned()).or_default() += counter.value;
+            }
+        }
+    }
+
     pub fn add(
         &mut self,
         observer: &Observer,
@@ -264,6 +317,16 @@ impl Table {
             Ok(_) => None,
             Err(why) => Some(why),
         };
+        if let Some(reason) = whole.and_then(|why| {
+            why.strip_prefix("source: the front end refuses the move of the plan: ")
+        }) {
+            let kind = reason.strip_prefix("DestinationCollision ").unwrap_or(reason);
+            *self.refusals.entry(kind.split(':').next().unwrap_or(kind).to_owned()).or_default() +=
+                1;
+        }
+        if let Ok(said) = said {
+            self.not_live.count(said.not_live);
+        }
         let rows = said.map_or(&[][..], |said| &said.reasons);
         for (why, n) in rows {
             let [rows, readers] = self.reasons.entry(why.clone()).or_default();
@@ -286,6 +349,17 @@ impl Table {
     /// The readers that verify's records accept and the digest calls different.
     fn holes(&self) -> u64 {
         self.counts[Records::Accepted as usize][UnitVerdict::Different as usize]
+    }
+
+    fn summary_counts(counts: &BTreeMap<String, u64>) -> Value {
+        Value::Array(
+            counts
+                .iter()
+                .map(|(kind, count)| {
+                    json_obj(vec![("kind", Value::Str(kind.clone())), ("count", json_u64(*count))])
+                })
+                .collect(),
+        )
     }
 
     /// The fields of the summary.
@@ -317,6 +391,10 @@ impl Table {
         let holes = json_obj(vec![("readers", json_u64(self.holes())), ("first", first)]);
         let mut fields = vec![
             ("digest_table", json_obj(counts.collect())),
+            ("digest_rows_not_live_unequal", self.not_live.json()),
+            ("map_entries_dropped_not_at_namespace_scope", json_u64(self.dropped.values().sum())),
+            ("map_entries_dropped_by_owner", Self::summary_counts(&self.dropped)),
+            ("map_refusals", Self::summary_counts(&self.refusals)),
             ("digest_unknown_reasons", Value::Array(reasons.collect())),
             ("accepted_by_records_digest_different", holes),
         ];
