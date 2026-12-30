@@ -307,9 +307,6 @@ pub struct RoundRefusalCounts {
     /// Block-level refusals by reason name (`stay_not_honoured`, `macro_body`,
     /// `include_split`, `inline_mismatch`, `unkeyed_unit`, …).
     pub block_refusals: BTreeMap<String, u64>,
-    /// Requalification-level refusals by cause name (populated as requalify claim
-    /// writers land; K1 P0 `split`/`view_split` are tracked beside this).
-    pub requalify_refusals: BTreeMap<String, u64>,
     /// Contested/divergent edit-set refusals by cause name (`contested`, `divergent`, …).
     pub contested: BTreeMap<String, u64>,
     /// Number of `Reason::StayNotHonoured` refusals in the round.

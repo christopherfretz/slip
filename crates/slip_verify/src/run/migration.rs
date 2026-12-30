@@ -652,20 +652,6 @@ impl Report {
         bindings
     }
 
-    /// Readers bound to this file in the recorded post-image.
-    pub fn migration_file_readers(&self, path: &[u8]) -> impl Iterator<Item = Digest> + '_ {
-        let file = self.overlay.as_ref().and_then(|overlay| {
-            overlay.overlay.files.binary_search_by(|file| file.path.as_slice().cmp(path)).ok()
-        });
-        file.into_iter().flat_map(|file| {
-            self.migration_observers
-                .iter()
-                .flat_map(|rows| rows.values())
-                .filter(move |row| row.post_files.contains(&file))
-                .map(|row| row.id)
-        })
-    }
-
     /// The primary error points, as `(overlay file index, post offset)`, of
     /// each reader whose post-image did not parse, from its bound parse.
     pub fn migration_error_points(&self) -> BTreeMap<Digest, Vec<(usize, u64)>> {

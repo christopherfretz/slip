@@ -1,15 +1,11 @@
-//! The publication gate (WP-250). A stop publishes its image only after
+//! The publication gate (WP-250). A run publishes its image only after
 //! verify has read it. A reader whose post-image does not parse, or with a
 //! definite finding (`Report::migration_definite_rejections`, WP-609), is
-//! not converged: the edits under its error points are pinned by their
-//! subjects, or the reader is frozen, and the run plans again. A reader
-//! with no usable pre-image cannot be read: it is frozen before the others
-//! are checked, never published unchecked. Ownership and ordinary spelling
-//! failures refute their exact subjects. Indeterminate and residue findings
-//! are evidence, not gated on ordinary images: such a reader is published,
-//! and the summary names it as not verified with the causes. A strict
-//! rollback also withdraws unverified readers and rechecks the remaining
-//! writes.
+//! rejected. A reader with no usable pre-image cannot be read: it is named
+//! before the others are checked, never published unchecked. Indeterminate
+//! and residue findings are evidence: the summary names such a reader as not
+//! verified, with the causes. What a rejection leads to is the search's
+//! decision (`sweep`).
 
 use std::collections::{BTreeMap, BTreeSet};
 

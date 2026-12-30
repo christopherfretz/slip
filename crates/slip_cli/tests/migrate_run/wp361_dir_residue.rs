@@ -732,7 +732,7 @@ fn wp361_header_pair_contest_with_many_movers_is_a_conflict() {
 
 /// [`wp361_run_soft`]'s result: the patch, verify's report, the run summary, and
 /// each unit Clang rejects.
-pub(super) type SoftRun = (String, Value, Value, Vec<String>);
+type SoftRun = (String, Value, Value, Vec<String>);
 
 /// A run of `files` whose Clang check records failures instead of failing the
 /// test (so a known limit can be pinned): the patch, verify's report (`Null` when

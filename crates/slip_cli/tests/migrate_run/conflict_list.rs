@@ -721,7 +721,7 @@ fn wp945_a_run_that_fails_early_leaves_no_list() {
     listed(&root, main, &files, "", &[]);
     assert!(names.iter().all(|name| rounds.join(name).exists()));
     let options = ["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
-    let options = [&options[..], &ONE_PASS].concat();
+    let options = [&options[..], ONE_PASS].concat();
     let parse = (&options[..], "c++17");
     let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
     assert_ne!(code, 0, "{out}");

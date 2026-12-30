@@ -1029,12 +1029,12 @@ fn run_steps(
                     if let Some(evidence) = track.rounds.last_mut() {
                         evidence.h_violation = c.value;
                     }
-                } else if let Some(cause) = c.name.strip_prefix("digest.indeterminate.") {
-                    if c.value > 0 {
-                        *indeterminate.entry(cause.to_owned()).or_insert(0) += c.value;
-                        if let Some(evidence) = track.rounds.last_mut() {
-                            evidence.digest_indeterminate.insert(cause.to_owned(), c.value);
-                        }
+                } else if c.value > 0
+                    && let Some(cause) = c.name.strip_prefix("digest.indeterminate.")
+                {
+                    *indeterminate.entry(cause.to_owned()).or_insert(0) += c.value;
+                    if let Some(evidence) = track.rounds.last_mut() {
+                        evidence.digest_indeterminate.insert(cause.to_owned(), c.value);
                     }
                 }
             }
@@ -1196,9 +1196,9 @@ fn run_steps(
             err,
         )? {
             sweep::Outcome::Done(result) => (*result, None),
-            sweep::Outcome::LookedPast(past) => {
+            sweep::Outcome::LookedPast(seen) => {
                 let ladders = rounds.last_mut().and_then(|last| last.ladder_report.as_mut());
-                past.report(ladders.expect("the plan that was proposed has a report"));
+                seen.report(ladders.expect("the plan that was proposed has a report"));
                 break;
             }
             sweep::Outcome::Replan(mut next) => {
