@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::definition_lookup::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, NamespaceRename,
 };
 use slip_model::Digest;
 use slip_model::migrate::MigrateRule;
@@ -68,8 +68,9 @@ pub fn with_judged_move<R>(
     Ok(f(&map))
 }
 
-/// Name the two sides of a collision while the parse is alive. Declaration
-/// ids are local to that parse and cannot identify either side in a report.
+/// The front end's refusal in its own words: the name of the error, with the kind of
+/// a collision, then the declarations that it names. They are named while the parse
+/// is alive: a declaration id is local to it and is never written.
 fn refusal(ast: &Ast, error: &DeclIdentityMoveError) -> String {
     use DeclIdentityMoveError::{
         ConflictingSelection, DestinationAmbiguous, DestinationCollision,
@@ -77,17 +78,30 @@ fn refusal(ast: &Ast, error: &DeclIdentityMoveError) -> String {
         InvalidSelection, InvalidStay, SpecializationWithoutTemplate, StayInUnnamedNamespace,
         StayIsSpecialization, Unkeyable,
     };
+    use DestinationCollisionKind::{Clash, OneEntity, SpecializationMayRebind};
+    let name = |d| slip_digest::display_name(ast, d);
+    let two = |what: &str, incoming, existing| {
+        format!("{what}: `{}` and `{}`", name(incoming), name(existing))
+    };
     match *error {
         DestinationCollision { incoming, existing, kind } => {
-            let name = |d| slip_digest::display_name(ast, d);
-            format!("DestinationCollision {kind:?}: `{}` and `{}`", name(incoming), name(existing))
+            let collision =
+                |kind: &str| two(&format!("DestinationCollision {kind}"), incoming, existing);
+            match kind {
+                Clash => collision("Clash"),
+                OneEntity(entity) => collision(&format!("OneEntity({entity:?})")),
+                SpecializationMayRebind { primary } => {
+                    let two = collision("SpecializationMayRebind");
+                    format!("{two}, primary `{}`", name(primary))
+                }
+            }
         }
-        DestinationInlineMismatch { .. } => "DestinationInlineMismatch".into(),
-        DestinationAmbiguous { incoming, existing, .. } => format!(
-            "DestinationAmbiguous: `{}` and `{}`",
-            slip_digest::display_name(ast, incoming),
-            slip_digest::display_name(ast, existing)
-        ),
+        DestinationInlineMismatch { incoming, existing } => {
+            two("DestinationInlineMismatch", incoming, existing)
+        }
+        DestinationAmbiguous { incoming, existing, .. } => {
+            two("DestinationAmbiguous", incoming, existing)
+        }
         InvalidNamespacePath => "InvalidNamespacePath".into(),
         DeclIdentityMoveError::UndecidedQualifier { .. } => "UndecidedQualifier".into(),
         InvalidSelection(_) => "InvalidSelection".into(),
@@ -156,3 +170,6 @@ fn sides(
     retained.sort_unstable();
     Ok(Sides { moved, stays, retained })
 }
+
+#[cfg(test)]
+mod tests;
