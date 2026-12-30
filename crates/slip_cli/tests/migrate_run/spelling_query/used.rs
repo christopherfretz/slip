@@ -669,7 +669,8 @@ fn wp987_a_gap_where_no_image_asked_is_counted() {
 }
 
 /// Two names step in one batch, and the trial fails. Its image refutes the text of `ext`
-/// and not that of `helper`. Only the first goes on to its next text (F2 of round 2).
+/// and not that of `helper`. Only the first goes on to its next text: the other one is
+/// tried again, and not the `::helper` of Slip's own ladder (F2 of round 2).
 #[test]
 fn wp987_only_the_refuted_text_of_a_failed_batch_is_refuted() {
     let header = "#pragma once
@@ -677,7 +678,7 @@ namespace outer { namespace ext { enum E { a = 4 }; } }
 using namespace outer;
 namespace legacy { inline int u() { return ext::a; } inline int w() { return helper(1); } }
 ";
-    let helpers = "int helper(int);\nnamespace acme { int helper(const char *); }\n";
+    let helpers = "namespace lib { int helper(int); } using lib::helper;\nnamespace acme { int helper(const char *); }\n";
     let dep = format!(
         "{helpers}namespace acme {{ namespace ext {{ inline int z() {{ return 9; }} }} }}\n"
     );
@@ -696,7 +697,7 @@ namespace legacy { inline int u() { return ext::a; } inline int w() { return hel
         ("b.cpp", &second),
     ];
     let (_root, [_, ran]) = as_off("batch", &files, &driver(&["first", "second"]));
-    let new = "namespace acme { inline int u() { return ::outer::ext::a; } inline int w() { return ::helper(1); } }";
+    let new = "namespace acme { inline int u() { return ::outer::ext::a; } inline int w() { return lib::helper(1); } }";
     publishes("batch", &ran, &["m.cpp", "b.cpp"], new);
     let counts = [
         ("sites", 2),

@@ -1729,8 +1729,7 @@ impl Check<'_, '_> {
         let place = |span| ranges::file_range_or_why_in(&self.unit.tokens(), span).ok();
         let name = place(row.name)?;
         let whole = place(Span::new(start, row.name.hi))?;
-        let one_file = whole.file == name.file && (self.input.subject_path)(name.file) == file;
-        (one_file && whole.lo <= name.lo).then_some((whole.lo.into(), name.lo.into()))
+        in_front_of(whole, name, (self.input.subject_path)(name.file) == file)
     }
 
     /// The name that `row` writes: the identifier that the front end has for the
@@ -1964,12 +1963,37 @@ fn collisions(
     })
 }
 
+/// The bytes from the start of `whole` to that of `name`, in the file of the obligation.
+/// `there` says whether the name is in that one.
+fn in_front_of(whole: FileRange, name: FileRange, there: bool) -> Option<(u64, u64)> {
+    let one_file = whole.file == name.file && there;
+    (one_file && whole.lo <= name.lo).then_some((whole.lo.into(), name.lo.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use slip_kiln::kiln::ast::written_refs::RefLookup;
     use slip_kiln::kiln::definition_lookup::{DeclIdentityMoveError, DefinitionCandidate};
 
     use super::*;
+
+    /// WP-987, `spec/model.md` §8.17: there is no range if the start is in another file, or
+    /// if the name is not in the file of the obligation. The front end refuses a span over
+    /// two files before that (`wp987_a_qualifier_of_another_file_has_no_range`).
+    #[test]
+    fn wp987_the_range_in_front_of_a_name_is_in_the_file_of_the_obligation() {
+        let sm = SourceManager::new();
+        let files = ["a.h", "b.h"].map(|name| sm.add_virtual(name, String::new()).unwrap());
+        let at = |file: usize, lo, hi| {
+            let tier = slip_kiln::ranges::Tier::File;
+            FileRange { file: files[file], lo, hi, tier }
+        };
+        assert_eq!(in_front_of(at(1, 5, 11), at(1, 10, 11), true), Some((5, 10)));
+        assert_eq!(in_front_of(at(1, 10, 11), at(1, 10, 11), true), Some((10, 10)));
+        assert_eq!(in_front_of(at(0, 5, 11), at(1, 10, 11), true), None);
+        assert_eq!(in_front_of(at(1, 5, 11), at(1, 10, 11), false), None);
+        assert_eq!(in_front_of(at(1, 11, 12), at(1, 10, 11), true), None);
+    }
 
     #[test]
     fn d1_spelling_requires_the_recorded_written_role() {
