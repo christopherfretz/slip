@@ -2123,6 +2123,7 @@ pub(super) fn record_sides(
     }
     census::check(&fold.mover_units, applied, &fold.stayer_units, &owned).map_err(|problem| {
         let _ = writeln!(err, "slip: {problem}");
+        slip_exec::progress::failed(|| problem);
         crate::status::INTERNAL
     })?;
     Ok(fold)

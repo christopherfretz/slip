@@ -49,6 +49,18 @@ fn wp1009_a_step_that_comes_again_is_numbered() {
     }
 }
 
+/// §1: a step that has failed says so, also if the run goes on to another one.
+#[test]
+fn wp1009_a_step_that_failed_is_not_done() {
+    let mut steps = Steps::default();
+    steps.begin("fold #", Some(4), "readers", s(0), None);
+    let why = steps.failed("no answer");
+    assert_eq!((&*why.text, why.detail), ("slip: [fold 1] failed: no answer", true));
+    let next = texts(steps.begin("publication", None, "files", s(1), None));
+    assert_eq!(next, ["slip: [fold 1] failed: 1.0 s", "slip: [publication] start"]);
+    assert_eq!(texts(steps.close(End::Done, s(2), None)), ["slip: [publication] done: 1.0 s"]);
+}
+
 /// §2 (T5): every 30 s one line with what is done, what runs and the seconds.
 #[test]
 fn wp1009_a_step_says_every_thirty_seconds_how_far_it_is() {
@@ -146,6 +158,24 @@ fn wp1009_the_step_times_have_no_path() {
     assert_eq!(doc.get("last_step"), Some(&Value::Str("fold 1".into())));
 }
 
+/// §4: a run that never writes its files leaves both as they are.
+#[test]
+fn wp1009_a_run_that_does_not_begin_its_files_leaves_them() {
+    let dir = scratch::Scratch::in_temp("slip-wp1009-left").unwrap();
+    let files = ["run.log", "run-times.json"].map(|name| dir.path().join(name));
+    for file in &files {
+        std::fs::write(file, "of another run").unwrap();
+    }
+    let [log, times] = files.clone().map(Some);
+    let run = Run::start(To { quiet: true, log, times, ..To::default() });
+    begin_uncounted("store", "");
+    failed(|| "busy".into());
+    run.finish(None);
+    for file in &files {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "of another run");
+    }
+}
+
 /// §4: the days of the first line.
 #[test]
 fn wp1009_the_day_and_the_time_of_a_moment() {
@@ -164,13 +194,22 @@ fn wp1009_the_day_and_the_time_of_a_moment() {
 fn wp1009_a_run_writes_its_log_and_its_times() {
     let dir = scratch::Scratch::in_temp("slip-wp1009-log").unwrap();
     let (log, times) = (dir.path().join("run.log"), dir.path().join("run-times.json"));
-    std::fs::write(&times, "of an earlier run").unwrap();
+    for file in [&log, &times] {
+        std::fs::write(file, "of another run").unwrap();
+    }
     let to =
         To { quiet: true, log: Some(log.clone()), times: Some(times.clone()), ..To::default() };
     let run = Run::start(To { first: "not read yet".into(), ..to });
-    assert!(!times.exists());
     begin("survey", 2, "units");
-    assert!(std::fs::read_to_string(&log).unwrap()[9..].starts_with("not read yet, started "));
+    // Until the run has the store, both can be those of a run that goes on.
+    for file in [&log, &times] {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "of another run");
+    }
+    run.write_files();
+    assert!(!times.exists());
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text[9..].starts_with("not read yet, started "), "{text}");
+    assert!(text.ends_with(" slip: [survey] start: 2 units\n"), "{text}");
     describe("tool, -j 2");
     drop(jobs().begin("map", b"/src/a.cpp"));
     jobs().begin("map", b"/src/b.cpp").end(true, || "ok".into());

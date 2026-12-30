@@ -20,8 +20,9 @@ const MAIN: &str = "#include \"h.h\"\nint main() { return legacy::two() - 2; }\n
 const TWO_T: &str =
     "#include \"dep/neu.h\"\nnamespace legacy { struct T {}; T t; }\nint main() {}\n";
 /// The steps of a run that publishes its first image, with what each counts.
-const STEPS: [(&str, &str); 16] = [
+const STEPS: [(&str, &str); 17] = [
     ("steps file", "lines"),
+    ("store", ""),
     ("database", "entries"),
     ("compilers", "commands"),
     ("survey", "units"),
@@ -114,11 +115,16 @@ fn wp1009_every_step_says_its_start_and_its_end() {
     assert_eq!(said.len(), 2 * STEPS.len(), "{said:#?}");
     for (lines, (name, what)) in said.chunks(2).zip(STEPS) {
         let start = lines[0].strip_prefix(&format!("slip: [{name}] start")).unwrap();
-        // The first two do not know at their start how many there are, nor does the last.
-        assert_eq!(start.is_empty(), ["lines", "entries", "files"].contains(&what), "{lines:?}");
+        // These do not know at their start how many there are.
+        let later = ["lines", "", "entries", "files"].contains(&what);
+        assert_eq!(start.is_empty(), later, "{lines:?}");
         assert!(start.is_empty() || start.ends_with(&format!(" {what}")), "{lines:?}");
         let done = lines[1].strip_prefix(&format!("slip: [{name}] done: ")).unwrap();
         let (count, rest) = number(done).unwrap();
+        if what.is_empty() {
+            assert!(rest.starts_with(" s, top process "), "{lines:?}");
+            continue;
+        }
         assert!(count >= 1.0 || name == "steps file", "{lines:?}");
         if ["units", "readers"].contains(&what) {
             assert!((count - 4.0).abs() < 0.1, "{lines:?}");
@@ -131,7 +137,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
 
     let mut log = ran.log.lines();
     let first = log.next().unwrap();
-    let options = ", -j 2, closed world, 4 database entries, 1 owned paths, started ";
+    let options = ", -j 2, closed world, 4 database entries, started ";
     assert!(first[9..].starts_with("slip ") && first.contains(options), "{first}");
     for line in ran.log.lines() {
         let time = line.as_bytes();
@@ -153,6 +159,13 @@ fn wp1009_every_step_says_its_start_and_its_end() {
         assert!(line.ends_with(", ok"), "{line}");
     }
     assert!(ran.log.contains("slip: [fold 1] 3 movers, 0 stayers, "), "{}", ran.log);
+    // The sources and the header, not the one directory that `--owned` names.
+    assert!(ran.log.contains("slip: [survey, read] 5 owned files, --owned paths: 1\n"));
+    let offers = of_steps.iter().find_map(|line| line.strip_prefix("slip: [plan 1, read] "));
+    assert_eq!(number(offers.unwrap()).unwrap().1, " offers");
+    let start = format!("slip: [compiled comparison 1] compile {main}: ");
+    let line = of_steps.iter().find(|line| line.starts_with(&start)).unwrap();
+    assert!(line.ends_with(" s, equal"), "{line}");
     assert_eq!(ran.end(), ["exit 0", "publication"]);
 }
 
@@ -233,11 +246,59 @@ fn wp1009_a_run_with_a_list_has_its_steps() {
     let neu = TAKEN.replace("neu", "acme");
     let ran = run(&root, TWO_T, "", &[("dep/neu.h", &neu)], &["--look-past", "0"]);
     assert_eq!(ran.code, 1, "{}", ran.err);
-    assert_eq!(ran.steps()[14..], ["compiled comparison 1", "list 1", "publication"]);
+    assert_eq!(ran.steps()[15..], ["compiled comparison 1", "list 1", "publication"]);
     assert_eq!(ran.end(), ["exit 1", "publication"]);
     let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
     let line = format!("slip: [list 1] done: {} items, ", items(&list).len());
     assert!(ran.err.contains(&line), "{}", ran.err);
+    let why = "slip: [publication] exit 1: nothing is published: conflicts, 0 plan gaps\n";
+    assert!(ran.log.contains(why), "{}", ran.log);
+}
+
+/// §4: a run that does not get the store leaves the files of the run that has it, and
+/// no other step looks as if it had failed.
+#[test]
+fn wp1009_a_run_that_does_not_get_the_store_leaves_the_log() {
+    let root = test_root("wp1009-busy");
+    let first = run(&root, MAIN, "", &FOUR, &[]);
+    assert_eq!(first.code, 0, "{}", first.err);
+    let store = root.join("store");
+    let held = Store::open(&store, Access::Exclusive).unwrap();
+    let second = run(&root, MAIN, "", &FOUR, &[]);
+    drop(held);
+    assert!(second.code == 3 && second.err.contains("busy"), "{} {}", second.code, second.err);
+    assert_eq!(second.log, first.log);
+    assert_eq!(second.times, first.times);
+    let said = second.said();
+    assert!(said[1].starts_with("slip: [steps file] done: "), "{said:?}");
+    assert!(said.len() == 4 && said[3].starts_with("slip: [store] failed: "), "{said:?}");
+}
+
+/// §4: the log has why a run failed that ends with a status and no error: here an owned
+/// file that no unit reads.
+#[test]
+fn wp1009_the_log_says_why_a_closure_gap_run_failed() {
+    let root = test_root("wp1009-gap");
+    let lone = ("lone.inl", "namespace legacy { inline int lone() { return 0; } }\n");
+    let ran = run(&root, MAIN, "", &[&FOUR[..], &[lone]].concat(), &[]);
+    assert!(ran.code == 2 && ran.err.contains("closure_gap"), "{} {}", ran.code, ran.err);
+    let file = root.join("src/lone.inl").display().to_string();
+    let why = "slip: [survey, read] failed: closure_gap: read by no unit of the run: ";
+    assert!(ran.log.contains(&format!("{why}{file}\n")), "{}", ran.log);
+    assert!(ran.said().pop().unwrap().starts_with("slip: [survey, read] failed: 4 of 4, "));
+    assert_eq!(ran.end(), ["failure", "survey, read"]);
+}
+
+/// §4: the job of a compiled comparison says what came of it.
+#[test]
+fn wp1009_a_comparison_says_its_outcome() {
+    let root = test_root("wp1009-outcome");
+    let main = "namespace legacy { const char *f() { return __PRETTY_FUNCTION__; } }\n\
+        int main() { return *legacy::f() == 'x'; }\n";
+    let ran = run(&root, main, "", &[], &[]);
+    let lines = ran.log.lines().filter(|line| line.contains("] compile "));
+    let lines: Vec<_> = lines.collect();
+    assert!(lines.iter().any(|line| line.contains("differs: ")), "{lines:#?} {}", ran.err);
 }
 
 /// §5 (T7): a run that fails in its plan names the step that failed.
@@ -257,6 +318,7 @@ fn wp1009_a_run_that_fails_names_its_last_step() {
     assert_eq!(ran.end(), ["failure", "fold 1"]);
     let last = ran.said().pop().unwrap();
     assert!(last.starts_with("slip: [fold 1] failed: "), "{last}");
+    assert!(ran.log.contains("slip: [fold 1] failed: fold: unlisted_declaring_file: "));
     assert!(ran.log.lines().last().unwrap().contains(" end of the run: failure, "), "{}", ran.log);
 }
 

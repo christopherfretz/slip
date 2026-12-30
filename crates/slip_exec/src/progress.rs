@@ -109,6 +109,8 @@ struct Open {
     done: Option<Arc<AtomicU64>>,
     /// Whether it has jobs, so that a line says how many run.
     jobs: bool,
+    /// It has failed, whatever ends it ([`failed`]).
+    failed: bool,
 }
 
 /// The steps of a run. All times are since the run began.
@@ -148,7 +150,8 @@ impl Steps {
         let of = count.map_or_else(String::new, |n| format!(": {n} {what}"));
         lines.push(self.line_of(&name, &format!("start{of}")));
         let next = now + EVERY;
-        self.open = Some(Open { name, count, what, since: now, next, done: None, jobs: false });
+        let (done, jobs, failed) = (None, false, false);
+        self.open = Some(Open { name, count, what, since: now, next, done, jobs, failed });
         lines
     }
 
@@ -157,6 +160,14 @@ impl Steps {
         if let Some(open) = &mut self.open {
             open.count = Some(count);
         }
+    }
+
+    /// The open step has failed because of `why`. What ends it says so.
+    pub fn failed(&mut self, why: &str) -> Line {
+        if let Some(open) = &mut self.open {
+            open.failed = true;
+        }
+        self.note(&format!("failed: {why}"))
     }
 
     /// What counts the open step from now on.
@@ -228,6 +239,7 @@ impl Steps {
     fn close(&mut self, end: End, now: Duration, memory: Option<Memory>) -> Vec<Line> {
         let Some(open) = self.open.take() else { return Vec::new() };
         self.going.clear();
+        let end = if open.failed { End::Failed } else { end };
         let took = now.saturating_sub(open.since);
         let done = open.done.as_ref().map(|done| done.load(Ordering::Relaxed));
         let mut text = match (end, open.count, done) {
@@ -320,7 +332,7 @@ pub struct To {
     pub quiet: bool,
     /// Details go to standard error too.
     pub verbose: bool,
-    /// The log and the step times. They are written anew.
+    /// The log and the step times. They are written anew ([`Run::write_files`]).
     pub log: Option<PathBuf>,
     /// The first line of the log until [`describe`] has a better one.
     pub first: String,
@@ -331,7 +343,10 @@ pub struct To {
 struct State {
     steps: Steps,
     log: Option<File>,
+    /// Whether the two files are those of this run ([`Run::write_files`]).
+    files: bool,
     /// The lines of the log so far, until its first one is known ([`describe`]).
+    /// `None` also where there is to be no log.
     early: Option<Vec<String>>,
     /// Nothing is said after the end.
     over: bool,
@@ -410,7 +425,7 @@ impl Shared {
         let (now, memory) = (self.began.elapsed(), Memory::read());
         let lines = closing(&mut state.steps, now, memory);
         self.say(&mut state, lines);
-        if let Some(path) = &self.to.times
+        if let Some(path) = self.to.times.as_ref().filter(|_| state.files)
             && let Ok(text) = json::write_pretty(&state.steps.times(end, now))
         {
             let _ = std::fs::write(path, text);
@@ -425,17 +440,40 @@ impl Shared {
 impl State {
     /// A log that cannot be written does not end the run.
     fn write(&mut self, text: &str) {
+        if self.log.is_none() && self.early.is_none() {
+            return;
+        }
         let line = format!("{} {text}\n", clock(SystemTime::now()));
-        let Some(log) = &mut self.log else { return };
-        let _ = log.write_all(line.as_bytes());
+        if let Some(log) = &mut self.log {
+            let _ = log.write_all(line.as_bytes());
+        }
         if let Some(early) = &mut self.early {
             early.push(line);
         }
     }
 
+    /// Begins the two files anew, the log with the lines that there are.
+    fn write_files(&mut self, to: &To) {
+        if self.over || std::mem::replace(&mut self.files, true) {
+            return;
+        }
+        if let Some(times) = &to.times {
+            // Those of an earlier run are not of this one.
+            let _ = std::fs::remove_file(times);
+        }
+        self.log = to.log.as_ref().and_then(|path| File::create(path).ok());
+        match (&mut self.log, &self.early) {
+            (Some(log), Some(early)) => {
+                let _ = log.write_all(early.concat().as_bytes());
+            }
+            _ => self.early = None,
+        }
+    }
+
     /// Writes the log again with another first line.
     fn first(&mut self, line: String) {
-        let (Some(mut early), Some(log)) = (self.early.take(), &mut self.log) else { return };
+        let Some(log) = &mut self.log else { return };
+        let Some(mut early) = self.early.take() else { return };
         early[0] = line;
         let _ = log.rewind();
         let _ = log.write_all(early.concat().as_bytes());
@@ -480,17 +518,12 @@ pub struct Run {
 }
 
 impl Run {
+    /// It touches no file before [`Run::write_files`].
     pub fn start(to: To) -> Self {
-        let mut log = to.log.as_ref().and_then(|path| File::create(path).ok());
-        if let Some(times) = &to.times {
-            // Those of an earlier run are not of this one.
-            let _ = std::fs::remove_file(times);
-        }
-        let first = first_line(&to.first, SystemTime::now());
-        if let Some(log) = &mut log {
-            let _ = log.write_all(first.as_bytes());
-        }
-        let state = State { steps: Steps::default(), log, early: Some(vec![first]), over: false };
+        let first = || vec![first_line(&to.first, SystemTime::now())];
+        let early = to.log.as_ref().map(|_| first());
+        let steps = Steps::default();
+        let state = State { steps, log: None, files: false, early, over: false };
         let shared = Arc::new(Shared { began: Instant::now(), to, state: Mutex::new(state) });
         let (stop, stopped) = mpsc::channel();
         let of_thread = Arc::clone(&shared);
@@ -501,6 +534,13 @@ impl Run {
         });
         let before = CURRENT.with(|run| run.replace(Some(Arc::clone(&shared))));
         Self { shared, before, thread: thread.ok().map(|thread| (stop, thread)) }
+    }
+
+    /// The run writes its two files from here on; the lines so far are in the log.
+    /// Another run can be writing them until this one has the store. So a run that
+    /// does not get it leaves them as they are.
+    pub fn write_files(&self) {
+        self.shared.lock().write_files(&self.shared.to);
     }
 
     /// What the signal path does for the run, before anything else of its
@@ -597,6 +637,15 @@ pub fn note(text: impl FnOnce() -> String) {
     if let Some(run) = current() {
         let text = text();
         run.tell(|steps, _| (vec![steps.note(&text)], ()));
+    }
+}
+
+/// The run ends because of `why`, and the step it is in has failed. The log has
+/// the reason.
+pub fn failed(why: impl FnOnce() -> String) {
+    if let Some(run) = current() {
+        let why = why();
+        run.tell(|steps, _| (vec![steps.failed(&why)], ()));
     }
 }
 

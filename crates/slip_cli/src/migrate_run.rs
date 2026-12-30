@@ -353,10 +353,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if let Err(msg) = require_harness_gate() {
         return Err(Failure::Input(format!("migrate run: {msg}")));
     }
-    if let Some(dir) = &a.rounds_dir {
-        // If this fails, the run says so where it needs the directory.
-        let _ = fs::create_dir_all(dir);
-    }
     let file = |name: &str| a.rounds_dir.as_ref().map(|dir| dir.join(name));
     let run = progress::Run::start(progress::To {
         quiet: a.quiet,
@@ -367,9 +363,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     });
     let result = run_steps(a, &run, out, err);
     if let Err(Failure::Input(why) | Failure::Usage(why)) = &result {
-        progress::note(|| format!("failed: {why}"));
+        progress::failed(|| why.clone());
     }
-    run.finish(result.as_ref().ok().copied().filter(|code| *code != status::USAGE));
+    let ended = |code: &u8| ![status::USAGE, status::INTERNAL].contains(code);
+    run.finish(result.as_ref().ok().copied().filter(ended));
     result
 }
 
@@ -435,7 +432,14 @@ fn run_steps(
     unobserved.sort();
     unobserved.dedup();
 
+    progress::begin_uncounted("store", "");
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
+    // Not before: a run that has the store can be writing its log there.
+    if let Some(dir) = &a.rounds_dir {
+        // If this fails, the run says so where it needs the directory.
+        let _ = fs::create_dir_all(dir);
+    }
+    progress_run.write_files();
     let (say, clean) = (progress_run.on_signal(), pool::cleanup_on_signal(&store));
     signals::install(Box::new(|| {
         say();
@@ -456,10 +460,9 @@ fn run_steps(
     let entries = plan.observers.len() + plan.excluded.len();
     progress::count(entries);
     progress::describe(&format!(
-        "{}, {} world, {entries} database entries, {} owned paths",
+        "{}, {} world, {entries} database entries",
         options_line(a),
         if plan.closed_world { "closed" } else { "open" },
-        ownership.owned.len(),
     ));
     let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
@@ -586,7 +589,14 @@ fn run_steps(
     // headers. Unread owned headers are counted and listed in `summary.json`
     // without refusing yet.
     let closure = check_owned_closure(&ownership, &unobserved, store.root(), &plan, &tracks)?;
+    progress::note(|| {
+        format!("{} owned files, --owned paths: {}", closure.owned_files, ownership.owned.len())
+    });
     if !closure.gaps.is_empty() {
+        progress::failed(|| {
+            let files: Vec<_> = closure.gaps.iter().map(|gap| gap.display().to_string()).collect();
+            format!("closure_gap: read by no unit of the run: {}", files.join(", "))
+        });
         let shown = closure.gaps.len().min(50);
         let _ = writeln!(
             err,
@@ -838,10 +848,12 @@ fn run_steps(
                 break;
             }
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
+                progress::failed(|| e.to_string());
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 return Ok(status::USAGE);
             }
             Err(e) => {
+                progress::failed(|| e.to_string());
                 let reason = fold_kind(&e).to_owned();
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 let rs = RoundSummary {
@@ -956,6 +968,7 @@ fn run_steps(
 
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
+                progress::note(|| format!("plan gap: {}", gap.words));
                 // What an extract said is printed already, with its reader.
                 if gap.kind != PlanGapKind::Observer {
                     let _ = writeln!(err, "slip: migrate run: {}", gap.words);
@@ -1231,6 +1244,9 @@ fn run_steps(
                     }
                 }
             }
+        }
+        if let Some(offers) = &judge_offers {
+            progress::note(|| format!("{} offers", offers.offered_readings()));
         }
         let _ = fs::remove_dir_all(&sites_dir);
 
@@ -2504,10 +2520,11 @@ fn run_steps(
                 && let Some(file) = unvouched_edit(edit_set, &fold.frozen_explain, &tracks)
             {
                 let file = String::from_utf8_lossy(file);
-                let _ = writeln!(
-                    err,
-                    "slip: migrate run: internal error: edit in unvouched file {file} whose readers failed their maps"
+                let why = format!(
+                    "migrate run: internal error: edit in unvouched file {file} whose readers failed their maps"
                 );
+                let _ = writeln!(err, "slip: {why}");
+                progress::failed(|| why);
                 return Ok(status::USAGE);
             }
             let declared = a
@@ -2923,7 +2940,7 @@ fn run_steps(
     if let Some(ladders) = rounds.last().and_then(|r| r.ladder_report.as_ref()) {
         sweep::control::conflicts::line(out, ladders);
     }
-    Ok(if final_stop_reason == "fold_error" || one_pass && overlay_id.is_none() {
+    let code = if final_stop_reason == "fold_error" || one_pass && overlay_id.is_none() {
         status::FINDINGS
     } else if !not_confirmed.is_empty() {
         status::UNCONFIRMED
@@ -2931,7 +2948,17 @@ fn run_steps(
         status::INCOMPLETE
     } else {
         status::OK
-    })
+    };
+    // The step is done: it wrote what there was to write.
+    match code {
+        status::OK => {}
+        status::FINDINGS => progress::note(|| {
+            let gaps = plan_gaps.len();
+            format!("exit {code}: nothing is published: {final_stop_reason}, {gaps} plan gaps")
+        }),
+        _ => progress::note(|| format!("exit {code}: {}", exceptions.join("; "))),
+    }
+    Ok(code)
 }
 
 /// Whether the run may write a file: the patch, the overlay for the compiler and the
@@ -3567,6 +3594,8 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 /// input records.
 #[derive(Clone, Debug, Default)]
 struct ClosureCheck {
+    /// How many owned files there are that can be code.
+    owned_files: usize,
     /// Unread owned non-header code files not covered by `--unobserved` (refuses).
     gaps: Vec<PathBuf>,
     /// Unread owned code files covered by `--unobserved` (outside the claim).
@@ -3643,6 +3672,8 @@ fn is_header_file(path: &Path) -> bool {
 
 #[derive(Default)]
 struct ClosureSets {
+    /// Every file below the owned paths that can be code.
+    walked: BTreeSet<PathBuf>,
     gaps: BTreeSet<PathBuf>,
     unobserved_files: BTreeSet<PathBuf>,
     unread_owned_headers: BTreeSet<PathBuf>,
@@ -3704,6 +3735,7 @@ fn collect_owned_closure(
         return Ok(());
     }
     let canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+    out.walked.insert(canon.clone());
     let canon_bytes = canon.as_os_str().as_bytes();
     if read_files.contains(canon_bytes) || read_files.contains(path.as_os_str().as_bytes()) {
         return Ok(());
@@ -3807,7 +3839,9 @@ fn check_owned_closure(
             &mut sets,
         )?;
     }
+    let is_owned = |file: &&PathBuf| ownership.is_owned(file.as_os_str().as_bytes());
     Ok(ClosureCheck {
+        owned_files: sets.walked.iter().filter(is_owned).count(),
         gaps: sets.gaps.into_iter().collect(),
         unobserved_files: sets.unobserved_files.into_iter().collect(),
         unread_owned_headers: sets.unread_owned_headers.into_iter().collect(),
