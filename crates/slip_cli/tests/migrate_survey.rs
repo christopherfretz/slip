@@ -1319,7 +1319,7 @@ impl SeededKeyMatrix {
         let initial_src = snapshot_dir(&tree.src);
         let seeded = tree.store("seeded");
         let cold = tree.report(&seeded, &[]);
-        assert_eq!(s1_count(&cold), (0, 3), "seed");
+        assert_eq!(s1_count(&cold), 3, "seed");
         let (plan, observers) = plan_of(&seeded);
         for (o, _) in &observers {
             edit_shard(&seeded, &plan, o, poison_facts);
@@ -1507,7 +1507,7 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
                 copy_dir(&m.seeded, &control);
                 assert_eq!(
                     s1_count(&t.report(&control, &[])),
-                    (3, 0),
+                    0,
                     "control: the poison is reused"
                 );
                 fs::remove_dir_all(&control).unwrap();
