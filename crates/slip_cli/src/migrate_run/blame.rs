@@ -1597,6 +1597,58 @@ mod tests {
         }
     }
 
+    /// The fixture, in which the write at 4 is a path whose next form is its name. The
+    /// place is in the declarations of two units, as in a file that is included in both.
+    fn callee_of_two() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
+        let (survey, image, mut ladders, _) = fixture();
+        let mut proposals = Proposals::default();
+        let forms = [&b"::a::f"[..], b"f"].map(|t| Rung::replace(vec![Piece::Literal(t.to_vec())]));
+        proposals.add(Proposal {
+            site: range(4),
+            rungs: (0..).zip(forms).collect(),
+            subjects: vec![OUTER, INNER],
+            unit: vec![],
+        });
+        let callee = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        ladders.sites.extend(callee.sites);
+        (survey, image, ladders, BTreeSet::from([KEY, OUTER, INNER]))
+    }
+
+    /// WP-973 §4: a finding of either unit leads to the callee, and one of a unit
+    /// without a callee does not.
+    #[test]
+    fn wp973_a_callee_is_charged_for_each_unit_that_holds_it() {
+        let (survey, image, ladders, movers) = callee_of_two();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let callees = |key| index.path_callees(&Finding { key: Some(key), ..finding(0, 0) });
+        assert_eq!(callees(OUTER), BTreeSet::from([range(4)]));
+        assert_eq!(callees(INNER), BTreeSet::from([range(4)]));
+        assert_eq!(callees(KEY), BTreeSet::new());
+    }
+
+    /// WP-973 §4: only a declaration that differs, or that one image alone has, leads to the
+    /// callees of its unit.
+    #[test]
+    fn wp973_only_a_difference_of_a_declaration_charges_the_callees_of_its_unit() {
+        let (survey, image, ladders, movers) = callee_of_two();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let callees = |kind| {
+            let f = Finding { kind, key: Some(OUTER), ..finding(0, 0) };
+            index.path_callees(&f).len()
+        };
+        for kind in [FindingKind::Changed, FindingKind::Added, FindingKind::Removed] {
+            assert_eq!(callees(kind), 1, "{kind:?}");
+        }
+        for kind in [
+            FindingKind::DerivedChanged,
+            FindingKind::DerivedOnlyPre,
+            FindingKind::DerivedOnlyPost,
+            FindingKind::SideEffectUnplaced,
+        ] {
+            assert_eq!(callees(kind), 0, "{kind:?}");
+        }
+    }
+
     #[test]
     fn wp500_a_whole_nomination_is_not_a_split_even_with_matching_marks() {
         let (mut survey, image, ladders, movers) = fixture();
