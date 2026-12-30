@@ -9,6 +9,9 @@
 //! and refuse with `Reason::LinkageIdentity` pinning them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use slip_digest::display_name;
 use slip_digest::query::Keys;
@@ -55,6 +58,7 @@ pub(super) fn check<L: BasisPartLoader>(
     if movers.is_empty() {
         return Ok(());
     }
+    let mut compared = Compared::requested();
     let ast = unit.ast();
     let sm = unit.sm();
     let candidates = collect_s2_candidates(ast, sm, world, basis, keys, file_cache)?;
@@ -66,7 +70,6 @@ pub(super) fn check<L: BasisPartLoader>(
         return Ok(());
     };
     let mut search = Search::new(unit, rename, &movers, &retained);
-    let mut compared = Compared::requested();
 
     let mut rows = Vec::new();
     for (first, unit_decl) in candidates {
@@ -326,12 +329,12 @@ impl<'a> Search<'a> {
             return;
         }
         let unit = self.unit;
-        let names = unit.name_dependencies();
+        let record = unit.name_dependencies();
         let asked = Asked::new(unit.ast(), unit.sm(), self.movers);
         let mut in_names = BTreeSet::new();
         for first in rows {
-            let named = names.ok_or("no_front_end").and_then(|names| {
-                names.named(first, &asked).map_err(|why| match why {
+            let named = record.ok_or("no_front_end").and_then(|record| {
+                record.named(first, &asked).map_err(|why| match why {
                     NotAnswered::NoRow => "no_row",
                     NotAnswered::Symbols => "symbols",
                     NotAnswered::Attribution => "attribution",
@@ -370,7 +373,7 @@ impl<'a> Search<'a> {
     /// The movers that change the key `pre` of `first`, in their order.
     fn culprits(&mut self, first: DeclId, pre: &[u8]) -> Vec<DeclId> {
         self.tally.asked += 1;
-        match self.from_name(first, pre) {
+        match self.by_name(first, pre) {
             Ok(found) => found,
             Err(cause) => {
                 *self.tally.open.entry(cause).or_default() += 1;
@@ -383,7 +386,7 @@ impl<'a> Search<'a> {
     /// record says which movers can be one, the key of `first` under the move of each
     /// alone says which are: all in the name of any row are tried, since a key also
     /// holds constraints that its name does not.
-    fn from_name(&mut self, first: DeclId, pre: &[u8]) -> Result<Vec<DeclId>, &'static str> {
+    fn by_name(&mut self, first: DeclId, pre: &[u8]) -> Result<Vec<DeclId>, &'static str> {
         let named = self.named.get(&first).ok_or("no_row")?.as_ref().map_err(|&why| why)?;
         self.tally.tag_only += usize::from(!named.tag_only.is_empty());
         let others = self.others.as_ref().ok_or("others_refused")?;
@@ -455,13 +458,15 @@ impl<'a> Search<'a> {
 
 /// The cross-check of [`Search`], for tests and measurements: with
 /// `SLIP_S2_LINKAGE_CHECK` naming a file, both searches run for every row, the
-/// trial's answer is kept, and one line per unit and per disagreement is added to
-/// the file.
-#[derive(Default)]
+/// trial's answer is kept, and one line per unit (with the time of the check without
+/// the trials, and theirs) and per disagreement is added to the file.
 struct Compared {
+    /// When [`check`] began, and the time of the trials since.
+    began: Instant,
+    trials: Duration,
     rows: usize,
     differ: Vec<Difference>,
-    file: std::path::PathBuf,
+    file: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -475,8 +480,12 @@ impl Compared {
     const ENV: &str = "SLIP_S2_LINKAGE_CHECK";
 
     fn requested() -> Option<Self> {
-        let file = std::env::var_os(Self::ENV)?.into();
-        Some(Self { file, ..Self::default() })
+        std::env::var_os(Self::ENV).map(|file| Self::with_file(file.into()))
+    }
+
+    fn with_file(file: PathBuf) -> Self {
+        let (began, trials) = (Instant::now(), Duration::ZERO);
+        Self { began, trials, rows: 0, differ: Vec::new(), file }
     }
 
     fn culprits(&mut self, search: &mut Search<'_>, first: DeclId, pre: &[u8]) -> Vec<DeclId> {
@@ -484,7 +493,9 @@ impl Compared {
         let named = search.culprits(first, pre);
         // The trials of the check are not part of what the search costs.
         let tally = search.tally.clone();
+        let trial = Instant::now();
         let tried = search.tried(first, pre);
+        self.trials += trial.elapsed();
         search.tally = tally;
         if named != tried {
             self.differ.push(Difference { first, named, tried: tried.clone() });
@@ -500,19 +511,21 @@ impl Compared {
         let main = unit.main_file().map_or("?", |f| unit.sm().file_name(f));
         let Tally { asked, open, tag_only, plans } = &search.tally;
         let mut text = format!(
-            "unit\t{main}\twhole={}\tmovers={}\tin_names={}\tsets={}\tothers={}\trows={}\tasked={asked}\topen={open:?}\ttag_only={tag_only}\t\
-             plans={plans}\tdiffer={}\n",
+            "unit\t{main}\twhole={}\tmovers={}\tin_names={}\tothers={}\trows={}\tasked={asked}\topen={open:?}\ttag_only={tag_only}\t\
+             plans={plans}\tdiffer={}\tcheck_ms={}\ttrial_ms={}\n",
             search.whole.is_some(),
             search.movers.len(),
             search.in_names.len(),
-            search.named.values().flatten().map(|n| &n.spelled).collect::<HashSet<_>>().len(),
             search.others.is_some(),
             self.rows,
             self.differ.len(),
+            self.began.elapsed().saturating_sub(self.trials).as_millis(),
+            self.trials.as_millis(),
         );
         for Difference { first, named, tried } in &self.differ {
-            text += &format!(
-                "differ\t{main}\t{}\tnamed: {}\ttried: {}\n",
+            let _ = writeln!(
+                text,
+                "differ\t{main}\t{}\tnamed: {}\ttried: {}",
                 display_name(ast, *first),
                 names(named),
                 names(tried)

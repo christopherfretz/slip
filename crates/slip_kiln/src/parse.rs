@@ -1431,6 +1431,16 @@ pub fn observer_frontend_runs() -> u64 {
     FRONTEND_RUNS.get()
 }
 
+/// The inclusions of the record that the front end kept, if it kept one.
+fn inclusions_of(fe: &FrontEnd<'_, '_>) -> Option<crate::inclusions::Inclusions> {
+    let rec = fe.pp.record()?;
+    let mut inc = crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+    if let Some(log) = fe.lookups {
+        inc.search_origins.clone_from(&log.list_origins);
+    }
+    Some(inc)
+}
+
 /// [`parse_observer_with`] with a hook run on the finished front end
 /// immediately before [`collect_inputs`] (used by tests to mutate a file
 /// between parsing and input collection).
@@ -1495,14 +1505,7 @@ fn parse_observer_hooked<R: Send>(
             });
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
-        let inclusions = fe.pp.record().map(|rec| {
-            let mut inc =
-                crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
-            if let Some(log) = fe.lookups {
-                inc.search_origins.clone_from(&log.list_origins);
-            }
-            inc
-        });
+        let inclusions = inclusions_of(fe);
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
         let spelling = |ask: &mut dyn FnMut(&SpellingQuery<'_>)| ask(&spelling_query_of(fe));

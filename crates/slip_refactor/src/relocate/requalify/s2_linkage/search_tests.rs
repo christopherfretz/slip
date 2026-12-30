@@ -54,7 +54,7 @@ fn ask(tag: &str, source: &str, movers: &[&str], staying: &[&str]) -> Answers {
             let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
             let unmoved = DeclIdentityMove::new(ast, sm, rename, &[], &[]).unwrap();
             let mut search = Search::new(unit, rename, &moving, &[]);
-            let mut compared = Compared::default();
+            let mut compared = Compared::with_file(PathBuf::new());
             let firsts: Vec<DeclId> = staying.iter().map(|name| ast.first(find(name))).collect();
             let mut keys = Vec::new();
             for &first in &firsts {
