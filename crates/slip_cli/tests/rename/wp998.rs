@@ -525,6 +525,16 @@ fn wp998_a_reference_that_would_resolve_otherwise() {
     }
 }
 
+/// An operand of `#`: the place is written, the string is another one, and
+/// the verifier refuses. Of `##`: refused before that (V8).
+#[test]
+fn wp998_an_argument_that_is_also_a_string() {
+    let main = "#include \"f.h\"\n#define SHOWN(x) (#x[8] - 'f' + (x))\n\
+                int main() { return SHOWN(legacy::format::width()) - 3; }\n";
+    let out = refused("string", &[F, ("src/a.cpp", main)], &[], &["finding changed main("]);
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+}
+
 /// Another entity called `format` in the enclosing namespace's neighbours, and
 /// a member of the namespace itself: untouched.
 #[test]
