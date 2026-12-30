@@ -639,3 +639,50 @@ fn wp896_a_late_rung_reserves_no_range() {
     assert_eq!((ls.sites[&kept].number(), ls.sites[&written].number()), (0, 1));
     assert_eq!(ls.sites[&kept].late().len(), 1);
 }
+
+/// WP-987. A rung that the ladder does not have goes behind all others. It makes the
+/// place a kept name only while it is chosen, and nothing leads to it.
+#[test]
+fn wp987_a_new_rung_goes_behind_the_others() {
+    let s = site(1, 2);
+    for own in [&[][..], &[(3, &b"a::f"[..])]] {
+        let mut ls = late(&s, own).reduce(terminal);
+        let before = ls.sites[&s].clone();
+        let new = write(b"::b::f");
+        assert!(ls.choose_late(&s, &new));
+        let l = &ls.sites[&s];
+        assert_eq!((l.chosen(), l.is_kept(), l.number()), (&new, true, own.len() + 1));
+        assert_eq!((l.rungs(), l.late()), (before.rungs(), before.late()));
+        assert_eq!(l.after_chosen().count(), own.len());
+        assert!(!ls.advance(&s));
+        // It is there now, and is not put in twice.
+        ls.undo(&s);
+        assert_eq!(ls.sites[&s].is_kept(), before.is_kept());
+        assert_eq!(ls.sites[&s].after_chosen().count(), own.len());
+        let one = ls.clone();
+        assert!(ls.choose_late(&s, &new));
+        ls.undo(&s);
+        assert_eq!(ls, one);
+        // One that the ladder has is taken where it stands.
+        for (_, text) in own {
+            assert!(ls.choose_late(&s, &write(text)));
+            assert_eq!(ls.sites[&s].number(), 1);
+        }
+    }
+}
+
+/// WP-987. A place in a unit, one that is left out, and one that no table has take none.
+#[test]
+fn wp987_a_tied_or_dropped_place_takes_no_new_rung() {
+    let (s, other) = (site(1, 2), site(5, 6));
+    let mut p = late(&s, &[]);
+    p.observe(other.clone(), &[key(1)], Reason::None);
+    p.tie([&s, &other]);
+    let mut ls = p.reduce(terminal);
+    assert!(!ls.choose_late(&s, &write(b"::f")));
+    assert!(!ls.choose_late(&site(8, 9), &write(b"::f")));
+    let mut ls = late(&s, &[]).reduce(terminal);
+    ls.dropped.insert(s.clone(), other);
+    assert!(!ls.choose_late(&s, &write(b"::f")));
+    assert_eq!(ls.sites[&s].chosen(), &Rung::Base);
+}

@@ -77,7 +77,7 @@ impl Engine<'_, '_> {
             && batch.iter().flat_map(|unit| &unit.deltas).any(other)
     }
 
-    fn group(&mut self, at: &Site) -> Result<Option<Group>> {
+    pub(super) fn group(&mut self, at: &Site) -> Result<Option<Group>> {
         if let Some(group) = self.late.groups.get(at) {
             return Ok(group.clone());
         }
@@ -184,7 +184,9 @@ impl Engine<'_, '_> {
     /// after that, then all its places in the plan do.
     pub(super) fn choices(&mut self, m: &Measured) -> Result<Vec<VecDeque<Choice>>> {
         m.frame.restore(self.p);
-        let written: Vec<_> = standing(&self.p.ladders).cloned().collect();
+        let holding = self.front_end.holding(m);
+        let written = standing(&self.p.ladders).filter(|at| !holding.contains(at));
+        let written: Vec<_> = written.cloned().collect();
         let written = self.grouped(written)?;
         let mut out = Vec::new();
         for (group, refused) in self.grouped(m.misnamed.iter().cloned())? {
@@ -199,7 +201,7 @@ impl Engine<'_, '_> {
                 self.late.wide.insert(group.clone());
             }
             let places = if self.late.wide.contains(&group) {
-                self.places(&group)?
+                self.places(&group)?.difference(&holding).cloned().collect()
             } else {
                 failing
                     .into_iter()
@@ -247,7 +249,9 @@ impl Engine<'_, '_> {
     /// unless a spelling cured another group.
     pub(super) fn back(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Result<Option<Unit>> {
         m.frame.restore(self.p);
-        let written: Vec<_> = standing(&self.p.ladders).cloned().collect();
+        let holding = self.front_end.holding(m);
+        let written = standing(&self.p.ladders).filter(|at| !holding.contains(at));
+        let written: Vec<_> = written.cloned().collect();
         if written.is_empty() {
             return Ok(None);
         }

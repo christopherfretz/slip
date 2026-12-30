@@ -165,6 +165,7 @@ pub(super) fn with_engine_over<R>(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
     })
 }
@@ -477,6 +478,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
             residue: vec![],
         }),
         reach: slip_verify::run::EditReach::default(),
+        front_end: front_end::Said::default(),
     }
 }
 

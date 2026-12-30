@@ -331,7 +331,8 @@ impl Proposals {
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
             }
-            let mut ladder = Ladder { rungs, proposed, subjects, reasons, unit, current: 0 };
+            let mut ladder =
+                Ladder { rungs, proposed, chosen_late: 0, subjects, reasons, unit, current: 0 };
             if unit.is_some() {
                 if let Some(first) = ladder.rungs.iter().position(|(_, r)| r != &Rung::Base) {
                     ladder.current = first;
@@ -399,6 +400,8 @@ pub struct Ladder {
     rungs: Vec<(u32, Rung)>,
     /// How many are proposed. The late rungs begin here.
     proposed: usize,
+    /// How many of the last ones came by [`Ladders::choose_late`].
+    chosen_late: usize,
     pub subjects: BTreeSet<Digest>,
     pub reasons: BTreeSet<Reason>,
     pub unit: Option<Digest>,
@@ -413,17 +416,28 @@ impl Ladder {
 
     /// Only a judgment that puts a failure on the place leads to these.
     pub fn late(&self) -> &[(u32, Rung)] {
-        &self.rungs[self.proposed..]
+        &self.rungs[self.proposed..self.own()]
     }
 
     /// Whether the place is a kept name: it has late rungs only.
     pub fn is_kept(&self) -> bool {
-        !self.late().is_empty()
+        !self.late().is_empty() || self.current >= self.own()
+    }
+
+    /// The end of the rungs that the ladder began with.
+    fn own(&self) -> usize {
+        self.rungs.len() - self.chosen_late
+    }
+
+    fn base(&self) -> usize {
+        self.rungs.iter().position(|(_, r)| r == &Rung::Base).expect("implicit base rung")
     }
 
     /// What is left after the chosen rung, the late rungs last.
     pub fn after_chosen(&self) -> impl Iterator<Item = &Rung> {
-        self.rungs[self.current + 1..].iter().map(|(_, rung)| rung)
+        // A rung that was put behind these was taken up at the base.
+        let at = if self.current < self.own() { self.current } else { self.base() };
+        self.rungs[at + 1..self.own()].iter().map(|(_, rung)| rung)
     }
 
     pub fn chosen(&self) -> &Rung {
@@ -440,8 +454,7 @@ impl Ladder {
     }
 
     fn reset(&mut self) {
-        self.current =
-            self.rungs.iter().position(|(_, r)| r == &Rung::Base).expect("implicit base rung");
+        self.current = self.base();
     }
 }
 
@@ -529,6 +542,25 @@ impl Ladders {
         }
         let Some(index) = ladder.rungs.iter().position(|(_, r)| r == rung) else { return false };
         ladder.current = index;
+        true
+    }
+
+    /// [`Ladders::retry`] of a rung that the ladder need not have (WP-987). A new one
+    /// goes behind all others: neither [`Ladder::late`] nor [`Ladder::after_chosen`]
+    /// has it, so nothing comes to it by itself. While it is chosen the place is a
+    /// kept name.
+    pub fn choose_late(&mut self, site: &Site, rung: &Rung) -> bool {
+        if self.retry(site, rung) {
+            return true;
+        }
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if self.dropped.contains_key(site) || ladder.unit.is_some() {
+            return false;
+        }
+        let rank = ladder.rungs.iter().map(|(rank, _)| *rank).max().unwrap_or_default();
+        ladder.current = ladder.rungs.len();
+        ladder.rungs.push((rank, rung.clone()));
+        ladder.chosen_late += 1;
         true
     }
 

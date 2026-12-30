@@ -8,13 +8,14 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
-use crate::migrate_run::{protocol, reach, waive};
+use crate::migrate_run::{protocol, reach, spelling_query, waive};
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 #[cfg(test)]
 mod audit;
 mod compare;
 pub(in super::super) mod conflicts;
+mod front_end;
 mod late;
 mod past;
 mod prepare;
@@ -155,6 +156,7 @@ struct Engine<'a, 'b> {
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
     late: late::Late,
+    front_end: front_end::FrontEnd,
     /// What each judged image refuted, for the list of causes.
     tried: conflicts::Tried,
 }
@@ -176,6 +178,7 @@ impl protocol::Driver for Engine<'_, '_> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
+        self.front_end.judged(image.id, m);
         if self.basis.args.rounds_dir.is_some() {
             conflicts::refuted(&mut self.tried, m);
         }
@@ -219,6 +222,9 @@ impl protocol::Driver for Engine<'_, '_> {
         }
         let image = self.prepare(None)?.ok();
         self.late.image = image.as_ref().map(|image| image.id);
+        if let Some(id) = self.late.image {
+            self.front_end.projected(id, &self.p.ladders);
+        }
         Ok(image)
     }
 }
@@ -301,10 +307,25 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
     };
     let searched = engine.start(complete, first_id)?;
-    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, tried, .. } = engine;
+    let end = searched.as_ref().ok().and_then(|result| result.control.as_ref());
+    let end = end.map(|c| &c.judgment.evidence);
+    engine.front_end.count(end, &mut engine.driver.spelling_query.uses);
+    let Engine {
+        counts,
+        judges,
+        outside,
+        unavailable,
+        steps,
+        stopped,
+        movers,
+        tried,
+        front_end,
+        ..
+    } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
         if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
@@ -349,6 +370,7 @@ pub(super) fn run(
                     let judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
+                        front_end: basis.args.spelling_query.uses().then_some(&front_end),
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
                         image: (&c.image.overlay, &c.image.movers),
                         proposed: &movers,
@@ -368,7 +390,15 @@ pub(super) fn run(
                     } else {
                         (&driver.waivers[..], driver.name_text.as_ref())
                     };
-                    match judged.apply(lines, result.stop)? {
+                    let applied = judged.apply(lines, result.stop)?;
+                    if let conflicts::Applied::Refused(list) | conflicts::Applied::Wrong(list, _) =
+                        &applied
+                        && !looks_past
+                    {
+                        driver.spelling_query.uses.gaps_by_word =
+                            conflicts::front_end_words(&list.0);
+                    }
+                    match applied {
                         conflicts::Applied::Accepted(waived) => {
                             for reader in waived.each() {
                                 m.verdict.waive(reader);

@@ -208,6 +208,7 @@ fn with<R>(
             accepted: false,
             equal_by: &|_| None,
             tried: &Tried::new(),
+            front_end: None,
         })
     })
 }
@@ -822,6 +823,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 basis: &basis,
                 root: Root::default(),
                 tried: &Tried::new(),
+                front_end: None,
                 accepted: false,
             };
             let causes = judged.causes(&[]).unwrap();
@@ -934,6 +936,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             basis,
             root: Root::default(),
             tried: &Tried::new(),
+            front_end: None,
             accepted: false,
         };
         // The first line about the reader adds its other rows to the list.

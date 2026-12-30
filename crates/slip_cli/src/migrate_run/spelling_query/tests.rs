@@ -1,4 +1,5 @@
 use super::*;
+use crate::args::SpellingQuery;
 use slip_model::json;
 use slip_model::spelling_answers::{
     AdlChange, Candidate, Disproof, Proved, Refusal, RefusalWord, SeveralScopes, SiteClass,
@@ -104,5 +105,5 @@ fn wp985_the_counts_add_up_and_are_split_by_the_image() {
             r#""Later/ClassMember":1,"NoCandidate":1"#
         ),
     );
-    assert_eq!(said.json(), json::parse(expected.as_bytes()).unwrap());
+    assert_eq!(said.json(SpellingQuery::Ask), json::parse(expected.as_bytes()).unwrap());
 }

@@ -358,3 +358,6 @@ fn wp985_the_option_needs_the_judged_control() {
         assert!(err.contains(said), "{err}");
     }
 }
+
+#[path = "spelling_query/used.rs"]
+mod used;

@@ -3,6 +3,7 @@
 
 pub(super) mod directives;
 mod issues;
+pub(super) use issues::{spelled_before, spelling_site};
 
 use std::collections::{BTreeMap, BTreeSet};
 

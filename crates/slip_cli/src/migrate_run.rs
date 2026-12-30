@@ -2652,7 +2652,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.extend(counts.map(|(name, n)| (name.to_owned(), json_u64(n as u64))));
             fields.extend(digest_fields.into_iter().map(|(name, of)| (name.to_owned(), of)));
             if a.spelling_query.asks() {
-                fields.push(("spelling_query".into(), judge_driver.spelling_query.json()));
+                fields.push((
+                    "spelling_query".into(),
+                    judge_driver.spelling_query.json(a.spelling_query),
+                ));
             }
             if let Some(waived) = waived.and_then(waive::Accepted::json) {
                 fields.push(("waived".into(), waived));

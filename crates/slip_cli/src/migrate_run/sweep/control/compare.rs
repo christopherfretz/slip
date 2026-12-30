@@ -55,6 +55,8 @@ pub(super) struct Measured {
     /// The image, and which of its edits reach which reader.
     pub image: Arc<Overlay>,
     pub reach: slip_verify::run::EditReach,
+    /// What the front end says of the refuted names, with `--spelling-query use`.
+    pub front_end: front_end::Said,
 }
 
 /// How many rows of one unchanged reader the report lists.
@@ -386,6 +388,7 @@ impl Engine<'_, '_> {
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
+        let front_end = self.said(&basis, round, &image.overlay)?;
         let misnamed = self.misnamed(&judged.blame.failures, &requests, &rows);
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
         let unaccepted = &judged.verdict.unaccepted;
@@ -416,6 +419,7 @@ impl Engine<'_, '_> {
             unchanged: report.identical().clone(),
             image: Arc::clone(&image.overlay),
             reach: report.edit_reach(),
+            front_end,
         };
         Ok(protocol::Judgment { evidence, readers })
     }

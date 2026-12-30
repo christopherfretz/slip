@@ -57,7 +57,13 @@ impl Engine<'_, '_> {
         control.restore(self.p);
         deltas.all(|delta| {
             let Some((at, rung)) = self.steps.get(delta) else { return false };
-            self.p.ladders.retry(at, rung) && step(&self.p.ladders, at, rung) == *delta
+            let ladders = &mut self.p.ladders;
+            let chosen = if self.front_end.steps.contains(delta) {
+                ladders.choose_late(at, rung)
+            } else {
+                ladders.retry(at, rung)
+            };
+            chosen && step(ladders, at, rung) == *delta
         })
     }
 
@@ -92,6 +98,8 @@ impl Engine<'_, '_> {
         wanted
     }
 
+    /// The texts of the front end come first (`front_end`).
+    ///
     /// The next step of each refuted site. A step that no image can take is
     /// passed over, for the one after it, and does not hold up the others.
     /// The names that keep their text wait until no other site has a step: such a
@@ -103,6 +111,10 @@ impl Engine<'_, '_> {
         m: &Measured,
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
+        let texts = self.next_of_front_end(m, ledger)?;
+        if !texts.is_empty() {
+            return Ok(texts);
+        }
         let wanted = self.wanted(m, ledger);
         let (taken, left) = fit(wanted, |steps| {
             self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));

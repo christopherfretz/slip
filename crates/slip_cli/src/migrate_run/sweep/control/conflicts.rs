@@ -432,6 +432,8 @@ struct Row {
     class: Class,
     kind: String,
     at: Option<At>,
+    /// The sites that the search takes it to.
+    sites: BTreeSet<Site>,
     /// Where it is in the image.
     image: Option<(Vec<u8>, u64)>,
     message: String,
@@ -478,6 +480,7 @@ impl Row {
             class,
             kind: kind.into(),
             at: None,
+            sites: BTreeSet::new(),
             image: None,
             message: String::new(),
             subjects: BTreeSet::new(),
@@ -875,6 +878,8 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
 pub(super) struct Judged<'a> {
     pub m: &'a Measured,
     pub tried: &'a Tried,
+    /// What came of the front end's texts, with `--spelling-query use`.
+    pub front_end: Option<&'a front_end::FrontEnd>,
     /// The readers that did not accept it.
     pub refused: BTreeSet<Digest>,
     pub image: (&'a Overlay, &'a BTreeSet<Digest>),
@@ -1214,6 +1219,7 @@ impl Judged<'_> {
             row.evidence = about.evidence(&self.root);
             row.equal = about.equal;
         }
+        row.sites = sites.iter().copied().cloned().collect();
         let ladders = &self.p.ladders.sites;
         row.subjects = sites
             .iter()
@@ -1544,6 +1550,26 @@ impl Judged<'_> {
         out
     }
 
+    /// What the front end says at the place of a `spelling` item in the last image.
+    fn front_end_words(&self, item: &Item) -> Option<Vec<Value>> {
+        let of = self.front_end.filter(|_| item.row.class == Class::Spelling)?;
+        let (row, said) = (&item.row, &self.m.front_end);
+        let place = match &row.at {
+            Some(At::Offset(path, lo)) => Some((self.root.whole(path), *lo)),
+            _ => None,
+        };
+        let here = |at: &Site| {
+            row.sites.contains(at) || place.as_ref().is_some_and(|(path, lo)| covers(at, path, *lo))
+        };
+        let mut words = BTreeSet::new();
+        for (at, answers) in said.at.iter().filter(|(at, _)| here(at)) {
+            words.extend(of.words(Some(at), answers));
+        }
+        let nowhere = place.as_ref().and_then(|place| said.nowhere.get(place));
+        words.extend(nowhere.into_iter().flat_map(|answers| of.words(None, answers)));
+        Some(words.into_iter().map(|word| Value::Str(word.into())).collect())
+    }
+
     /// Whether the plan or the image lists an entity, and on which side.
     fn listed(&self, key: &Digest) -> Option<&'static str> {
         let stays = || {
@@ -1717,8 +1743,14 @@ impl Judged<'_> {
             ("entities_omitted", json_u64(omitted as u64)),
             ("evidence", evidence),
             ("tried", Value::Array(tried)),
-            ("resolutions", Value::Array(resolutions.iter().map(Resolution::json).collect())),
         ]);
+        if let Some(words) = self.front_end_words(item) {
+            fields.push(("front_end", Value::Array(words)));
+        }
+        fields.extend([(
+            "resolutions",
+            Value::Array(resolutions.iter().map(Resolution::json).collect()),
+        )]);
         fields.extend(item.row.keys.map(|keys| {
             let [rule, image] = keys.map(|key| Value::Str(key.to_string()));
             ("keys", json_obj(vec![("rule", rule), ("image", image)]))
@@ -1995,6 +2027,17 @@ pub(super) enum Applied {
     Refused(Listed),
     /// A line cannot be applied, and why.
     Wrong(Listed, String),
+}
+
+/// How many items of a list have each word of the front end.
+pub(super) fn front_end_words(list: &Value) -> BTreeMap<String, u64> {
+    let items = list.get("items").and_then(Value::as_array).into_iter().flatten();
+    let words = items.filter_map(|item| item.get("front_end")?.as_array()).flatten();
+    let mut out = BTreeMap::new();
+    for word in words.filter_map(Value::as_str) {
+        *out.entry(word.to_owned()).or_default() += 1;
+    }
+    out
 }
 
 /// The numbers of the items by class and by label.
