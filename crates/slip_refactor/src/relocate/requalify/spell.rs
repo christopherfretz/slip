@@ -842,6 +842,27 @@ pub(super) fn renamed_qualifier(
     Some((replacement, rooted))
 }
 
+/// The path of `view` for the bare callee of a dependent call `name<...>(...)`, and
+/// the name as it is written (`spec/landed/migrate/WP-973.md`). The path has the
+/// conditions that a callee with one function has: the lookup of it must answer.
+/// `None` where it has none, and then the name stays as it is.
+pub(super) fn dependent_callee(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    side: Side,
+    view: DeclId,
+) -> Option<(Replacement, Vec<u8>)> {
+    let anchor = anchor_piece(ask, keys, true).ok()?;
+    let Piece::Identifier { text, .. } = &anchor.piece else { return None };
+    let bare = text.clone();
+    let image = image_path(ask, side, view).ok()?;
+    image.lookup.ok()?;
+    let (lead, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let replacement = spelled(lead, path, anchor, 3);
+    argument_writable(ask, &replacement).ok()?;
+    Some((replacement, bare))
+}
+
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
     fn parts(path: &[Vec<u8>]) -> Option<Vec<&str>> {
         path.iter().map(|part| std::str::from_utf8(part).ok()).collect()

@@ -127,7 +127,7 @@ fn render(w: &Walk<'_>, items: &[Item]) -> Vec<String> {
             Item::Uv(v) => format!("uv {v}"),
             Item::Bool(v) => format!("bool {v}"),
             Item::Tag(r) => format!("tag {}", r.tag),
-            Item::Flags(f) => format!("flags {}", f.value()),
+            Item::Flags(f) | Item::CallFlags(f, ..) => format!("flags {}", f.value()),
             Item::Count(n) => format!("count {n}"),
             Item::Opt(p) => format!("opt {p}"),
             Item::Ref(_) | Item::RefOpt(Some(_)) => "ref".to_owned(),

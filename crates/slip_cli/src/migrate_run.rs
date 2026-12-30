@@ -2568,6 +2568,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
     let decided = judge_driver.images.decided(judged, selected.len());
     let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
+    let overruled = judge_driver.images.overruled(judged);
     let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
     let name_text = judge_driver.name_text.as_ref().filter(|_| overlay_id.is_some());
     let name_text = name_text.map(|line| waive::ByNameText::of(line, waived));
@@ -2676,7 +2677,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if one_pass && overlay_id.is_some() {
         let reading_only = std::mem::take(&mut reading_only);
-        let _ = writeln!(out, "{}{reading_only}", share_moved.line(waived, name_text));
+        let _ = writeln!(out, "{}{reading_only}", share_moved.line(waived, overruled, name_text));
     }
     let mut share = String::new();
     if a.site_ladders

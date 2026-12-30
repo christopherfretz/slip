@@ -345,7 +345,6 @@ pub(super) fn run(
                 p.last_round = m.verdict.verify_round;
                 let mut unpublished = None;
                 if !accepted || looks_past {
-                    let why = m.unpublished(&rejected, basis.tracks, &p);
                     let judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
@@ -369,13 +368,24 @@ pub(super) fn run(
                         (&driver.waivers[..], driver.name_text.as_ref())
                     };
                     match judged.apply(lines, result.stop)? {
-                        conflicts::Applied::Accepted(waived) => {
+                        conflicts::Applied::Accepted(waived, over) => {
+                            let image = Digest(c.id.overlay);
                             for reader in waived.each() {
                                 m.verdict.waive(reader);
                             }
-                            driver.waive(Digest(c.id.overlay), waived);
+                            m.verdict.overrule(&over);
+                            driver.accept_over(image, over, &mut m.verdict.over);
+                            driver.waive(image, waived, &mut m.verdict.over);
                         }
-                        conflicts::Applied::Refused(list) => unpublished = Some((why, list)),
+                        conflicts::Applied::Refused(list, over) => {
+                            // They hold nothing back.
+                            let mut held = rejected.clone();
+                            held.retain(|id| !over.is(Digest(*id)));
+                            let why = m.unpublished(&held, basis.tracks, &p);
+                            let image = Digest(c.id.overlay);
+                            driver.images.overrule(image, over, &mut m.verdict.over);
+                            unpublished = Some((why, list));
+                        }
                         conflicts::Applied::Wrong(list, why) => {
                             p.list_alone(list, basis)?;
                             return Err(Failure::Input(why));

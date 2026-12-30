@@ -1,0 +1,91 @@
+//! The readers of an image that verify's records refuse and that their outcome digest
+//! accepts all the same (`spec/landed/migrate/WP-979.md`). The class of what is listed
+//! of a reader decides whether the digest may speak for it, so this is asked here.
+
+use super::*;
+use crate::migrate_run::second::{Overruled, Refusing};
+
+/// Why the digest does not speak for a reader of which it reads the same.
+const LOST: &str = "it has no verdict";
+const MORE: &str = "verify has more against it than rows";
+const UNLISTED: &str = "not every row of it is recorded";
+const IMAGE: &str = "the image is refused for more than its readers";
+
+impl Judged<'_> {
+    /// Whether nothing speaks against `reader` but rows of verify of the class `proof`:
+    /// `Err` has what else does. `rows` are all that the list has of it.
+    fn by_proof(&self, reader: Digest, rows: &[Row]) -> std::result::Result<(), String> {
+        let (m, verdict) = (self.m, &self.m.verdict);
+        let lost = verdict.missing.contains(&reader)
+            || verdict.no_pre_image.contains(&reader)
+            || m.unread.contains_key(&reader);
+        if lost || rows.is_empty() {
+            return Err(LOST.into());
+        }
+        if let Some(row) = rows.iter().find(|row| row.class != Class::Proof) {
+            return Err(format!("an item of class {}: {}", row.class.name(), row.message));
+        }
+        // Such an image has a mover in both places, and no map of names fits it.
+        let split = m.rows.of(reader).any(|(_, reason, ..)| reason == issues::SPLIT);
+        if split || !m.by_rows.contains(&reader) {
+            return Err(MORE.into());
+        }
+        Ok(())
+    }
+
+    /// What the digest says of `reader`, if verify refuses it for rows of the class
+    /// `proof` alone and the line `waive-class name-text` can accept it.
+    pub(super) fn over_name_text(&self, reader: Digest, index: &Index<'_>) -> Option<&Over> {
+        let over = self.m.verdict.over.get(&reader).filter(|over| !over.name_text.is_empty())?;
+        self.by_proof(reader, &self.own_rows(reader, index, None)).ok()?;
+        Some(over)
+    }
+
+    /// The readers that the digest accepts over the records, and those that stay
+    /// refused though it is equal. `agree`: the search has one answer for each reader.
+    pub(super) fn overruled(&self, agree: bool) -> Result<Overruled> {
+        let mut out = Overruled::default();
+        if self.accepted {
+            return Ok(out);
+        }
+        let refused = self.refused();
+        let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
+        for (&reader, over) in self.m.verdict.over.iter().filter(|(id, _)| refused.contains(id)) {
+            let Some(speaks) = over.speaks() else { continue };
+            let rows = match speaks {
+                Err(why) => Err(why),
+                Ok(_) => match self.by_proof(reader, &self.own_rows(reader, &index, None)) {
+                    Err(why) => Err(why),
+                    Ok(()) => self.refusing(reader)?,
+                },
+            };
+            let main = self.main(&reader);
+            match rows {
+                Ok(rows) => drop(out.accepted.insert(reader, (main, rows))),
+                Err(why) => drop(out.refused.insert(reader, (main, why))),
+            }
+        }
+        // With nobody else against it the image has to be one that could be published.
+        let left = refused.iter().any(|reader| !out.is(*reader));
+        let but_for = self.m.but_for.as_ref().filter(|_| agree);
+        if !left && !but_for.is_some_and(|readers| readers.iter().all(|id| out.is(*id))) {
+            let all = std::mem::take(&mut out.accepted).into_iter();
+            out.refused.extend(all.map(|(id, (main, _))| (id, (main, IMAGE.to_owned()))));
+        }
+        Ok(out)
+    }
+
+    /// Every row for which verify refuses `reader`: the ones that it left undecided do
+    /// not. The error says why they cannot all be named.
+    fn refusing(&self, reader: Digest) -> Result<std::result::Result<BTreeSet<Refusing>, String>> {
+        let all = self.all(reader)?;
+        let rows = all.findings.iter().enumerate().filter(|(_, f)| !is_open(f.kind));
+        let rows: BTreeSet<_> = rows
+            .map(|(n, f)| {
+                let About { kind, name, .. } = About::finding(n, f, self.image.0);
+                Refusing { kind, entity: name }
+            })
+            .collect();
+        Ok(if all.whole && !rows.is_empty() { Ok(rows) } else { Err(UNLISTED.into()) })
+    }
+}
