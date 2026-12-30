@@ -148,3 +148,147 @@ All three controls again produced one successful shard, no exclusions
 and empty standard error. The observer, selection, shard and job counts
 matched. Only the plan identifiers, timing, peak RSS and run paths
 differed in the parse summaries. This comparison covers parsing only.
+
+## Second revision and survey comparison
+
+**Unreviewed Kiln `d6bdebb923da16ceed02ab1776ac9ede217225d3`.** I rebuilt the same
+Slip release source in a detached checkout with only the Kiln revision
+changed locally. Each single-unit `slip parse` used the same database
+entry as its baseline, a fresh store and a 3G memory budget. The
+baseline here is Kiln `60cbf58e9be4cb9ad4a82b07219b06ce325ab222`.
+
+**16 of 16 parsed.** All seven builder cases stayed clear. The eight
+diagnostic implementation cases and the parent map case now also
+parse. All 16 exited 0 with one successful shard and empty standard
+error. The preamble format changed from 417 to 418. No store or
+preamble was reused across revisions.
+
+| Unit | First revision parses | Second revision parses | Second diagnostics |
+|---|:---:|:---:|---:|
+| `clang/lib/Interpreter/CodeCompletion.cpp` | y | y | 0 |
+| `clang/lib/Interpreter/IncrementalParser.cpp` | y | y | 0 |
+| `clang/lib/Interpreter/Interpreter.cpp` | y | y | 0 |
+| `clang/lib/Interpreter/Value.cpp` | y | y | 0 |
+| `clang/tools/clang-repl/ClangRepl.cpp` | y | y | 0 |
+| `clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp` | y | y | 0 |
+| `clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp` | y | y | 0 |
+| `clang/tools/libclang/CIndex.cpp` | n | y | 0 |
+| `clang/tools/libclang/CIndexCodeCompletion.cpp` | n | y | 0 |
+| `clang/tools/libclang/CIndexDiagnostic.cpp` | n | y | 0 |
+| `clang/tools/libclang/CXIndexDataConsumer.cpp` | n | y | 0 |
+| `clang/tools/libclang/CXLoadedDiagnostic.cpp` | n | y | 0 |
+| `clang/tools/libclang/CXSourceLocation.cpp` | n | y | 0 |
+| `clang/tools/libclang/CXStoredDiagnostic.cpp` | n | y | 0 |
+| `clang/tools/libclang/Indexing.cpp` | n | y | 0 |
+| `clang/lib/AST/ParentMapContext.cpp` | n | y | 0 |
+
+### Previously accepted controls
+
+Each cell is the parse exit code followed by the number of diagnostics.
+The first revision is `c1ba51a6f2f1cd4d31bd8f95e3d06eb4722ec15e`.
+
+| Unit | Original | First revision | Second revision |
+|---|---:|---:|---:|
+| `clang/lib/AST/ASTContext.cpp` | 0 / 0 | 0 / 0 | 0 / 0 |
+| `clang/lib/Basic/SourceManager.cpp` | 0 / 0 | 0 / 0 | 0 / 0 |
+| `clang/lib/Basic/Diagnostic.cpp` | 0 / 0 | 0 / 0 | 0 / 0 |
+
+### Round-zero survey on BasicTests and FormatTests
+
+**163 units had byte-equal digest lines and 5 differed in declaration
+sequence only.** All 3,478,040 entity rows matched byte for byte,
+including 274,680 live rows. Both surveys completed all 168 units.
+The first revision took 142.81 seconds and the second took 142.27
+seconds with four slots each.
+
+| Compared bytes | Units equal | Units different |
+|---|---:|---:|
+| Complete stream including configuration | 0 | 168 |
+| Everything after the configuration header | 163 | 5 |
+| Unit items | 168 | 0 |
+| Initialization order | 168 | 0 |
+| Declaration sequence | 163 | 5 |
+| Order effects, including unknown states | 168 | 0 |
+| Keyed and unkeyed entity rows | 168 | 0 |
+
+The comparison uses the immediately preceding revision
+`c1ba51a6f2f1cd4d31bd8f95e3d06eb4722ec15e` and the second revision
+`d6bdebb923da16ceed02ab1776ac9ede217225d3`, both unreviewed.
+The input is the same 168-command rung-2 tree with 421 owned files,
+GCC 13 and GNU C++23. Each `slip migrate survey` used its own new
+store, output and temporary directory. Each ran only the round-zero
+worker pool. No migration plan, image or judgment was requested.
+
+A normal survey saves Slip's semantic digests. The separate Kiln
+outcome comparison in a verification shard requires an image. To read
+Kiln's outcome for the unchanged source, both survey binaries had the
+same local observation added after the survey walk, while the unit
+was still live. It called `Unit::outcome(OutcomeMap::Identity)`
+without changing parse options. The single-unit checks above used
+the unmodified Slip code.
+
+The comparison pairs files by main source and checks the complete
+line streams byte for byte. The lines contain the scheme, configuration,
+unit status and digest, initialization order, sequence and effects,
+then every keyed and unkeyed row in Kiln order, including non-live
+rows. Each row carries its key or unkeyed index, kind, liveness and
+either the four components (`core`, `position`, `name_text`,
+`spelled_text`) or its state and any unknown reason. Local declaration
+numbers and display names are reporting metadata outside those lines.
+
+#### First differences
+
+Line 1 differed identically in all 168 units. Kiln includes its build
+ID in the configuration digest (`kiln_driver/src/outcome.rs:274`).
+The scheme and the whole-unit unknown field stayed the same. Here and
+below, minus is the first revision and plus is the second.
+
+```diff
+-scheme=kiln-outcome-1 config=4d8e83738778e51af147b64508a397c9 unknown=None
++scheme=kiln-outcome-1 config=fbb8448e4157f11752a6d2e7d300303c unknown=None
+```
+
+After that header, the first and only difference in each of these
+five units was line 4, the `core` field of `order.sequence`. These
+are unit-level digests, so there is no entity key on those lines.
+
+`src/clang/lib/Basic/CodeGenOptions.cpp`
+
+```diff
+-sequence core=15b5a1dfa40be9f3b513a4c89d2bba7b position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
++sequence core=b64858d0e565016d269c78691e575cc0 position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
+```
+
+`src/clang/lib/Format/FormatTokenLexer.cpp`
+
+```diff
+-sequence core=03cb13cb1ee828479d86b126439ecec6 position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
++sequence core=056190c4c06b9e8fd0d8c0ad0e5c2ae8 position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
+```
+
+`src/clang/lib/Format/MacroExpander.cpp`
+
+```diff
+-sequence core=cb3be6a74f7fd2761ee8b2b3a805f03c position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
++sequence core=ab137c7ad3f21aba7352fe78cef4287a position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
+```
+
+`src/clang/lib/Format/SortJavaScriptImports.cpp`
+
+```diff
+-sequence core=0ffac95b8692cd89cab50a5e1f49d12d position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
++sequence core=465e4420ef3e854ada7b9306ec57c8a7 position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
+```
+
+`src/clang/lib/Format/UnwrappedLineParser.cpp`
+
+```diff
+-sequence core=07239dc0224e75827eebda7bc8700c60 position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
++sequence core=ffe00109e2d8c45427b2c80737b41976 position=00000000000000000000000000000000 name_text=00000000000000000000000000000000 spelled_text=00000000000000000000000000000000
+```
+
+Both revisions gave the same unknown order-effects result for all
+five. The reason was `early name` in `FormatTokenLexer.cpp` and
+`UnwrappedLineParser.cpp`, and `use outside a function` in the other
+three. The sequence changes therefore remain unresolved by the
+effects model. This survey did not compare generated code.
