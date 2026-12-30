@@ -7,6 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use slip_model::outcome_digest::{
     OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, UnitVerdict,
@@ -87,6 +88,21 @@ pub struct Digested {
     /// Its first live rows that are not equal, and the number of all.
     pub rows: Vec<OutcomeRow>,
     pub unequal: u64,
+    /// All of these, if a string made from a name is all that differs in each and
+    /// the unit has nothing else against it ([`name_text`]); else none.
+    pub name_text: NameText,
+}
+
+/// The rows of a reader in which only a string made from a name differs. Many
+/// readers have the rows of one header, so a row is kept once.
+pub type NameText = Arc<[Arc<OutcomeRow>]>;
+
+/// The rows of `said` if the line `waive-class name-text` can accept them
+/// (`spec/landed/migrate/WP-963.md` §2): the unit is equal in core, nothing is
+/// against it beside its rows, and each live row that is not equal is listed and
+/// differs in the component `name_text` alone.
+fn name_text(said: &OutcomeDigest) -> &[OutcomeRow] {
+    if said.reason.is_empty() && said.lists_all() { &said.rows } else { &[] }
 }
 
 impl Digested {
@@ -102,12 +118,24 @@ impl Digested {
             reason: said.reason.clone(),
             rows: rows.into_iter().take(SHOWN).cloned().collect(),
             unequal: said.live.unequal().unwrap_or(u64::MAX),
+            name_text: name_text(said).iter().cloned().map(Arc::new).collect(),
         }
+    }
+
+    /// The same with the rows that `pool` has of other readers.
+    fn shared(mut self, pool: &mut Pool) -> Self {
+        let one = |row: &Arc<OutcomeRow>| {
+            let same = pool.entry((row.key, row.offset)).or_insert_with(|| row.clone());
+            if same == row { same.clone() } else { row.clone() }
+        };
+        self.name_text = self.name_text.iter().map(one).collect();
+        self
     }
 
     pub fn unknown(why: impl Into<String>) -> Self {
         let (unit, reason) = (UnitVerdict::Unknown, why.into());
-        Self { unit, kind: None, reason, rows: Vec::new(), unequal: 0 }
+        let (rows, name_text) = (Vec::new(), NameText::default());
+        Self { unit, kind: None, reason, rows, unequal: 0, name_text }
     }
 
     /// What the digest has against the reader if no other judge is asked; `None`:
@@ -142,6 +170,9 @@ impl Digested {
         out
     }
 }
+
+/// The rows of [`Digested::name_text`] by their key and offset, of all readers.
+type Pool = BTreeMap<(Option<u128>, u64), Arc<OutcomeRow>>;
 
 /// How the judge is to use the digests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -431,6 +462,15 @@ pub fn row_json(row: &OutcomeRow) -> Value {
 pub struct Digests {
     pub of: BTreeMap<Digest, Digested>,
     pub table: Table,
+    pool: Pool,
+}
+
+impl Digests {
+    /// What the front end says of `reader`.
+    pub fn add(&mut self, reader: Digest, said: Result<OutcomeDigest, &str>) {
+        let said = said.map_or_else(Digested::unknown, |said| Digested::of(&said));
+        self.of.insert(reader, said.shared(&mut self.pool));
+    }
 }
 
 #[cfg(test)]
