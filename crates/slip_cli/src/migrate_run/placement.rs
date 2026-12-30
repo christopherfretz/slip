@@ -2047,11 +2047,11 @@ mod tests {
         let read = |bytes: Vec<u8>| {
             publish_file(&dir, &format!("{}.hazards", observer.id), bytes).unwrap();
             let mut report = Report::default();
-            match report.total_plan_hazards(&dir, std::slice::from_ref(&observer)) {
-                Ok(()) => Ok(report.hazards),
-                Err(Failure::Input(message)) => Err(message),
-                Err(_) => panic!("another failure"),
-            }
+            let done = report.total_plan_hazards(&dir, std::slice::from_ref(&observer));
+            done.map(|()| report.hazards).map_err(|failure| match failure {
+                Failure::Input(message) => message,
+                _ => "another failure".to_owned(),
+            })
         };
         // The form before: the count, then each record with its keys in full.
         let old = |records: usize| {
