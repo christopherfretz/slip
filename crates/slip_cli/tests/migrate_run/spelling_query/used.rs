@@ -230,12 +230,12 @@ using namespace outer;
     ];
     is(&ran, &counts);
     assert_eq!(ran.images.len(), 3 * 2);
-    // With two judgments the texts are not tried, and the run publishes what it does with
-    // `ask`: what uses the name stays.
+    // With two judgments no text is tried, and the run ends as with `ask`.
     let [asked, few] = [ASK, USE].map(|query| run_within("2", &root, &files, &query));
-    assert_eq!((few.code, &few.patch), (0, &asked.patch), "{}", few.out);
-    assert_ne!(few.patch, "");
-    is(&few, &[("sites", 12), ("fell_back.judgments", 12)]);
+    assert_eq!((few.code, &few.patch), (asked.code, &asked.patch), "{}", few.out);
+    assert_eq!(few.images.len(), asked.images.len());
+    let word = ("gaps_by_word.no_usable_candidate", 12);
+    is(&few, &[("sites", 12), ("fell_back.judgments", 12), word]);
 }
 
 /// Three refuted names step at once, each with a text of its own.
