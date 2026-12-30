@@ -47,6 +47,17 @@ const BEFORE: &[(&str, bool)] = &[
     ("c-header-first", true),
     ("read-only-first", true),
     ("variable-first", true),
+    ("first-elsewhere", true),
+    ("first-in-the-parent", true),
+    ("written-path", true),
+    ("default-argument", true),
+    ("nested-block", true),
+    ("caller-in-the-block", true),
+    ("moving-pointer", true),
+    ("moving-char", true),
+    ("moving-long", true),
+    ("read-only-reader", true),
+    ("two-calls", true),
     ("every-use", true),
     ("every-use-in-a-header", true),
     ("no-path", true),
@@ -364,6 +375,24 @@ fn every_kind_of_use_after_a_global_declaration_gets_the_path() {
     }
 }
 
+/// Two calls after the block, with one more declaration at global scope between them.
+/// Both had the name as written before.
+#[test]
+fn call_after_one_more_global_declaration_gets_the_path_too() {
+    let main = format!(
+        "{GLOBAL}namespace legacy::proj {{\nnamespace {{\n{BLOCK}}}\n\
+         int one() {{ return ext_count_(1); }}\n}}\n{GLOBAL}namespace legacy::proj {{\n\
+         int run() {{ return one() + ext_count_(2); }}\n}}\n{DEFINITION}{MAIN}"
+    );
+    for standard in STANDARDS {
+        let ran = run("two-calls", standard, &main, &[]);
+        for line in ["return legacy::proj::ext_count_(1)", "one() + legacy::proj::ext_count_(2)"] {
+            assert!(ran.patch.contains(line), "{standard}: {}", ran.patch);
+        }
+        ran.is_published(standard, &["m.cpp"], standard, 3);
+    }
+}
+
 /// The uses that get no path, in a source that has the declaration at global scope
 /// first: the name as written finds it, and the source is published as before.
 #[test]
@@ -377,6 +406,71 @@ fn uses_without_a_path_keep_their_name_after_a_global_declaration() {
         let ran = run("no-path", standard, &main, &[]);
         assert!(!ran.patch.contains("legacy::proj::ext_count_"), "{standard}: {}", ran.patch);
         ran.is_published(standard, &["m.cpp"], standard, 15);
+    }
+}
+
+/// More headers that one reader reads after a declaration of the function. Before, the
+/// header was left as it was and both sources called `::legacy::proj::via()`. Now `via`
+/// moves with the line that is given here.
+#[test]
+fn inline_caller_moves_whatever_one_reader_declares_first() {
+    let call = "inline int via() { return legacy::proj::ext_count_(3); }\n";
+    let given = BLOCK.replace("(int)", "(int = 3)");
+    let nested = format!("namespace d {{\n{BLOCK}}}\n");
+    let user = format!("{BLOCK}inline int in() {{ return ext_count_(3); }}\n");
+    let [pointer, char, long] = ["char *", "char", "long"]
+        .map(|kind| format!("inline int ext_count_({kind}) {{ return 7; }}\n"));
+    let elsewhere = format!("namespace zoo {{ {} }}\n", GLOBAL.trim_end());
+    let parent = format!("namespace legacy {{ {} }}\n", GLOBAL.trim_end());
+    let reader = format!("{GLOBAL}int read_only() {{ return ext_count_(4); }}\n");
+    let reader = [("dep/r.cpp", &*reader)];
+    for standard in STANDARDS {
+        for (name, first, near, block, via, line, more) in [
+            ("first-elsewhere", &*elsewhere, "", BLOCK, VIA, call, &[][..]),
+            ("first-in-the-parent", &parent, "", BLOCK, VIA, call, &[]),
+            ("written-path", GLOBAL, "", BLOCK, call, call, &[]),
+            (
+                "default-argument",
+                GLOBAL,
+                "",
+                &given,
+                "inline int via() { return ext_count_(); }\n",
+                "inline int via() { return legacy::proj::ext_count_(); }\n",
+                &[],
+            ),
+            (
+                "nested-block",
+                GLOBAL,
+                "",
+                &nested,
+                "inline int via() { return d::ext_count_(3); }\n",
+                "inline int via() { return legacy::proj::d::ext_count_(3); }\n",
+                &[],
+            ),
+            (
+                "caller-in-the-block",
+                GLOBAL,
+                "",
+                &user,
+                "inline int via() { return in(); }\n",
+                "inline int in() { return legacy::proj::ext_count_(3); }\n",
+                &[],
+            ),
+            ("moving-pointer", GLOBAL, &pointer, BLOCK, VIA, call, &[]),
+            ("moving-char", GLOBAL, &char, BLOCK, VIA, call, &[]),
+            ("moving-long", GLOBAL, &long, BLOCK, VIA, call, &[]),
+            ("read-only-reader", GLOBAL, "", BLOCK, VIA, call, &reader),
+        ] {
+            let at = format!("{name} {standard}");
+            let files = header(near, block, via, first);
+            let ran = run_header(name, standard, "", &files, DEFINITION, more);
+            // The written path is the same text in both images.
+            let sign = if via == line { ' ' } else { '+' };
+            assert!(ran.patch.contains(&format!("\n{sign}{line}")), "{at}: {}", ran.patch);
+            let b = "\n+namespace acme::proj { int of_b() { return via(); } }\n";
+            assert!(ran.patch.contains(b), "{at}: {}", ran.patch);
+            ran.is_published(&at, UNITS, standard, 6);
+        }
     }
 }
 
