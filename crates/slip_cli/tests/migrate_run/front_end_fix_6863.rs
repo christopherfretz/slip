@@ -32,7 +32,7 @@ fn wp903_a_direct_initialization_from_a_member_of_a_known_base_moves() {
         for standard in ["c++17", "c++23"] {
             let tag = format!("explicit-from-base-{name}-{standard}");
             let (patch, report, summary, values) =
-                migrated_with(&gcc, &tag, standard, &options, &source, "");
+                migrated_with(&gcc, &tag, standard, options, &source, "");
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             wp343_verified(&tag, &report, &patch);
             for line in ["+namespace acme {", "+int main() { acme::X<int> x;"] {

@@ -453,9 +453,9 @@ int main() { f(); return sum; }
 /// both images. GCC takes the explicit constructor that `acme::k` brings for a
 /// second candidate, and the value changes from 7 to 50. Clang does not take
 /// it, and its value stays 7. So equal is no answer: no run that compares
-/// accepts the reader, with either compiler, whatever it is told about its
+/// accepts the reader with GCC, or without a compiler, whatever it is told about its
 /// compiler, its reader or its store, and neither does `slip verify`. Only what
-/// a compiler emits may ever accept such rows.
+/// a compiler emits accepts such rows: Clang's code is the same, and it is published.
 #[test]
 fn wp713_undecided_rows_that_are_equal_are_accepted_nowhere() {
     let _back_out = back_out::back_out();
@@ -483,6 +483,7 @@ int main() {
     compilers.push(clang());
     let source = format!("#include \"dep/dep.h\"\n{main}");
     for standard in STANDARDS {
+        let mut by_clang_alone = String::new();
         for compiler in &compilers {
             // KNOWN WRONG: a run without ladders publishes what verify cannot
             // decide, and lists it.
@@ -498,6 +499,7 @@ int main() {
                 // decides the reader (WP-907).
                 if compiler.name == "clang" {
                     ran.published(compiler, standard, [7, 7]);
+                    by_clang_alone.clone_from(&ran.patch);
                     continue;
                 }
                 let stop = if mode == LADDERS[1] { "base_verified" } else { "reader_not_accepted" };
@@ -555,7 +557,9 @@ int main() {
                 let options = (&options[..], standard);
                 let (code, said) = run_text(&root, "20", &source, "", &extra, options, configure);
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                assert_eq!((code, &*patch), (0, ""), "{standard}{mode} {compiler}: {said}");
+                // Clang's image is the right one above.
+                let written = if compiler == clang { &by_clang_alone[..] } else { "" };
+                assert_eq!((code, &*patch), (0, written), "{standard}{mode} {compiler}: {said}");
                 assert!(!said.contains("NOT CONFIRMED"), "{standard}{mode} {compiler}: {said}");
             }
         }

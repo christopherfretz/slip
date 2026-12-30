@@ -932,14 +932,27 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
         match k.as_str() {
             // Ids, bounds, paths of the work directory, exemptions, the
             // not-verified messages (the `observers` line holds their
-            // states), informational pattern notes.
-            "report" | "plan" | "round" | "declared" | "rules" | "image" | "overlay" | "limit"
-            | "locate" | "exemptions" | "not_verified" | "run" | "wall" | "peak_rss"
-            | "patterns" => {}
-            // The plan of a fixture is whole. Where a reader is not compared the first
-            // is false, and the `observers` line says so. The second is said by
-            // `verdict` and the lines of `verified_by_outcome`.
-            "closed_world_effective" | "outcome_verdict" => {}
+            // states), informational pattern notes. The plan of a fixture is whole:
+            // `closed_world_effective` is false where a reader is not compared, which
+            // the `observers` line says. `outcome_verdict` is said by `verdict` and the
+            // lines of `verified_by_outcome`.
+            "report"
+            | "plan"
+            | "round"
+            | "declared"
+            | "rules"
+            | "image"
+            | "overlay"
+            | "limit"
+            | "locate"
+            | "exemptions"
+            | "not_verified"
+            | "run"
+            | "wall"
+            | "peak_rss"
+            | "patterns"
+            | "closed_world_effective"
+            | "outcome_verdict" => {}
             "verdict" => {
                 let s = v.as_str().ok_or("the report: verdict")?;
                 if s != "verified" {

@@ -584,16 +584,19 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 }
 
 /// The options of the judged engine for the fixture `tag`. It goes by the rows alone,
-/// but in `library` the comparison of the compiled code names what stays (WP-799).
+/// but for a program of these fixtures the comparison of the compiled code names what
+/// stays, and the rest is published (WP-799).
 fn engine(tag: &str) -> &'static [&'static str] {
-    if tag == "library" { &["--judged-control"] } else { &["--judged-control", "--records-only"] }
+    match tag {
+        "library" | "entity" | "one-image" => &["--judged-control"],
+        _ => &["--judged-control", "--records-only"],
+    }
 }
 
 /// Runs the programs of `fixture` as one migration in the ordinary mode, one
 /// with site ladders and one with the judged engine, the last two by the rows
-/// alone (`--records-only`), and compares each
-/// program's own result with what its first line says, which must be `right`
-/// for this fixture. Where readers stop the run with site ladders or with the
+/// alone (`--records-only`), and compares each program's own result with what
+/// its first line says, which must be `right` for this fixture. Where readers stop the run with site ladders or with the
 /// engine, their programs are held, or kept if the gate gave the reader up, as
 /// the summary says; the others are run again without them. The program `control_<...>` of a fixture moves and is right:
 /// it shows that the run published, so that nothing of another program is a
@@ -1036,8 +1039,20 @@ fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) 
     assert!(err.contains(error), "{}, {mode}: {err}", p.name);
 }
 
-/// Runs everything in `root` with `flags`, for a database of `compiler`. It publishes
-/// nothing. The result has the exit code, the output and the errors.
+/// [`stops`] with a command in the database that Slip cannot read, so the run does not
+/// see every compile.
+fn stops_with_a_command_left_out(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str]) {
+    let dir = root.join("left_out");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("other.cpp"), "int other_build;\n").unwrap();
+    let db = write_cdb_standard(&dir, Path::new("cl"), &["other.cpp"], p.standard);
+    let second = format!("other={}", db.display());
+    let without: &[&str] = if flags.is_empty() { &[] } else { &["--allow-not-compiled=cl"] };
+    stops(root, p, mode, &[flags, &["--db", &second], without].concat(), NOT_WHOLE);
+}
+
+/// [`run_all`], which publishes nothing. The result has the exit code, the output and the
+/// errors.
 fn run_nothing_published(
     root: &Path,
     p: &Program<'_>,
@@ -1045,6 +1060,20 @@ fn run_nothing_published(
     flags: &[&str],
     compiler: &Path,
 ) -> (i32, String, String) {
+    let (code, patch, out, err) = run_all(root, p, mode, flags, compiler);
+    assert!(patch.is_empty(), "{}, {mode}: {patch}", p.name);
+    (code, out, err)
+}
+
+/// Runs everything in `root` with `flags`, for a database of `compiler`. The result has the
+/// exit code, the patch, the output and the errors.
+fn run_all(
+    root: &Path,
+    p: &Program<'_>,
+    mode: &str,
+    flags: &[&str],
+    compiler: &Path,
+) -> (i32, String, String, String) {
     let src = root.join("src");
     let mut sources: Vec<_> = fs::read_dir(&src)
         .unwrap()
@@ -1056,9 +1085,10 @@ fn run_nothing_published(
     let db = write_cdb_standard(&src, compiler, &sources, p.standard);
     let patch = root.join(format!("{mode}.patch"));
     let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
+    // `flags` may have a second database, and then each needs a name.
+    args.extend(os(&["--db", &format!("own={}", db.display())]));
     args.extend(os(flags));
     for (flag, path) in [
-        ("--db", &db),
         ("--owned", &src),
         ("--store", &root.join(format!("{mode}-store"))),
         ("--patch", &patch),
@@ -1071,9 +1101,7 @@ fn run_nothing_published(
         args.extend(["--readonly".into(), src.join(file).into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    let text = fs::read_to_string(&patch).unwrap_or_default();
-    assert!(text.is_empty(), "{}, {mode}: {text}", p.name);
-    (code, out, err)
+    (code, fs::read_to_string(&patch).unwrap_or_default(), out, err)
 }
 
 #[test]
@@ -1092,9 +1120,15 @@ fn known_front_end_error_of_a_defaulted_unequal() {
 const MARKED: &str = include_str!("derived_rows/marked_lookup_sets.txt");
 const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not-searched;";
 
+/// The three ways to run a program, with what each is called.
+const FORMS: [(&str, &[&str]); 3] =
+    [("ordinary", &[]), ("ladders", &["--site-ladders"]), ("engine", &["--judged-control"])];
+
 /// KNOWN LIMIT: a lookup that the front end marks as not whole stops the run
 /// (`marked_lookup_sets.txt`; WP-807 is to hold the file alone). What the run
-/// would publish without the mark is wrong for each `_other_` program.
+/// would publish without the mark is wrong for each `_other_` program. In a `_same_` twin
+/// the destination has no function of that name. A run that sees every compile says so: the
+/// twin keeps its name, and nothing stops. Where a command is left out it stops as well.
 #[test]
 fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
     let programs = programs(MARKED);
@@ -1107,12 +1141,16 @@ fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
         write_files(&moved, p, |text| text.replace("llvm::sys", "llvm::msys"));
         let by_hand = if is_same(p) { p.before } else { Some(50) };
         assert_eq!(exit(&moved, p, None), by_hand, "{}", p.name);
-        for (mode, flags) in [
-            ("ordinary", &[][..]),
-            ("ladders", &["--site-ladders"]),
-            ("engine", &["--judged-control"]),
-        ] {
-            stops(&root, p, mode, flags, NOT_WHOLE);
+        for (mode, flags) in FORMS {
+            if is_same(p) {
+                let compiler = oracle::oracle().as_command_word();
+                let (code, out, err) = run_nothing_published(&root, p, mode, flags, compiler);
+                assert_eq!(code, 0, "{}, {mode}: {out}\n{err}", p.name);
+                assert!(!err.contains(NOT_WHOLE), "{}, {mode}: {err}", p.name);
+            } else {
+                stops(&root, p, mode, flags, NOT_WHOLE);
+            }
+            stops_with_a_command_left_out(&root, p, &format!("{mode}-left-out"), flags);
         }
     }
 }
@@ -1164,17 +1202,28 @@ fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
     }
 }
 
-/// The cost of the limit: a file beside it that moves alone stays too.
+/// The cost of the limit: a file beside it that moves alone stays too. Beside a `_same_`
+/// twin it stays only where a command is left out, and moves in a run that sees them all.
 #[test]
 fn known_limit_a_lookup_that_is_not_whole_stops_the_files_beside_it() {
     let programs = programs(MARKED);
-    for p in programs.iter().filter(|p| p.name.starts_with("called_same_")) {
+    for p in programs.iter().filter(|p| p.name.starts_with("called_")) {
         let root = test_root(&format!("wp802-marked-beside-{}", p.name));
         write_files(&root, p, str::to_owned);
         let beside = "namespace llvm::sys { inline int other() { return 0; } }\n\
                       int use() { return llvm::sys::other(); }\n";
         fs::write(root.join("src/beside.cpp"), beside).unwrap();
-        stops(&root, p, "ordinary", &[], NOT_WHOLE);
+        stops_with_a_command_left_out(&root, p, "ordinary-left-out", &[]);
+        if is_same(p) {
+            let compiler = oracle::oracle().as_command_word();
+            let (code, patch, out, err) = run_all(&root, p, "ordinary", &[], compiler);
+            assert_eq!(code, 0, "{}: {out}\n{err}", p.name);
+            let files: Vec<_> = patch.lines().filter(|l| l.starts_with("+++ ")).collect();
+            assert!(matches!(&files[..], [f] if f.ends_with("/beside.cpp")), "{}: {patch}", p.name);
+            assert!(patch.contains("\n+int use() { return llvm::msys::other(); }\n"), "{patch}");
+        } else {
+            stops(&root, p, "ordinary", &[], NOT_WHOLE);
+        }
     }
 }
 

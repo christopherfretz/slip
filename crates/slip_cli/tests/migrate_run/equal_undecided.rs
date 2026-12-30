@@ -520,7 +520,7 @@ fn wp794_records_only_needs_no_compiler() {
         assert_eq!(counted(&ran, WHOSE), [Some(0), Some(1), Some(0), Some(0)], "{}", ran.at);
         assert_eq!(rows(&ran.summary, "unconfirmed").len(), 0, "{}", ran.said);
         // The same image as with the comparison.
-        let compared = case.run(&clang(), "c++23", &options[..2]);
+        let compared = case.run(&clang(), "c++23", &options[..1]);
         assert_eq!(compared.patch, ran.patch, "{}", ran.at);
         assert_eq!(get_field(&compared.summary, "records_only"), Some(&Value::Bool(false)));
         assert_eq!(counted(&compared, WHOSE), [Some(0), Some(1), Some(0), Some(0)]);
@@ -556,7 +556,7 @@ fn wp794_records_only_gives_no_second_opinion() {
     let case = asking("opinion", "k", G, VALUES, rest);
     for compiler in gccs("a constant that differs") {
         let options = [ENGINE, "--records-only"];
-        left_out(&case.run(&compiler, "c++23", &options[..2]), OTHER);
+        left_out(&case.run(&compiler, "c++23", &options[..1]), OTHER);
         moved(&case.run(&compiler, "c++23", &options), &compiler, "c++23", [7, 7]);
     }
 }
