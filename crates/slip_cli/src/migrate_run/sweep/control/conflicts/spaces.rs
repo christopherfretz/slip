@@ -60,6 +60,15 @@ impl Judged<'_> {
         self.spaces.get()?.get(key)
     }
 
+    /// How often, and in how many files, the moving namespace of `item` is opened.
+    pub(super) fn opened(&self, item: &Item) -> Vec<(&'static str, Value)> {
+        let Some(space) = item.subjects.iter().find_map(|key| self.space(key)) else {
+            return Vec::new();
+        };
+        let (openings, files) = (space.openings.len() as u64, space.files() as u64);
+        vec![("openings", json_u64(openings)), ("opening_files", json_u64(files))]
+    }
+
     /// A namespace and another entity of its name that one error names, of which one
     /// moves. The error is of one of the two declarations: a use that is ambiguous
     /// names both too, and only follows. As for one key, the rule has to give each the
@@ -90,10 +99,6 @@ impl Judged<'_> {
         let at = |(path, lo): &(Vec<u8>, u64)| self.at(path, *lo);
         if space.unit != space.key {
             let of = self.spaces.get_or_init(|| self.read_spaces()).get(&space.unit)?;
-            // Something in it moves, or nothing is in it.
-            if !of.units.is_empty() && of.units.is_disjoint(self.image.1) {
-                return None;
-            }
             // One place for all the readers, whichever opening each of them has first.
             let first = of.openings.first()?;
             let image = (*first == before(opening)).then(|| opening.written.clone());

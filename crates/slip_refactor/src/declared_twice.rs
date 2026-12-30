@@ -91,7 +91,8 @@ fn collect(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Declared> {
     let mut keys = Keys::new(input);
     let mut out = Vec::new();
     let of_name = |mut of: OfName| {
-        if !of.openings.is_empty() && !(of.all.is_empty() && of.enumerators.is_empty()) {
+        let others = of.all.len() + of.enumerators.len();
+        if !of.openings.is_empty() && others > 0 {
             of.all.append(&mut of.enumerators);
             of.all.append(&mut of.openings);
             return of.all;

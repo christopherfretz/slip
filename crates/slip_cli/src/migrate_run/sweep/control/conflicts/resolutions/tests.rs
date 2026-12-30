@@ -23,7 +23,6 @@ fn side(n: u8, name: &str, kind: KeyKind, (moves, owned): (bool, bool)) -> Side 
         moves,
         rival: true,
         owned,
-        empty: false,
     }
 }
 

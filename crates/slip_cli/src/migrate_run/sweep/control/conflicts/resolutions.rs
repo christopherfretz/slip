@@ -43,8 +43,6 @@ pub(super) struct Side {
     /// One of the two that compete for the name. Only such an entity has a rename.
     pub rival: bool,
     pub owned: bool,
-    /// A namespace without a unit: no line of the steps file binds one.
-    pub empty: bool,
 }
 
 /// What the rules read of an item.
@@ -250,7 +248,8 @@ pub(super) struct Rules<'a> {
 }
 
 impl Rules<'_> {
-    /// WP-997. A moving namespace stays if all that is in it does. No command renames one.
+    /// WP-997. A moving namespace stays if all that is in it does: it has no label if
+    /// nothing is. No command renames one.
     fn of_namespace(side: &Side) -> Vec<Resolution> {
         let line = side.label.as_ref().map(|name| format!("stay {name}::*"));
         let reads = |line: &String| {
@@ -258,7 +257,7 @@ impl Rules<'_> {
                 |read| matches!(&read.entries[..], [entry] if entry.to_string() == *line),
             )
         };
-        let line = line.filter(|line| !side.empty && reads(line));
+        let line = line.filter(|line| reads(line));
         let name = side.label.clone().unwrap_or_else(|| side.key.to_string());
         let stay = line.map(|line| Resolution {
             step: "stay",

@@ -1634,6 +1634,8 @@ impl Judged<'_> {
             let met = item.met.get(key);
             let label = self.name(key).or_else(|| met.map(|met| met.name.clone()));
             let resident = || names.resident(key, label.as_deref()?);
+            // No line of the steps file binds a namespace without a unit (WP-997).
+            let empty = self.space(key).is_some_and(|space| space.units.is_empty());
             Side {
                 key: *key,
                 path: own.unwrap_or_else(resident),
@@ -1641,8 +1643,7 @@ impl Judged<'_> {
                 moves: moves(&key),
                 rival: item.rivals.contains(key),
                 owned: self.side(key, met, told.get(key)).1,
-                empty: self.space(key).is_some_and(|space| space.units.is_empty()),
-                label,
+                label: label.filter(|_| !empty),
             }
         };
         item.subjects.iter().chain(item.met.keys()).chain(around).map(side).collect()
@@ -1821,10 +1822,7 @@ impl Judged<'_> {
         fields.push(("place", at));
         fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
-        if let Some(space) = item.subjects.iter().find_map(|key| self.space(key)) {
-            fields.push(("openings", json_u64(space.openings.len() as u64)));
-            fields.push(("opening_files", json_u64(space.files() as u64)));
-        }
+        fields.extend(self.opened(item));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
             let first = first.map(|at| place(Some(at), None, &self.root, texts)).collect();
