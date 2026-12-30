@@ -316,6 +316,9 @@ fn verify(
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
     verify_cmd::push_declared_world(&mut worker.args, input.plan);
+    if input.transform.kind == TransformKind::Rename {
+        worker.args.push("--rename-request".into());
+    }
     let diagnostics = verify_cmd::diagnostic_dir(
         store,
         &mut worker.args,
@@ -944,11 +947,11 @@ pub(crate) fn main(
 }
 
 /// The premise of the fresh-name rule (`spec/landed/verify/WP-948.md`): the
-/// run is one rename request, of an entity or an overload set, and exempts no
-/// key and no token.
+/// run is one rename request, of an entity, an overload set or a namespace, and
+/// exempts no key and no token.
 fn one_rename(kind: TransformKind, declared: &Declared) -> bool {
     kind == TransformKind::Rename
-        && slip_model::fresh_name::one_new_name(declared.rules()).is_some()
+        && slip_model::fresh_name::one_new_name(declared.rules(), true).is_some()
         && declared.changed().is_empty()
         && declared.tokens().is_empty()
 }

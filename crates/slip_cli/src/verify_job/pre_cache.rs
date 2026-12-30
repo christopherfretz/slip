@@ -272,6 +272,7 @@ mod tests {
                 declared,
                 image: Image::identity(),
                 moved: None,
+                rename_request: false,
                 outcome_digest: false,
                 spelling_query: crate::args::SpellingQuery::Off,
                 symbols: None,

@@ -148,7 +148,7 @@ use slip_kiln::written::{self, AdlSetId, DependentName, Instance as Row, Lookup,
 use slip_model::edits::{Instance, KeyId, Reason, Report, Severity};
 use slip_model::transform::Dependent;
 
-use super::{CTX_LIMIT, Ctx, Written, decls};
+use super::{CTX_LIMIT, Ctx, Written, decls, less};
 
 /// Maximum AST nodes visited when searching one specialisation for the
 /// rebuilt expression of a dependent member or qualified name.
@@ -165,6 +165,21 @@ const UNPEEL_LIMIT: u32 = 32;
 pub(crate) fn claim_all(ctx: &mut Ctx<'_, '_, '_>) {
     let names = written::dependent_names(ctx.unit);
     if names.is_empty() {
+        return;
+    }
+    // No dependent name denotes a namespace, in no instantiation: a class has
+    // no namespace for a member, and a lookup by the arguments of a call finds
+    // functions (WP-998). What the namespace is called still decides how
+    // `t.A < x` is read ([`less`]), so such a name is not decided.
+    if ctx.asks_for_namespaces() {
+        let undecided = less::members_before_less(ctx.unit.ast(), ctx.old);
+        for name in &names {
+            if undecided.contains(&name.name.lo) {
+                ctx.claims.unresolved(&ctx.sites, name.name);
+            } else {
+                ctx.claims.keep(&ctx.sites, name.name);
+            }
+        }
         return;
     }
     let rows = written::instances(ctx.unit);

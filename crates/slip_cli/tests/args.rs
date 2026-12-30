@@ -212,6 +212,7 @@ fn s8_4_worker_options() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: 3,
             worker_stack: 16 << 20,
             findings: DEFAULT_FINDINGS,
@@ -241,6 +242,7 @@ fn s8_4_worker_options() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: DEFAULT_FINDINGS,
@@ -274,6 +276,7 @@ fn s8_4_worker_findings_and_locate() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: 2,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 3,
@@ -303,6 +306,7 @@ fn s8_4_worker_findings_and_locate() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 0,

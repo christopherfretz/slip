@@ -1551,6 +1551,9 @@ impl Check<'_, '_> {
                     }
                     // The enumeration of a `using enum` is a resolved name like
                     // any other: what is written there is a reference to it (WP-998).
+                    // This arm is for any other using-declaration, and no input is
+                    // known that reaches it: `using_around` answers for the pieces
+                    // of its qualifier, above (WP-998).
                     Role::UsingDecl if !self.is_using_enum(r) => {
                         let Some(u) = self.using_of(r, referent)? else { return Err(None) };
                         let found: Vec<DeclId> = ast.using_shadows(u).collect();

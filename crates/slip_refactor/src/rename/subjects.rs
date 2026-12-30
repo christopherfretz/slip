@@ -13,7 +13,7 @@ use slip_kiln::written::{self, DeclNameKind, Role as RefRole, WrittenRef};
 use slip_model::edits::{KeyId, Link, Role, Subject, subject_flags};
 use slip_model::keys::Rule;
 
-use super::{CTX_LIMIT, Ctx, decls};
+use super::{CTX_LIMIT, Ctx, decls, less};
 
 /// One subject.
 #[derive(Debug)]
@@ -248,14 +248,18 @@ pub(crate) fn flag_unnamed_class_places(ctx: &mut Ctx<'_, '_, '_>) {
 ///   sees, hides the renamed member);
 /// - a macro named like the new name, defined anywhere in the unit
 ///   (`Unit::pp_record`; `run` refuses a unit parsed without it): every
-///   subject.
+///   subject;
+/// - for a namespace, a member of that name before `<` in a template
+///   ([`less`]): a namespace of the new name can change how it is read.
 ///
 /// A local or a template parameter named like the new name in a function
 /// that uses the subject is not `name_taken`: the spelled-entity check of
 /// the verifier is the guard there (§9.5).
 pub(crate) fn flag_name_taken(ctx: &mut Ctx<'_, '_, '_>) {
     let ast = ctx.unit.ast();
-    if macro_named(ctx.unit, ctx.new) {
+    if macro_named(ctx.unit, ctx.new)
+        || (ctx.asks_for_namespaces() && !less::members_before_less(ast, ctx.new).is_empty())
+    {
         for (id, _) in ctx.subjects.entities() {
             ctx.subjects.flag(id, subject_flags::NAME_TAKEN);
         }

@@ -21,7 +21,7 @@ fn facts_with(text: &str, std: &str, extra: &Extra<'_>) -> FreshName {
     let snippet = Snippet { files: &files, main: "t.cpp", include: &[], std };
     parse_with_tables(&snippet, extra, |p: &Parsed<'_>| {
         let written = |_: &[u8], lo: u64, hi: u64| wrote.contains(&(lo, hi));
-        facts(p.unit(), &Rename { was: "A", now: "B", wrote: &written })
+        facts(p.unit(), &Rename { was: "A", now: "B", namespace: false, wrote: &written })
     })
     .unwrap()
 }
@@ -35,7 +35,7 @@ fn of(text: &str) -> FreshName {
 fn named(files: &[(&str, &str)], was: &str, now: &str, extra: &Extra<'_>) -> FreshName {
     let main = files.last().unwrap().0;
     let snippet = Snippet { files, main, include: &["inc"], std: "c++20" };
-    let rename = Rename { was, now, wrote: &|_, _, _| false };
+    let rename = Rename { was, now, namespace: false, wrote: &|_, _, _| false };
     parse_with_tables(&snippet, extra, |p| facts(p.unit(), &rename)).unwrap()
 }
 
@@ -66,7 +66,7 @@ fn wp957_n3_a_name_with_a_fixed_meaning() {
     let n3 = |was: &str, now: &str, std: &str| {
         let files = [("t.cpp", "int x;\n")];
         let snippet = Snippet { files: &files, main: "t.cpp", include: &[], std };
-        let rename = Rename { was, now, wrote: &|_, _, _| false };
+        let rename = Rename { was, now, namespace: false, wrote: &|_, _, _| false };
         parse_with_tables(&snippet, &Extra::default(), |p| facts(p.unit(), &rename)).unwrap().n3
     };
     let why = "the front end has a fixed meaning for it: ";
@@ -130,7 +130,7 @@ fn wp948_n1_a_pasted_name() {
     let files = [("t.cpp", text)];
     let snippet = Snippet { files: &files, main: "t.cpp", include: &[], std: "c++20" };
     let named = |was: &str, now: &str| {
-        let rename = Rename { was, now, wrote: &|_, _, _| false };
+        let rename = Rename { was, now, namespace: false, wrote: &|_, _, _| false };
         parse_with_tables(&snippet, &Extra::default(), |p| facts(p.unit(), &rename)).unwrap()
     };
     let f = named("A", "B2");
@@ -233,7 +233,7 @@ fn wp948_records_a_unit_the_rule_does_not_cover() {
     let files = [("t.cpp", "int x;\n")];
     let snippet = Snippet { files: &files, main: "t.cpp", include: &[], std: "c++20" };
     let f = parse_with(&snippet, &Extra::default(), |p| {
-        facts(p.unit(), &Rename { was: "A", now: "B", wrote: &|_, _, _| true })
+        facts(p.unit(), &Rename { was: "A", now: "B", namespace: false, wrote: &|_, _, _| true })
     })
     .unwrap();
     assert_eq!(f.records.state, FreshState::Fails, "{f:#?}");
