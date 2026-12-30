@@ -46,11 +46,11 @@ use slip_model::{
 use crate::admission::{self, Admission, Decision, JobKey, Pick};
 use crate::jobserver::{self, Token};
 use crate::process::{self, Child, Io, Killed, Limits, Sampler};
-use crate::signals;
 use crate::store::{Store, StoreError};
 use crate::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
 };
+use crate::{progress, signals};
 
 /// `--observer-timeout` by default (§5.4).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
@@ -352,6 +352,8 @@ struct Attempt {
     log: PathBuf,
     /// How it ends, once the coordinator knows and waits for the process.
     ending: Option<Ending>,
+    /// What the run says of it (`crate::progress`).
+    said: progress::Job,
 }
 
 #[derive(Debug, Clone)]
@@ -418,6 +420,11 @@ struct Coordinator<'a> {
     request: Option<jobserver::Request>,
     running: usize,
     cancelled: bool,
+    /// What the command's run is told, if there is one.
+    progress: progress::Jobs,
+    /// Since when no pending job fits in the memory budget beside those that
+    /// run, and how many do.
+    no_room: Option<(Instant, usize)>,
 
     t0: Instant,
     started_unix_ns: u64,
@@ -539,6 +546,8 @@ pub fn run_with(
         request: None,
         running: 0,
         cancelled: false,
+        progress: progress::jobs(),
+        no_room: None,
         t0,
         started_unix_ns,
         records: Vec::new(),
@@ -575,6 +584,13 @@ fn ns(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
+fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Map => "map",
+        Phase::Verify => "verify",
+    }
+}
+
 impl Coordinator<'_> {
     fn is_cancelled(&self) -> bool {
         self.cancelled || signals::interrupted().is_some()
@@ -588,6 +604,7 @@ impl Coordinator<'_> {
             }
             self.close_idle_workers();
             self.maybe_request();
+            self.note_wait();
             if self.admission.pending_len() == 0 && self.running == 0 && self.workers.is_empty() {
                 return Ok(());
             }
@@ -666,6 +683,26 @@ impl Coordinator<'_> {
         }));
     }
 
+    /// Says how long the pool waited for memory. [`Self::maybe_request`] has just
+    /// asked for a token if any job could start.
+    fn note_wait(&mut self) {
+        let waits = self.request.is_none()
+            && self.running < self.jobs
+            && self.admission.pending_len() != 0
+            && !self.is_cancelled();
+        match self.no_room {
+            None if waits => self.no_room = Some((Instant::now(), self.running)),
+            Some((since, running)) if !waits => {
+                self.no_room = None;
+                self.progress.note(|| {
+                    let took = since.elapsed().as_secs_f64();
+                    format!("waited {took:.1} s for the memory budget, {running} running")
+                });
+            }
+            _ => {}
+        }
+    }
+
     /// Starts `pick` on an idle worker, or a new one, holding `token`.
     fn start(&mut self, pick: Pick, token: Token) -> Result<(), PoolError> {
         let key = pick.job;
@@ -697,6 +734,7 @@ impl Coordinator<'_> {
             first: true,
             log,
             ending: None,
+            said: self.progress.begin(phase_name(self.phase), &observer.main.path),
         };
         self.running += 1;
         self.workers_max = self.workers_max.max(self.running as u64);
@@ -1149,6 +1187,19 @@ impl Coordinator<'_> {
             record.shard = Some(self.write_failed(key, &message)?);
             self.state[key].status = Some((Status::Failed, first_line(clip_message(&message))));
         }
+        let state = &self.state[key];
+        a.said.end(state.status.is_some(), || {
+            let end = match &state.status {
+                Some((status, _)) if record.end == End::Completed => status.name().to_owned(),
+                Some((status, _)) => format!("{}, {}", record.end.name(), status.name()),
+                None => format!("{}, runs again", record.end.name()),
+            };
+            format!(
+                "cpu {:.1} s, peak {} MiB, {end}",
+                Duration::from_nanos(record.cpu_ns).as_secs_f64(),
+                record.peak_rss >> 20
+            )
+        });
         self.records.push(record);
         self.admission.finished(key, retry);
         drop(a.token);

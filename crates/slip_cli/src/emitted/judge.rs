@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use slip_exec::jobserver::Pool;
 use slip_exec::process::Limits;
+use slip_exec::progress;
 use slip_exec::worker::children_cpu_ns;
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
@@ -310,6 +311,16 @@ fn refused(no: impl Into<NoSide>) -> Answer {
     let NoSide { why, rejected, failed } = no.into();
     let (differs, strings) = (false, false);
     Answer::Refused { why, first, movers, nameless, symbols, differs, rejected, failed, strings }
+}
+
+/// What the log of a run says of an answer.
+fn outcome(answer: &Answer) -> String {
+    match answer {
+        Answer::Same(_) => "equal".to_owned(),
+        Answer::NotCompiled { .. } => "not compiled".to_owned(),
+        Answer::Refused { why, differs: true, .. } => format!("differs: {why}"),
+        Answer::Refused { why, .. } => format!("not compared: {why}"),
+    }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -617,6 +628,7 @@ impl Judge {
         self.timed(|| self.compare_each(readers, changed, near, known))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn compare_each(
         &self,
         readers: &[Reader<'_>],
@@ -626,10 +638,17 @@ impl Judge {
     ) -> io::Result<(BTreeMap<Digest, Answer>, ByOrder)> {
         let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
         let answers = Mutex::new(BTreeMap::new());
-        let answer = |id, answer| {
+        let correct = |id, answer| {
             answers.lock().unwrap_or_else(PoisonError::into_inner).insert(id, answer);
         };
         let open: Mutex<Vec<Compiled<'_>>> = Mutex::default();
+        progress::next("compiled comparison");
+        progress::begin("compiled comparison #", readers.len(), "readers");
+        let (jobs, done) = (progress::jobs(), progress::counter());
+        let answer = |id, said| {
+            done.add();
+            correct(id, said);
+        };
         self.each(readers, |reader, _| {
             let id = reader.observer.id;
             let Some(inputs) = &reader.inputs else {
@@ -648,6 +667,8 @@ impl Judge {
                 let all = read.iter().flat_map(|read| read.iter()).chain(inputs).cloned();
                 let all: BTreeSet<PathBuf> = all.collect();
                 open.lock().unwrap_or_else(PoisonError::into_inner).push((reader, inputs, all));
+            } else {
+                done.add();
             }
         });
         let open = open.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -656,27 +677,43 @@ impl Judge {
             let dirs: BTreeSet<_> =
                 open.iter().flat_map(|(reader, _, all)| near(reader.observer, all)).collect();
             let laid = Laid::new(self.dir.join("image"), changed, dirs)?;
+            // An answer that a reader has only after its job, or instead of that one.
+            let later = |id: Digest, said: &Answer| {
+                let mut readers = open.iter().map(|(reader, ..)| reader.observer);
+                jobs.note(|| {
+                    let main = readers.find(|o| o.id == id).map(|o| o.main.path.as_slice());
+                    let main = String::from_utf8_lossy(main.unwrap_or_default());
+                    format!("compile {main}, in the end: {}", outcome(said))
+                });
+            };
             let waiting = Mutex::new(Vec::new());
             let own = Mutex::new(BTreeMap::new());
             let seen = Mutex::new(Seen::default());
             self.each(&open, |compiled, peak| {
                 let (reader, front_end, all) = compiled;
                 let (id, image) = (reader.observer.id, laid.of(all));
-                match self.one(reader.observer, &image, front_end, known, (peak, &seen)) {
+                let job = jobs.begin("compile", &reader.observer.main.path);
+                let said = match self.one(reader.observer, &image, front_end, known, (peak, &seen))
+                {
                     Ok((said, left)) => {
                         if let Some(left) = left {
                             own.lock().unwrap_or_else(PoisonError::into_inner).insert(id, left);
                         }
                         match said {
-                            One::Said(said) => answer(id, said),
-                            One::Waits(waits) => waiting
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .push((compiled, waits)),
+                            One::Said(said) => said,
+                            One::Waits(waits) => {
+                                waiting
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .push((compiled, waits));
+                                return job.end(false, || "needs two more compiles".to_owned());
+                            }
                         }
                     }
-                    Err(no) => answer(id, refused(no)),
-                }
+                    Err(no) => refused(no),
+                };
+                job.end(false, || outcome(&said));
+                answer(id, said);
             });
             let mut own = own.into_inner().unwrap_or_else(PoisonError::into_inner);
             let waiting = waiting.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -684,6 +721,7 @@ impl Judge {
                 if let Some(own) = own.get_mut(&id) {
                     own.equal = matches!(said, Answer::Same(_));
                 }
+                later(id, &said);
                 answer(id, said);
             }
             let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -710,7 +748,9 @@ impl Judge {
                 // They are of other names, which says nothing of what they define.
                 let symbols = SymbolList::unknown(&nameless, &symbol);
                 let near = (movers, nameless);
-                answer(id, Answer::compared(why.to_owned(), symbol, near, symbols, true));
+                let said = Answer::compared(why.to_owned(), symbol, near, symbols, true);
+                later(id, &said);
+                correct(id, said);
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
@@ -718,7 +758,9 @@ impl Judge {
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
                 let symbols = SymbolList::unknown(&guess.nameless, guess.first);
                 let (first, near) = (guess.first.to_owned(), (guess.movers, guess.nameless));
-                answer(id, Answer::compared(why, first, near, symbols, false));
+                let said = Answer::compared(why, first, near, symbols, false);
+                later(id, &said);
+                correct(id, said);
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;
