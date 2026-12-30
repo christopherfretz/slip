@@ -704,15 +704,6 @@ impl Report {
         self.migration_unplaced.clone()
     }
 
-    /// The overlay files each reader read with its bound post-image content.
-    pub fn migration_post_files(&self) -> BTreeMap<Digest, BTreeSet<usize>> {
-        self.migration_observers
-            .iter()
-            .flat_map(BTreeMap::values)
-            .map(|row| (row.id, row.post_files.clone()))
-            .collect()
-    }
-
     /// Collect the validated states needed for D-1, before adding observers.
     ///
     /// # Panics

@@ -1440,7 +1440,7 @@ impl Projection {
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
-        if complete && self.keep_unwritten(basis, first_id, context.table, driver)? {
+        if complete && self.keep_unwritten(basis, first_id, context.table)? {
             self.trace.refutations = refutations;
             let pins = Pins::Add(self.pins.clone());
             return Ok(self.plan_again((basis.round, basis_id, 0), counts, judges, pins));
@@ -1633,12 +1633,9 @@ impl Projection {
                 basis.publish(&set, id)?;
                 winning_holds = holds;
                 winner = Some(Winner {
-                    carried: None,
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),
-                    sites: choices.into_iter().collect(),
-                    rejected: None,
                 });
                 stop = if unchanged { "base_verified" } else { "refusal_free" };
                 break;

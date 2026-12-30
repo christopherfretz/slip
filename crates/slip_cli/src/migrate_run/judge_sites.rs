@@ -5,12 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::spelling::Requirement;
 use slip_model::edits::{Piece, Place, Stance, tiers};
-use slip_model::editset::{Cause, EditSet};
+use slip_model::editset::EditSet;
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
 use slip_model::transform::is_file_path;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Observer, Shard};
-use slip_reduce::ClaimAlternative;
 use slip_refactor::relocate::requalify::recheck::{DefinitionSite, Failure as RecheckFailure};
 use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
@@ -254,22 +253,6 @@ impl Offers {
         }
     }
 
-    /// Drops the readers the publication gate froze (`withheld`): reduce
-    /// reads their map shards as unparsed, so they claim nothing and have no
-    /// checked shard to take an alternative from. As in the ordinary set,
-    /// the other readers of a site decide it without them, and verify still
-    /// reads the frozen readers' images. A withheld reader's offer left a
-    /// site's alternative naming a shard reduce does not read, which it
-    /// refuses (WP-250, WP-292).
-    pub fn withhold(&mut self, withheld: &BTreeSet<Digest>) {
-        for readers in self.readers.values_mut() {
-            readers.retain(|reader| !withheld.contains(reader));
-        }
-        for offers in self.by_site.values_mut() {
-            offers.retain(|observer, _| !withheld.contains(observer));
-        }
-    }
-
     pub fn add(&mut self, shard: &Shard, id: Digest, raw: &[u8]) -> Result<(), String> {
         let (Some(inputs), Some(edits)) = (&shard.inputs, &shard.edits) else {
             return Err("judge offers have no map inputs or claims".into());
@@ -310,95 +293,12 @@ impl Offers {
         }
         Ok(())
     }
-
-    pub fn choices(
-        &self,
-        observed: &BTreeSet<Digest>,
-        ordinary: &EditSet,
-    ) -> (BTreeMap<Site, Choice<'_>>, u64) {
-        let divergent: BTreeSet<_> = ordinary
-            .refusals
-            .iter()
-            .filter(|r| r.cause == Cause::Divergent && r.macro_site.is_none())
-            .filter_map(|r| {
-                let file = ordinary.files.get(usize::try_from(r.file?).ok()?)?;
-                Some((file, u32::try_from(r.lo).ok()?, u32::try_from(r.hi).ok()?))
-            })
-            .collect();
-        let mut offered_refusals = 0;
-        let choices = self
-            .by_site
-            .iter()
-            .filter_map(|(site, offers)| {
-                let readers = self.readers.get(&site.file.path)?;
-                let declined = offers.values().any(|offer| offer.original == Stance::Refuse)
-                    || divergent.contains(&(&site.file, site.lo, site.hi));
-                if !declined {
-                    return None;
-                }
-                offered_refusals += 1;
-                if readers.iter().any(|reader| !observed.contains(reader)) {
-                    return None;
-                }
-                let joined = choose(readers, offers, None, &[])?;
-                Some((site.clone(), Choice { joined, readers, offers, tried: Vec::new() }))
-            })
-            .collect();
-        (choices, offered_refusals)
-    }
-
-    pub fn alternatives(
-        &self,
-        choices: &BTreeMap<Site, Choice<'_>>,
-    ) -> BTreeMap<Digest, Vec<ClaimAlternative>> {
-        let mut out: BTreeMap<Digest, Vec<ClaimAlternative>> = BTreeMap::new();
-        for (site, choice) in choices {
-            let replacement = match choice.joined.action {
-                JudgeAction::Keep => None,
-                JudgeAction::Replace(text) => Some(text.clone()),
-            };
-            for &observer in choice.joined.readings.keys() {
-                out.entry(observer).or_default().push(ClaimAlternative {
-                    shard: self.shards[&observer],
-                    file: site.file.clone(),
-                    lo: u64::from(site.lo),
-                    hi: u64::from(site.hi),
-                    original: choice.offers[&observer].original,
-                    replacement: replacement.clone(),
-                });
-            }
-        }
-        out
-    }
 }
 
 #[derive(Clone)]
 pub(super) struct Choice<'a> {
     pub joined: Joined<'a>,
-    readers: &'a BTreeSet<Digest>,
     offers: &'a BTreeMap<Digest, Offer>,
-    tried: Vec<JudgeAction>,
-}
-
-impl Choice<'_> {
-    /// Return whether this site still has a candidate. A diagnosis at a
-    /// different site does not consume this site's current spelling.
-    pub fn review(&mut self, answer: SiteAnswer) -> bool {
-        if matches!(answer, SiteAnswer::Blinded | SiteAnswer::Confirmed) {
-            return true;
-        }
-        self.tried.push(self.joined.action.clone());
-        let Some(joined) = choose(self.readers, self.offers, Some(self.joined.rung), &self.tried)
-        else {
-            return false;
-        };
-        self.joined = joined;
-        true
-    }
-
-    pub fn plan_certified(&self) -> bool {
-        self.joined.readings.values().all(|reading| reading.certified)
-    }
 }
 
 pub(super) fn place(set: &EditSet, site: &Site) -> Option<Place> {
@@ -583,57 +483,8 @@ pub(super) fn bind(
 
 #[derive(Clone)]
 pub(super) struct Joined<'a> {
-    pub rung: JudgeRung,
     pub action: &'a JudgeAction,
     pub readings: BTreeMap<Digest, &'a Candidate>,
-}
-
-/// Choose from the intersection of the complete set of reader offers.
-pub(super) fn choose<'a>(
-    readers: &BTreeSet<Digest>,
-    offers: &'a BTreeMap<Digest, Offer>,
-    after: Option<JudgeRung>,
-    tried: &[JudgeAction],
-) -> Option<Joined<'a>> {
-    if readers.is_empty()
-        || readers.len() != offers.len()
-        || readers.iter().any(|id| !offers.contains_key(id))
-    {
-        return None;
-    }
-    let action_bytes = |action: &'a JudgeAction| match action {
-        JudgeAction::Keep => &[][..],
-        JudgeAction::Replace(bytes) => bytes.as_slice(),
-    };
-    // A reader can certify the same bytes at a lower rung than another.
-    // Use the highest of their required rungs for the physical action.
-    offers
-        .values()
-        .next()?
-        .candidates
-        .iter()
-        .filter(|c| !tried.contains(&c.action))
-        .filter_map(|candidate| {
-            let readings: BTreeMap<_, _> = offers
-                .iter()
-                .map(|(&id, offer)| {
-                    let reading = offer
-                        .candidates
-                        .iter()
-                        .find(|c| c.rung >= offer.start && c.action == candidate.action)?;
-                    Some((id, reading))
-                })
-                .collect::<Option<_>>()?;
-            let rung = readings.values().map(|c| c.rung).max()?;
-            after.is_none_or(|after| rung > after).then_some(Joined {
-                rung,
-                action: &candidate.action,
-                readings,
-            })
-        })
-        .min_by(|a, b| {
-            a.rung.cmp(&b.rung).then_with(|| action_bytes(a.action).cmp(action_bytes(b.action)))
-        })
 }
 
 // WP-463. The map has already checked each offer against its claim and
@@ -835,7 +686,9 @@ impl Offers {
         let mut result = BTreeMap::new();
         for (site, action) in actions {
             let Some(offers) = self.by_site.get(site) else { continue };
-            let Some(readers) = self.readers.get(&site.file.path) else { continue };
+            if !self.readers.contains_key(&site.file.path) {
+                continue;
+            }
             // decode requires a common expected binding across a reader's
             // rungs, including when that reader did not suggest this text.
             let unkeyed = self.unkeyed.get(site);
@@ -844,8 +697,8 @@ impl Offers {
                 .filter(|&(id, _)| !unkeyed.is_some_and(|readers| readers.contains_key(id)))
                 .filter_map(|(&id, offer)| offer.candidates.first().map(|c| (id, c)))
                 .collect();
-            let joined = Joined { rung: JudgeRung::Keep, action, readings };
-            result.insert(site.clone(), Choice { joined, readers, offers, tried: Vec::new() });
+            let joined = Joined { action, readings };
+            result.insert(site.clone(), Choice { joined, offers });
         }
         result
     }
@@ -1196,7 +1049,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn header_ladder_requires_one_action_for_every_reader() {
+    fn a_header_site_offers_each_reader_its_own_binding() {
         use JudgeRung::{Full, Relative, Reroot, Rooted};
         use slip_refactor::relocate::requalify::ContestTally;
 
@@ -1229,8 +1082,7 @@ pub(super) mod tests {
             (b, offer(b, Relative, &[(Relative, b"m::x"), (Full, b"to::x"), (Rooted, b"::to::x")])),
         ]);
         let readers = BTreeSet::from([a, b]);
-        // WP-463 has no common-action requirement. The old driver below
-        // must still pick the common text when the switch is absent.
+        // A reader's own first rung is the one that is tried (WP-463).
         let mut union = Offers::default();
         union.by_site.insert(site.clone(), offers.clone());
         union.readers.insert(site.file.path.clone(), readers.clone());
@@ -1241,95 +1093,6 @@ pub(super) mod tests {
         assert_eq!(first.action, &JudgeAction::Replace(b"n::x".to_vec()));
         assert_eq!(first.readings[&a].expected.key, a);
         assert_eq!(first.readings[&b].expected.key, b);
-        let joined = choose(&readers, &offers, None, &[]).unwrap();
-        assert_eq!(joined.rung, Full);
-        assert_eq!(joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
-        assert_eq!(joined.readings[&a].expected.key, a);
-        assert_eq!(joined.readings[&a].rung, Relative);
-        assert_eq!(joined.readings[&b].expected.key, b);
-        assert_eq!(joined.readings[&b].rung, Full);
-        let mut choice = Choice { joined, readers: &readers, offers: &offers, tried: Vec::new() };
-        assert!(!choice.plan_certified());
-        let mut neighbour = choice.clone();
-        assert!(choice.review(SiteAnswer::Refuted));
-        assert!(neighbour.review(SiteAnswer::Blinded));
-        assert_eq!(neighbour.joined.rung, Full);
-        assert!(neighbour.review(SiteAnswer::Confirmed));
-        assert_eq!(neighbour.joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
-        assert_eq!(choice.joined.rung, Rooted);
-        assert!(choice.plan_certified());
-        assert!(!choice.review(SiteAnswer::Refuted));
-        assert!(choose(&BTreeSet::from([a, b, Digest([4; 32])]), &offers, None, &[]).is_none());
-    }
-
-    /// A reader the publication gate froze is withheld from reduce, so it
-    /// is no reader of the judge's sites and has no alternative: the site
-    /// of a header it shares with a live reader is judged by that reader
-    /// alone, and a site only frozen readers read is not judged.
-    #[test]
-    fn a_withheld_reader_neither_reads_nor_offers() {
-        let (frozen, live) = (Digest([1; 32]), Digest([2; 32]));
-        let site = |path: &[u8]| Site {
-            file: FileRef { path: path.to_vec(), size: 8, content: Digest([3; 32]) },
-            lo: 1,
-            hi: 2,
-        };
-        let (shared, own) = (site(b"/src/header.h"), site(b"/src/frozen.cpp"));
-        let offer = |site: &Site, key| Offer {
-            site: site.clone(),
-            original: Stance::Refuse,
-            start: JudgeRung::Rooted,
-            candidates: vec![Candidate {
-                rung: JudgeRung::Rooted,
-                action: JudgeAction::Replace(b"::to::x".to_vec()),
-                expected: ExpectedBinding {
-                    key,
-                    requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
-                },
-                certified: true,
-            }],
-        };
-        let mut offers = Offers::default();
-        let mut read = |site: &Site, observer: Digest| {
-            offers.readers.entry(site.file.path.clone()).or_default().insert(observer);
-            offers.shards.insert(observer, Digest([observer.0[0] + 10; 32]));
-            offers.by_site.entry(site.clone()).or_default().insert(observer, offer(site, observer));
-        };
-        read(&shared, frozen);
-        read(&shared, live);
-        read(&own, frozen);
-        let observed = BTreeSet::from([frozen, live]);
-        let ordinary = EditSet::from_json(
-            &slip_model::json::parse(include_bytes!(
-                "../../../slip_model/tests/golden/editset.json"
-            ))
-            .unwrap(),
-        )
-        .unwrap();
-        // Each observer named by an alternative, with the sites it names.
-        let named = |offers: &Offers| -> Vec<(Digest, Vec<Vec<u8>>)> {
-            let (choices, _) = offers.choices(&observed, &ordinary);
-            offers
-                .alternatives(&choices)
-                .into_iter()
-                .map(|(observer, alts)| (observer, alts.into_iter().map(|a| a.file.path).collect()))
-                .collect()
-        };
-        let paths = |sites: &[&Site]| sites.iter().map(|s| s.file.path.clone()).collect::<Vec<_>>();
-        assert_eq!(named(&offers), [(frozen, paths(&[&own, &shared])), (live, paths(&[&shared]))]);
-        let offered = |offers: &Offers| offers.choices(&observed, &ordinary).1;
-        assert_eq!(offered(&offers), 2);
-        offers.withhold(&BTreeSet::new());
-        assert_eq!(named(&offers).len(), 2);
-        offers.withhold(&BTreeSet::from([frozen]));
-        // The live reader still decides the shared site; the frozen reader's
-        // own site is no offered refusal.
-        assert_eq!(named(&offers), [(live, paths(&[&shared]))]);
-        assert_eq!(offered(&offers), 1);
-        // Every reader withheld: no site is left to judge.
-        offers.withhold(&BTreeSet::from([live]));
-        assert!(named(&offers).is_empty());
-        assert_eq!(offered(&offers), 0);
     }
 
     fn verified_reader(
@@ -1437,7 +1200,7 @@ pub(super) mod tests {
         clippy::too_many_lines,
         reason = "keeps the header, its offer, and both reader inputs together"
     )]
-    fn wp438_a_plan_certificate_cannot_cover_an_unjoined_judged_reader() {
+    fn wp438_a_reader_without_an_offer_leaves_the_site_unobserved() {
         use super::super::judge::Pass;
         use slip_model::Status;
         use slip_model::declared::Declared;
@@ -1467,10 +1230,6 @@ pub(super) mod tests {
                 }],
             },
         )]);
-        let joined = choose(&readers, &offers, None, &[]).unwrap();
-        let choice = Choice { joined, readers: &readers, offers: &offers, tried: vec![] };
-        assert!(choice.plan_certified());
-
         let declared = Declared::none();
         let header = Header {
             plan,
@@ -1531,25 +1290,6 @@ pub(super) mod tests {
         assert!(checked.parsed_readers.contains(&b));
         assert_eq!(checked.observers[1].observer, b);
         assert_eq!(checked.observers[1].reasons, BTreeSet::from([MigrationReason::SiteUnobserved]));
-
-        let mut pass = Pass {
-            verify_cpu_ns: 0,
-            verify_round: 1,
-            overlay: image,
-            preview: false,
-            classes: BTreeMap::new(),
-            plan: 0,
-            post: 0,
-            refuted: 0,
-            unobserved: 0,
-            blinded: 0,
-            unattributed: BTreeSet::new(),
-        };
-        assert!(!pass.record_site(&site, checked.sites[0], &choice, &checked.observers));
-        assert_eq!((pass.plan, pass.post, pass.unobserved), (0, 0, 1));
-        assert!(!pass.accepted(true));
-        let mut choice = choice;
-        assert!(!choice.review(SiteAnswer::Unobserved));
     }
 
     #[test]
