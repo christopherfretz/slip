@@ -328,3 +328,69 @@ command. Every standard error stream was empty.
 | `clang/lib/AST/ASTContext.cpp` | Control | 0 | 0 |
 | `clang/lib/Basic/Diagnostic.cpp` | Control | 0 | 0 |
 | `clang/lib/Basic/SourceManager.cpp` | Control | 0 | 0 |
+
+### Final release surveys
+
+The two comparisons below use the original base `60cbf58e9be4`
+and the previous proposal (P2) `d6bdebb923da` against the final head
+`68fb505c3414`. Each column gives **equal / different** unit counts
+out of 168. The base and final surveys ran from fresh stores on the
+same rung-2 inputs. P2 is the saved survey above. The same local
+capture took the identity outcome after each round-zero walk in all
+three builds. The comparison used the full byte strings, paired by
+main file, with the build-specific header counted separately.
+
+| Component | Base to final | P2 to final |
+|---|---:|---:|
+| Configuration header | 0 / 168 | 0 / 168 |
+| Everything after that header | 162 / 6 | 45 / 123 |
+| Unit items | 168 / 0 | 168 / 0 |
+| Initialization order | 168 / 0 | 168 / 0 |
+| Declaration sequence | 163 / 5 | 154 / 14 |
+| Order effects, including unknown states | 168 / 0 | 168 / 0 |
+| Keyed and unkeyed entity rows | 167 / 1 | 53 / 115 |
+
+**Declaration sequence changes against base**
+
+- `src/clang/lib/Basic/CodeGenOptions.cpp`
+- `src/clang/lib/Format/FormatTokenLexer.cpp`
+- `src/clang/lib/Format/MacroExpander.cpp`
+- `src/clang/lib/Format/SortJavaScriptImports.cpp`
+- `src/clang/lib/Format/UnwrappedLineParser.cpp`
+
+**Declaration sequence changes against P2**
+
+- `src/clang/unittests/Format/BracesInserterTest.cpp`
+- `src/clang/unittests/Format/BracesRemoverTest.cpp`
+- `src/clang/unittests/Format/FormatTest.cpp`
+- `src/clang/unittests/Format/FormatTestCSharp.cpp`
+- `src/clang/unittests/Format/FormatTestComments.cpp`
+- `src/clang/unittests/Format/FormatTestJava.cpp`
+- `src/clang/unittests/Format/FormatTestMacroExpansion.cpp`
+- `src/clang/unittests/Format/FormatTestObjC.cpp`
+- `src/clang/unittests/Format/FormatTestTextProto.cpp`
+- `src/clang/unittests/Format/FormatTestVerilog.cpp`
+- `src/clang/unittests/Format/IntegerLiteralSeparatorTest.cpp`
+- `src/clang/unittests/Format/ObjCPropertyAttributeOrderFixerTest.cpp`
+- `src/clang/unittests/Format/QualifierFixerTest.cpp`
+- `src/clang/unittests/Format/SortIncludesTest.cpp`
+
+**Entity rows.** All 274,686 live rows matched the base byte for byte
+in their original order. The sole row difference against the base was in
+`src/clang/lib/Rewrite/HTMLRewrite.cpp`. Three non-live constructor rows
+were absent in the final capture, leaving 3,480,603 rows in total.
+The base recorded these three names and keys.
+
+| Name | Key |
+|---|---|
+| `std::__shared_ptr<clang::html::RelexRewriteCache, __gnu_cxx::_S_atomic>::__shared_ptr()` | `2d76612d2d5995aa583eef8ad66698f6` |
+| `std::shared_ptr<clang::html::RelexRewriteCache>::shared_ptr(std::nullptr_t)` | `9a51e3a45bf08cfa0037c44984c1551b` |
+| `std::shared_ptr<clang::html::RelexRewriteCache>::shared_ptr()` | `f4a1136d414f7e9345cd126a52c6c283` |
+
+Against P2 the final capture added 2,563 rows and preserved every P2 row
+in order. Of the additions, 2,557 were non-live. The six live additions
+were `std::_Optional_payload_base<long>::_M_engaged` in `FileManager.cpp`
+and `std::_Optional_payload_base<clang::format_clang::FormatStyle>::_M_engaged`
+in `BracesInserterTest.cpp`, `BracesRemoverTest.cpp`,
+`FormatTestMacroExpansion.cpp`, `IntegerLiteralSeparatorTest.cpp` and
+`ObjCPropertyAttributeOrderFixerTest.cpp`. All six also existed at base.
