@@ -50,6 +50,9 @@ const AROUND: usize = 12;
 /// The class and the kind of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
 const PLAN_KIND: &str = "unit_unknown";
+/// What an item of the class `plan` says in place of a step (WP-999).
+const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
+                       report it with the unit's name and the item's place";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -1827,7 +1830,8 @@ impl Judged<'_> {
         fields.extend(item.after.clone().map(|id| ("after", Value::Str(id))));
         let report = resolutions::to_file(class).then(|| {
             let at = item.row.at.is_some().then_some(&at);
-            report(item, at, witness.as_deref(), &tried)
+            let unit = item.subjects.first().filter(|_| class == PLAN);
+            report(item, (at, unit.and_then(|key| self.name(key))), witness.as_deref(), &tried)
         });
         let tried = tried.into_iter().map(|(text, kinds)| {
             let kinds = kinds.into_iter().map(Value::Str).collect();
@@ -2427,11 +2431,14 @@ fn symbols_text(count: u64, what: &str, first: &[String]) -> String {
 /// What to file with the owner of the tool about an item.
 fn report(
     item: &Item,
-    place: Option<&Value>,
+    (place, unit): (Option<&Value>, Option<String>),
     witness: Option<&str>,
     tried: &[(String, Vec<String>)],
 ) -> String {
     let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
+    if let Some(unit) = unit {
+        let _ = write!(out, "\nunit: {unit}");
+    }
     let at = |key: &str| place.and_then(|at| at.get(key));
     if let Some(file) = at("file").and_then(Value::as_str) {
         let _ = write!(out, "\nplace: {file}");
@@ -2441,6 +2448,10 @@ fn report(
     }
     let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
     let _ = write!(out, "\nsaid: {}", item.row.message);
+    if item.row.class == Class::Plan {
+        let _ = write!(out, "\n{NO_STEP}");
+        return out;
+    }
     for (text, kinds) in tried {
         let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
     }
@@ -2576,7 +2587,11 @@ fn words(list: &Value) -> String {
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();
         let room = LINES - lines.len();
         // The steps come before what is only near, and leave two lines at least.
-        let steps = steps(item, room.saturating_sub(2));
+        let steps = if word(item, "class") == PLAN {
+            vec![NO_STEP.to_owned()]
+        } else {
+            steps(item, room.saturating_sub(2))
+        };
         let room = room - steps.len();
         let all = entities.len() <= room && omitted == 0;
         let shown = if all { entities.len() } else { entities.len().min(room - 1) };
