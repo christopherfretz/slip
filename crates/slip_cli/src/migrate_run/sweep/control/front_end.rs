@@ -203,8 +203,14 @@ impl Engine<'_, '_> {
         let (survey, ladders) = (&self.p.survey, &self.p.ladders);
         let site = blame::spelling_site(survey, image, ladders, &self.movers);
         for reader in basis.selected {
-            let answers = basis.verified(round, reader.id)?.and_then(|s| s.spelling_answers);
-            for name in answers.into_iter().flat_map(|answers| answers.names) {
+            let Some(shard) = basis.verified(round, reader.id)? else { continue };
+            // What the comparison of a macro's expansions accepts after all is not refuted.
+            let failed = shard.spellings.as_ref().map(|section| &section.failed);
+            let still = |index| {
+                failed.is_none_or(|all| all.binary_search_by_key(&index, |f| f.index).is_ok())
+            };
+            let names = shard.spelling_answers.into_iter().flat_map(|answers| answers.names);
+            for name in names.filter(|name| still(name.index)) {
                 let place = match site(name.index) {
                     Some(at) => out.at.entry(at).or_default(),
                     None => {

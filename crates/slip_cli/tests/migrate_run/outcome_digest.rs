@@ -14,10 +14,11 @@ const CROSS: &str = "--cross-check-compiled";
 const OPEN_WORLD: &str = "open world";
 const STANDARD: &str = "c++20";
 /// A function that moves and one that calls it.
-const CALL: &str = "namespace legacy { inline int g() { return 7; } }
+pub(super) const CALL: &str = "namespace legacy { inline int g() { return 7; } }
 int main() { return legacy::g() - 7; }\n";
 /// The same with a class.
-const CLASS: &str = "namespace legacy { struct S { int v; }; inline int g() { return 7; } }
+pub(super) const CLASS: &str =
+    "namespace legacy { struct S { int v; }; inline int g() { return 7; } }
 int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }\n";
 /// The front end can key the unnamed member type by its ordinal in S.
 const UNNAMED_MEMBER: &str =
