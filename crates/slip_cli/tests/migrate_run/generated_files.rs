@@ -47,7 +47,7 @@ impl Case<'_> {
                 fs::write(path, text.replace('@', &at)).unwrap();
             }
         }
-        let argv = |(file, flags): &(&str, &[&str])| -> Vec<String> {
+        let words_of = |(file, flags): &(&str, &[&str])| -> Vec<String> {
             let flags = flags.iter().map(|f| f.replace('@', &at));
             ["-std=c++20".to_owned(), format!("-I{at}/src"), format!("-I{at}/gen")]
                 .into_iter()
@@ -57,7 +57,7 @@ impl Case<'_> {
         };
         let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
         let entries = self.units.iter().map(|unit| {
-            let words = [vec![compiler.clone(), "-c".to_owned()], argv(unit)].concat();
+            let words = [vec![compiler.clone(), "-c".to_owned()], words_of(unit)].concat();
             let words: Vec<_> = words.iter().map(|w| format!("\"{w}\"")).collect();
             format!(
                 "{{\"directory\": \"{at}\", \"file\": \"{at}/{}\", \"arguments\": [{}]}}",
@@ -95,7 +95,8 @@ impl Case<'_> {
                 if let Some(vfs) = vfs {
                     clang.arg("-ivfsoverlay").arg(vfs);
                 }
-                let out = clang.args(argv(unit)).arg("-c").arg("-o").arg(&object).output().unwrap();
+                let out =
+                    clang.args(words_of(unit)).arg("-c").arg("-o").arg(&object).output().unwrap();
                 let said = String::from_utf8_lossy(&out.stderr);
                 assert!(out.status.success(), "{tag}: {}: {said}\n{patch:?}", unit.0);
                 objects.push(object);
@@ -353,6 +354,39 @@ fn a_name_in_a_generated_header_ends_in_conflicts() {
              src/m.cpp:\nint main() {{ return neu::f() + u(); }}\n"
         ),
     );
+}
+
+/// A generated file instantiates an owned template, or befriends an owned class or
+/// a member of it. The fold lets the entity move and no edit can reach the name, so
+/// the image does not compile. It is refused. With `gen/` owned it is published.
+#[test]
+fn an_instantiation_or_a_friend_in_a_generated_file_ends_in_conflicts() {
+    let lib = "#pragma once\nnamespace old {\n\
+        template <class T> int kf(T) { return 2; }\n\
+        template <class T> struct KT { int m() { return 1; } };\n\
+        struct S { int m() { return 3; } };\n}\n";
+    let main = "#include \"lib.h\"\n#include \"use.h\"\n\
+        int main() { return old::kf(1) + old::KT<int>().m() + old::S().m(); }\n";
+    for (tag, generated) in [
+        ("inst-function", "template int old::kf<int>(int);\n"),
+        ("inst-class", "template struct old::KT<long>;\n"),
+        ("inst-member", "template int old::KT<long>::m();\n"),
+        ("inst-unqualified", "namespace old { template int kf<int>(int); }\n"),
+        ("friend-class", "struct G { friend struct old::S; };\n"),
+        ("friend-member", "struct G { friend int old::S::m(); };\n"),
+        ("friend-template", "struct G { friend int old::kf<int>(int); };\n"),
+    ] {
+        let files = [("src/lib.h", lib), ("src/m.cpp", main), ("gen/use.h", generated)];
+        Case { files: &files, units: MAIN, options: &[] }.run(tag).conflicts();
+        Case { files: &files, units: MAIN, options: OWNED }.run(&format!("{tag}-owned")).published(
+            6,
+            &format!(
+                "gen/use.h:\n{}src/lib.h:\nnamespace neu {{\nsrc/m.cpp:\n\
+                 int main() {{ return neu::kf(1) + neu::KT<int>().m() + neu::S().m(); }}\n",
+                generated.replace("old", "neu")
+            ),
+        );
+    }
 }
 
 /// A function with C language linkage that an owned file declares first and a

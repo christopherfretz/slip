@@ -121,8 +121,8 @@ fn own_g1_a_named_build_directory_is_not_listed_again() {
     std::fs::create_dir_all(&layout.build).unwrap();
     let build = layout.build.display().to_string();
     for (flag, path) in [("--owned", "build"), ("--readonly", "build"), ("--readonly", &*build)] {
-        let argv = strs(&["demo", "--from", "a", "--to", "b", "--owned", "src", flag, path]);
-        let (corpus, opts) = parse_args(&argv).unwrap();
+        let words = strs(&["demo", "--from", "a", "--to", "b", "--owned", "src", flag, path]);
+        let (corpus, opts) = parse_args(&words).unwrap();
         let args = build_slip_args(&corpus, &layout, &opts).unwrap();
         let at: Vec<usize> = (0..args.len()).filter(|&i| args[i] == *build).collect();
         assert_eq!(at.len(), 1, "{flag} {path}: {args:?}");

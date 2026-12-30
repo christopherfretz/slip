@@ -448,7 +448,7 @@ pub fn run_inline_case(
 
 /// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
 /// [`Wraps::Unwired`] the fold refuses every `Mixed` root, as main did before
-/// WP-300. The directories of `read_only` are read-only beside `dep`.
+/// WP-300. The directories of `generated` are read-only beside `dep`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case_wraps(
     name: &str,
