@@ -126,9 +126,14 @@ impl Tree {
     }
 
     fn slip(&self, args: &[&str]) -> Out {
+        self.slip_within(BOUND, args)
+    }
+
+    /// The same with another bound, for a program that takes long to check.
+    fn slip_within(&self, bound: Duration, args: &[&str]) -> Out {
         let mut cmd = proc::program(SLIP);
         cmd.args(args).current_dir(&self.root);
-        run_bounded(cmd)
+        run_within(bound, cmd)
     }
 
     /// A plan of `cdb.json` in `store`; its id.
@@ -192,12 +197,16 @@ fn ids_masked(line: &str) -> String {
     out
 }
 
-fn run_bounded(mut cmd: Command) -> Out {
+fn run_bounded(cmd: Command) -> Out {
+    run_within(BOUND, cmd)
+}
+
+fn run_within(bound: Duration, mut cmd: Command) -> Out {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().expect("start slip");
     let stdout = reader(child.stdout.take().unwrap());
     let stderr = reader(child.stderr.take().unwrap());
-    let status = wait_bounded(&mut child, BOUND);
+    let status = wait_bounded(&mut child, bound);
     Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() }
 }
 

@@ -7,8 +7,9 @@
 //! and run by the reference compiler, and both programs exit with 0, so a
 //! wrong mark is seen too.
 use std::path::Path;
+use std::time::Duration;
 
-use super::{Out, SLIP, Tree, last_state, oracle, proc, run_bounded};
+use super::{BOUND, Out, SLIP, Tree, last_state, oracle, proc, run_bounded};
 
 pub type File = (&'static str, &'static str);
 
@@ -54,6 +55,10 @@ fn tree(name: &str, files: &[File]) -> Tree {
 /// `slip rename --from legacy::format --to format_legacy --kind namespace
 /// <more> --write` over the files of `src`, every build there is.
 fn rename_to(t: &Tree, to: &str, more: &[&str]) -> Out {
+    rename_within(BOUND, t, to, more)
+}
+
+pub fn rename_within(bound: Duration, t: &Tree, to: &str, more: &[&str]) -> Out {
     let plan = t.slip(&["plan", "--closed-world", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(plan.code(), Some(0), "{plan:?}");
     let plan = plan.value("plan").unwrap().to_owned();
@@ -61,7 +66,7 @@ fn rename_to(t: &Tree, to: &str, more: &[&str]) -> Out {
     args.extend(["--kind", "namespace", "--owned", "src", "--store", "store"]);
     args.extend(["--relative-to", ".", "--write"]);
     args.extend(more);
-    t.slip(&args)
+    t.slip_within(bound, &args)
 }
 
 pub fn rename(t: &Tree, more: &[&str]) -> Out {

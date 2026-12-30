@@ -4,10 +4,11 @@
 //! `@` marks a place as in `wp998.rs`. Each program prints its value, and the
 //! written one must print the same.
 use super::wp957::{COMPARE, report};
-use super::wp998::{F, File, NEW, OLD, P1, STD, image, rename, tree_with, units};
+use super::wp998::{F, File, NEW, OLD, P1, STD, image, rename, rename_within, tree_with, units};
 use super::{Out, Tree, last_state, oracle, proc, run_bounded};
 
 use slip_model::json::Value;
+use std::time::Duration;
 
 const PRINT: &str = "#include <cstdio>\n";
 
@@ -34,13 +35,17 @@ fn value(t: &Tree, name: &str, files: &[File], flags: &str) -> String {
     ran.stdout
 }
 
+/// `<chrono>` takes minutes on a loaded machine with a debug build. The bound
+/// is for a run that hangs.
+const SLOW: Duration = Duration::from_mins(15);
+
 /// The rename writes the marked places and no other, ends in `state`, and the
 /// program keeps its value, which is given back.
 #[track_caller]
 fn kept(name: &str, files: &[File], flags: &str, more: &[&str], state: &str) -> (Tree, String) {
     let t = tree_with(name, files, flags);
     let before = value(&t, name, files, flags);
-    let out = rename(&t, &[&["--report", "report.json"], more].concat());
+    let out = rename_within(SLOW, &t, NEW, &[&["--report", "report.json"], more].concat());
     assert_eq!(last_state(&out), Some(state), "{name}: {out:?}");
     assert_eq!(out.code(), Some(0), "{name}: {out:?}");
     for (path, text) in files {
@@ -313,6 +318,10 @@ fn wp998_beside_the_header_format() {
 #[test]
 fn wp998_beside_the_header_chrono() {
     with_header("chrono", "chrono", "");
+}
+
+#[test]
+fn wp998_beside_the_header_chrono_in_cpp20() {
     with_header("chrono20", "chrono", "-std=gnu++20");
 }
 
