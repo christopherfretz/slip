@@ -118,26 +118,29 @@ pub(super) struct FrontEnd {
 
 impl FrontEnd {
     /// Which of the texts given at a place stands there.
-    fn stands(&self, ladders: &Ladders, at: &Site) -> Option<usize> {
-        let chosen = ladders.sites.get(at)?.chosen();
+    fn stands(&self, ladder: Option<&Ladder>, at: &Site) -> Option<usize> {
+        let chosen = ladder?.chosen();
         self.places.get(at)?.given.iter().position(|text| text.rung == *chosen)
     }
 
-    fn standing(&self, ladders: &Ladders) -> BTreeSet<(Site, usize)> {
+    fn standing<'a>(
+        &self,
+        ladder: impl Fn(&Site) -> Option<&'a Ladder>,
+    ) -> BTreeSet<(Site, usize)> {
         let places = self.places.keys();
-        places.filter_map(|at| Some((at.clone(), self.stands(ladders, at)?))).collect()
+        places.filter_map(|at| Some((at.clone(), self.stands(ladder(at), at)?))).collect()
     }
 
     /// The places where such a text stands that `m` does not refute. The spellings of
     /// the group are not for them (`late`).
     pub fn holding(&self, m: &Measured) -> BTreeSet<Site> {
         let refuted = refuted(m);
-        let standing = self.standing(&m.frame.ladders).into_iter().map(|(at, _)| at);
+        let standing = self.standing(|at| m.frame.sites.get(at)).into_iter().map(|(at, _)| at);
         standing.filter(|at| !refuted.contains(at)).collect()
     }
 
     pub fn projected(&mut self, image: protocol::ImageId, ladders: &Ladders) {
-        let standing = self.standing(ladders);
+        let standing = self.standing(|at| ladders.sites.get(at));
         if !standing.is_empty() {
             self.images.insert(image, standing);
         }
@@ -180,7 +183,7 @@ impl FrontEnd {
         uses.no_site.extend(self.nowhere.iter().cloned());
         for (at, place) in &self.places {
             uses.sites.insert(at.clone());
-            let last = end.and_then(|m| self.stands(&m.frame.ladders, at));
+            let last = end.and_then(|m| self.stands(m.frame.sites.get(at), at));
             let still = end.is_none_or(|m| refuted(m).contains(at));
             for (i, text) in place.given.iter().enumerate().filter(|(_, text)| text.proposed) {
                 let one = (at.clone(), i);
@@ -276,7 +279,7 @@ impl Engine<'_, '_> {
         for at in refuted(m) {
             // A place where nothing was asked is looked at only while a text stands. It is
             // a place of its name all the same.
-            let stands = self.front_end.stands(&self.p.ladders, &at).is_some();
+            let stands = self.front_end.stands(self.p.ladders.sites.get(&at), &at).is_some();
             let answers = m.front_end.at.get(&at);
             let looked_at = stands || answers.is_some();
             // Without an offer no reader says what the name is to bind.

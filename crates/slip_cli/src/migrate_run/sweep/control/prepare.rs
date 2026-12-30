@@ -58,6 +58,15 @@ impl Engine<'_, '_> {
         &mut self,
         initial: Option<Digest>,
     ) -> Result<std::result::Result<Prepared, Refused>> {
+        self.prepare_like(initial, None)
+    }
+
+    /// The same, with a frame that shares what is equal with `other`.
+    pub(super) fn prepare_like(
+        &mut self,
+        initial: Option<Digest>,
+        other: Option<&Frame>,
+    ) -> Result<std::result::Result<Prepared, Refused>> {
         let basis = self.basis;
         if initial.is_none() {
             progress::next("reduce");
@@ -95,7 +104,7 @@ impl Engine<'_, '_> {
             overlay: overlay_id.0,
             declared: declared_id.0,
         };
-        let frame = Frame::capture(self.p);
+        let frame = other.map_or_else(|| Frame::capture(self.p), |o| Frame::like(self.p, o));
         Ok(Ok(Prepared {
             id,
             files,
