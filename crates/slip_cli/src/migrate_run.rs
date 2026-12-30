@@ -40,6 +40,7 @@ use slip_model::migrate::{
     BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Steps, local_unit_key,
 };
 use slip_model::overlay::{HeadMember, ResidueSite};
+use slip_model::refused_unit;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
@@ -446,6 +447,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         files: files_id,
         // The publication gate verifies every published image (WP-250).
         cover_records: true,
+        closed_world: crate::skipped_includes::declares_closed_world(&plan),
         tool: survey_key::require_running_image("migrate run")?,
     };
 
@@ -458,6 +460,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut ladder_survey = blame::Survey::default();
     ladder_survey.place_spelled = a.judged_control;
     let mut declared = renames::Declared::default();
+    // WP-992: whether a unit without a plan is listed. Only a run that lists causes and
+    // plans one pass has such units.
+    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    // WP-1007: the readers whose extract refused them, if they are listed.
+    let mut unread = 0usize;
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -480,6 +487,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            unread += usize::from(lists_plan_gaps && slip_reduce::fold::refusal(&shard).is_some());
             if !renames.is_empty() {
                 declared.observe(&store, &ownership, &shard)?;
             }
@@ -524,7 +532,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
 
     // Before any judgment: a rename that was not done would be one more cause.
-    declared.check(&renames, selected.len(), &rule, a)?;
+    declared.check(&renames, (selected.len(), unread), &rule, a)?;
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
@@ -547,7 +555,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if closure.gaps.len() > shown {
             let _ = writeln!(err, "  ... and {} more", closure.gaps.len() - shown);
         }
-        return Ok(status::USAGE);
+        // WP-1007: what a refused unit reads is not recorded, and such a run publishes nothing.
+        if unread == 0 {
+            return Ok(status::USAGE);
+        }
     }
 
     let round0_statuses: Vec<(&[u8], Status)> =
@@ -712,11 +723,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_replans = 0u64;
     let mut refolded = None;
     // WP-992: the units that a plan of this run was made without, and the readers among
-    // them. Such a run publishes nothing (`may_write`). Only a run that lists causes and
-    // plans one pass has them.
-    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    // them. Such a run publishes nothing (`may_write`).
     let mut plan_gaps: Vec<PlanGap> = Vec::new();
     let mut refused_surveys = BTreeSet::new();
+    // WP-1007: whether a line of the steps file is about something that such a reader alone
+    // may declare.
+    let mut steps_unchecked = unread > 0 && !renames.is_empty();
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -897,6 +909,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_trace.stay_at_plan(rows, folds, refused);
         }
 
+        steps_unchecked |= !fold_out.unbound.is_empty();
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
                 // What an extract said is printed already, with its reader.
@@ -954,7 +967,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 transform_id,
                 dir,
                 (judge, census, a.site_ladders, a.judged_control),
-                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id)),
+                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id), key.closed_world),
                 &a.run,
                 err,
             )
@@ -1030,7 +1043,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 // Without facts its own text is not edited, though it may have a map.
                 unparsed += 1;
                 let gap = plan_gaps.iter().find(|gap| gap.what == obs.id);
-                track.map_failed("unit_unknown", gap.map_or_else(String::new, |g| g.words.clone()));
+                let (word, words) = gap.map_or(("", ""), |gap| (gap.word(), &gap.words));
+                track.map_failed(word, words.to_owned());
             } else if shard.outcome.status == Status::Ok {
                 if !fact_placement.survey_inputs_match(&obs.id, shard.inputs.as_deref()) {
                     return Err(Failure::Input(format!(
@@ -1108,7 +1122,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 } else {
                     "map_failed"
                 };
-                track.map_failed(cause, shard.outcome.message.clone());
+                track.map_failed(cause, refused_unit::words(&shard.outcome.message).to_owned());
             }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
@@ -1287,6 +1301,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 plan_gaps: &plan_gaps,
                 refused_surveys: &refused_surveys,
+                steps_unchecked,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -1694,6 +1709,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 plan_gaps: &plan_gaps,
                 refused_surveys: &refused_surveys,
+                steps_unchecked,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -1958,6 +1974,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 plan_gaps: &plan_gaps,
                 refused_surveys: &refused_surveys,
+                steps_unchecked,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -2257,6 +2274,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             withheld: &BTreeSet::new(),
             plan_gaps: &plan_gaps,
             refused_surveys: &refused_surveys,
+            steps_unchecked,
             request: (transform_id, &transform),
             round: frames.len() as u64,
             args: a,
@@ -2712,7 +2730,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if !plan_gaps.is_empty() {
                 fields.push(("plan_gaps".into(), json_u64(plan_gaps.len() as u64)));
             }
-            if !renames.is_empty() {
+            // Of a refused unit no line is checked, and its item says so (WP-1007).
+            if !renames.is_empty() && refused_surveys.is_empty() {
                 let done = renames.iter().map(|step| Value::Str(steps::checked(step)));
                 fields.push(("renames_checked".into(), Value::Array(done.collect())));
             }
@@ -2802,7 +2821,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     for line in of_items.chain(of_texts) {
         let _ = writeln!(out, "{line}");
     }
-    for step in &renames {
+    for step in renames.iter().filter(|_| refused_surveys.is_empty()) {
         let _ = writeln!(out, "checked: {}", steps::checked(step));
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
@@ -4032,7 +4051,7 @@ fn run_plan_map(
     transform_id: Digest,
     sites_dir: &Path,
     (collect_judge, census, physical, judged): (bool, bool, bool, bool),
-    (pre, base_image): (bool, Option<Digest>),
+    (pre, base_image, closed_world): (bool, Option<Digest>, bool),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -4063,6 +4082,9 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
+    if closed_world {
+        worker.args.push("--closed-world-declared".into());
+    }
     if pre {
         worker.args.push("--migrate-pre".into());
     }
@@ -5150,6 +5172,7 @@ mod tests {
             name: None,
             file: None,
             words: String::new(),
+            place: None,
         };
         for kind in [PlanGapKind::Observer, PlanGapKind::Stayer, PlanGapKind::Mover] {
             assert!(!may_write(false, &[gap(kind)]), "{kind:?}");

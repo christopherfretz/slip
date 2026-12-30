@@ -209,11 +209,13 @@ pub fn extract_facts_from_digest(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<ObserverFacts, String> {
-    extract_with_declarations(unit, digest_out, rule, ownership, subject_path, None)
+    extract_with_declarations(unit, digest_out, rule, ownership, subject_path, None, false)
 }
 
 /// Same extraction as [`extract_facts_from_digest`], optionally retaining
-/// written declaration locations from the already parsed unit.
+/// written declaration locations from the already parsed unit. `closed_world` says that
+/// the compile database holds every build that exists ([`moved_places`]); without it an
+/// extraction asks for no less than in an open one.
 #[allow(clippy::too_many_lines, reason = "the extraction passes share one set of caches")]
 pub fn extract_with_declarations(
     unit: &Unit<'_>,
@@ -222,6 +224,7 @@ pub fn extract_with_declarations(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     written: Option<&mut Vec<u8>>,
+    closed_world: bool,
 ) -> Result<ObserverFacts, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
@@ -258,8 +261,15 @@ pub fn extract_with_declarations(
     )?;
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mut hold_rows =
-        holds::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let mut hold_rows = holds::collect(
+        unit,
+        rule,
+        closed_world,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+    )?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let mut pp_barrier_checks = 0u64;
     let (mem_rows, role_rows) = members::collect(

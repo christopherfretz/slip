@@ -241,6 +241,8 @@ pub struct World<'u> {
     /// segments: a declaration in an `S` segment stays.
     wrapped: HashMap<DeclId, RootSegments>,
     sm: &'u SourceManager,
+    /// The compile database holds every build that exists.
+    pub(super) every_build: bool,
     /// Memo of [`World::side`].
     memo: HashMap<DeclId, Side>,
     /// Memo of [`World::found_side`].
@@ -368,6 +370,7 @@ impl<'u> World<'u> {
             ));
         }
         Ok(World {
+            every_build: builder.closed_world,
             ast,
             roots,
             refused,

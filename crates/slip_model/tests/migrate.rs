@@ -3045,7 +3045,7 @@ fn wp952_a_line_of_another_form_is_refused() {
         ("rename legacy::T U class more", "needs `<qualified> <identifier> [kind]`"),
         ("rename legacy::T a::U", "the new name is one identifier"),
         ("rename legacy::T T", "to its own name"),
-        ("rename legacy::T U struct", "the kind is `class`, `function` or `variable`"),
+        ("rename legacy::T U struct", "the kind is `class`, `function`, `variable` or `namespace`"),
         ("waive 0123456789abcdef 01234567", "needs `<id> <evidence> \"<reason>\"`"),
         ("waive 0123456789abcdef \"why\"", "needs `<id> <evidence> \"<reason>\"`"),
         ("waive 0123456789abcdef 01234567 \"why", "needs `<id> <evidence> \"<reason>\"`"),

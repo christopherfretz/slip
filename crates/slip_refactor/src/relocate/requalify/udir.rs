@@ -1133,6 +1133,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             fallen.clone(),
             bringer_holders.clone(),
             aliases.clone(),
+            world.every_build,
         );
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
