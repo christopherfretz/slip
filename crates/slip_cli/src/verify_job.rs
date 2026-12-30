@@ -21,6 +21,7 @@ mod expansions;
 pub(crate) mod outcome_digest;
 mod pre_cache;
 mod source_keys;
+mod spelling_query;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
@@ -31,7 +32,7 @@ use std::sync::Arc;
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Requirement, Spelling, WalkInputs, check_pre_string_claims,
+    Requirement, Spelling, WalkInputs, check_and_ask, check_pre_string_claims,
     check_spellings_and_heads_with_requirements, exact_name_claims, qualified_name_claims,
 };
 use slip_digest::{
@@ -108,6 +109,9 @@ pub struct Params {
     /// Whether the front end digests what the source and the image of such a
     /// reader resolve to, and compares the two (section 59, WP-953).
     pub outcome_digest: bool,
+    /// Whether the front end is asked, for each name that the image refutes, which
+    /// spellings reach the wanted declaration (section 61, WP-985).
+    pub spelling_query: bool,
     /// Whose symbols the shard gets, as the front end names them (section 57).
     pub symbols: Option<Arc<Compilers>>,
     /// The findings a verdict keeps.
@@ -1276,6 +1280,8 @@ fn overlay_walk(
         let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
         directive_recording(&mut options, ladder, Side::Post)?;
         outcome_digest::Sides::recording(walk.sides, &mut options);
+        spelling_query::recording(params.spelling_query, &mut options);
+        let mut asked: Option<spelling_query::Answers> = None;
         let (mut openings, mut twice) = (BTreeMap::new(), Vec::new());
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
@@ -1295,6 +1301,21 @@ fn overlay_walk(
                     return (missing, None);
                 }
                 if unit.errors() != 0 {
+                    if params.spelling_query {
+                        let of = with_input(unit, subject, |input| {
+                            let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                            let walk = WalkInputs {
+                                rules,
+                                read_only: ReadOnly::files(&read_only)
+                                    .with_skipped_includes(&policy),
+                                existing,
+                                existing_local,
+                                existing_openings,
+                            };
+                            spelling_query::Answers::of_diagnosed(unit, input, &walk, l, observer)
+                        });
+                        asked = Some(of.unwrap_or_else(spelling_query::Answers::failed));
+                    }
                     outcome_digest::Sides::take_image(walk.sides, unit);
                     return (missing, None);
                 }
@@ -1355,14 +1376,20 @@ fn overlay_walk(
                         };
                         let requirements =
                             candidate_requirements(l.overlay(), observer.id, &indices)?;
-                        let (mut res, by_head) = check_spellings_and_heads_with_requirements(
-                            unit,
-                            input,
-                            &walk_inputs,
-                            &obligations,
-                            &heads,
-                            &requirements,
-                        );
+                        let (obs, needs) = (&obligations, &requirements);
+                        let (mut res, by_head, refuted) = if params.spelling_query {
+                            check_and_ask(unit, input, &walk_inputs, obs, &heads, needs)
+                        } else {
+                            let (res, by_head) = check_spellings_and_heads_with_requirements(
+                                unit,
+                                input,
+                                &walk_inputs,
+                                obs,
+                                &heads,
+                                needs,
+                            );
+                            (res, by_head, Vec::new())
+                        };
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
                         let body = if has_namespace_rule(&params.declared) {
@@ -1379,6 +1406,7 @@ fn overlay_walk(
                         };
                         res.extend(by_head.into_iter().flatten());
                         indices.extend(head_indices);
+                        asked = Some(spelling_query::Answers::of(refuted, &indices, false));
                         Ok::<_, String>((res, indices, body))
                     });
                     let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
@@ -1412,6 +1440,16 @@ fn overlay_walk(
             unit.openings = openings;
             unit.declared = slip_refactor::declared_twice::named(twice, unit);
             source_keys::add(&mut unit.declared, walk.pre.as_ref(), observer, params, &loaded);
+        }
+        if params.spelling_query {
+            let errors = match diagnostics.as_deref() {
+                Some(slip_kiln::diagnostics::Capture::Ladder(unit)) => Some(unit),
+                _ => None,
+            };
+            // An overlay without an obligation has no name to refute.
+            let asked = asked.or_else(|| ran.is_some().then(Default::default));
+            let status = shard.outcome.status;
+            shard.spelling_answers = spelling_query::Answers::section(asked, status, errors);
         }
         let Some((missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the
@@ -3887,6 +3925,7 @@ mod tests {
                 image: image.clone().with_loading_limit(limit),
                 moved: None,
                 outcome_digest: false,
+                spelling_query: false,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -3967,6 +4006,7 @@ mod tests {
             image: Image::overlay(id, overlay.into()),
             moved: None,
             outcome_digest: false,
+            spelling_query: false,
             symbols: None,
             limit: 1,
             locate: 1,
@@ -4106,6 +4146,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 image: Image::new(vec![map.clone()]).unwrap(),
                 moved: None,
                 outcome_digest: false,
+                spelling_query: false,
                 symbols: None,
                 limit: 64,
                 locate,

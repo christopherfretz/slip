@@ -40,7 +40,9 @@ use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
     PlacementRefusal,
 };
+use crate::spelling_query::SpellingQuery;
 use kiln_driver::outcome::{OutcomeMap, UnitOutcome};
+use kiln_driver::spelling::SpellingSession;
 use kiln_driver::{
     AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
 };
@@ -78,6 +80,10 @@ pub struct ParseOptions<'a> {
     /// Record Kiln's declaration-extent table (`FrontEndOptions::decl_extents`)
     /// without turning on `written_refs` or `written_ref_keys` (WP-482).
     pub decl_extents_only: bool,
+    /// Record what [`Unit::spelling_query`] needs beside the written-reference
+    /// table, the declaration extents and the preprocessing record: Kiln's marks
+    /// of the written references (WP-985).
+    pub spelling_query: bool,
     /// Suppress Kiln's substitution-key recording (`FrontEndOptions::written_ref_keys`)
     /// even when `written` or `written_refs` is enabled (WP-482). Use only on passes
     /// that read `written_refs` but never read `subst_keys` / `subst_rows`.
@@ -514,8 +520,13 @@ pub struct Unit<'r> {
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
+    /// The front end's query for spellings; `None` as for `outcome`.
+    spelling: Option<&'r SpellingOf<'r>>,
 }
 
+/// It gives the query to its argument, once: a type that names the session would
+/// tie every borrow of the unit to it.
+type SpellingOf<'r> = dyn Fn(&mut dyn FnMut(&SpellingQuery<'_>)) + 'r;
 type OutcomeOf<'r> = dyn Fn(OutcomeMap<'_>) -> UnitOutcome + 'r;
 
 impl<'r> Unit<'r> {
@@ -559,6 +570,7 @@ impl<'r> Unit<'r> {
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
             outcome: None,
+            spelling: None,
         }
     }
 
@@ -609,6 +621,15 @@ impl<'r> Unit<'r> {
     /// parse that was kept.
     pub fn outcome(&self, map: OutcomeMap<'_>) -> Option<UnitOutcome> {
         self.outcome.map(|of| of(map))
+    }
+
+    /// What `ask` gives of the front end's query for the spellings of a name
+    /// (WP-985). The query needs a parse with [`ParseOptions::spelling_query`], or
+    /// it refuses. `None` as for [`Unit::outcome`].
+    pub fn spelling_query<R>(&self, ask: impl FnOnce(&SpellingQuery<'_>) -> R) -> Option<R> {
+        let (mut ask, mut said) = (Some(ask), None);
+        self.spelling?(&mut |query| said = ask.take().map(|ask| ask(query)));
+        said
     }
 
     /// The constant evaluator's state.
@@ -1241,6 +1262,7 @@ fn new_shard(
         pending_sites: None,
         differing_rows: None,
         outcome_digest: None,
+        spelling_answers: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,
@@ -1453,6 +1475,9 @@ fn parse_observer_hooked<R: Send>(
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
+        let spelling = |ask: &mut dyn FnMut(&SpellingQuery<'_>)| {
+            ask(&SpellingQuery::of(SpellingSession::new(fe), fe.ast.symbols()));
+        };
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1474,6 +1499,7 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
             outcome: Some(&outcome),
+            spelling: Some(&spelling),
         };
         let value = Some(f(&unit));
         let diagnostic_inputs =
@@ -1750,6 +1776,10 @@ fn fe_options(
     fe.pp_record_scope = kiln_pp::PpRecordScope::Full;
     fe.written_refs = rec.written_refs;
     fe.written_ref_keys = rec.written_ref_keys;
+    // Only when asked, so another parse is as before.
+    if options.spelling_query {
+        fe.written_ref_marks = true;
+    }
     // Always explicit `Some(...)`, never `None` (WP-525 / Kiln WP-5473), so
     // the migrated codebase's command line cannot flip discard marks.
     fe.discard_marks = Some(options.discard_marks);

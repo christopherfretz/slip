@@ -18,8 +18,8 @@ use super::{
     cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
     free_in, fresh_name, insertions, made_by, names, negatives, one_sided_derived, open,
     outcome_digest, owned_lists, ownership, ownership_pending, pins, read_container,
-    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_homes,
-    token_use, uncovered, verdict, watched,
+    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spelling_answers, spellings,
+    token_homes, token_use, uncovered, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -70,6 +70,8 @@ const DIFFERING_ROWS: u64 = differing_rows::ID;
 /// Content id of the front end's symbols of the parsed image (WP-713).
 const SYMBOLS: u64 = 57;
 const OUTCOME_DIGEST: u64 = outcome_digest::ID;
+/// WP-985.
+const SPELLING_ANSWERS: u64 = spelling_answers::ID;
 
 use super::MESSAGE_MAX;
 
@@ -109,6 +111,7 @@ enum Loc {
     DifferingRows(differing_rows::Loc),
     Symbols,
     OutcomeDigest(outcome_digest::Loc),
+    SpellingAnswers(spelling_answers::Loc),
     OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
     /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
@@ -159,6 +162,7 @@ impl Loc {
             Loc::DifferingRows(l) => l.path(),
             Loc::Symbols => "sections.symbols".to_owned(),
             Loc::OutcomeDigest(l) => l.path(),
+            Loc::SpellingAnswers(l) => l.path(),
             Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
             Loc::NoPins => "sections.pins".to_owned(),
@@ -419,6 +423,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::OutcomeDigest(l), what));
     }
+    // `spelling_answers`, id 61 (critical; WP-985).
+    if let Some(x) = &s.spelling_answers
+        && let Some((l, what)) = spelling_answers::violation(x, phase, status)
+    {
+        return Some((Loc::SpellingAnswers(l), what));
+    }
     // `read_only_cuts`, id 64 (ignorable): last.
     if let Some(c) = &s.read_only_cuts
         && let Some((l, what)) = read_only_cuts::violation(c, phase, status)
@@ -563,6 +573,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OUTCOME_DIGEST, section(s.outcome_digest.as_ref(), outcome_digest::encode)),
         (FREE_IN, section(s.edits.as_ref().and_then(|e| e.free_in.as_ref()), free_in::encode)),
+        (SPELLING_ANSWERS, section(s.spelling_answers.as_ref(), spelling_answers::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -639,6 +650,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             RELAXED,
             OUTCOME_DIGEST,
             FREE_IN,
+            SPELLING_ANSWERS,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -690,6 +702,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         relaxed,
         outcome_digest_sec,
         free_in_sec,
+        spelling_answers_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -964,6 +977,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (spelling_answers, spelling_answers_at) = match spelling_answers_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = spelling_answers::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (differing_rows, differing_rows_at) = match differing_rows_sec {
         None => (None, None),
         Some(mut d) => {
@@ -1113,6 +1134,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         differing_rows,
         symbols,
         outcome_digest,
+        spelling_answers,
         pins,
         cmdline_skipped,
         read_only_cuts,
@@ -1223,6 +1245,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an outcome_digest violation without outcome_digest"),
                 |o| o.of(l),
             ),
+            Loc::SpellingAnswers(l) => spelling_answers_at.as_ref().map_or_else(
+                || unreachable!("a spelling_answers violation without spelling_answers"),
+                |o| o.of(l),
+            ),
             Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
                 || unreachable!("an ownership_pending violation without ownership_pending"),
                 |o| o.of(l),
@@ -1275,7 +1301,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 44] = [
+const SECTION_NAMES: [SectionName; 45] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1312,6 +1338,7 @@ const SECTION_NAMES: [SectionName; 44] = [
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: OUTCOME_DIGEST, name: "outcome_digest", required: false },
     SectionName { id: FREE_IN, name: "free_in", required: false },
+    SectionName { id: SPELLING_ANSWERS, name: "spelling_answers", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1453,6 +1480,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = s.edits.as_ref().and_then(|e| e.free_in.as_ref()) {
         sections.push(("free_in", free_in::render(x)));
     }
+    if let Some(x) = &s.spelling_answers {
+        sections.push(("spelling_answers", spelling_answers::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1524,6 +1554,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         relaxed,
         outcome_digest_sec,
         free_in_sec,
+        spelling_answers_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1639,6 +1670,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let outcome_digest = outcome_digest_sec
         .map(|v| outcome_digest::read(v, &sections.key("outcome_digest")))
         .transpose()?;
+    let spelling_answers = spelling_answers_sec
+        .map(|v| spelling_answers::read(v, &sections.key("spelling_answers")))
+        .transpose()?;
     let ownership_pending = ownership_pending
         .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
         .transpose()?;
@@ -1706,6 +1740,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         differing_rows,
         symbols,
         outcome_digest,
+        spelling_answers,
         pins,
         cmdline_skipped,
         read_only_cuts,

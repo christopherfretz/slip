@@ -166,6 +166,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         verdicts: migration,
         moved: None,
         outcome_digest: false,
+        spelling_query: false,
     });
     let (summary, report) = verify_pass(
         a,
@@ -267,6 +268,8 @@ pub(crate) struct Migration<'a> {
     /// Each reader's shard gets the front end's outcome digest (WP-953). It needs
     /// `moved`.
     pub outcome_digest: bool,
+    /// Each reader is asked for the spellings of its refuted names (WP-985).
+    pub spelling_query: bool,
 }
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
@@ -315,6 +318,9 @@ pub(crate) fn verify_pass(
     }
     if migration.is_some_and(|m| m.outcome_digest) {
         worker.args.push("--verify-outcome-digest".into());
+    }
+    if migration.is_some_and(|m| m.spelling_query) {
+        worker.args.push("--verify-spelling-query".into());
     }
     let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {
@@ -835,6 +841,7 @@ mod tests {
             pending_sites: None,
             differing_rows: None,
             outcome_digest: None,
+            spelling_answers: None,
             symbols: None,
             pins: None,
             cmdline_skipped: None,

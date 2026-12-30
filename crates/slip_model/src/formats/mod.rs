@@ -75,6 +75,7 @@ mod residue;
 mod result;
 mod run;
 mod shard;
+mod spelling_answers;
 mod spellings;
 mod token_homes;
 mod token_use;

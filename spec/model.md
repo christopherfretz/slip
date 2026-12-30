@@ -701,6 +701,7 @@ the same bytes.
 | 58 | relaxed | no | `list<Accepted>` (§8.11; WP-187): the pairs that step 2r accepted; phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty. Critical: a reader that predates it refuses the shard |
 | 59 | outcome_digest | no | `OutcomeDigest` (§8.16; WP-953): what the front end's outcome digests of the source and of the image say of the reader; phase `verify`, any status but `failed`. Critical: a reader that predates it refuses the shard |
 | 60 | free_in | no | `FreeIn` (`edits.md` §9.5; WP-943): `{ declared: list<uv> (strictly ascending indices in the request's `free_in`), taken: bool }`: which namespaces of a rename's `free_in` this observer declares, and whether the new name is taken there or by a macro; phase `map`, only with `edits` (32) of a run that did not fail, present exactly when the request has the list. Critical: a reader that predates it refuses the shard |
+| 61 | spelling_answers | no | `SpellingAnswers` (§8.17; WP-985): for each name that the image refutes, which spellings the front end says reach the wanted declaration there; phase `verify`, status `ok` or `diagnosed`, only in a migration that asks. Critical: a reader that predates it refuses the shard |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
@@ -747,7 +748,7 @@ took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
 took section 39 for `token_homes`; WP-477 took section 52 for
-`pending_sites`; WP-799 took section 56 for `differing_rows`; WP-713 took section 57 for `symbols`; WP-953 took section 59 for `outcome_digest`; WP-943 took section 60 for `free_in`; section 64 (ignorable,
+`pending_sites`; WP-799 took section 56 for `differing_rows`; WP-713 took section 57 for `symbols`; WP-953 took section 59 for `outcome_digest`; WP-943 took section 60 for `free_in`; WP-985 took section 61 for `spelling_answers`; section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame`, 68 `one_sided_derived`, 69 `attempt_blame` (WP-493), 70 `uncovered` (WP-947) and 71 `fresh_name` (WP-948)).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
@@ -779,12 +780,12 @@ cross-section presence semantics such as WP-112's required `names`), and
 shard of the old `digests` payload is already refused by retired id 19).
 An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending`, `cmdline_skipped`, `differing_rows` or `outcome_digest` section in a shard of phase
+`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending`, `cmdline_skipped`, `differing_rows`, `outcome_digest` or `spelling_answers` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
 `ownership`, `token_use`, `token_homes`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins`, `cmdline_skipped`, `pending_sites` and `differing_rows` in a shard whose status is not `ok`,
-`facts` in one whose status is neither `ok` nor `diagnosed`, and
+`facts` and `spelling_answers` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` and `outcome_digest` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
 `verify.md` §9.1, §9.3 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3, §6.2 and §8.2, checked after those of §8.1 to
@@ -793,7 +794,7 @@ before the status. Their own invariants are `edits.md` §4.7,
 `ownership` (35, §8.9), `token_use` (36), `token_homes` (39, §8.14),
 `watched_rows` (37, §8.10), `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
 `consulted` (41, `migrate.md` §6.2), `relaxed` (58, §8.11),
-`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), `cmdline_skipped` (47, `verify.md` §9.3), `pending_sites` (52), `differing_rows` (56, §8.15) and `outcome_digest` (59, §8.16), each section's phase and status first. An
+`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), `cmdline_skipped` (47, `verify.md` §9.3), `pending_sites` (52), `differing_rows` (56, §8.15), `outcome_digest` (59, §8.16) and `spelling_answers` (61, §8.17), each section's phase and status first. An
 `insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
@@ -2002,6 +2003,78 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   entry of `reasons` is `{ "reason": <s>, "rows": <n> }`, and `key` is 32 lower-case
   hexadecimal digits or null.
 
+### 8.17 The `spelling_answers` section
+
+Section **61, `spelling_answers`** (WP-985): at each name that an image refutes, the
+front end is asked which spellings reach the wanted declaration there. This is what
+it says, as given: Slip leaves nothing out, keeps the order, and decides nothing from
+it. Written by the verify job of a migration that is asked for it
+(`spec/landed/migrate/WP-985.md`), in a shard of phase `verify` whose status is `ok`
+or `diagnosed`. A shard without the section was not asked.
+
+```
+SpellingAnswers := failed: str           why the image has no answers; empty if it was asked
+                   unanswered: uv        of a diagnosed image: the obligations that no recorded name
+                                         answers and at which no error is
+                   names: list<RefutedName>
+RefutedName     := index: uv             the obligation, as in `spellings` (26)
+                   found: opt<digest>, name: str     what the name denotes, as in `spellings`
+                   diagnosed: bool       the image had errors when the name was asked
+                   answer: Answer
+Answer          := 0, NotAsked           why the front end was not asked
+                 | 1, SpellingList
+                 | 2, Refusal
+                 | 3, str                the query ended in no answer: why
+SpellingList    := role: SiteRole, class: SiteClass, calibration: Calibration,
+                   written_rooted: bool, written_components: u8, in_macro_argument: bool,
+                   selection_at_instantiation: bool, unit_has_errors: bool,
+                   candidates: list<Candidate>
+Candidate       := text: Text, as_written: bool, decided: Decided, proved: Proved, via: Via,
+                   adl: AdlChange, several_scopes: SeveralScopes, glues: Glue
+Text            := replaced: u8, rooted: bool, components: list<str>
+Refusal         := word: RefusalWord, disproofs: list<(Text, Disproof)>
+```
+
+- **The words.** Each is written as the `uv` of its place, from 0, in its list here, and
+  in JSON as itself. All but those of `NotAsked` are the front end's.
+  - `NotAsked`: `no_row`, `no_declaration`, `several_declarations`, `set_key`.
+  - `RefusalWord`: `UnitNotUsable`, `NoSuchSite`, `NotLeader`, `MemberAccess`, `SpecialName`,
+    `NoNameWritten`, `MacroBody`, `Dependent`, `NotDenoted`, `Unnameable/Label`,
+    `Unnameable/UnnamedNamespace`, `Unnameable/HiddenFriend`, `Unnameable/Local`,
+    `Unnameable/TemplateParameter`, `Unnameable/Unnamed`, `DeclaredLater`, `HiddenInOwnScope`,
+    `Ambiguous`, `NoCandidate`, `Undecided/ReplayDisagrees`, `Undecided/View`,
+    `Later/ClassMember`, `Later/UsingDecl`, `Later/Declarator`, `Later/Friend`, `Later/MemInit`,
+    `Later/ClosedDependentCall`.
+  - `SiteRole`: `Expr`, `Member`, `Type`, `Template`, `Nns`, `Base`, `MemInit`, `UsingDecl`,
+    `UsingDirective`, `NamespaceAlias`, `Elaborated`, `SpecTarget`, `Concept`, `Designator`,
+    `Redecl`, `Operator`, `UdSuffix`, `Label`.
+  - `SiteClass`: `Plain`, `Call`, `ClosedDependentCall`, `Declarator`, `Friend`.
+  - `Calibration`: `Agrees`, `Blocked`, `Skipped/FoundByAdl`, `Skipped/Unresolved`,
+    `Skipped/NoRow`.
+  - `Decided`: `Binds`, `Undecided/LocalScope`, `Undecided/View`.
+  - `Proved`: `Entity`, `LookupSetOnly`.
+  - `Via`: `Direct`, `UsingDeclaration`, `UsingDirective`.
+  - `AdlChange`: `Same`, `Ends`, `Starts`.
+  - `SeveralScopes`: `NotComputed`.
+  - `Glue`: `No`, `Yes`, `NotChecked`.
+  - `Disproof`: `FoundAnotherEntity`, `FoundNothing`, `Ambiguous`.
+- **A text** replaces the `replaced` innermost of the components written in front of the
+  name, and writes `::` if it is `rooted` and then its components, each with `::` behind it.
+- **What is not stored.** An id of a declaration or of a name is local to one parse. So
+  `via` does not say which using-declaration it is, and `NotLeader` not which name leads.
+- **Invariants** (checked after those of `outcome_digest`, `Malformed` at the offset
+  named; JSON path `sections.spelling_answers` or `.names[i]`): phase `verify`; status `ok`
+  or `diagnosed`; every text of `failed`, `name` and answer 3 at most 4096 bytes; no
+  `names` beside a `failed`; `unanswered` is 0 if the status is `ok`; `names` strictly
+  ascending by `index`; `diagnosed` exactly if the status is; `candidates` not empty;
+  `disproofs` empty but for `NoCandidate`; the text of answer 3 not empty.
+- `names` of an `ok` shard need not be the names of `spellings`. What only the comparison
+  of a macro's expansions refutes is found after the parse, and is not asked.
+- The section is part of no digest.
+- JSON form: the fields in this order. `answer` has one member: `"not_asked": <word>`,
+  `"listed": <SpellingList>`, `"refused": { "word", "disproofs": [ { "text", "why" }, … ] }`
+  or `"failed": <s>`.
+
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
@@ -2121,7 +2194,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"by_outcome"` (49), `"incomplete"` (50),
-  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"outcome_digest"` (59, §8.16), `"free_in"` (60), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
+  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"outcome_digest"` (59, §8.16), `"free_in"` (60), `"spelling_answers"` (61, §8.17), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
   ignorable), `"causes"` (66, ignorable), `"blame"` (67, ignorable),
   `"one_sided_derived"` (68, ignorable), `"uncovered"` (70, ignorable), `"fresh_name"` (71, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,

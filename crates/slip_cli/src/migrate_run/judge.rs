@@ -74,6 +74,8 @@ pub(super) struct Driver {
     waived: BTreeMap<Digest, Accepted>,
     /// Why the last search ended with nothing left to keep back (WP-919).
     pub(super) ended: Vec<String>,
+    /// What the front end said of the refuted names, with `--spelling-query ask`.
+    pub(super) spelling_query: super::spelling_query::Said,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -108,6 +110,7 @@ impl Default for Driver {
             waivers: Vec::new(),
             waived: BTreeMap::new(),
             ended: Vec::new(),
+            spelling_query: Default::default(),
         }
     }
 }
@@ -681,6 +684,7 @@ impl Basis<'_> {
             verdicts: true,
             moved: Some((&self.args.from, &self.args.to)),
             outcome_digest: self.args.outcome_digest != DigestUse::Off,
+            spelling_query: self.args.spelling_query,
         }
     }
 
@@ -729,6 +733,9 @@ impl Basis<'_> {
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
+        if self.args.spelling_query {
+            driver.spelling_query.add_round(self.store, &self.plan_id, round, self.selected);
+        }
         let Some((_, overlay)) = image.overlay_of() else {
             return Err(Failure::Input("migration judge is missing its overlay".into()));
         };

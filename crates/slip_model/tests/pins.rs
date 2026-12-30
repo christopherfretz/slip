@@ -156,6 +156,7 @@ fn sample_shard() -> Shard {
         pending_sites: None,
         differing_rows: None,
         outcome_digest: None,
+        spelling_answers: None,
         symbols: None,
         pins: Some(pins),
         cmdline_skipped: None,

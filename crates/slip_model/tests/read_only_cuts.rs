@@ -42,6 +42,7 @@ fn verify_shard(read_only_cuts: Option<ReadOnlyCuts>) -> Shard {
         pending_sites: None,
         differing_rows: None,
         outcome_digest: None,
+        spelling_answers: None,
         symbols: None,
         facts: None,
         consulted: None,

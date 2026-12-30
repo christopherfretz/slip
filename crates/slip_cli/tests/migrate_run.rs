@@ -3864,6 +3864,8 @@ mod name_gaps;
 mod printed_name_spaces;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
+#[path = "migrate_run/spelling_query.rs"]
+mod spelling_query;
 #[path = "migrate_run/static_init_5584.rs"]
 mod static_init_5584;
 #[path = "migrate_run/static_texts_5584.rs"]

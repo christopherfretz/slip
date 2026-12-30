@@ -37,6 +37,7 @@ pub mod relaxed;
 pub mod result;
 mod run;
 mod shard;
+pub mod spelling_answers;
 pub mod spellings;
 pub mod text_escape;
 pub mod token_homes;
