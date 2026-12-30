@@ -1315,11 +1315,8 @@ fn collect_first_decl_positions(
         let Some((file, off)) = sm.offset_of(exp) else { continue };
         let abs = subject_path(file);
         let Some(rel) = strip_root(&abs, root_prefix) else { continue };
-        let k = if slip_digest::query::is_tu_local(ast, e) {
-            local_unit_key(&raw, &abs)
-        } else {
-            raw
-        };
+        let k =
+            if slip_digest::query::is_tu_local(ast, e) { local_unit_key(&raw, &abs) } else { raw };
         let pos = (rel, u64::from(off));
         let disp = slip_digest::display_name(ast, e);
         if disp.is_empty() {

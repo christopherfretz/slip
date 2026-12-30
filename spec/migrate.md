@@ -5044,7 +5044,9 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   declaration on the name's recorded routes and its holder, as
   `shadow_dead` (§11.9);
 - a view through an unnamed namespace is `refuse(unnamed_view)`, never a
-  dropped component (195-K §2.5 R4);
+  dropped component (195-K §2.5 R4). What the judge may try all the same is in
+  [WP-858](landed/migrate/WP-858.md) for an entity that moves, and in
+  [WP-991](landed/migrate/WP-991.md) for one that stays and is not TU-local;
 - a path `resolve_ns_path` does not resolve to the view (counterfactually for
   a moved view: `--to` and the names below the root) is
   `refuse(spell_rejected)` unless the out-of-line declarator query below

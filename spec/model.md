@@ -170,11 +170,13 @@ it across the fold, policies (`migrate.md` §4.2, §7) and `slip declare` /
   translation units (the header's declaration is one text, shared); one
   declared in `a.cpp` before the header redeclares it has `a.cpp`'s there
   and the header's elsewhere. A unit is TU-local when its entity has
-  internal linkage or is inside an unnamed namespace (Kiln's
-  `Ast::linkage`, `Ast::in_anonymous_namespace`); a using-declaration in an
-  unnamed namespace, with no linkage of its own, is TU-local by the
-  second clause. A TU-local unit whose first declaration is in no file has
-  no unit id.
+  internal linkage (Kiln's `Ast::linkage`), or has no linkage of its own and
+  is inside an unnamed namespace (`Ast::in_anonymous_namespace`), as a
+  using-declaration or a typedef there. An entity with external linkage is
+  not TU-local, also inside an unnamed namespace: a function or variable with
+  C language linkage is one entity for every file that declares it
+  ([WP-991](landed/migrate/WP-991.md)). A TU-local unit whose first
+  declaration is in no file has no unit id.
 - **Any other unit** (a part unit, a namespace-scope using-declaration or
   namespace alias outside unnamed namespaces): its `KeyId`.
 
