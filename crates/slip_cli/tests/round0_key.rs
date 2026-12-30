@@ -1538,3 +1538,31 @@ template<class T> struct has_result<T, void_t<adl_result<T>>> {
         assert!(patch.contains(check), "{patch}");
     }
 }
+
+/// `spec/migrate.md` §10.1, item 2: the worker of round 0 writes the counters of the
+/// facts it published. One pass over the directive table, and the bytes of the kind 29
+/// rows as they stand in the store.
+#[test]
+fn round0_shard_counters() {
+    let t = KeyTree::new("counters", &["a"]);
+    let store = t.store("s");
+    let _ = t.patch(&store);
+    let (plan, obs) = plan_of(&store);
+    let s = Store::open(&store, Access::Shared).unwrap();
+    let bytes = s.read_shard(&plan, Phase::Map, 0, &obs[0].0).unwrap().unwrap();
+    let shard = Shard::from_bytes(&bytes).unwrap();
+    let get = |n: &str| shard.counters.iter().find(|c| c.name == n).map(|c| c.value);
+    assert_eq!(get("m4.s0.directive_table_passes"), Some(1));
+    assert!(get("m4.s0.fact_bytes").is_some_and(|v| v > 0));
+    let owned: usize = shard
+        .facts
+        .as_ref()
+        .unwrap()
+        .blobs
+        .iter()
+        .map(|id| FactBlob::from_bytes(&s.read_blob(id).unwrap().unwrap()).unwrap())
+        .filter_map(|b| b.row(slip_model::migrate::FACT_KIND_OWNED_REFS).map(<[u8]>::len))
+        .sum();
+    assert!(owned > 0);
+    assert_eq!(get("m4.survey.owned_refs_bytes"), Some(owned as u64));
+}
