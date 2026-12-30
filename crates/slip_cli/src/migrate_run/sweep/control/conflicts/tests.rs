@@ -1200,6 +1200,13 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
         m.rows.add(READER, OTHER, "diagnostic", Value::Null);
         m.rows.place(OTHER, RowId { reader: READER, kind: ("diagnostic", None), place });
     }));
+    // A reader with an error has no verdict either, and one of a split unit has.
+    assert!(!accepted(|m| {
+        emitted(m);
+        let (kind, place) = ((issues::SPLIT, None), Some(Place::Key(MOVER)));
+        m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind, place });
+    }));
     assert!(!accepted(|m| {
         emitted(m);
         m.found.push(Found { reader: READER, ..found(FOUND) });
