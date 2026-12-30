@@ -138,6 +138,9 @@ pub(super) struct Verdict {
     /// The readers of `unaccepted` that the comparison of what is emitted
     /// refuses, and verify does not, or cannot decide (WP-713, WP-794).
     pub emitted: BTreeMap<Digest, super::second::Refusal>,
+    /// The readers that verify refuses, with what their outcome digests say. Only a
+    /// run that asks for these has any (WP-979).
+    pub over: BTreeMap<Digest, super::second::Over>,
 }
 
 /// What verify says of a reader it did not accept (WP-609).
@@ -196,7 +199,8 @@ impl Verdict {
     }
 
     /// Accepts a reader that verify cannot decide, by what its compiler emits
-    /// (`spec/landed/migrate/WP-794.md`).
+    /// (`spec/landed/migrate/WP-794.md`) or by its outcome digest, or one whose rows
+    /// verify refuses and whose digest is equal (`spec/landed/migrate/WP-979.md`).
     pub fn accept(&mut self, covered: &super::second::Covered) {
         self.take_out(covered.reader());
     }
@@ -207,10 +211,22 @@ impl Verdict {
         self.take_out(waived.reader());
     }
 
+    /// Accepts each reader of `over` whose digest speaks for it over verify's records
+    /// (`spec/landed/migrate/WP-979.md`).
+    pub fn overrule(&mut self, over: &super::second::Overruled) {
+        for reader in over.accepted.keys() {
+            let covered = self.over.get(reader).and_then(|over| over.speaks()?.ok()).cloned();
+            if let Some(covered) = covered {
+                self.accept(&covered);
+            }
+        }
+    }
+
     /// The one way out of `unaccepted`.
     fn take_out(&mut self, reader: Digest) {
         self.unaccepted.remove(&reader);
-        // Verify has nothing else against a reader of `undecided`.
+        // Verify has nothing else against a reader of `undecided`, nor against one
+        // that is accepted over its rows.
         self.rejected.remove(&reader);
         self.unverified.remove(&reader);
         self.nomination_only.remove(&reader);
@@ -409,6 +425,7 @@ pub(super) fn verdict_of(
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
         why,
         emitted: BTreeMap::new(),
+        over: BTreeMap::new(),
     }
 }
 
