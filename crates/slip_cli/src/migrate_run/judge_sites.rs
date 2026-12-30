@@ -518,6 +518,8 @@ pub(super) fn bind(
     }
     overlay.spellings.sort_unstable();
     overlay.spellings.dedup();
+    // Many readers ask for one slot, so most of the room is not used.
+    overlay.spellings.shrink_to_fit();
 
     let mut sites = Vec::with_capacity(work.len());
     for (site, choice, range) in work {
@@ -578,6 +580,7 @@ pub(super) fn bind(
         });
     }
     overlay.spelling_roles.sort_unstable();
+    overlay.spelling_roles.shrink_to_fit();
     sites
 }
 
@@ -734,7 +737,7 @@ impl Offers {
     ) -> crate::commands::Result<Rechecked> {
         self.recheck_readers(basis.selected, affected, |asked| {
             let answers = super::reread::run(basis, rule, live, asked, err)?;
-            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites))
+            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites, err))
         })
     }
 
@@ -770,6 +773,14 @@ impl Offers {
             asked.push((observer, sites.iter().map(at).collect()));
             wanted.push(sites);
         }
+        let of = "definition sets, re-read";
+        slip_exec::progress::next(of);
+        slip_exec::progress::begin(&format!("{of} #"), asked.len(), "readers");
+        slip_exec::progress::note(|| {
+            let affected = affected.len();
+            let sites: usize = wanted.iter().map(BTreeSet::len).sum();
+            format!("for units that stay: {affected} readers affected, {sites} sites to look up")
+        });
         let mut rechecked = Rechecked { keys: Vec::new() };
         if asked.is_empty() {
             return Ok(rechecked);

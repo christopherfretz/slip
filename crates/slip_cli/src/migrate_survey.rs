@@ -11,6 +11,7 @@ use std::path::Path;
 
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
+use slip_exec::progress;
 use slip_exec::store::Store;
 use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
@@ -53,6 +54,7 @@ pub(crate) fn round0_shards(
             Err(why) => stale.push((o, why)),
         }
     }
+    progress::note(|| format!("{} of the stored shards are of this survey", expected.len()));
     if stale.is_empty() {
         return Ok((expected, WorkerPeaks::default()));
     }
