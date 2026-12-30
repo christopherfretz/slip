@@ -541,8 +541,13 @@ fn a_released_opening_does_not_join_an_envelope_run() {
 #[test]
 fn an_unnamed_unit_in_a_released_opening_stays() {
     use BarrierKind::{MacroEnvelope, MacroExpansion};
-    let directive =
-        |lo, hi| UnnamedUnit { lo, hi, key: d(M2), flags: UnnamedUnit::USING_DIRECTIVE };
+    let directive = |lo, hi| UnnamedUnit {
+        lo,
+        hi,
+        key: d(M2),
+        flags: UnnamedUnit::USING_DIRECTIVE,
+        scope: None,
+    };
     // The directive in the envelope beside the stayer, and behind it.
     for (at, runs, stays) in [
         ((56, 60), [vec![run(20, 80, &[d(S1)])], vec![]], true),

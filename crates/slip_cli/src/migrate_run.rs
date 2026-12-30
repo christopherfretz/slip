@@ -44,7 +44,7 @@ use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
-    FrozenMapFailure, Wraps, fold, verify_basis_with_surveys,
+    FrozenMapFailure, PlanGap, PlanGapKind, Wraps, fold, verify_basis_with_surveys,
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
@@ -421,7 +421,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let released = second::released(a, &selected, &outside)?;
     let with_second = a.site_ladders && !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
-    let second = with_second.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    let second = with_second.then(|| second::judge(a, &plan, &store, readers, err)).transpose()?;
     // Without a second judge no compiler is asked anything, and none is named.
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
     let named = named.transpose()?;
@@ -684,7 +684,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     judge_driver.name_text = name_text;
     judge_driver.second = second.map(|judge| {
         let digests = second::Use { digest: a.outcome_digest, cross_check: a.cross_check_compiled };
-        let how = (a.hold_unseen_rows, digests);
+        let how = (a.hold_unseen_rows, digests, judge_driver.name_text.clone());
         second::Second::new(judge, &ownership, entities, released, how)
     });
     judge_driver.images.outside = outside;
@@ -710,6 +710,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // input uses a fresh map round and the remaining judge budget.
     let mut sweep_replans = 0u64;
     let mut refolded = None;
+    // WP-992: the units that a plan of this run was made without, and the readers among
+    // them. Such a run publishes nothing (`may_write`). Only a run that lists causes and
+    // plans one pass has them.
+    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    let mut plan_gaps: Vec<PlanGap> = Vec::new();
+    let mut refused_surveys = BTreeSet::new();
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -734,6 +740,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
             fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
+            fold_opts.list_plan_gaps = lists_plan_gaps;
             fold_opts.physical_only = a.site_ladders;
             fold_opts.judged_pins = judged;
             fold_opts.policy = policy.clone();
@@ -889,6 +896,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_trace.stay_at_plan(rows, folds, refused);
         }
 
+        for gap in &fold_out.plan_gaps {
+            if !plan_gaps.iter().any(|old| old.what == gap.what) {
+                // What an extract said is printed already, with its reader.
+                if gap.kind != PlanGapKind::Observer {
+                    let _ = writeln!(err, "slip: migrate run: {}", gap.words);
+                }
+                plan_gaps.push(gap.clone());
+                refused_surveys.extend((gap.kind == PlanGapKind::Observer).then_some(gap.what));
+            }
+        }
+
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
             if !store.blob_path(id).is_file() {
@@ -1007,7 +1025,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 unparsed += 1;
                 continue;
             };
-            if shard.outcome.status == Status::Ok {
+            if refused_surveys.contains(&obs.id) {
+                // Without facts its own text is not edited, though it may have a map.
+                unparsed += 1;
+                let gap = plan_gaps.iter().find(|gap| gap.what == obs.id);
+                track.map_failed("unit_unknown", gap.map_or_else(String::new, |g| g.words.clone()));
+            } else if shard.outcome.status == Status::Ok {
                 if !fact_placement.survey_inputs_match(&obs.id, shard.inputs.as_deref()) {
                     return Err(Failure::Input(format!(
                         "migrate run: qualified survey inputs changed for observer {}",
@@ -1239,6 +1262,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 (transform_id, &transform),
                 &a.run,
                 &projection.ladders,
+                &refused_surveys,
             )?;
             let next_fold = RefCell::new(None);
             let adopted = &pins.adopted;
@@ -1260,6 +1284,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 selected: &selected,
                 selection: &sel_indices,
                 withheld: &withheld,
+                plan_gaps: &plan_gaps,
+                refused_surveys: &refused_surveys,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -1665,6 +1691,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 selected: &selected,
                 selection: &sel_indices,
                 withheld: &withheld,
+                plan_gaps: &plan_gaps,
+                refused_surveys: &refused_surveys,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -1927,6 +1955,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 selected: &selected,
                 selection: &sel_indices,
                 withheld: &withheld,
+                plan_gaps: &plan_gaps,
+                refused_surveys: &refused_surveys,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -2224,6 +2254,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             selected: &selected,
             selection: &sel_indices,
             withheld: &BTreeSet::new(),
+            plan_gaps: &plan_gaps,
+            refused_surveys: &refused_surveys,
             request: (transform_id, &transform),
             round: frames.len() as u64,
             args: a,
@@ -2355,12 +2387,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let one_pass = a.judged_control && !a.back_out;
     // A plan that looks past a collision keeps back what nobody declared to stay.
     // Nothing of it is published, however it ended (WP-950).
-    if looked_past {
+    let mut kept_back = looked_past;
+    if !may_write(looked_past, &plan_gaps) {
+        kept_back |= final_edit_set.is_some();
         (final_edit_set, final_judged) = (None, None);
     }
     if one_pass
         && final_edit_set.is_none()
-        && (looked_past || one_pass::is_conflict(&final_stop_reason))
+        && (kept_back || one_pass::is_conflict(&final_stop_reason))
     {
         one_pass::CONFLICTS.clone_into(&mut final_stop_reason);
         if let Some(last) = rounds.last_mut() {
@@ -2569,9 +2603,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
     let decided = judge_driver.images.decided(judged, selected.len());
     let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
+    let overruled = judge_driver.images.overruled(judged);
+    // An image that is not published can have such readers beside a refused one.
+    let asks_texts = judge_driver.images.asks_texts(judged);
+    let of_rule = judge_driver.waived(asks_texts);
+    let others = asks_texts
+        .map_or_else(Vec::new, |image| judge_driver.images.told_texts(image, &selected, of_rule));
+    let spelled = asks_texts.map(|_| waive::ByTexts::spelled(of_rule, &others));
     let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
     let name_text = judge_driver.name_text.as_ref().filter(|_| overlay_id.is_some());
-    let name_text = name_text.map(|line| waive::ByNameText::of(line, waived));
+    let name_text = name_text.map(|line| waive::ByTexts::name(line, waived));
     // It ends the first line.
     let mut reading_only = judge_driver.images.reading_only(judged);
     let alias_count = published_alias_count(overlay_id, &aliases);
@@ -2657,11 +2698,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     judge_driver.spelling_query.json(a.spelling_query),
                 ));
             }
+            if one_pass {
+                let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
+                fields.extend(sweep::unwritten::summary(last));
+            }
             if let Some(waived) = waived.and_then(waive::Accepted::json) {
                 fields.push(("waived".into(), waived));
             }
-            if let Some(of) = name_text {
-                fields.push((waive::ByNameText::FIELD.into(), of.json()));
+            for of in [name_text, spelled].into_iter().flatten() {
+                fields.push((of.field().into(), of.json()));
+            }
+            if !plan_gaps.is_empty() {
+                fields.push(("plan_gaps".into(), json_u64(plan_gaps.len() as u64)));
             }
             if !renames.is_empty() {
                 let done = renames.iter().map(|step| Value::Str(steps::checked(step)));
@@ -2683,7 +2731,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if one_pass && overlay_id.is_some() {
         let reading_only = std::mem::take(&mut reading_only);
-        let _ = writeln!(out, "{}{reading_only}", share_moved.line(waived, name_text));
+        let first = share_moved.line(waived, overruled, [name_text, spelled]);
+        let _ = writeln!(out, "{first}{reading_only}");
+    }
+    if !plan_gaps.is_empty() {
+        let n = plan_gaps.len();
+        let _ = writeln!(
+            out,
+            "plan gaps {n}: nothing can be published: {n} unit(s) could not be planned"
+        );
     }
     let mut share = String::new();
     if a.site_ladders
@@ -2741,7 +2797,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(out, "{line}");
     }
     let of_items = waived.into_iter().flat_map(waive::Accepted::lines);
-    for line in of_items.chain(name_text.into_iter().flat_map(waive::ByNameText::lines)) {
+    let of_texts = [name_text, spelled].into_iter().flatten().flat_map(waive::ByTexts::lines);
+    for line in of_items.chain(of_texts) {
         let _ = writeln!(out, "{line}");
     }
     for step in &renames {
@@ -2807,6 +2864,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     } else {
         status::OK
     })
+}
+
+/// Whether the run may write a file: the patch, the overlay for the compiler and the
+/// declaration are all made from the image that is left after this. No option and no
+/// verdict is asked, so none lifts it.
+fn may_write(looked_past: bool, plan_gaps: &[PlanGap]) -> bool {
+    !looked_past && plan_gaps.is_empty()
 }
 
 fn alias_key_published(
@@ -5074,6 +5138,23 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WP-992: one unit that the plan was made without is enough.
+    #[test]
+    fn wp992_no_image_of_a_plan_with_a_gap_may_be_written() {
+        let gap = |kind| PlanGap {
+            kind,
+            what: Digest([1; 32]),
+            name: None,
+            file: None,
+            words: String::new(),
+        };
+        for kind in [PlanGapKind::Observer, PlanGapKind::Stayer, PlanGapKind::Mover] {
+            assert!(!may_write(false, &[gap(kind)]), "{kind:?}");
+        }
+        assert!(may_write(false, &[]));
+        assert!(!may_write(true, &[]));
+    }
 
     #[test]
     fn wp511_replay_counts_only_imports_in_the_published_declaration() {

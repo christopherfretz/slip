@@ -326,6 +326,7 @@ pub(super) fn project(
     request: (Digest, &Transform),
     run: &RunArgs,
     ladders: &Ladders,
+    withheld: &BTreeSet<Digest>,
 ) -> Result<Reduced> {
     let claims =
         JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
@@ -340,7 +341,7 @@ pub(super) fn project(
             threads,
             None,
             Some(&claims),
-            None,
+            Some(withheld),
         )
     })
     .map_err(crate::transform::failure)
@@ -416,6 +417,9 @@ pub(super) struct Trace {
     /// The movers that stay since their opening was not written, for each plan.
     unwritten: Vec<Value>,
     unwritten_off: bool,
+    /// The openings that they stay for, where only a line of the steps file may keep
+    /// a mover back. With one of them nothing is published.
+    gaps: unwritten::Gaps,
     /// The openings that kept a mover back in a plan before.
     refused_before: BTreeSet<(Vec<u8>, u64)>,
     /// Why each of them stays, and what each unit that stays with them is tied to,
@@ -1938,11 +1942,14 @@ fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
     failed.map(|t| t.observer).collect()
 }
 
-/// Every reader has a survey, and each one with a plan has a pre-image to
-/// compare with.
+/// Every reader has a survey or is listed without one (WP-992), and each one with a
+/// plan has a pre-image to compare with.
 fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
     Ok(basis.selected.len() == basis.plan.observers.len()
-        && basis.tracks.iter().all(|t| t.round0_status == Status::Ok)
+        && basis
+            .tracks
+            .iter()
+            .all(|t| t.round0_status == Status::Ok || basis.refused_surveys.contains(&t.observer))
         && basis.pre_image_gaps(driver, err)?.is_subset(&unplanned(basis)))
 }
 

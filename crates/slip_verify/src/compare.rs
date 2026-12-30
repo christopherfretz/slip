@@ -1229,7 +1229,9 @@ enum SitePass {
     /// The payloads differ and pass, with the `ChangedSite::flags`.
     Changed(u64),
     /// The sets differ, and only the class of an element refuses
-    /// ([`differing_elems_pass`]), or that a statement's elements have none.
+    /// ([`differing_elems_pass`]), or that a statement's elements have none; or
+    /// the callee of a call found one set and is bare in one image, and in the
+    /// other it is written with a path ([`forms_pass`]).
     SetsOnly { gained: bool, lost: bool },
 }
 
@@ -1254,6 +1256,9 @@ fn site_passes(
 ) -> Result<SitePass, SiteRefusal> {
     if pre_s.kind != post_s.kind {
         return Err(SiteRefusal::Other);
+    }
+    if let Some(pass) = forms_pass(pre_s, post_s, cx)? {
+        return Ok(pass);
     }
     if pre_s.payload == post_s.payload {
         return Ok(SitePass::Equal);
@@ -1325,6 +1330,44 @@ fn site_passes(
             Ok(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
         }
     }
+}
+
+/// What the forms of the callee say of a pair of sites, which the relaxed
+/// digests have none of (`spec/verify.md` §4 step 2r, WP-973). `None`: nothing,
+/// the sets decide. A callee with a path is judged only against a bare one that
+/// found the same declarations at the definition, by key; only what an
+/// instantiation adds to them by its arguments can differ then.
+fn forms_pass(
+    pre_s: &RelaxedSite,
+    post_s: &RelaxedSite,
+    cx: &RelaxedContext<'_>,
+) -> Result<Option<SitePass>, SiteRefusal> {
+    let (pre, post) = match (pre_s.call, post_s.call) {
+        (None, None) => return Ok(None),
+        (Some(pre), Some(post)) => (pre, post),
+        _ => return Err(SiteRefusal::Other),
+    };
+    let one_set = pre_s.payload == post_s.payload;
+    if pre.path == post.path {
+        let as_it_was = pre.spelling == post.spelling && (one_set || !pre.path);
+        return if as_it_was { Ok(None) } else { Err(SiteRefusal::Other) };
+    }
+    let known = |s: &RelaxedSite| {
+        s.kind == SiteKind::Set
+            && !s.elems.is_empty()
+            && s.elems.iter().all(|e| e.key.is_some())
+            && set_payload_digest_checked(&s.elems) == Some(s.payload)
+    };
+    if !one_set || !known(pre_s) || !known(post_s) {
+        return Err(SiteRefusal::Other);
+    }
+    if pre_s.keep || post_s.keep {
+        return Err(SiteRefusal::Keep);
+    }
+    if !cx.has_namespace_rule || !cx.namespace_rule_used {
+        return Err(SiteRefusal::Other);
+    }
+    Ok(Some(SitePass::SetsOnly { gained: pre.path, lost: post.path }))
 }
 
 /// Whether the set of `has` has an element that the one of `lacks` has not.

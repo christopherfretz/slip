@@ -366,7 +366,9 @@ struct Claim {
     notes: BTreeSet<Vec<u8>>,
     /// An exact split query withheld by refused opening(s) in this unit.
     lookup_blockers: Vec<Digest>,
-    /// The rooted spelling the judged search tries after this `replace`.
+    /// The spelling the judged search tries after this `replace`: the rooted one, or
+    /// the bare name of a dependent call (WP-973). After the path that is offered for a
+    /// refused view, the bare name (WP-991).
     next_rung: Option<Vec<u8>>,
 }
 
@@ -1096,6 +1098,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 planned = Ok(spell::Spelled::Replace(write));
                                 next_rung = rooted.and_then(|r| r.bytes());
                             }
+                            if builder.judged
+                                && matches!(planned, Err(Why::Other(Reason::UnnamedView)))
+                            {
+                                next_rung = spell::shared_stayer_name(&ask, keys, view_side);
+                            }
                             if collect {
                                 let judge_target = if rung == spell::Rung::Reroot {
                                     judge_views.get(&row.id).copied()
@@ -1318,6 +1325,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             judge_offers.insert(row.id, offer);
                         }
                         let mut claim = Claim::one(row.id, at, stance, false);
+                        claim.next_rung = next_rung;
                         claim.lookup_blockers = lookup_blockers;
                         claims.push(claim);
                         continue;
@@ -1590,6 +1598,47 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 // Never edited, never voted under J0: the judge is clang and verify.
                 // A landing of a tier-1 site still counts for §11.8 rule 1.
                 RowClass::L | RowClass::O | RowClass::A => {
+                    // WP-973: the callee of a dependent call gets the path of what
+                    // its definition found. An instantiation can choose another
+                    // function, and only a judged image shows that, so the bare
+                    // name is the next form.
+                    if builder.judged
+                        && let Some(site) = row.template_id
+                        && let Proposal::Spell { side, view } = row.proposal
+                    {
+                        let ask = Ask {
+                            unit,
+                            rule,
+                            sites: &sites,
+                            world: &world,
+                            partial_move: spell::Movement::Unasked,
+                            requal: requal.as_ref(),
+                            retained: None,
+                            keep_verdict: None,
+                            split_reference: false,
+                            refuse_wrapped_retained: false,
+                            anchor: row.id,
+                            terminal: row.terminal,
+                            site,
+                            tier: Tier::File,
+                            qualifiers: Vec::new(),
+                            head: false,
+                            missing_session: std::cell::Cell::new(false),
+                        };
+                        if let Some((path, bare)) = spell::dependent_callee(&ask, keys, side, view)
+                        {
+                            let stance = Stance::Replace {
+                                pieces: path.pieces,
+                                rung: path.rung,
+                                unkeyed: path.unkeyed,
+                                pins: holder_and_found(&classifier, ast, keys, row.id, false),
+                            };
+                            let mut claim = Claim::one(row.id, plain_at(site), stance, false);
+                            claim.next_rung = Some(bare);
+                            claims.push(claim);
+                            continue;
+                        }
+                    }
                     if let Some((site, at)) = reading(unit, row, r, &t0_readings) {
                         landings_at.entry(site).or_default().push(Landing {
                             anchor: row.id,
@@ -1920,7 +1969,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
                 )
         });
-        let next_rung = c.next_rung.filter(|_| matches!(c.stance, Stance::Replace { .. }));
+        // A view through an unnamed namespace is refused, and its path is an offer.
+        let next_rung = c.next_rung.filter(|_| match &c.stance {
+            Stance::Replace { .. } => true,
+            Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
+            _ => false,
+        });
         match c.stance {
             Stance::Keep | Stance::KeepSpelling(_) => {
                 if taken {
@@ -4468,6 +4522,7 @@ using namespace legacy::fs;
                 bringers: vec![],
                 past_bringer: false,
                 definition_only: None,
+                template_id: None,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));

@@ -205,16 +205,24 @@ int main() { return legacy::g<int>() + legacy::ag() + acme::there(); }\n";
     assert!(message.contains("image: SymbolNameString"), "{message}");
 }
 
-/// A known limit of the front end's digest: the symbol name of an entity that moves,
-/// written as text. The front end compares an asm label, `asm` at namespace scope and `asm`
-/// in a function as strings. The text is the same in the image, and the symbol is not.
+/// The symbol name of an entity that moves, written as text: an asm label, `asm` at
+/// namespace scope, `asm` in a function, and the target of an `alias`. The text is the
+/// same in the image, and the symbol is not. With the label the image returns 2 and not 0.
 ///
-/// The first end is WRONG: `only`, and `first` without the cross-check, publish the image.
-/// With the label it returns 2 and not 0. It has to become a refusal when the front end
-/// answers `unknown` here, as it does for the target of an `alias`. The compiled comparison
-/// refuses the image.
+/// The front end answers `unknown` for the row that has the text, or for the unit
+/// (`SymbolNameString`). The records accept the reader, and nothing is published all the
+/// same: with `only` the digest is an item of the list, and with `first` and `off` the
+/// compiler is asked and the image refused.
+///
+/// The row of a function with such an `asm` says nothing of what the function names. So
+/// `alias_v`, which only `main` names, is a row of the image alone, and the unit is
+/// `different`. The reason is there too.
 #[test]
-fn wp978_known_limit_a_symbol_name_in_asm_text_reads_equal() {
+fn wp978_a_symbol_name_in_text_is_unknown() {
+    const ANOTHER: &str = "what the compiler emits cannot be compared: the symbol is one entity in \
+                           the source and another in the image, first at `_ZN6legacy1";
+    const REJECTED: [&str; 2] = ["proof", "compiled/image_rejected"];
+    const UNKNOWN: [&str; 2] = ["proof", "digest_unknown"];
     let label = "namespace acme { inline int there() { return 0; } }
 namespace legacy { int g() { return 5; } }
 extern __attribute__((weak)) int ref() asm(\"_ZN6legacy1gEv\");
@@ -232,40 +240,67 @@ int main() {
   asm(\".globl alias_v\\n.set alias_v, _ZN6legacy1vE\\n\");
   return alias_v - 3;
 }\n";
+    let alias = "namespace acme { inline int there() { return 0; } }
+namespace legacy { int h() { return 1; } }
+int __attribute__((alias(\"_ZN6legacy1hEv\"))) ag();
+int main() { return ag() - 1 + acme::there(); }\n";
     let by = |_: &Path| clang().path.display().to_string();
-    for (tag, files) in [
-        ("label", vec![("m.cpp", label)]),
-        ("block", vec![("m.cpp", block)]),
-        ("inside", vec![("lib.h", lib), ("m.cpp", inside)]),
+    // The side of the text, the verdict on the unit, and what `only` says of it.
+    for (tag, files, side, verdict, said) in [
+        (
+            "label",
+            vec![("m.cpp", label)],
+            "source",
+            "unknown",
+            "1 live row(s) are not equal, first declared `ref()` unknown: source: SymbolNameString",
+        ),
+        ("block", vec![("m.cpp", block)], "source", "unknown", "source: SymbolNameString"),
+        (
+            "inside",
+            vec![("lib.h", lib), ("m.cpp", inside)],
+            "source",
+            "different",
+            "2 live row(s) are not equal, first declared `alias_v` added; the records accept this reader",
+        ),
+        (
+            "alias",
+            vec![("m.cpp", alias)],
+            "image",
+            "unknown",
+            "1 live row(s) are not equal, first function `ag()` unknown: image: SymbolNameString",
+        ),
     ] {
-        let case = Case::new(&format!("wp978-asm-{tag}"), &files);
-        for how in [ONLY, FIRST] {
-            let ended = run_by(&format!("asm-{tag}-{}", how[1]), &case, by, &how);
-            assert_eq!((ended.code, ended.table("accepted", "equal")), (0, 1), "{}", ended.out);
-            assert!(ended.ran.patch.contains("+namespace acme { int "), "{}", ended.ran.patch);
-            if tag == "label" {
-                moved(&ended.ran, &clang(), STANDARD, [0, 2]);
-            }
-        }
+        let case = Case::new(&format!("wp978-text-{tag}"), &files);
+        let reason = format!("{side}: SymbolNameString");
+        let only = run_by(&format!("text-{tag}-only"), &case, by, &ONLY);
+        let item = only.refused();
+        assert_eq!(what(item), ["proof", &format!("digest_{verdict}")], "{tag}: {item:?}");
+        assert_eq!(get_str(item, "label"), Some("gap"), "{tag}: {item:?}");
+        let message = format!("the outcome digest is {verdict}: {said}");
+        assert_eq!(get_str(item, "message"), Some(&*message), "{tag}");
+        assert_eq!((only.reasons(), only.table("accepted", verdict)), (vec![&*reason], 1), "{tag}");
 
-        let options = [&FIRST[..], &[CROSS]].concat();
-        let crossed = run_by(&format!("asm-{tag}-cross"), &case, by, &options);
-        let off = run_by(&format!("asm-{tag}-off"), &case, by, &[]);
-        for (ended, kind, begin) in [
-            (
-                crossed,
-                "cross_check_unanswered",
-                "the outcome digest is equal, and the cross-check has no answer: ",
-            ),
-            (off, "compiled", ""),
-        ] {
-            let item = ended.refused();
-            assert_eq!(what(item), ["proof", kind], "{tag}: {item:?}");
-            let message = get_str(item, "message").unwrap();
-            assert!(message.starts_with(begin), "{tag}: {message}");
-            let words = "the symbol is one entity in the source and another in the image, first at \
-                         `_ZN6legacy1";
-            assert!(message.contains(words), "{tag}: {message}");
+        let cross = [&FIRST[..], &[CROSS]].concat();
+        for (how, options) in [("first", &FIRST[..]), ("cross", &cross), ("off", &[])] {
+            let ended = run_by(&format!("text-{tag}-{how}"), &case, by, options);
+            let at = format!("{tag}, {how}: {}", ended.out);
+            assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{at}");
+            let items = rows(ended.conflicts.as_ref().unwrap(), "items");
+            let kinds: Vec<_> = items.iter().map(what).collect();
+            if tag == "alias" {
+                assert_eq!(kinds, [REJECTED], "{at}");
+            } else {
+                // No row has the text of the block, so its reason is an item of its own.
+                let of_unit = tag == "block" && how != "off";
+                let before = if of_unit { &[UNKNOWN][..] } else { &[] };
+                assert_eq!(kinds, [before, &[["proof", "compiled"]]].concat(), "{at}");
+                let message = get_str(items.last().unwrap(), "message").unwrap();
+                assert!(message.starts_with(ANOTHER), "{at}");
+            }
+            if how != "off" {
+                assert_eq!(ended.reasons(), [&*reason], "{at}");
+                assert_eq!(ended.count("decided_by_digest"), Some(0), "{at}");
+            }
         }
     }
 }

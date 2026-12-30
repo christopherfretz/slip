@@ -8,6 +8,7 @@ use slip_model::designator::Designator;
 use slip_model::keys::{KeyKind, Name};
 use slip_model::migrate::{ClassWaiver, DestDeclKind, Policy};
 use slip_model::transform::Ownership;
+use slip_reduce::fold::PinNames;
 
 /// Whether `slip rename` verifies a fresh name where a reader is compiled as C++20 or
 /// later (WP-948). The one place that says so.
@@ -210,9 +211,35 @@ fn kind_word(kind: KeyKind) -> Option<&'static str> {
     }
 }
 
+/// WP-980. The `stay` line of each of the movers `kept`, which stay for an opening that
+/// is not written. With these lines the same movers stay and no others: a line has the
+/// name if the policy binds just those of `kept` that have it, else the unit id. `names`
+/// is what the policy binds in this run. A mover that no line can name is not in the
+/// result.
+pub(super) fn stay_lines(
+    kept: &BTreeSet<Digest>,
+    names: &BTreeMap<Digest, PinNames>,
+) -> BTreeMap<Digest, String> {
+    let entry_of = |key: &Digest| names.get(key).and_then(|of| of.by_name.as_ref());
+    let mut same = BTreeMap::<_, BTreeSet<Digest>>::new();
+    for key in kept {
+        if let Some((entry, _)) = entry_of(key) {
+            same.entry(entry).or_default().insert(*key);
+        }
+    }
+    let line = |key: &Digest| {
+        let by_name = entry_of(key).filter(|(entry, bound)| same[entry] == *bound);
+        let by_id = || names.get(key)?.by_id.then(|| format!("stay @{key}"));
+        by_name.map(|(entry, _)| entry.to_string()).or_else(by_id)
+    };
+    kept.iter().filter_map(|key| Some((*key, line(key)?))).collect()
+}
+
 /// What the entries of one list share.
 pub(super) struct Rules<'a> {
     pub args: &'a MigrateRunArgs,
+    /// The lines of [`stay_lines`].
+    pub kept: BTreeMap<Digest, String>,
     pub names: &'a Names,
     /// The last part of the old root.
     pub root: &'a str,
@@ -221,13 +248,14 @@ pub(super) struct Rules<'a> {
 }
 
 impl Rules<'_> {
-    fn stay(side: &Side) -> Resolution {
+    fn stay(&self, side: &Side) -> Resolution {
         // The label if the policy reads it back as it is, else the key.
-        let line = side.label.as_ref().map(|label| format!("stay {label}"));
-        let line = line.filter(|line| {
-            let read = Policy::parse(line).ok();
-            read.is_some_and(|p| p.entries.len() == 1 && p.entries[0].to_string() == *line)
-        });
+        let label = || {
+            let line = format!("stay {}", side.label.as_ref()?);
+            let read = Policy::parse(&line).ok()?;
+            (read.entries.len() == 1 && read.entries[0].to_string() == line).then_some(line)
+        };
+        let line = self.kept.get(&side.key).cloned().or_else(label);
         let name = side.label.clone().unwrap_or_else(|| side.key.to_string());
         Resolution {
             step: "stay",
@@ -267,9 +295,20 @@ impl Rules<'_> {
 
     /// The recommended one first.
     pub fn of(&self, cause: &Cause<'_>) -> Vec<Resolution> {
+        if cause.class == PLAN {
+            // It already stays in the plan of the list, so the line alone lifts nothing.
+            let named = cause.sides.iter().filter(|side| side.label.is_some());
+            return named
+                .map(|side| {
+                    let stay = self.stay(side);
+                    let effect = format!("{}; the unit still has no place in a plan", stay.effect);
+                    Resolution { effect, workaround: true, ..stay }
+                })
+                .collect();
+        }
         let movers = || cause.sides.iter().filter(|side| side.moves);
         let others = cause.sides.iter().filter(|side| !side.moves);
-        let stays: Vec<_> = movers().map(Self::stay).collect();
+        let stays: Vec<_> = movers().map(|side| self.stay(side)).collect();
         let renames: Vec<_> = movers().chain(others).filter_map(|side| self.rename(side)).collect();
         if cause.class.starts_with("collision/") {
             // A rename that the tool cannot do yet comes after what it can.

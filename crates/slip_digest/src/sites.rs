@@ -24,13 +24,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, NoSymbol};
 use slip_kiln::kiln::abi::mangle::enclosing_function;
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::odr_uses::OdrUseState;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{
     PatternNode, PlaceIncomplete, REF_DEPENDENT, SelectionPlace, SubstKeyId, SubstKind,
     TokenLessCause, WrittenRefId,
 };
-use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
@@ -38,7 +39,7 @@ use slip_model::differing::{HolderKind, RowHolder, RowSites};
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
 
-use crate::gpat::range_for_slot;
+use crate::gpat::{CalleeForm, callee_form, range_for_slot};
 use crate::relax::RelaxTables;
 use crate::units::Written;
 use crate::walk::Walk;
@@ -323,10 +324,19 @@ impl Reader<'_, '_> {
 
     /// The entries at which the front end keeps an unresolved lookup with the set
     /// that argument-dependent lookup can add to, each with the first entry of its
-    /// lookup: a fold has two for one operator. No other set is compared relaxed
+    /// lookup: a fold has two for one operator. And those of the callees with a
+    /// path, whose set is closed: the bare callee of the other image has the open
+    /// one (WP-973). No other set is compared relaxed
     /// ([`crate::gpat::join_set_entries`]).
     fn sets(&self) -> BTreeMap<WrittenRefId, WrittenRefId> {
-        let refs = &self.w.ast.written_refs;
+        let ast = self.w.ast;
+        let refs = &ast.written_refs;
+        let paths: HashSet<ExprId> = (1..=ast.exprs.len())
+            .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CallExpr)
+            .filter_map(|call| ExprId::try_new(ast.exprs.get(call).a()))
+            .filter(|&e| callee_form(ast, e) == Some(CalleeForm::Path))
+            .collect();
         let mut out: BTreeMap<WrittenRefId, WrittenRefId> = BTreeMap::new();
         for (node, id) in refs.pattern_nodes() {
             let first = match node {
@@ -336,10 +346,11 @@ impl Reader<'_, '_> {
                 }
                 _ => continue,
             };
+            let path = matches!(node, PatternNode::Expr(e) if paths.contains(&e));
             let entry = refs.get(id);
             if entry.flags & REF_DEPENDENT != 0
                 && entry.entity.is_none()
-                && matches!(refs.whole_definition_set(id), Some(Ok(set)) if set.adl())
+                && matches!(refs.whole_definition_set(id), Some(Ok(set)) if set.adl() != path)
             {
                 out.entry(id).and_modify(|f| *f = first.min(*f)).or_insert(first);
             }

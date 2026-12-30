@@ -1281,10 +1281,11 @@ moves a key away from the pre-image's (a finding):
   take it (`own_lists.rs` `is_program_wide`, shared with `candidate` less
   its deduction-guide clause): not of a repeatable kind (`using`-declaration,
   using-shadow, namespace alias, using-directive, `static_assert`,
-  friend), not of internal linkage by `Ast::linkage`, and not in or under
-  an unnamed namespace (a linkage the walk cannot read is program-wide;
-  typedefs and aliases are program-wide, as in WP-146 ruling 4). Every
-  other owned non-namespace entity whose parent is a namespace is
+  friend), and not TU-local by the one predicate of `model.md` §3.1
+  (`query::is_tu_local`: internal linkage by `Ast::linkage`, or no linkage of
+  its own in or under an unnamed namespace; a linkage the walk cannot read is
+  program-wide; typedefs and aliases outside unnamed namespaces are
+  program-wide, as in WP-146 ruling 4). Every other owned non-namespace entity whose parent is a namespace is
   **local** (`static` helpers, unnamed-namespace members, namespace-scope
   `const`, `using`-declarations, etc.).
 - **Two lists, one meaning each.** A program-wide entity is matched
@@ -1612,8 +1613,9 @@ unlisted <entity>
   them, through `slip_model::unit_ref::resolve`. A record's unit id is
   `Record::unit_id`, from the function the fold's unit keys take theirs
   from (`slip_digest::query::unit_id_of`): a program-wide record's is its
-  `KeyId`; a TU-local record's (internal linkage or in an unnamed
-  namespace, a using-declaration in one included; a local record of
+  `KeyId`; a TU-local record's (`model.md` §3.1: internal linkage, or no
+  linkage of its own in an unnamed namespace, as a using-declaration in one; a
+  local record of
   WP-144 that is neither, such as a using-declaration elsewhere, is named
   by its `KeyId`) is `local_unit_key(KeyId, f)`, `f` the file of its first
   declaration in its translation unit; and the line then binds the record
@@ -2748,6 +2750,20 @@ pair of `D` is marked, and only if no site refuses for another reason: a set wit
 `keep`, a payload that its elements do not give, no used namespace rule, or a
 string. A run that compares compiled code may ask it about the reader then
 (`spec/landed/migrate/WP-799.md` §1).
+
+**The form of a callee** (WP-973; `digest.md` §8.1). A site at the callee of a dependent call has
+the form of the callee, which the relaxed digests have not. If it is bare in one image and
+written with a path in the other, the site never passes. It refuses like the classes of the
+elements, so that the row is marked sets-only and stays `changed`, if all of these hold:
+- both images found the same at the definition: the payloads are equal, the set is not empty and each
+  element has a key;
+- each payload is the one of its elements, `keep` is not set, and a namespace rule is used.
+
+The row is `lost` if the image after the edit has the path, since the arguments add nothing there,
+and else `gained`. Any other difference of the form refuses the row for good: a path in both images
+with another spelling or another set, and a form in one image alone. The selections of the
+instantiations are in the relaxed digests as for every set site. An instantiation that selects another
+function makes them unequal, wherever it is needed, and the row is not marked.
 
 A pair of `V` is never marked. Where only the classes of the elements, or a
 statement site that differs, refuse one, its row is a `derived_changed` like any
@@ -4901,6 +4917,9 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trusted after the unwind), so the image's remaining wanted units have no
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
+- A call whose callee takes its function from a set (`digest.md` §8.1, "The form of a callee") has
+  the mark of the callee's name also before its flags, which say whether the arguments can add
+  to the set. So the site of a callee that got a path is the name and not the call (WP-973).
 - A content-keyed unit and the order unit have the first mark only.
 - A nominee unit (`digest-kinds.md` §11.12) is traced at its declaration.
 - An operand unit (`digest.md` §2.4) is traced as its parent's stream
@@ -5417,6 +5436,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.relaxed.refused.digest`, `.keep`, `.site`, `.no_unit` | why step 2r refused (WP-875): unequal relaxed digests or numbers of sites; first a set with `keep`; first another site, or a derived pair that only the classes refuse. These three and `.sets_only` add up to `.refused`. `.no_unit` counts pairs of one unit each where an image has no `RelaxedUnit` for the pair, and is not in `.refused`; it counts only if one of the images has a `RelaxedUnit` at all. Each emitted only when not 0 |
 | `verify.relaxed.found_differs` | the keys in `Comparison::found_differs` (§4 step 2r, WP-908, WP-937), of derived rows and of members of class instances keyed by their content: something that an instantiation found may differ. Emitted when not 0, and as 0 with `verify.outcome.equal_undecided` or section 56: a shard without it does not say 0, and equal code accepts only a reader whose shard does |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
+| `verify.outcome_digest.literal_table` | 1 if the shard has an outcome digest and the front end had the table of the literals that builtin macros made on both sides (`spec/landed/migrate/WP-982.md` §1); else it is not there. It says that no component `spelled_text` of the digest has a place in it. Read by the migration's judge alone |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the nine by kind always (the job writes them with

@@ -61,6 +61,7 @@ impl Projection {
                 basis.request,
                 &basis.args.run,
                 &self.ladders,
+                basis.refused_surveys,
             )?;
             (id, set)
         };

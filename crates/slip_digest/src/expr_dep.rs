@@ -221,7 +221,9 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     let n = expr::node(w, e);
     check_bits(s, &n, 0, row("ExprNode/UnresolvedLookupExpr.bits"));
     check_aux(s, &n, 1, row("ExprNode/UnresolvedLookupExpr.aux"));
+    let start = s.as_bytes().len();
     s.bool(n.aux & 1 != 0);
+    w.relax_callee_part(s, e, start, crate::expr_core::FORM_LEFT_OUT);
     dependent_name_word(w, s, e, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
     let ds = decl_list(w, s, n.b, row("ExprNode/UnresolvedLookupExpr.b"));
     let start = s.as_bytes().len();

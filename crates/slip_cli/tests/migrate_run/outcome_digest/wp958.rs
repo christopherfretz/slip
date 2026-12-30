@@ -1,4 +1,5 @@
 //! WP-958, spec/landed/migrate/WP-958.md §1. A populated destination.
+use super::super::emitted_images::gccs;
 use super::*;
 
 /// Require both digest acceptance and a published, working image.
@@ -79,18 +80,34 @@ int main() { return legacy::g(legacy::R{0}); }\n",
     assert_eq!(ended.reasons(), ["image: UnitHasErrors"]);
 }
 
+/// Both namespaces hold the same using-declaration, and the image has it twice in one,
+/// which C++ allows. The records miss the one that moved and refuse the reader. Its digest
+/// is equal, so it overrules them (WP-979).
 #[test]
 fn wp958_using_redundant() {
-    let ended = conflict(
-        "redundant",
-        "namespace o { struct R { int v; }; }
+    let main = "namespace o { struct R { int v; }; }
 namespace acme { using o::R; }
 namespace legacy { using o::R; inline int g(R r) { return r.v; } }
-int main() { return legacy::g(legacy::R{0}); }\n",
-        "Removed",
-        "equal",
-    );
-    assert!(ended.reasons().is_empty());
+int main() { return legacy::g(legacy::R{0}); }\n";
+    let case = program("redundant", main);
+    for option in [FIRST, ONLY] {
+        let ended = without_a_compiler("redundant", &case, &option);
+        ended.published();
+        for gcc in gccs("wp958_using_redundant") {
+            moved(&ended.ran, &gcc, STANDARD, [0, 0]);
+        }
+        let both = "+namespace acme { using o::R; inline int g(R r)";
+        assert!(ended.ran.patch.contains(both), "{}", ended.ran.patch);
+        assert_eq!(ended.table("refused", "equal"), 1, "{}", ended.out);
+        let decided = ["decided_by_digest", "decided_by_digest_over_records"];
+        assert_eq!(decided.map(|key| ended.count(key)), [Some(0), Some(1)], "{}", ended.out);
+        assert!(ended.reasons().is_empty());
+    }
+    // Without a digest nothing speaks against the records.
+    let ended = without_a_compiler("redundant", &case, &["--outcome-digest", "off"]);
+    assert_eq!((ended.code, ended.ran.patch.as_str()), (1, ""), "{}", ended.out);
+    let items = rows(ended.conflicts.as_ref().unwrap(), "items");
+    assert!(items.iter().any(|item| get_str(item, "kind") == Some("Removed")), "{items:?}");
 }
 
 /// Both WP-953 unknown cases now have a key for the unnamed member.

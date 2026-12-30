@@ -1061,16 +1061,21 @@ pub fn namespace_scope_unit_by(
     canonical_unit_entity(ast, entity, cur)
 }
 
-/// Whether `e` is a TU-local unit's entity for its **unit id**
-/// (`spec/model.md` §3.1): internal linkage, or inside an unnamed
-/// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). A
-/// using-declaration in an unnamed namespace (no linkage of its own) is
-/// TU-local by the second clause. Asked only by [`unit_id_of`], the one
-/// function that gives a unit id.
+/// Whether `e` is local to its translation unit (`spec/model.md` §3.1), the
+/// one answer to that question: Kiln's `Ast::linkage` decides where it says
+/// internal or external. An entity in an unnamed namespace with external
+/// linkage (a function or variable with C language linkage, which is one
+/// entity in every translation unit that declares it) is not local (WP-991).
+/// An entity with no linkage of its own (a using-declaration, a typedef) is
+/// local inside an unnamed namespace (`Ast::in_anonymous_namespace`).
 #[must_use]
 pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
-    ast.in_anonymous_namespace(e)
-        || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
+    use slip_kiln::kiln::ast::linkage::Linkage;
+    match ast.linkage(e) {
+        Linkage::Internal => true,
+        Linkage::External => false,
+        Linkage::None | Linkage::Module => ast.in_anonymous_namespace(e),
+    }
 }
 
 /// Whether declarations of `kind` have no ownership row of their own:

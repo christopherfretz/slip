@@ -16,6 +16,7 @@ use slip_model::migrate::{ClassWaiver, WaiverStep};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
+use slip_reduce::fold::PlanGap;
 use slip_refactor::relocate::harness::{
     DirectiveContests, STRINGIZED_SPLIT_NOTE, pins_by_class_deferring, spell_class,
     spell_rejected_codes,
@@ -28,7 +29,7 @@ use super::census::Follows;
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
-use super::second::{Images, Second};
+use super::second::{Images, Over, Overruled, Second};
 use super::unaccepted::Unaccepted;
 use super::waive::Accepted;
 use super::{
@@ -174,13 +175,39 @@ impl Driver {
 
     /// Notes that `image` may be published because of what `accepted` waives.
     pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
+        // The digests alone can be what accepts the image.
+        if accepted.is_empty() {
+            return;
+        }
         self.accepted.insert(image);
         self.unaccepted.remove(&image);
-        self.images.note_name_text(image, accepted.by_name_text());
+        self.note_waived(image, accepted);
+    }
+
+    /// Notes whom `accepted` accepts of `image`, which somebody else can hold back.
+    pub(super) fn note_waived(&mut self, image: Digest, accepted: Accepted) {
+        if accepted.is_empty() {
+            return;
+        }
+        self.images.note_texts(image, accepted.by_texts());
         self.waived.insert(image, accepted);
     }
 
-    /// What the steps file waived for `image`.
+    /// Notes that `image` may be published because the digests in `over` accept the
+    /// readers `of` it that verify's records refuse (WP-979).
+    pub(super) fn accept_over(
+        &mut self,
+        image: Digest,
+        of: Overruled,
+        over: &mut BTreeMap<Digest, Over>,
+    ) {
+        self.accepted.insert(image);
+        self.unaccepted.remove(&image);
+        self.images.overrule(image, of, over);
+    }
+
+    /// What the steps file waived for `image`, with what is accepted without a line for the
+    /// texts that it changes. Another reader can still hold the image back.
     pub fn waived(&self, image: Option<Digest>) -> Option<&Accepted> {
         self.waived.get(&image?)
     }
@@ -395,6 +422,10 @@ pub(super) struct Basis<'a> {
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
+    /// WP-992: what the run could not plan, so that nothing is published.
+    pub plan_gaps: &'a [PlanGap],
+    /// The readers of them, which claim no edit.
+    pub refused_surveys: &'a BTreeSet<Digest>,
     pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
@@ -1398,6 +1429,8 @@ pub(super) mod tests {
             selected: &[],
             selection: &[],
             withheld: &BTreeSet::new(),
+            plan_gaps: &[],
+            refused_surveys: &BTreeSet::new(),
             rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,

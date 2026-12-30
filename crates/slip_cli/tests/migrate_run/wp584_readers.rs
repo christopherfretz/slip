@@ -5,6 +5,7 @@ use super::built::{gcc, with_linker};
 use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp571_split::listed_first;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::judged_image;
 use super::wp636_stays::{Then, causes, first_answer, refused_by_gcc, rejection, stays};
@@ -514,7 +515,8 @@ namespace in { inline int q() { return 6; } } }
 
 /// A using-declaration that a macro writes, or a name that a macro writes
 /// inside a lambda, stays behind when what it names moves. What it names stays
-/// too, before the first judgment (WP-726), and only the unrelated unit moves.
+/// too, before the first judgment (WP-726), and only the unrelated unit moves. The run
+/// publishes that once the stays are declared (WP-980).
 #[test]
 fn wp584_limit_a_name_that_a_macro_writes_keeps_what_it_names() {
     let lambda = "auto make = [] { enum E { a = 7 }; return a; };";
@@ -545,27 +547,25 @@ fn wp584_limit_a_name_that_a_macro_writes_keeps_what_it_names() {
     // returns 7 as well, before and after. At C++17 it refuses the sources: a
     // using-declaration cannot name an enumeration's scope there.
     let programs: [(_, _, _, &[&str]); 6] = [
-        ("kept-lambda", used(lambda), all, &["opening: legacy::make"]),
-        ("kept-function", used(function), all, &["opening: legacy::make()"]),
-        ("using-lambda", used(lambda), one, &["opening: legacy::FE; opening: legacy::make"]),
-        ("using-function", used(function), one, &["opening: legacy::FE; opening: legacy::make()"]),
-        (
-            "wildcard-lambda",
-            nested(lambda),
-            wildcard,
-            &["opening: legacy::in::FE; opening: legacy::in::make"],
-        ),
+        ("kept-lambda", used(lambda), all, &["legacy::make"]),
+        ("kept-function", used(function), all, &["legacy::make()"]),
+        ("using-lambda", used(lambda), one, &["legacy::FE", "legacy::make"]),
+        ("using-function", used(function), one, &["legacy::FE", "legacy::make()"]),
+        ("wildcard-lambda", nested(lambda), wildcard, &["legacy::in::FE", "legacy::in::make"]),
         (
             "wildcard-function",
             nested(function),
             wildcard,
-            &["opening: legacy::in::FE; opening: legacy::in::make()"],
+            &["legacy::in::FE", "legacy::in::make()"],
         ),
     ];
     for (name, main, policy, stays) in programs {
-        let run = judge_with_policy(name, &main, &[("dep/dep.h", DEPK)], policy);
+        let (extra, judged) = ([("dep/dep.h", DEPK)], ["--judged-control"]);
+        let tag = format!("wp584-{name}");
+        let (_, declared) = listed_first(STANDARD, &tag, &main, &extra, policy, &judged, stays);
+        let run = judge_with_policy(name, &main, &extra, &declared);
         assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{name}");
-        assert_eq!(causes(&run.root, &run.summary), stays, "{name}");
+        assert_eq!(causes(&run.root, &run.summary), [""; 0], "{name}");
         assert_eq!(get_u64(run.control(), "judgments"), Some(1), "{name}");
         let g =
             |a| format!("+namespace acme {{ inline int g() {{ return static_cast<int>({a}); }} }}");

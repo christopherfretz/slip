@@ -46,6 +46,8 @@ mod body;
 mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
+mod plan_gaps;
+pub use plan_gaps::{PlanGap, PlanGapKind};
 mod physical;
 pub use physical::{DeclarationRoot, Physical, Written};
 
@@ -276,6 +278,10 @@ pub struct FoldOptions {
     /// class allocation function that only constructor and destructor definitions use
     /// does not hold its class (WP-780). `false`, the default, holds it.
     pub closed_world: bool,
+    /// Go on past a unit that cannot be placed (`spec/landed/migrate/WP-992.md`), and
+    /// say so in [`FoldOutput::plan_gaps`]. `false`, the default, fails the fold. Only
+    /// a run that then publishes nothing may set it.
+    pub list_plan_gaps: bool,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -297,6 +303,7 @@ impl fmt::Debug for FoldOptions {
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
             .field("closed_world", &self.closed_world)
+            .field("list_plan_gaps", &self.list_plan_gaps)
             .finish()
     }
 }
@@ -327,6 +334,7 @@ impl FoldOptions {
             derived,
             unlisted_readonly: false,
             closed_world: false,
+            list_plan_gaps: false,
         }
     }
 }
@@ -372,6 +380,17 @@ pub struct PolicyBinding {
     pub form: PolicyTargetForm,
     /// Distinct unit ids bound by this entry (after SF-I2 unit mapping), sorted ascending.
     pub units: Vec<Digest>,
+}
+
+/// WP-980. How the steps policy can name a pinned unit, by the lookup that binds the
+/// policy's own entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinNames {
+    /// The entry `stay <name>` with the unit's display name, and every unit that it binds.
+    /// `None` if the policy does not read the name back as it is, or refuses the entry.
+    pub by_name: Option<(PolicyEntry, BTreeSet<Digest>)>,
+    /// Whether `stay @<unit id>` binds this unit and no other.
+    pub by_id: bool,
 }
 
 /// Errors returned by [`fold`].
@@ -770,6 +789,9 @@ pub struct FoldOutput {
     pub work: FoldWork,
     /// What each `stay` / `moves` / `only` policy entry bound to, in policy order (`spec/migrate.md` §4.2).
     pub bindings: Vec<PolicyBinding>,
+    /// WP-980. How a `stay` line can name each unit that a judged run pins. Diagnostic, as
+    /// `stay_why` is.
+    pub pin_names: BTreeMap<Digest, PinNames>,
     /// What the fold did that the plan should say, in order: policy entries naming an
     /// entity that is no unit of its own (SF-I2, WP-175 FR9); a name target binding two
     /// or more units (`224r` §1.3); each root block kept under its old name for a unit
@@ -831,6 +853,9 @@ pub struct FoldOutput {
     pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
+    /// WP-992: what this plan was made without, observers first. Never filled without
+    /// [`FoldOptions::list_plan_gaps`]. A plan with one is not to be published.
+    pub plan_gaps: Vec<PlanGap>,
 }
 
 // ---------------------------------------------------------------------------
@@ -861,12 +886,6 @@ struct PendingFile<'a> {
     file: &'a Vec<u8>,
     openings: Vec<PendingOpening<'a>>,
     extensions: Vec<FactRow>,
-}
-
-/// The unit id of an unnamed unit of `file`'s blob (design 232r §3.1): its key, or
-/// `local_unit_key(key, file)` when it is TU-local.
-fn unnamed_unit_id(u: &UnnamedUnit, file: &[u8]) -> Digest {
-    if u.tu_local() { local_unit_key(&u.key, file) } else { u.key }
 }
 
 /// Whether an unnamed unit of `op` stays: its text stays, in an `AllStayers` root or in a
@@ -915,7 +934,7 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
     for (fi, pf) in files.iter().enumerate() {
         for op in &pf.openings {
             for u in &op.acc.unnamed {
-                let id = unnamed_unit_id(u, pf.file);
+                let id = u.unit_id(pf.file);
                 let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
                 side.entry(id).or_insert((fi, u.lo));
             }
@@ -1067,7 +1086,7 @@ pub fn fold(
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
-    let mut shard_opens: u64 = 0;
+    let (mut shard_opens, mut refused) = (0u64, Vec::new());
 
     for i in 0..shards.len() {
         let expected_obs = shards.observer(i);
@@ -1097,6 +1116,10 @@ pub fn fold(
         }
         // SF2' (`09` §3.1): an observer with error diagnostics fails the fold, naming
         // every such observer and its first error.
+        if let Some(gap) = PlanGap::of_observer(options, shards, i, &shard) {
+            refused.push(gap);
+            continue;
+        }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
             let file = observer_error_file(shards, i, &shard, expected_obs);
             errored_observers.push(ObserverError {
@@ -1158,7 +1181,7 @@ pub fn fold(
         total_blob_refs,
         shard_opens,
     };
-    fold_from_summary(summary, blobs, options)
+    fold_from_summary(summary, blobs, options).map(|out| plan_gaps::with_readers(out, refused))
 }
 
 /// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the
@@ -2016,14 +2039,18 @@ fn fold_from_summary(
     }
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
+    let judged_pins: &[Digest] =
+        if options.physical_only && options.judged_pins { &options.pins } else { &[] };
+    let (resolved, pin_names) = resolve_policy(
+        &options.policy,
+        judged_pins,
+        &entities,
+        &local_entities,
+        &blobs_without_designators,
+        &inline_root_labels,
+    )?;
     let Resolved { stay: policy_stay, moves: policy_moves, only: policy_only, bindings, mut notes } =
-        resolve_policy(
-            &options.policy,
-            &entities,
-            &local_entities,
-            &blobs_without_designators,
-            &inline_root_labels,
-        )?;
+        resolved;
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
         notes.push(format!(
@@ -2035,6 +2062,25 @@ fn fold_from_summary(
             MigrateRule::format_path(&options.rule.from),
             if options.physical_only { "requires judgement" } else { "refuses" },
         ));
+    }
+
+    // WP-992: the units that the run lists instead of failing. They stay, and nothing
+    // else is said of them.
+    let mut unplaced: BTreeSet<Digest> = BTreeSet::new();
+    // Those of them that a row of `lookup_holds` names. The fold would end at the row.
+    let mut unknown_in_rows: BTreeSet<Digest> = BTreeSet::new();
+    if options.list_plan_gaps {
+        let locals =
+            local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
+        let all = entities.iter().map(|(key, info)| (*key, info)).chain(locals);
+        // An opening of a rebuilt file has no members fact, and is held by S1g.
+        let unknown = all.filter(|(key, info)| {
+            info.ever_owned
+                && info.ever_unit
+                && !info.ever_rebuilt_opening
+                && !all_member_units.contains(key)
+        });
+        unplaced.extend(unknown.map(|(key, _)| key));
     }
 
     // Pre-fixpoint unit check on kind 7 `lookup_holds` (`spec/migrate.md` §4.3, WP-226 FR1 F1):
@@ -2063,7 +2109,12 @@ fn fold_from_summary(
             }
         };
         let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
-        check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+        if options.list_plan_gaps {
+            unknown_in_rows = unknown_hold_units(&all_lookup_holds, &is_known_hold_unit);
+            unplaced.extend(&unknown_in_rows);
+        } else {
+            check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+        }
     }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
@@ -2311,6 +2362,11 @@ fn fold_from_summary(
         prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
+    for key in &unplaced {
+        stay_set.entry(*key).or_default().insert(StayReason::S6Pin);
+        prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("unit_unknown"));
+    }
+
     for (key, at) in ordinary_seeds {
         if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
             prov.insert(
@@ -2515,14 +2571,23 @@ fn fold_from_summary(
         // N2: the `held_in_rebuilt_opening` bypass of WA3 is for real namespace-scope
         // units (`info.ever_unit`, `is_held_rebuilt_unit`).
         let held_in_rebuilt_opening = is_held_rebuilt_unit(key);
-        if !dep_in_every_observer {
+        if unplaced.contains(key) {
+            // WP-992: listed. The kept export names only what a members fact holds.
+        } else if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
             // fail-closed error (`unit_unknown`), never a silent move. Units held by S1g
             // in an unedited `--rebuilt` root opening have no owned `MembersFact` row
             // (rebuilt files are not in `MembersFact`), and MUST still be exported into
             // `kept` / `local_kept` so `slip verify` treats them as kept stayers and
             // guard RB stays quiet.
-            if !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening {
+            let unknown =
+                !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening;
+            if unknown && options.list_plan_gaps {
+                unplaced.insert(*key);
+                entries_map.insert(*key, reasons_list);
+                continue;
+            }
+            if unknown {
                 return Err(FoldError::UnitUnknown {
                     key: *key,
                     name: entity_info.map(|info| info.name.clone()),
@@ -2577,6 +2642,18 @@ fn fold_from_summary(
         }
     }
     let (movers, stayers) = (mover_units.len() as u64, stayer_units.len() as u64);
+    // The seed of WP-992 has its own arm, so what else keeps such a unit shows.
+    let unplaced = unplaced.into_iter().map(|key| {
+        let local = scoped_to_local.get(&key);
+        let info = entities.get(&key).or_else(|| local.and_then(|at| local_entities.get(at)));
+        let seeded =
+            prov.get(&(key, StayReason::S6Pin)).is_some_and(|prov| prov.arm == "unit_unknown");
+        let stays = !seeded
+            || unknown_in_rows.contains(&key)
+            || stay_set.get(&key).is_some_and(|reasons| reasons.len() > 1);
+        (key, (info.map(|info| info.name.clone()), stays))
+    });
+    let plan_gaps = plan_gaps::of_units(unplaced.collect(), blob_counts.keys().copied(), blobs)?;
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -3495,7 +3572,7 @@ fn fold_from_summary(
     };
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
-    // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
+    // `(key, scope_file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
     let mut macro_block_pins = BTreeMap::<_, BTreeSet<_>>::new();
     for pf in pending_files {
         let stays: Vec<Vec<bool>> = pf
@@ -3509,14 +3586,14 @@ fn fold_from_summary(
                 if !stays {
                     continue;
                 }
-                let id = unnamed_unit_id(u, pf.file);
+                let id = u.unit_id(pf.file);
                 entries_map.entry(id).or_insert_with(|| vec![StayReason::S7Primary]);
                 prov.entry((id, StayReason::S7Primary)).or_insert_with(|| Prov {
                     at: Some((pf.file.clone(), u.lo)),
                     ..Prov::arm("unnamed_positional")
                 });
-                if u.tu_local() {
-                    local_kept_set.insert(LocalResident { key: u.key, file: pf.file.clone() });
+                if let Some(scope) = u.scope_file(pf.file) {
+                    local_kept_set.insert(LocalResident { key: u.key, file: scope.to_vec() });
                 } else {
                     kept_set.insert(u.key);
                 }
@@ -3705,6 +3782,7 @@ fn fold_from_summary(
         physical_friend_links,
         work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
+        pin_names,
         notes,
         macro_block_pins,
         unkeyed_blocks,
@@ -3726,6 +3804,7 @@ fn fold_from_summary(
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
+        plan_gaps,
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -4067,111 +4146,91 @@ fn tu_local_raw_key_hint(
     Some(lines.join("\n"))
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "policy resolution over @<hex>, wildcards, designators and interim labels"
-)]
-fn resolve_policy(
-    policy: &Policy,
-    entities: &BTreeMap<Digest, EntityInfo>,
-    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
-    blobs_without_designators: &BTreeSet<Vec<u8>>,
-    inline_root_labels: &HashSet<Digest>,
-) -> Result<Resolved, FoldError> {
-    let mut stay = BTreeSet::new();
-    let mut moves = BTreeSet::new();
-    // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
-    let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
-    let mut bindings = Vec::new();
-    let mut notes = Vec::new();
-    if policy.entries.is_empty() {
-        return Ok(Resolved { stay, moves, only, bindings, notes });
-    }
+/// What the policy's targets are looked up in: every entity that the fold observed.
+struct PolicyIndex<'a> {
+    entities: &'a BTreeMap<Digest, EntityInfo>,
+    local_entities: &'a BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+    local_by_key: HashMap<Digest, &'a EntityInfo>,
+    designators: designator::Index,
+    by_label: HashMap<String, Vec<Digest>>,
+    /// Empty unless an entry of the policy is a wildcard.
+    by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>>,
+    all_unit_ids: Vec<Digest>,
+}
 
-    // 224r §1.1: fail closed when any blob carried ownership entries without designator
-    // metadata and the policy contains a non-`@`, non-wildcard `stay`, `moves` or `only`
-    // target.
-    if let Some(old_file) = blobs_without_designators.first() {
-        let needs_designators = policy.entries.iter().any(|e| {
-            matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves | PolicyKind::Only)
-                && e.target_key_prefix().is_none()
-                && !is_wildcard_target(&e.target)
-        });
-        if needs_designators {
-            return Err(FoldError::BlobWithoutDesignators { file: old_file.clone() });
-        }
-    }
+impl<'a> PolicyIndex<'a> {
+    fn new(
+        need_ns: bool,
+        entities: &'a BTreeMap<Digest, EntityInfo>,
+        local_entities: &'a BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+        inline_root_labels: &HashSet<Digest>,
+    ) -> Self {
+        let mut designators = designator::Index::new();
+        let mut by_label: HashMap<String, Vec<Digest>> =
+            HashMap::with_capacity(entities.len() + local_entities.len());
+        let mut by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>> = HashMap::new();
+        let mut all_unit_ids: BTreeSet<Digest> = BTreeSet::new();
 
-    let need_ns =
-        policy.entries.iter().any(|e| e.kind.takes_wildcard() && is_wildcard_target(&e.target));
-
-    let mut designator_index = designator::Index::new();
-    let mut by_label: HashMap<String, Vec<Digest>> =
-        HashMap::with_capacity(entities.len() + local_entities.len());
-    let mut by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>> = HashMap::new();
-    let mut all_unit_ids: BTreeSet<Digest> = BTreeSet::new();
-
-    let mut index_one = |key: Digest, info: &EntityInfo| {
-        all_unit_ids.insert(key);
-        if let Some(d) = &info.designator {
-            designator_index.insert(key, d);
-        }
-        let lbl = label_for_entity(key, info, inline_root_labels);
-        by_label.entry(lbl).or_default().push(key);
-        if need_ns {
-            for len in 1..=info.namespace_path.len() {
-                by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
+        let mut index_one = |key: Digest, info: &EntityInfo| {
+            all_unit_ids.insert(key);
+            if let Some(d) = &info.designator {
+                designators.insert(key, d);
             }
-        }
-    };
-
-    for (&key, info) in entities {
-        index_one(key, info);
-    }
-    let mut local_by_key: HashMap<Digest, &EntityInfo> = HashMap::new();
-    for ((raw_key, file), info) in local_entities {
-        let scoped = local_unit_key(raw_key, file);
-        index_one(scoped, info);
-        local_by_key.insert(scoped, info);
-    }
-    let all_unit_ids: Vec<Digest> = all_unit_ids.into_iter().collect();
-    let info_of = |k: &Digest| entities.get(k).or_else(|| local_by_key.get(k).copied());
-
-    for entry in &policy.entries {
-        let out = match entry.kind {
-            PolicyKind::Stay => &mut stay,
-            PolicyKind::Moves => &mut moves,
-            PolicyKind::Only => only.get_or_insert_with(BTreeSet::new),
-            PolicyKind::AdlHook => {
-                // ADL hook names are identifier hooks consulted by S4, not specific entities.
-                continue;
+            let lbl = label_for_entity(key, info, inline_root_labels);
+            by_label.entry(lbl).or_default().push(key);
+            if need_ns {
+                for len in 1..=info.namespace_path.len() {
+                    by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
+                }
             }
+        };
+
+        for (&key, info) in entities {
+            index_one(key, info);
+        }
+        let mut local_by_key: HashMap<Digest, &EntityInfo> = HashMap::new();
+        for ((raw_key, file), info) in local_entities {
+            let scoped = local_unit_key(raw_key, file);
+            index_one(scoped, info);
+            local_by_key.insert(scoped, info);
+        }
+        let all_unit_ids = all_unit_ids.into_iter().collect();
+        Self { entities, local_entities, local_by_key, designators, by_label, by_ns, all_unit_ids }
+    }
+
+    fn info(&self, key: &Digest) -> Option<&'a EntityInfo> {
+        self.entities.get(key).or_else(|| self.local_by_key.get(key).copied())
+    }
+
+    /// The units that a `stay`, `moves` or `only` entry binds.
+    fn bind(
+        &self,
+        entry: &PolicyEntry,
+        notes: &mut Vec<String>,
+    ) -> Result<PolicyBinding, FoldError> {
+        let info_of = |k: &Digest| self.info(k);
+        let bound = |form, units: BTreeSet<Digest>| PolicyBinding {
+            entry: entry.clone(),
+            form,
+            units: units.into_iter().collect(),
         };
 
         // Step 1 (`224r` §1.3 & §2): `@<hex>` unit-id prefix (16..=64 lower-case hex digits).
         if let Some(hex) = entry.target_key_prefix() {
-            match unit_ref::resolve(hex, &all_unit_ids) {
+            return match unit_ref::resolve(hex, &self.all_unit_ids) {
                 Resolution::One(key) => {
-                    let units = map_to_units(&[key], &info_of);
-                    emit_sf_i2_notes(entry, &[key], &info_of, &mut notes);
-                    let unit_vec: Vec<Digest> = units.iter().copied().collect();
-                    out.extend(units);
-                    bindings.push(PolicyBinding {
-                        entry: entry.clone(),
-                        form: PolicyTargetForm::Key,
-                        units: unit_vec,
-                    });
+                    emit_sf_i2_notes(entry, &[key], &info_of, notes);
+                    Ok(bound(PolicyTargetForm::Key, map_to_units(&[key], &info_of)))
                 }
                 Resolution::Many(keys) => {
                     let units: BTreeSet<Digest> = keys.into_iter().collect();
-                    return Err(make_ambiguous(entry, units, &info_of));
+                    Err(make_ambiguous(entry, units, &info_of))
                 }
                 Resolution::None => {
-                    let hint = tu_local_raw_key_hint(hex, local_entities);
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint });
+                    let hint = tu_local_raw_key_hint(hex, self.local_entities);
+                    Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint })
                 }
-            }
-            continue;
+            };
         }
 
         // Step 2 (`224r` §1.3): `<path>::*` namespace wildcard (`stay` and `only`).
@@ -4180,26 +4239,17 @@ fn resolve_policy(
             && let Some(ns_part) = entry.target.strip_suffix("::*")
         {
             let prefix = parse_namespace_path(ns_part).map_err(FoldError::InvalidOptions)?;
-            if let Some(keys) = by_ns.get(&prefix) {
-                let units = map_to_units(keys, &info_of);
-                let unit_vec: Vec<Digest> = units.iter().copied().collect();
-                out.extend(units);
-                bindings.push(PolicyBinding {
-                    entry: entry.clone(),
-                    form: PolicyTargetForm::Wildcard,
-                    units: unit_vec,
-                });
-            } else {
+            let Some(keys) = self.by_ns.get(&prefix) else {
                 return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
-            }
-            continue;
+            };
+            return Ok(bound(PolicyTargetForm::Wildcard, map_to_units(keys, &info_of)));
         }
 
         // Steps 3 & 4 (`224r` §1.3 & §3): name target via `designator::Index`, then interim
         // label target via `by_label`. No parsing of printed names.
-        let name_hits = designator_index.lookup(entry.target.as_bytes());
+        let name_hits = self.designators.lookup(entry.target.as_bytes());
         let norm = normalise_signature(&entry.target);
-        let label_hits = by_label.get(&norm).map_or(&[][..], Vec::as_slice);
+        let label_hits = self.by_label.get(&norm).map_or(&[][..], Vec::as_slice);
 
         if !name_hits.is_empty() {
             let name_units = map_to_units(name_hits, &info_of);
@@ -4211,37 +4261,102 @@ fn resolve_policy(
                     return Err(make_ambiguous(entry, all, &info_of));
                 }
             }
-            emit_sf_i2_notes(entry, name_hits, &info_of, &mut notes);
-            let unit_vec: Vec<Digest> = name_units.iter().copied().collect();
-            if unit_vec.len() >= 2 {
-                emit_multi_unit_note(entry, &unit_vec, &info_of, &mut notes);
+            emit_sf_i2_notes(entry, name_hits, &info_of, notes);
+            let binding = bound(PolicyTargetForm::Name, name_units);
+            if binding.units.len() >= 2 {
+                emit_multi_unit_note(entry, &binding.units, &info_of, notes);
             }
-            out.extend(name_units);
-            bindings.push(PolicyBinding {
-                entry: entry.clone(),
-                form: PolicyTargetForm::Name,
-                units: unit_vec,
-            });
+            Ok(binding)
         } else if !label_hits.is_empty() {
             let label_units = map_to_units(label_hits, &info_of);
             if label_hits.len() >= 2 && label_units.len() >= 2 {
                 return Err(make_ambiguous(entry, label_units, &info_of));
             }
-            emit_sf_i2_notes(entry, label_hits, &info_of, &mut notes);
-            let unit_vec: Vec<Digest> = label_units.iter().copied().collect();
-            out.extend(label_units);
-            bindings.push(PolicyBinding {
-                entry: entry.clone(),
-                form: PolicyTargetForm::Label,
-                units: unit_vec,
-            });
+            emit_sf_i2_notes(entry, label_hits, &info_of, notes);
+            Ok(bound(PolicyTargetForm::Label, label_units))
         } else {
-            return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
+            Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None })
         }
     }
 
+    /// WP-980. How a `stay` line can name the unit `key`.
+    fn names(&self, key: &Digest, old_blob: bool) -> PinNames {
+        let units = |line: &str| {
+            let read = Policy::parse(line).ok()?.entries;
+            let [entry] = &read[..] else { return None };
+            // Such an entry fails the fold (`FoldError::BlobWithoutDesignators`).
+            if entry.to_string() != line || old_blob && needs_designators(entry) {
+                return None;
+            }
+            // A refused entry binds nothing.
+            let bound = self.bind(entry, &mut Vec::new()).ok()?;
+            Some((entry.clone(), bound.units.into_iter().collect::<BTreeSet<_>>()))
+        };
+        PinNames {
+            by_name: self.info(key).and_then(|info| units(&format!("stay {}", info.name))),
+            by_id: units(&format!("stay @{key}")).is_some_and(|(_, of)| of.iter().eq([key])),
+        }
+    }
+}
+
+/// Whether an entry is looked up by the designators of the entities.
+fn needs_designators(e: &PolicyEntry) -> bool {
+    matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves | PolicyKind::Only)
+        && e.target_key_prefix().is_none()
+        && !is_wildcard_target(&e.target)
+}
+
+/// What the entries of `policy` bind, and how an entry could name each of `pins`.
+fn resolve_policy(
+    policy: &Policy,
+    pins: &[Digest],
+    entities: &BTreeMap<Digest, EntityInfo>,
+    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+    blobs_without_designators: &BTreeSet<Vec<u8>>,
+    inline_root_labels: &HashSet<Digest>,
+) -> Result<(Resolved, BTreeMap<Digest, PinNames>), FoldError> {
+    let mut stay = BTreeSet::new();
+    let mut moves = BTreeSet::new();
+    // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
+    let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
+    let mut bindings = Vec::new();
+    let mut notes = Vec::new();
+    if policy.entries.is_empty() && pins.is_empty() {
+        return Ok((Resolved { stay, moves, only, bindings, notes }, BTreeMap::new()));
+    }
+
+    // 224r §1.1: fail closed when any blob carried ownership entries without designator
+    // metadata and the policy contains a non-`@`, non-wildcard `stay`, `moves` or `only`
+    // target.
+    if let Some(old_file) = blobs_without_designators.first()
+        && policy.entries.iter().any(needs_designators)
+    {
+        return Err(FoldError::BlobWithoutDesignators { file: old_file.clone() });
+    }
+
+    let need_ns =
+        policy.entries.iter().any(|e| e.kind.takes_wildcard() && is_wildcard_target(&e.target));
+    let index = PolicyIndex::new(need_ns, entities, local_entities, inline_root_labels);
+
+    for entry in &policy.entries {
+        let out = match entry.kind {
+            PolicyKind::Stay => &mut stay,
+            PolicyKind::Moves => &mut moves,
+            PolicyKind::Only => only.get_or_insert_with(BTreeSet::new),
+            PolicyKind::AdlHook => {
+                // ADL hook names are identifier hooks consulted by S4, not specific entities.
+                continue;
+            }
+        };
+        let binding = index.bind(entry, &mut notes)?;
+        out.extend(binding.units.iter().copied());
+        bindings.push(binding);
+    }
+
     notes.dedup();
-    Ok(Resolved { stay, moves, only, bindings, notes })
+    let old_blob = !blobs_without_designators.is_empty();
+    let pins = pins.iter().map(|key| (*key, index.names(key, old_blob))).collect();
+    Ok((Resolved { stay, moves, only, bindings, notes }, pins))
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
@@ -4681,6 +4796,31 @@ fn check_hold_units(
         }
     }
     Ok(())
+}
+
+/// The keys for which [`check_hold_units`] fails.
+fn unknown_hold_units(
+    rows: &[(Vec<u8>, HoldRow)],
+    is_known_unit: &dyn Fn(&Digest) -> bool,
+) -> BTreeSet<Digest> {
+    let mut unknown = BTreeSet::new();
+    for (_, row) in rows {
+        let mut refs: Vec<UnitRef> = row.holder.into_iter().collect();
+        for route in &row.routes {
+            refs.push(route.found);
+            match &route.kind {
+                RouteKind::AdlNs { bringers: more } | RouteKind::OrdUdir { directives: more } => {
+                    refs.extend(more);
+                }
+                RouteKind::OrdNs => {}
+            }
+        }
+        unknown.extend(refs.into_iter().filter_map(|unit| match unit {
+            UnitRef::Keyed(key) if !is_known_unit(&key) => Some(key),
+            _ => None,
+        }));
+    }
+    unknown
 }
 
 /// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
@@ -5446,6 +5586,10 @@ fn verify_basis_evidence(
                 observer: obs,
                 detail: "survey fallback is not from the adopted survey round".to_owned(),
             });
+        }
+        // The plan was made without it too, so it is no observer of the basis.
+        if PlanGap::of_observer(options, shards, i, &shard).is_some() {
+            continue;
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
             let file = observer_error_file(shards, i, &shard, obs);
