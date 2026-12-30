@@ -238,33 +238,78 @@ fn wp973_a_callee_without_a_dependent_argument_is_written_as_before() {
     }
 }
 
-/// §1: the call stays in `legacy` and its function moves. The callee has the new path, whether or
-/// not something instantiates the template, and a later instantiation compiles.
+/// §1: a template that stays in `legacy` keeps the bare name of a callee that moves, in its
+/// signature, its constraint and the types of its body. The patches are those that were
+/// published before a callee had a path.
 #[test]
-fn wp973_a_callee_in_text_that_stays_gets_the_new_path() {
+fn wp973_a_callee_in_the_signature_of_a_template_that_stays_is_published() {
     let lib = "#pragma once\nnamespace legacy { struct Nano {}; }\n";
-    let main = |returned: &str| {
-        format!(
-            "#include \"dep/lib.h\"\nnamespace legacy {{\n\
-             template <class A> constexpr long conv(long v) {{ return v; }}\n\
-             template <class T> long stays(T t) {{ return conv<int>(t); }}\n}}\n\
-             int main() {{ return {returned}; }}\n"
-        )
-    };
+    let used = "(int)legacy::stays(legacy::Tag{})";
+    let cases = [
+        ("result", "template <class T> decltype(conv<int>(T{})) stays(T) { return 1; }", "3", 3),
+        (
+            "parameter",
+            "template <class T> long stays(char (&)[sizeof(conv<int>(T{}))]) { return 1; }",
+            "3",
+            3,
+        ),
+        (
+            "requires",
+            "template <class T> requires (sizeof(conv<int>(T{})) > 0) long stays(T) { return 1; }",
+            "3",
+            3,
+        ),
+        (
+            "member",
+            "template <class T> struct stays { decltype(conv<int>(T{})) f(); };\n\
+             template <class T> decltype(conv<int>(T{})) stays<T>::f() { return 5; }",
+            "(int)legacy::stays<legacy::Tag>{}.f()",
+            5,
+        ),
+        (
+            "local",
+            "template <class T> long stays(T t) { decltype(conv<int>(t)) r = 1; return r; }",
+            "3",
+            3,
+        ),
+        (
+            "argument",
+            "template <class T> decltype(conv<int>(T{})) stays(T t) { return conv<int>(t); }",
+            used,
+            5,
+        ),
+    ];
     let compiler = clang();
     let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
-    for (tag, returned) in [("used", "(int)legacy::stays(3L)"), ("unused", "3")] {
-        let main = main(returned);
+    for (tag, stays, returned, result) in cases {
+        let main = format!(
+            "#include \"dep/lib.h\"\nnamespace legacy {{\n\
+             struct Tag {{ constexpr operator long() const {{ return 5; }} }};\n\
+             template <class A> constexpr long conv(long v) {{ return v; }}\n\
+             {stays}\n}}\nint main() {{ return {returned}; }}\n"
+        );
         let files = [("dep/lib.h", lib), ("m.cpp", &*main)];
-        let case = Case::with_policy(&format!("wp973-stays-{tag}"), "stay legacy::stays\n", &files);
+        let policy = "stay legacy::stays\n";
+        let case = Case::with_policy(&format!("wp973-stays-{tag}"), policy, &files);
         let (code, out, ran) = case.run_beside(&compiler, "gnu++23", &options, "\"-c\"", &[]);
         assert_eq!(code, 0, "{}: {out}", ran.at);
-        assert!(ran.patch.contains("{ return ::acme::conv<int>(t); }"), "{}", ran.patch);
-        let [_, image] = moved(&ran, &compiler, "gnu++23", [3; 2]);
-        let file = image.join("m.cpp");
-        let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, text + "template long legacy::stays<long>(long);\n").unwrap();
-        assert_eq!(value(&compiler, "gnu++23", &image, "-O0"), 3);
+        let old: String = stays.lines().map(|line| format!("-{line}\n")).collect();
+        let new = stays.replace('\n', "\n+");
+        let call = format!("int main() {{ return {returned}; }}\n");
+        let call = match call.replace("legacy::Tag", "acme::Tag") {
+            new if new == call => format!(" {call}"),
+            new => format!("-{call}+{new}"),
+        };
+        let count = 6 + stays.lines().count();
+        let patch = format!(
+            "--- m.cpp\n+++ m.cpp\n@@ -1,{count} +1,{count} @@\n #include \"dep/lib.h\"\n\
+             -namespace legacy {{\n+namespace acme {{\n \
+             struct Tag {{ constexpr operator long() const {{ return 5; }} }};\n \
+             template <class A> constexpr long conv(long v) {{ return v; }}\n\
+             {old}+}} namespace legacy {{ {new} }} namespace acme {{\n }}\n{call}"
+        );
+        assert_eq!(ran.patch, patch, "{}", ran.at);
+        moved(&ran, &compiler, "gnu++23", [result; 2]);
     }
 }
 
@@ -622,4 +667,24 @@ fn limit_wp973_a_callee_in_a_local_type_is_listed() {
     assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
     let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
     assert_eq!(tried, ["::legacy::conv", "conv"], "{}", ended.ran.at);
+}
+
+/// §5: a template that stays keeps the bare name of a callee that moves, and an instantiation
+/// that needs the path does not compile with it.
+#[test]
+fn limit_wp973_a_callee_that_needs_its_path_in_text_that_stays_is_listed() {
+    let main = "#include \"dep/lib.h\"\nnamespace legacy {\n\
+                template <class A> constexpr long conv(long v) { return v; }\n\
+                template <class T> long stays(T t) { return conv<int>(t); }\n}\n\
+                int main() { return (int)legacy::stays(3L); }\n";
+    let files =
+        [("dep/lib.h", "#pragma once\nnamespace legacy { struct Nano {}; }\n"), ("m.cpp", main)];
+    let case = Case::with_policy("wp973-stays-needs-path", "stay legacy::stays\n", &files);
+    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
+    let (code, out, ran) = case.run_beside(&clang(), "gnu++23", &options, "\"-c\"", &[]);
+    assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
+    let list = json::parse(&fs::read(ran.root.join("rounds/conflicts.json")).unwrap()).unwrap();
+    let [item] = items(&list) else { panic!("{}: {list:?}", ran.at) };
+    assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{}: {item:?}", ran.at);
+    assert_eq!(what(item)[1], "sema_undeclared_var_use", "{}: {item:?}", ran.at);
 }

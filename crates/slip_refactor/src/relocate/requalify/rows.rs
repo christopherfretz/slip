@@ -289,10 +289,10 @@ pub struct Row {
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
     /// Where the name of a written template-id stands, by Kiln's record (`spec/ast.md`
-    /// §18.18), if it is plain tier-0 text of an owned file. In class A it is the bare
-    /// callee `name<...>` of a call whose function an argument can find. That gets the
-    /// path that the row proposes, for the judged search alone
-    /// (`spec/landed/migrate/WP-973.md`).
+    /// §18.18), if it is plain tier-0 text of an owned file, moves, and has a path to
+    /// what does not move with it. In class A it is the bare callee `name<...>` of a
+    /// call whose function an argument can find. That gets the path that the row
+    /// proposes, for the judged search alone (`spec/landed/migrate/WP-973.md`).
     pub template_id: Option<Site>,
 }
 
@@ -1204,8 +1204,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
+        // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
+        // signature of a declaration that stays, and no unit that moves leads back from it.
+        let leaves = start == Start::Holder(Some(Side::M))
+            && matches!(outcome.proposal, Proposal::Spell { side: Side::S | Side::Out, .. });
         let named = self.ast.written_refs.template_id_recognition(terminal).is_some();
-        let template_id = classes[last].1.filter(|_| named);
+        let template_id = classes[last].1.filter(|_| leaves && named);
         Ok(Named {
             classes,
             last,
