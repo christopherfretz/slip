@@ -107,7 +107,7 @@ fn prints(ran: &Ran, files: &[(&str, &str)], driver: &str, published: bool) -> (
     fs::write(&path, driver.replace("NEW", namespace)).unwrap();
     let mut compiler = oracle::oracle().link();
     compiler.args(["-std=c++20", "-w", "-I"]).arg(&dir).arg("-I").arg(&src).arg(&path);
-    for (name, _) in files.iter().filter(|(name, _)| name.ends_with(".cpp")) {
+    for (name, _) in files.iter().filter(|(name, _)| name.contains(".cpp")) {
         if !dir.join(name).exists() {
             fs::copy(src.join(name), dir.join(name)).unwrap();
         }
