@@ -185,7 +185,7 @@ impl Declared {
         if step.kind.is_none() && self.has_data_members(scope) {
             return Err(format!(
                 "not checkable: `{}` can be a data member, and no data member is recorded; a \
-                 line that ends with `class`, `function`, `variable` or `namespace` is checked",
+                 line that ends with `class`, `function` or `variable` is checked",
                 step.from
             ));
         }
