@@ -231,6 +231,7 @@ fn script_request(owned: &[u8]) -> (Transform, Digest) {
         ownership: Ownership { owned: vec![owned.to_vec()], readonly: vec![], rebuilt: vec![] },
         indivisible: true,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: d(0x44),
             file: b"/t/ins.cc".to_vec(),
@@ -324,6 +325,8 @@ fn map_shard(
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     };
     shard.validate().unwrap();

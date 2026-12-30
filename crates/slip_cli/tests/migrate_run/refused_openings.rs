@@ -26,7 +26,7 @@ pub(super) const ASSUME: &str = "--placement-assumptions";
 /// and a specialization of `Info` stay. `number` needs the `Fn` of this
 /// namespace to be complete. `tell` is defined for what moves too, and `put` has
 /// other overloads in the sources.
-const DEP: &str = "#pragma once
+pub(super) const DEP: &str = "#pragma once
 namespace legacy {
 class Fn;
 template <class T = Fn> int number() { return T().n; }
