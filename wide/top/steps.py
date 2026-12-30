@@ -92,7 +92,7 @@ for a, b, name, jobs in phases:
     end = max(end, b)
 pieces.append((end, times[-1], 'alone', 0))
 rows, names = stacks()
-print('no\tphase\tunits\tstart\twall_s\tcpu_s\tcore_%\tthreads\tread_mib\twritten_mib\trss_mib_at_end\tsamples')
+print('no\tphase\tunits\tstart\twall_s\tcpu_s\tmain_thread_s\tcore_%\tthreads\tread_mib\twritten_mib\trss_mib_at_end\tsamples')
 total = collections.Counter()
 for k, (a, b, name, jobs) in enumerate(pieces):
     cpu = at(b, 1) + at(b, 2) - at(a, 1) - at(a, 2)
@@ -101,12 +101,12 @@ for k, (a, b, name, jobs) in enumerate(pieces):
     if name == 'alone':
         total['wall'] += b - a
         total['cpu'] += cpu
-    print('%d\t%s\t%s\t%.1f\t%.1f\t%.1f\t%.0f\t%d\t%.0f\t%.0f\t%d\t%d' % (
-        k, name, jobs or '', a - times[0], b - a, cpu, 100 * cpu / max(b - a, .01),
-        max([w[3] for w in inside] or [0]), at(b, 6) - at(a, 6), at(b, 7) - at(a, 7), at(b, 4), n))
-quiet = sum(b[0] - a[0] for a, b in zip(watch, watch[1:]) if not a[8] and not b[8])
+    print('%d\t%s\t%s\t%.1f\t%.1f\t%.1f\t%.1f\t%.0f\t%d\t%.0f\t%.0f\t%d\t%d' % (
+        k, name, jobs or '', a - times[0], b - a, cpu, at(b, 3) - at(a, 3), 100 * cpu / max(b - a, .01),
+        max([w[4] for w in inside] or [0]), at(b, 7) - at(a, 7), at(b, 8) - at(a, 8), at(b, 5), n))
+quiet = sum(b[0] - a[0] for a, b in zip(watch, watch[1:]) if not a[9] and not b[9])
 print('all\t\t\t\t%.1f\t%.1f\nalone\t\t\t\t%.1f\t%.1f\nno worker process\t\t\t\t%.1f\npeak MiB\t%d' % (
-    times[-1] - times[0], watch[-1][1] + watch[-1][2], total['wall'], total['cpu'], quiet, max(w[5] for w in watch)))
+    times[-1] - times[0], watch[-1][1] + watch[-1][2], total['wall'], total['cpu'], quiet, max(w[6] for w in watch)))
 
 if only is not None:
     a, b = pieces[int(only)][:2]
