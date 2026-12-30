@@ -152,6 +152,7 @@ impl Tree {
                 dependent: slip_model::transform::Dependent::default(),
                 free_in: Vec::new(),
             }),
+            batch: Vec::new(),
             script: None,
         };
         let id = self.store.publish_object(Object::Transform, &t.to_bytes()).unwrap();
@@ -467,6 +468,7 @@ fn s8_1_map_refusals() {
     let script = Transform {
         kind: TransformKind::Script,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: Digest([0x5c; 32]),
             file: tree.path("t.cc"),

@@ -1573,6 +1573,15 @@ struct FreshNameAt {
     facts: slip_model::fresh_name::FreshName,
 }
 
+/// Section 71 of a shard, or the list of section 72.
+fn fresh_facts(shard: &Shard) -> &[slip_model::fresh_name::FreshName] {
+    match (&shard.fresh_name, &shard.fresh_names) {
+        (Some(one), _) => std::slice::from_ref(one),
+        (None, Some(list)) => list,
+        (None, None) => &[],
+    }
+}
+
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 
 /// The authority recorded by the declaration, independent of which
@@ -1660,7 +1669,7 @@ pub struct Report {
     fresh_name_premise: bool,
     /// Section 71 of the `mismatch` observers that have one, by plan
     /// position (WP-948).
-    fresh_names: BTreeMap<u64, FreshNameAt>,
+    fresh_names: BTreeMap<u64, Vec<FreshNameAt>>,
     total: u64,
     listed: u64,
     /// By `(kind's number, key)`.
@@ -1938,8 +1947,10 @@ impl Report {
     }
 
     /// Says that the run is one rename request, of an entity or an overload
-    /// set, with no key or token exempted. Only then do the records of the front end decide an
-    /// observer (`spec/landed/verify/WP-948.md`).
+    /// set, with no key or token exempted, or a batch of them with no key
+    /// exempted (the worker looks at the tokens of a batch, reader by
+    /// reader). Only then do the records of the front end decide an observer
+    /// (`spec/landed/verify/WP-948.md`, `spec/landed/edits/WP-1005.md`).
     ///
     /// # Panics
     ///
@@ -3040,9 +3051,14 @@ impl Report {
                 (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
-                if let Some(facts) = ours.and_then(|s| s.fresh_name.clone()) {
-                    let at = FreshNameAt { observer: *observer, main: main.to_vec(), facts };
-                    self.fresh_names.insert(index, at);
+                let facts = ours.map_or(&[][..], fresh_facts);
+                if !facts.is_empty() {
+                    let at = facts.iter().map(|facts| FreshNameAt {
+                        observer: *observer,
+                        main: main.to_vec(),
+                        facts: facts.clone(),
+                    });
+                    self.fresh_names.insert(index, at.collect());
                 }
                 equal_undecided =
                     ours.and_then(|s| counter(s, EQUAL_UNDECIDED_COUNTER)).unwrap_or(0);
@@ -3900,6 +3916,20 @@ impl Report {
         self.observers.iter().filter(|id| !rejected.contains(*id)).copied().collect()
     }
 
+    /// The observers this run does not accept in either tier, in plan order,
+    /// with the word of the report for why: the state, or `stale`.
+    pub fn refused_readers(&self) -> Vec<(Digest, &'static str)> {
+        let by_outcome = self.outcome_observers();
+        let mut out: BTreeMap<u64, (Digest, &'static str)> =
+            self.stale.iter().map(|(&(_, p), s)| (p, (s.stale.observer, "stale"))).collect();
+        for (&p, n) in &self.not_verified {
+            if !by_outcome.contains_key(&p) {
+                out.insert(p, (n.observer, n.state.name()));
+            }
+        }
+        out.into_values().collect()
+    }
+
     /// Whether this run proves where a kept key is (§9.2, WP-220 fix
     /// round 2): every observer of the plan selected, and each one's
     /// `rule_use` folded (`verified` or `mismatch`). Under `--only`, or
@@ -4571,11 +4601,13 @@ impl Report {
 
     /// The findings of a `mismatch` shard when its section 71 decides it:
     /// under the premise, with every condition held, when each finding is an
-    /// equal key whose substitutions alone are not accounted for.
+    /// equal key whose substitutions alone are not accounted for. Of a batch
+    /// of renames, section 72 does, when it holds of every rename in it.
     fn decided_by_records(&self, shard: &Shard) -> Option<u64> {
-        let facts = shard.fresh_name.as_ref().filter(|_| self.fresh_name_premise)?;
+        let facts =
+            Some(fresh_facts(shard)).filter(|f| self.fresh_name_premise && !f.is_empty())?;
         let findings = shard.verdict.as_ref()?.total;
-        (facts.is_held() && facts.keys > 0 && facts.keys == findings).then_some(findings)
+        facts.iter().all(|f| f.is_held() && f.keys > 0 && f.keys == findings).then_some(findings)
     }
 
     /// How many observers and keys the records of the front end decide.
@@ -6111,7 +6143,7 @@ impl Report {
     /// name that fails it. Only of a reader that the rule could decide: with
     /// `keys` 0 something else refuses it, whatever the names are.
     pub fn fresh_name_text(&self, out: &mut String) {
-        let decidable = || self.fresh_names.values().filter(|f| f.facts.keys > 0);
+        let decidable = || self.fresh_names.values().flatten().filter(|f| f.facts.keys > 0);
         for f in decidable().take(TEXT_MAX) {
             let _ = writeln!(
                 out,
@@ -6156,7 +6188,7 @@ impl Report {
     /// The conditions for every refused reader, `keys` 0 included, for
     /// `to_json`.
     fn fresh_name_json(&self) -> Value {
-        let rows = self.fresh_names.values().map(|f| {
+        let rows = self.fresh_names.values().flatten().map(|f| {
             let mut fields = vec![
                 ("observer", digest(&f.observer)),
                 ("main", bytes(&f.main)),

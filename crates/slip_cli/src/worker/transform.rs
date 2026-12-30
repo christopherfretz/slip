@@ -21,6 +21,7 @@ use slip_digest::Input;
 use slip_digest::query::Keys;
 use slip_exec::store::{Object, Store};
 use slip_exec::worker::Job;
+use slip_model::LineEdits;
 use slip_model::edits::Edits;
 use slip_model::formats::content_id;
 use slip_model::transform::{Script, TransformKind};
@@ -94,23 +95,86 @@ pub fn run_transform(
     }
 }
 
+/// What a job's request asks for in its unit: the sections of a map shard.
+#[derive(Debug)]
+pub struct Ran {
+    /// The one rename's or script's, or the first rename's of a batch.
+    pub edits: Edits,
+    /// `edits.*`, over all renames of a batch.
+    pub counters: Vec<Counter>,
+    pub uncovered: Option<Vec<Uncovered>>,
+    /// The other renames' of a batch (`spec/landed/edits/WP-1005.md` §3).
+    pub more: Option<Vec<LineEdits>>,
+}
+
+/// [`run_transform`] for the request, or for each rename of a batch in turn,
+/// over the one parse; with the [`uncovered`] places unless the unit is an
+/// `image` of the tree.
+///
+/// # Errors
+///
+/// Those of [`run_transform`].
+pub fn run_request(
+    transform: &Transform,
+    id: Digest,
+    unit: &slip_kiln::Unit<'_>,
+    input: &Input<'_>,
+    script: Option<&mut LoadedScript<'_>>,
+    image: bool,
+) -> Result<Ran, String> {
+    if transform.batch.is_empty() {
+        let (edits, counters) = run_transform(transform, id, unit, input, script)?;
+        let uncovered = if image { None } else { uncovered(transform, unit, &[&edits]) };
+        return Ok(Ran { edits, counters, uncovered, more: None });
+    }
+    let lines = transform.lines();
+    let mut sum = std::collections::BTreeMap::<String, u64>::new();
+    let mut edits = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let (e, counters) = run_transform(line, id, unit, input, None)?;
+        for c in counters {
+            *sum.entry(c.name).or_default() += c.value;
+        }
+        edits.push(e);
+    }
+    let all: Vec<&Edits> = edits.iter().collect();
+    let mut places: Vec<_> =
+        lines.iter().map(|l| if image { None } else { uncovered(l, unit, &all) }).collect();
+    let first = places.remove(0);
+    let mut edits = edits.into_iter();
+    let head = edits.next().ok_or("a batch without a rename")?;
+    let more = edits
+        .zip(places)
+        .map(|(edits, places)| LineEdits { edits, uncovered: places.unwrap_or_default() })
+        .collect();
+    Ok(Ran {
+        edits: head,
+        counters: sum.into_iter().map(|(name, value)| Counter { name, value }).collect(),
+        uncovered: first,
+        more: Some(more),
+    })
+}
+
 /// The places that spell a rename's old name in an owned file of the unit
-/// and that no claim of `edits` covers, each with what the preprocessing
-/// record says of it (`spec/edits.md` §8.4, WP-947); `None` when there is
-/// none, for another request, and without a record.
+/// and that no claim of `edits` (of a batch, every rename's) covers, each
+/// with what the preprocessing record says of it (`spec/edits.md` §8.4,
+/// WP-947); `None` when there is none, for another request, and without a
+/// record.
 pub fn uncovered(
     transform: &Transform,
     unit: &slip_kiln::Unit<'_>,
-    edits: &Edits,
+    edits: &[&Edits],
 ) -> Option<Vec<Uncovered>> {
     let name = transform.rename.as_ref()?.target.last()?;
     unit.pp_record()?;
     // The claims by the input they are in: `edits.files` are inputs.
     let mut claims: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
-    for c in &edits.claims {
-        let path = edits.files[usize::try_from(c.file).ok()?].path.as_slice();
-        let input = unit.inputs().binary_search_by(|f| f.path.as_slice().cmp(path)).ok()?;
-        claims.entry(input as u64).or_default().push((c.lo, c.hi));
+    for edits in edits {
+        for c in &edits.claims {
+            let path = edits.files[usize::try_from(c.file).ok()?].path.as_slice();
+            let input = unit.inputs().binary_search_by(|f| f.path.as_slice().cmp(path)).ok()?;
+            claims.entry(input as u64).or_default().push((c.lo, c.hi));
+        }
     }
     let covered = |input: u64, lo: u64, hi: u64| {
         claims.get(&input).is_some_and(|c| c.iter().any(|&(a, b)| a <= lo && hi <= b))

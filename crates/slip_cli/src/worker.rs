@@ -127,6 +127,9 @@ pub struct MapTask {
     /// When set, a job counts what its unit starts and does nothing else
     /// ([`crate::census`]).
     start_up_census: Option<std::path::PathBuf>,
+    /// When set, a job reads the definition sets of its reader again and does
+    /// nothing else.
+    reread: Option<crate::migrate_run::reread::Rereader>,
     /// The transform thread of a script request (`docs/wp/WP-092.md` rule
     /// 2), started at its first job.
     script: transform::ScriptThread,
@@ -385,6 +388,16 @@ fn publish_owned_lists<S: BuildHasher>(
     Ok((OwnedLists { files: files_id, lists: ids }, counters))
 }
 
+impl MapTask {
+    /// The answer of a worker that was started for something else than a map.
+    fn other_job(&mut self, job: &Job) -> Option<Result<Shard, String>> {
+        if let Some(dir) = &self.start_up_census {
+            return Some(crate::census::job(dir, &job.observer, job.round));
+        }
+        self.reread.as_mut().map(|reread| reread.job(&job.observer, job.round))
+    }
+}
+
 impl Task for MapTask {
     fn coordinator_image(&mut self, image: ImageIdentity) {
         let _ = crate::survey_key::accept_coordinator_image(image);
@@ -410,8 +423,8 @@ impl Task for MapTask {
             self.kept_files = None;
             self.kept_base_image = None;
         }
-        if let Some(dir) = &self.start_up_census {
-            return crate::census::job(dir, &job.observer, job.round);
+        if let Some(shard) = self.other_job(job) {
+            return shard;
         }
         let store = open_store(&mut self.store, job)?;
         let base_img = match job.base_image {
@@ -756,9 +769,7 @@ fn map_shard_with_reach_net(
             // complete, and only after a walk that succeeded.
             let edits = match (transform, &walked) {
                 (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
-                    let ran = transform::run_transform(t, id, unit, input, script)?;
-                    let uncovered = transform::uncovered(t, unit, &ran.0);
-                    Ok((ran, uncovered))
+                    transform::run_request(t, id, unit, input, script, false)
                 })),
                 _ => None,
             };
@@ -799,10 +810,9 @@ fn map_shard_with_reach_net(
                             (Some((t, id)), Some(Ok(_))) => {
                                 Some(with_input(unit, &identity, |input| {
                                     let script = script.as_deref_mut();
-                                    let ran = transform::run_transform(t, id, unit, input, script)?;
                                     // Its bytes are an image's, not the tree's:
                                     // nothing is written unjudged there.
-                                    Ok((ran, None))
+                                    transform::run_request(t, id, unit, input, script, true)
                                 }))
                             }
                             _ => None,
@@ -842,11 +852,15 @@ fn map_shard_with_reach_net(
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
         if let Some((_, id)) = transform {
-            let (ran, uncovered) = edits.unzip();
+            let (ran, uncovered, more) = match edits {
+                Some(r) => (Some((r.edits, r.counters)), r.uncovered, r.more),
+                None => (None, None, None),
+            };
             let (section, edit_counters) = checked_edits(ran, id)?;
             shard.counters.extend(edit_counters);
             shard.edits = Some(section);
-            shard.uncovered = uncovered.flatten();
+            shard.uncovered = uncovered;
+            shard.line_edits = more;
         }
         if let Some((files_id, _, store, published)) = owned {
             let (section, owned_counters) = publish_owned_lists(
@@ -2085,6 +2099,10 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.map.start_up_census.clone_from(&args.start_up_census);
+    if let (Some(dir), Some(rule)) = (&args.migrate_reread, &task.map.survey_rule) {
+        task.map.reread =
+            Some(crate::migrate_run::reread::Rereader::new(dir.clone(), rule.clone()));
+    }
     task.verify.closed_world = args.closed_world;
     task.verify.declared_world = args.closed_world_declared;
     if let Err(e) = task.verify.configure_diagnostics(args) {
@@ -2534,6 +2552,7 @@ int use() { return hdr_a() + hdr_b(); }
                 dependent: slip_model::transform::Dependent::Offer,
                 free_in: Vec::new(),
             }),
+            batch: Vec::new(),
             script: None,
         };
         let script = Transform {
@@ -2541,6 +2560,7 @@ int use() { return hdr_a() + hdr_b(); }
             ownership: ownership.clone(),
             indivisible: false,
             rename: None,
+            batch: Vec::new(),
             script: None,
         };
         assert_eq!(super::owned_for_map(None, Some(&rename)), None);

@@ -64,6 +64,8 @@ fn shard_with(phase: Phase, status: Status, token_homes: Option<Vec<TokenHomes>>
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
     }
 }
 

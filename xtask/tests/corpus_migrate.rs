@@ -873,6 +873,7 @@ case "$cmd" in
       exit 3
     fi
     if [ -f "$STAGE/migrate-input-error" ]; then
+      echo "slip: [fold 1] start: 3 readers" >&2
       echo "slip: migrate run: fold: unlisted_declaring_file: outside.h" >&2
       exit 2
     fi
@@ -7666,6 +7667,8 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         outcome_digest: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

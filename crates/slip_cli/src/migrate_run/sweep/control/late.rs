@@ -55,9 +55,11 @@ fn kept<'l>(ladders: &'l Ladders, at: &Site) -> Option<&'l Ladder> {
 }
 
 /// The places where a late spelling is written.
-fn standing(ladders: &Ladders) -> impl Iterator<Item = &Site> {
+fn standing<'a>(
+    sites: impl Iterator<Item = (&'a Site, &'a Ladder)>,
+) -> impl Iterator<Item = &'a Site> {
     let written = |(at, l): (_, &Ladder)| (l.is_kept() && *l.chosen() != Rung::Base).then_some(at);
-    ladders.sites.iter().filter_map(written)
+    sites.filter_map(written)
 }
 
 impl Engine<'_, '_> {
@@ -72,11 +74,11 @@ impl Engine<'_, '_> {
     pub(super) fn gives_up_late(&self, m: &Measured, batch: &[Unit]) -> bool {
         let other = |delta: &Delta| {
             let step = self.steps.get(delta);
-            step.is_none_or(|(at, _)| m.frame.ladders.sites.get(at).is_none_or(|l| !l.is_kept()))
+            step.is_none_or(|(at, _)| m.frame.sites.get(at).is_none_or(|l| !l.is_kept()))
         };
         let holding = self.front_end.holding(m);
         self.late_is_over()
-            && standing(&m.frame.ladders).any(|at| !holding.contains(at))
+            && standing(m.frame.sites.iter()).any(|at| !holding.contains(at))
             && batch.iter().flat_map(|unit| &unit.deltas).any(other)
     }
 
@@ -211,7 +213,7 @@ impl Engine<'_, '_> {
     ) -> Result<Vec<VecDeque<Choice>>> {
         m.frame.restore(self.p);
         let holding = self.front_end.holding(m);
-        let written = standing(&self.p.ladders).filter(|at| !holding.contains(at));
+        let written = standing(self.p.ladders.sites.iter()).filter(|at| !holding.contains(at));
         let written: Vec<_> = written.cloned().collect();
         let written = self.grouped(written)?;
         let mut out = Vec::new();
@@ -279,7 +281,7 @@ impl Engine<'_, '_> {
     pub(super) fn back(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Result<Option<Unit>> {
         m.frame.restore(self.p);
         let holding = self.front_end.holding(m);
-        let written = standing(&self.p.ladders).filter(|at| !holding.contains(at));
+        let written = standing(self.p.ladders.sites.iter()).filter(|at| !holding.contains(at));
         let written: Vec<_> = written.cloned().collect();
         if written.is_empty() {
             return Ok(None);

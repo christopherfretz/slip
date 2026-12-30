@@ -136,6 +136,8 @@ fn ok_shard(job: &Job) -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: (job.phase == slip_model::Phase::Map).then_some(job.base_image).flatten(),
     }
 }

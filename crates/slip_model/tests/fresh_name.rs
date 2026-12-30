@@ -91,6 +91,8 @@ fn shard(kind: VerdictKind, fresh_name: Option<FreshName>) -> Shard {
         spelling_answers: None,
         uncovered: None,
         fresh_name,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -154,6 +156,40 @@ fn wp948_section_71_refuses_what_no_worker_writes() {
     let verified = shard(VerdictKind::Verified, Some(sample()));
     let e = verified.validate().unwrap_err();
     assert!(e.contains("without a mismatch verdict"), "{e}");
+}
+
+/// Section 72: the same for each rename of a batch (WP-1005).
+#[test]
+fn wp1005_section_72_round_trips_is_ignorable_and_ordered() {
+    let with = |list: Vec<FreshName>| {
+        let mut s = shard(VerdictKind::Mismatch, None);
+        s.fresh_names = Some(list);
+        s
+    };
+    let other = FreshName { was: "p".to_owned(), now: "q".to_owned(), ..sample() };
+    let s = with(vec![sample(), other.clone()]);
+    let bytes = s.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+    assert_eq!(Shard::from_json(&s.to_json()).unwrap(), s);
+    let text = dump(&bytes).unwrap();
+    assert!(text.contains("\"fresh_names\""), "{text}");
+    assert_eq!(undump(&parse(text.as_bytes()).unwrap()).unwrap(), bytes);
+    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+    let mut w = Writer::new(Shard::KIND, Shard::VERSION);
+    for id in r.ids().filter(|&id| id != 72) {
+        w.section(id, r.section(id).unwrap());
+    }
+    assert_eq!(w.finish(), shard(VerdictKind::Mismatch, None).to_bytes());
+
+    let refused = |list, what: &str| {
+        let e = with(list).validate().unwrap_err();
+        assert!(e.contains(what), "{e}");
+    };
+    refused(Vec::new(), "is empty");
+    refused(vec![other.clone(), sample()], "not strictly ascending");
+    refused(vec![sample(), sample()], "not strictly ascending");
+    refused(vec![sample(), FreshName { keys: 2, ..other }], "of other keys");
+    refused(vec![FreshName { now: "f".to_owned(), ..sample() }], "not two names");
 }
 
 /// The rule that leads from `now` back to `was` in scope `scope`.
