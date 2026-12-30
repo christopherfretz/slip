@@ -382,7 +382,7 @@ pub(super) fn run(
                             }
                             m.verdict.overrule(&over);
                             driver.accept_over(image, over, &mut m.verdict.over);
-                            driver.waive(image, waived, &mut m.verdict.over);
+                            driver.waive(image, waived);
                         }
                         conflicts::Applied::Refused(list, over, by_rule) => {
                             // They hold nothing back.
@@ -393,7 +393,7 @@ pub(super) fn run(
                             let why = m.unpublished(&held, basis.tracks, &p);
                             let image = Digest(c.id.overlay);
                             driver.images.overrule(image, over, &mut m.verdict.over);
-                            driver.note_waived(image, by_rule, &mut m.verdict.over);
+                            driver.note_waived(image, by_rule);
                             unpublished = Some((why, list));
                         }
                         conflicts::Applied::Wrong(list, why) => {
