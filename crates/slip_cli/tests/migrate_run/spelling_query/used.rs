@@ -170,6 +170,31 @@ namespace legacy { int use() { return helper(1); } }
     is(&ran, &counts);
 }
 
+/// Two uses of one name. The text of the first use binds and is not touched when the
+/// second has used up its list and steps with Slip's own ladder, which moves the uses
+/// of a name together.
+#[test]
+fn wp987_a_text_that_holds_stays_when_the_others_of_its_name_step() {
+    let main = "namespace lib { int helper(long); } using lib::helper;
+namespace lib { int helper(int); }
+namespace acme { int helper(const char *); }
+namespace legacy { int one() { return helper(1L); } int two() { return helper(1); } }
+";
+    let (_root, ran) = used("holds", main);
+    let new = "namespace acme { int one() { return lib::helper(1L); } int two() { return ::helper(1); } }";
+    publishes("holds", &ran, &["m.cpp"], new);
+    let counts = [
+        ("sites", 2),
+        ("proposed", 3),
+        ("accepted", 1),
+        ("refuted", 2),
+        ("refuted_by_calibration.Agrees", 2),
+        ("refuted_by_proved.LookupSetOnly", 2),
+        ("fell_back.no_common", 1),
+    ];
+    is(&ran, &counts);
+}
+
 /// Three refuted names step at once, each with a text of its own.
 #[test]
 fn wp987_each_name_has_a_unit_of_its_own() {

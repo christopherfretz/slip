@@ -1,7 +1,7 @@
 use super::*;
 use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
 use slip_model::spelling_answers::{
-    AdlChange, Candidate, NotAsked, SeveralScopes, SiteClass, SiteFacts, SiteRole, Via,
+    AdlChange, Candidate, NotAsked, Refusal, RefusalWord, SeveralScopes, SiteClass, SiteFacts, SiteRole, Via,
 };
 use slip_reduce::ladder::{Base, Proposals, Range};
 
@@ -173,4 +173,75 @@ fn wp987_a_place_is_given_four_texts() {
     assert!(ladders.retry(&at, &other));
     let end = next_texts(&ladders, &image, Some(&answers), &at, b"f", &mut place);
     assert_eq!(end.unwrap_err(), "not_at_base");
+}
+
+/// `spec/landed/migrate/WP-987.md` §3: the front end's own word, and for a list whether a
+/// text of it was tried at the place.
+#[test]
+fn wp987_the_words_say_what_came_of_an_answer() {
+    let (_, at) = moved();
+    let refused = |word| Answer::Refused(Refusal { word, disproofs: vec![] });
+    let all = answers(vec![
+        Answer::Listed(list(15, &paths(&["a"]))),
+        refused(RefusalWord::MacroBody),
+        refused(RefusalWord::MacroBody),
+        Answer::NotAsked(NotAsked::SetKey),
+        Answer::Failed("x".into()),
+    ]);
+    let mut front = FrontEnd::default();
+    let words = |front: &FrontEnd, at| front.words(at, &all).into_iter().collect::<Vec<_>>();
+    let none = ["MacroBody", "failed", "no_usable_candidate", "set_key"];
+    assert_eq!(words(&front, None), none);
+    front.places.insert(at.clone(), Place::default());
+    assert_eq!(words(&front, Some(&at)), none);
+    front.places.get_mut(&at).unwrap().given.push(given(b"a::f"));
+    let tried = ["MacroBody", "candidates_refuted", "failed", "set_key"];
+    assert_eq!(words(&front, Some(&at)), tried);
+}
+
+fn given(text: &[u8]) -> Text {
+    Text {
+        rung: Rung::replace(vec![Piece::Literal(text.to_vec())]),
+        said: (Calibration::Agrees, Proved::Entity),
+        proposed: true,
+    }
+}
+
+/// `spec/landed/migrate/WP-987.md` §4. One text of a place is refuted by an image, one
+/// stands in the last image, and of a third no image was judged. A text that no image
+/// can hold is no proposal.
+#[test]
+fn wp987_each_proposed_text_is_counted_once() {
+    let (_, at) = moved();
+    let mut proposals = Proposals::default();
+    proposals.observe(at.clone(), &[Digest([1; 32])], Reason::None);
+    let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+    let image = |n| protocol::ImageId { overlay: [n; 32], declared: [0; 32], plan: [0; 32] };
+    let texts = [&b"a::f"[..], b"b::f", b"c::f"].map(given);
+    let mut front = FrontEnd::default();
+    let mut place = Place { given: texts.to_vec(), ..Place::default() };
+    place.given.push(Text { proposed: false, ..given(b"d::f") });
+    front.places.insert(at.clone(), place);
+    for (n, text) in [(1, &texts[0]), (2, &texts[2]), (3, &texts[1])] {
+        assert!(ladders.choose_late(&at, &text.rung));
+        front.projected(image(n), &ladders);
+    }
+    front.judged.insert(image(1), BTreeSet::from([at.clone()]));
+    front.judged.insert(image(3), BTreeSet::new());
+    let p = Projection { ladders, ..Projection::default() };
+    let count = |end: &Measured| {
+        let mut uses = spelling_query::Uses::default();
+        front.count(Some(end), &mut uses);
+        let refuted = uses.refuted_by_calibration.clone();
+        (uses.accepted, refuted.into_iter().collect::<Vec<_>>(), uses.unread)
+    };
+    let holds = super::super::tests::measured(&p, &[], &[]);
+    assert_eq!(count(&holds), (1, vec![("Agrees", 1)], 1));
+    // The last image has the text and refutes it: it is not accepted.
+    front.judged.insert(image(3), BTreeSet::from([at.clone()]));
+    let refuted = super::super::tests::measured(&p, &[at.clone()], &[]);
+    let mut uses = spelling_query::Uses::default();
+    front.count(Some(&refuted), &mut uses);
+    assert_eq!((uses.accepted, uses.unread), (0, 1));
+    assert_eq!(uses.refuted_by_proved, BTreeMap::from([("Entity", 2)]));
 }
