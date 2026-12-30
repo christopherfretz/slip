@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::wp957::COMPARE;
-use super::{Out, Tree, oracle, proc, run_bounded};
+use super::{Out, Shard, Tree, oracle, proc, run_bounded};
 
 /// A line of the file: old name, new identifier, kind.
 type Line<'a> = (&'a str, &'a str, &'a str);
@@ -198,6 +198,7 @@ fn wp1005_one_old_last_name_in_two_namespaces() {
     };
     let (t, _) = case.as_the_sequence();
     assert!(t.read("src/a.cpp").contains("a::length(1) + b::extent(2) + c::size(3)"));
+    no_claimed_place_is_uncovered(&t);
 }
 
 const FIVE: [Line<'_>; 5] = [
@@ -230,28 +231,85 @@ const FIVE_FILES: [(&str, &str); 5] = [
     ("src/c.cpp", "int other() { return 20; }\n"),
 ];
 
-// The same with undecided keys: the rule for fresh names asks that every
-// place that writes the old name is the renamed entity's, which holds for
-// neither rename, alone or in one run.
+/// A place that one rename claims is no uncovered place of the other, though
+/// both look for one spelling.
+#[track_caller]
+fn no_claimed_place_is_uncovered(t: &Tree) {
+    let mut seen = 0;
+    for (name, bytes) in objects(t, "store") {
+        if !name.contains("map.1/") {
+            continue;
+        }
+        let shard = Shard::from_bytes(&bytes).unwrap();
+        let lines: Vec<_> = (0..2).map(|k| shard.line(k).unwrap()).collect();
+        // One owned file: a claim's file and a place's input are that one.
+        let claims: Vec<_> =
+            lines.iter().flat_map(|(e, _)| &e.claims).map(|c| (c.lo, c.hi)).collect();
+        for u in lines.iter().flat_map(|(_, uncovered)| *uncovered) {
+            assert!(!claims.contains(&(u.lo, u.hi)), "{u:?}: {claims:?}");
+        }
+        seen += claims.len();
+    }
+    assert_ne!(seen, 0);
+}
+
+// A class, a variable and a function of one last name: two of them renamed.
+#[test]
+fn wp1005_one_old_last_name_of_a_class_and_a_function() {
+    let text = "namespace a { struct probe { int v; probe(int x) : v(x) {} ~probe() {} }; }\n\
+        namespace b { inline int probe(int x) { return 2 * x; } }\n\
+        namespace c { inline int probe = 3; }\n\
+        int main() { return a::probe(1).v + b::probe(2) + c::probe; }\n";
+    let case = Case {
+        name: "last-name-kinds",
+        files: &[("src/a.cpp", text)],
+        units: ONE,
+        lines: &[("a::probe", "sonde", "class"), ("b::probe", "twice", "function")],
+        ..Case::default()
+    };
+    let (t, _) = case.as_the_sequence();
+    assert!(t.read("src/a.cpp").contains("a::sonde(1).v + b::twice(2) + c::probe"));
+    no_claimed_place_is_uncovered(&t);
+}
+
+// The same with undecided keys. One after the other both are accepted, each
+// by the rule for fresh names. The one run is refused, and says why: the rule
+// knows a name by its letters, and both entities go back to one spelling. A
+// limit of the one run, on the side of refusing (the spec, §6).
 #[test]
 fn wp1005_one_old_last_name_with_undecided_keys() {
     let text = format!(
-        "{COMPARE}namespace a {{ inline int size(int x) {{ return x; }} }}\n\
-         namespace b {{ inline int size(int x) {{ return 2 * x; }} }}\n\
-         int main() {{ return a::size(1) + b::size(2); }}\n"
+        "{COMPARE}namespace a {{ inline int measure(int x) {{ return x; }} }}\n\
+         namespace b {{ inline int measure(int x) {{ return 2 * x; }} }}\n\
+         int main() {{ return a::measure(1) + b::measure(2); }}\n"
     );
     let case = Case {
         name: "last-name-undecided",
         files: &[("src/a.cpp", &text)],
         units: ONE,
-        lines: &[("a::size", "length", "function"), ("b::size", "extent", "function")],
+        lines: &[("a::measure", "gauge_one", "function"), ("b::measure", "gauge_two", "function")],
         ..Case::default()
     };
-    for (what, line) in [("first", case.lines[0]), ("second", case.lines[1])] {
-        let alone = case.one(&case.tree(what), line);
-        assert_eq!(alone.code(), Some(1), "{line:?}: {alone:?}");
+    let one = case.tree("one-by-one");
+    let value = case.value(&one);
+    for line in case.lines {
+        let alone = case.one(&one, *line);
+        assert_eq!(alone.code(), Some(0), "{line:?}: {alone:?}");
     }
+    assert!(one.read("src/a.cpp").contains("a::gauge_one(1) + b::gauge_two(2)"));
+    assert_eq!(case.value(&one), value);
+
     let out = case.refused(1);
+    for now in ["gauge_one", "gauge_two"] {
+        let why = format!(
+            "  records fails: another rename of the batch has the same old name in the reader: {now}"
+        );
+        assert!(out.has_line(&why), "{out:?}");
+    }
+    // Nothing else of the rule fails.
+    assert_eq!(starting(&out, "  n1 holds").len(), 2, "{out:?}");
+    assert_eq!(starting(&out, "  n2 holds").len(), 2, "{out:?}");
+    assert_eq!(starting(&out, "  n3 holds").len(), 2, "{out:?}");
     for line in ends(&out) {
         assert!(line.ends_with("refused in 1: mismatch"), "{out:?}");
     }
