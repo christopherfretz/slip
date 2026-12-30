@@ -34,6 +34,7 @@ use slip_model::migrate::{
     local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningUse};
+use slip_model::refused_unit;
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Counter, Phase, Shard, Status};
@@ -47,7 +48,7 @@ mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
 mod plan_gaps;
-pub use plan_gaps::{PlanGap, PlanGapKind};
+pub use plan_gaps::{PlanGap, PlanGapKind, refusal};
 mod physical;
 pub use physical::{DeclarationRoot, Physical, Written};
 
@@ -856,6 +857,9 @@ pub struct FoldOutput {
     /// WP-992: what this plan was made without, observers first. Never filled without
     /// [`FoldOptions::list_plan_gaps`]. A plan with one is not to be published.
     pub plan_gaps: Vec<PlanGap>,
+    /// WP-1007: the entries of the policy that name nothing in the facts, where a reader
+    /// among `plan_gaps` has none. Without such a reader they are an error.
+    pub unbound: Vec<PolicyEntry>,
 }
 
 // ---------------------------------------------------------------------------
@@ -998,6 +1002,8 @@ struct Pass1Summary {
     owned_inputs: Vec<Vec<Vec<u8>>>,
     total_blob_refs: u64,
     shard_opens: u64,
+    /// Whether the run lists a reader that has no facts (WP-1007).
+    refused: bool,
 }
 
 /// True if `path` ends with a C/C++/ObjC/CUDA translation-unit source extension.
@@ -1121,12 +1127,11 @@ pub fn fold(
             continue;
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
-            let file = observer_error_file(shards, i, &shard, expected_obs);
             errored_observers.push(ObserverError {
                 observer: expected_obs,
-                file,
+                file: observer_error_file(shards, i, &shard, expected_obs),
                 errors: shard.outcome.errors,
-                first_error: shard.outcome.message,
+                first_error: refused_unit::words(&shard.outcome.message).to_owned(),
             });
             continue;
         }
@@ -1180,6 +1185,7 @@ pub fn fold(
         owned_inputs,
         total_blob_refs,
         shard_opens,
+        refused: !refused.is_empty(),
     };
     fold_from_summary(summary, blobs, options).map(|out| plan_gaps::with_readers(out, refused))
 }
@@ -1257,6 +1263,7 @@ fn fold_from_summary(
         owned_inputs,
         total_blob_refs,
         shard_opens,
+        refused,
     } = summary;
 
     if let Some(observer) = options.frozen.keys().find(|id| !observers.contains(*id)) {
@@ -2042,15 +2049,21 @@ fn fold_from_summary(
     let judged_pins: &[Digest] =
         if options.physical_only && options.judged_pins { &options.pins } else { &[] };
     let (resolved, pin_names) = resolve_policy(
-        &options.policy,
+        (&options.policy, refused),
         judged_pins,
         &entities,
         &local_entities,
         &blobs_without_designators,
         &inline_root_labels,
     )?;
-    let Resolved { stay: policy_stay, moves: policy_moves, only: policy_only, bindings, mut notes } =
-        resolved;
+    let Resolved {
+        stay: policy_stay,
+        moves: policy_moves,
+        only: policy_only,
+        bindings,
+        unbound,
+        mut notes,
+    } = resolved;
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
         notes.push(format!(
@@ -3805,6 +3818,7 @@ fn fold_from_summary(
         t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         plan_gaps,
+        unbound,
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -3857,6 +3871,7 @@ struct Resolved {
     moves: BTreeSet<Digest>,
     only: Option<BTreeSet<Digest>>,
     bindings: Vec<PolicyBinding>,
+    unbound: Vec<PolicyEntry>,
     notes: Vec<String>,
 }
 
@@ -4306,9 +4321,11 @@ fn needs_designators(e: &PolicyEntry) -> bool {
         && !is_wildcard_target(&e.target)
 }
 
-/// What the entries of `policy` bind, and how an entry could name each of `pins`.
+/// What the entries of `policy` bind, and how an entry could name each of `pins`. An entry
+/// that names nothing is an error, unless a reader is `refused`: it can name what only that
+/// reader declares (WP-1007).
 fn resolve_policy(
-    policy: &Policy,
+    (policy, refused): (&Policy, bool),
     pins: &[Digest],
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
@@ -4319,10 +4336,10 @@ fn resolve_policy(
     let mut moves = BTreeSet::new();
     // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
     let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
-    let mut bindings = Vec::new();
+    let (mut bindings, mut unbound) = (Vec::new(), Vec::new());
     let mut notes = Vec::new();
     if policy.entries.is_empty() && pins.is_empty() {
-        return Ok((Resolved { stay, moves, only, bindings, notes }, BTreeMap::new()));
+        return Ok((Resolved { stay, moves, only, bindings, unbound, notes }, BTreeMap::new()));
     }
 
     // 224r §1.1: fail closed when any blob carried ownership entries without designator
@@ -4348,7 +4365,13 @@ fn resolve_policy(
                 continue;
             }
         };
-        let binding = index.bind(entry, &mut notes)?;
+        let binding = match index.bind(entry, &mut notes) {
+            Err(FoldError::PolicyNamesNothing { entry, .. }) if refused => {
+                unbound.push(entry);
+                continue;
+            }
+            bound => bound?,
+        };
         out.extend(binding.units.iter().copied());
         bindings.push(binding);
     }
@@ -4356,7 +4379,7 @@ fn resolve_policy(
     notes.dedup();
     let old_blob = !blobs_without_designators.is_empty();
     let pins = pins.iter().map(|key| (*key, index.names(key, old_blob))).collect();
-    Ok((Resolved { stay, moves, only, bindings, notes }, pins))
+    Ok((Resolved { stay, moves, only, bindings, unbound, notes }, pins))
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
@@ -5536,7 +5559,7 @@ fn verify_basis_evidence(
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
-    let mut shard_opens: u64 = 0;
+    let (mut shard_opens, mut refused) = (0u64, false);
     let mut consulted_missing: Option<Digest> = None;
     let mut consulted_mismatch: Option<(Digest, Digest)> = None;
     let mut prior_diff_cache: HashMap<Digest, BTreeSet<Digest>> = HashMap::new();
@@ -5589,6 +5612,7 @@ fn verify_basis_evidence(
         }
         // The plan was made without it too, so it is no observer of the basis.
         if PlanGap::of_observer(options, shards, i, &shard).is_some() {
+            refused = true;
             continue;
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
@@ -5597,7 +5621,7 @@ fn verify_basis_evidence(
                 observer: obs,
                 file,
                 errors: shard.outcome.errors,
-                first_error: shard.outcome.message,
+                first_error: refused_unit::words(&shard.outcome.message).to_owned(),
             });
             continue;
         }
@@ -5718,6 +5742,7 @@ fn verify_basis_evidence(
         owned_inputs,
         total_blob_refs,
         shard_opens,
+        refused,
     };
     let folded = fold_from_summary(summary, blobs, options)?;
 

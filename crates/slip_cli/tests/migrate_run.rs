@@ -99,6 +99,8 @@ fn run_slip_once(
     if let Some(v) = friend_lines {
         cmd.env("SLIP_TRIAL_FRIEND_LINES", v);
     }
+    // So is the cross-check of WP-1004.
+    cmd.env_remove("SLIP_S2_LINKAGE_CHECK");
     // So is the trial of WP-819 (`migrate_run/reach_holds.rs`).
     cmd.env_remove("SLIP_TRIAL_REACH_HOLDS");
     if let Some(v) = harness {
@@ -3882,6 +3884,8 @@ mod openings_not_written;
 mod plan_gaps;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
+#[path = "migrate_run/refused_units.rs"]
+mod refused_units;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
 #[path = "migrate_run/spelling_query.rs"]

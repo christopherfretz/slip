@@ -426,6 +426,8 @@ pub(super) struct Basis<'a> {
     pub plan_gaps: &'a [PlanGap],
     /// The readers of them, which claim no edit.
     pub refused_surveys: &'a BTreeSet<Digest>,
+    /// WP-1007: a line of the steps file could not be checked for them.
+    pub steps_unchecked: bool,
     pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
@@ -1431,6 +1433,7 @@ pub(super) mod tests {
             withheld: &BTreeSet::new(),
             plan_gaps: &[],
             refused_surveys: &BTreeSet::new(),
+            steps_unchecked: false,
             rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,

@@ -7,13 +7,14 @@ use slip_model::Digest;
 use slip_model::migrate::{
     DefinedFact, FACT_KIND_DEFINED, FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key,
 };
+use slip_model::refused_unit::{RefusedUnit, first_word};
 use slip_model::{Shard, Status};
 
 use super::{BlobStore, FoldError, FoldOptions, FoldOutput, observer_error_file};
 use crate::Shards;
 
-/// How the message begins of an extract that refuses its whole translation unit.
-const REFUSED: &str = "unit_unknown:";
+/// The kind of a unit that no members fact holds.
+const UNPLACED: &str = "unit_unknown";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlanGapKind {
@@ -37,6 +38,17 @@ pub struct PlanGap {
     pub file: Option<Vec<u8>>,
     /// What the extract said, or the error with which the fold would end.
     pub words: String,
+    /// The place that a refusal of the extract is about, a file and an offset, if it is
+    /// about one (WP-1007).
+    pub place: Option<(Vec<u8>, u64)>,
+}
+
+/// What the extract said if it refused the whole translation unit of `shard`. A worker that
+/// ended in another way, and a source that does not parse, are no refusal of it.
+#[must_use]
+pub fn refusal(shard: &Shard) -> Option<RefusedUnit<'_>> {
+    let failed = shard.outcome.status == Status::Failed;
+    RefusedUnit::read(&shard.outcome.message).filter(|_| failed)
 }
 
 impl PlanGap {
@@ -47,16 +59,24 @@ impl PlanGap {
         index: usize,
         shard: &Shard,
     ) -> Option<Self> {
-        let refused = shard.outcome.status == Status::Failed
-            && shard.outcome.message.starts_with(REFUSED)
-            && options.list_plan_gaps;
-        refused.then(|| Self {
+        let refused = refusal(shard).filter(|_| options.list_plan_gaps)?;
+        Some(Self {
             kind: PlanGapKind::Observer,
             what: shard.observer,
             name: None,
             file: Some(observer_error_file(shards, index, shard, shard.observer).into_bytes()),
-            words: shard.outcome.message.clone(),
+            words: refused.words.to_owned(),
+            place: refused.place.map(|(path, offset)| (path.as_bytes().to_vec(), offset)),
         })
+    }
+
+    /// The kind of the item: the first word of a refusal.
+    #[must_use]
+    pub fn word(&self) -> &str {
+        match self.kind {
+            PlanGapKind::Observer => first_word(&self.words),
+            PlanGapKind::Stayer | PlanGapKind::Mover => UNPLACED,
+        }
     }
 }
 
@@ -86,7 +106,7 @@ pub(super) fn of_units(
             (PlanGapKind::Mover, FoldError::MoverUnknown { key, name: name.clone() })
         };
         let file = files.remove(&key).map(|(_, file)| file);
-        PlanGap { kind, what: key, name, file, words: error.to_string() }
+        PlanGap { kind, what: key, name, file, words: error.to_string(), place: None }
     };
     Ok(units.into_iter().map(gap).collect())
 }

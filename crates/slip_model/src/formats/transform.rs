@@ -5,8 +5,8 @@
 use crate::Digest;
 use crate::json::Value;
 use crate::transform::{
-    Dependent, Ownership, Rename, Script, TargetKind, Transform, TransformKind, is_canonical,
-    is_identifier, is_keyword,
+    BatchClash, Dependent, Ownership, Rename, Script, TargetKind, Transform, TransformKind,
+    batch_clash, is_canonical, is_identifier, is_keyword,
 };
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 
@@ -79,6 +79,9 @@ const SINCE_REBUILT: u32 = 3;
 /// The version that added the rename's `free_in` (WP-943).
 const SINCE_FREE_IN: u32 = 4;
 
+/// The version that added `batch` (WP-1005).
+const SINCE_BATCH: u32 = 5;
+
 /// The message of a version this reader no longer reads.
 const OLD_VERSION: &str = "container version older than supported";
 
@@ -86,9 +89,12 @@ const OLD_VERSION: &str = "container version older than supported";
 /// 3 exactly when `ownership.rebuilt` is not empty, so that a request that
 /// declares nothing rebuilt has the bytes and the id it had; and 4, for the
 /// same reason, exactly when the rename's `free_in` is not empty (WP-943).
-/// Version 4 has the list `rebuilt` too, empty or not.
+/// Version 4 has the list `rebuilt` too, empty or not. And 5 exactly when
+/// `batch` is not empty (WP-1005), with every list of the others.
 fn version_of(t: &Transform) -> u32 {
-    if t.rename.as_ref().is_some_and(|r| !r.free_in.is_empty()) {
+    if !t.batch.is_empty() {
+        SINCE_BATCH
+    } else if t.rename.as_ref().is_some_and(|r| !r.free_in.is_empty()) {
         SINCE_FREE_IN
     } else if t.ownership.rebuilt.is_empty() {
         SINCE
@@ -117,6 +123,9 @@ enum Loc {
     FreeIn,
     FreeInAt(usize),
     Script,
+    /// `batch` (version 5).
+    Batch,
+    BatchAt(usize),
 }
 
 impl Loc {
@@ -136,6 +145,8 @@ impl Loc {
             Loc::FreeIn => format!("{S}.rename.free_in"),
             Loc::FreeInAt(i) => format!("{S}.rename.free_in[{i}]"),
             Loc::Script => format!("{S}.script"),
+            Loc::Batch => format!("{S}.batch"),
+            Loc::BatchAt(i) => format!("{S}.batch[{i}]"),
         }
     }
 }
@@ -182,6 +193,9 @@ fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
     if rename && !t.indivisible {
         return Some((Loc::Indivisible, "a rename is not indivisible"));
     }
+    if version >= SINCE_BATCH || !t.batch.is_empty() {
+        return batch_violation(t, version);
+    }
     match (&t.rename, rename) {
         (None, true) => return Some((Loc::Rename, "a rename request has no rename")),
         (Some(_), false) => return Some((Loc::Rename, "a script request has a rename")),
@@ -214,6 +228,47 @@ fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
         (Some(_), false) => Some((Loc::Script, "a rename request has a script")),
         _ => None,
     }
+}
+
+/// The rows of a version 5 request (WP-1005), in order: fewer than two
+/// renames; another kind, or a `rename` or a `script` beside them; then for
+/// each rename the rows of a single one; two that clash.
+fn batch_violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
+    if version < SINCE_BATCH {
+        return Some((Loc::Batch, "a container before version 5 has a batch"));
+    }
+    if t.batch.len() < 2 {
+        return Some((Loc::Batch, "a batch has fewer than two renames"));
+    }
+    if t.kind != TransformKind::Rename || t.rename.is_some() || t.script.is_some() {
+        return Some((Loc::Batch, "a batch beside another kind, a rename or a script"));
+    }
+    for (i, r) in t.batch.iter().enumerate() {
+        let names = r.target.iter().chain([&r.new_name]).chain(r.free_in.iter().flatten());
+        let what = if r.target.is_empty() {
+            Some("the target has no component")
+        } else if let Some(what) = names.into_iter().find_map(|c| name_violation(c)) {
+            Some(what)
+        } else if r.target.last() == Some(&r.new_name) {
+            Some("the new name is the target's last component")
+        } else if r.free_in.iter().any(Vec::is_empty) {
+            Some("the namespace has no component")
+        } else if r.free_in.windows(2).any(|w| w[0] >= w[1]) {
+            Some("free_in is not strictly ascending")
+        } else {
+            None
+        };
+        if let Some(what) = what {
+            return Some((Loc::BatchAt(i), what));
+        }
+    }
+    batch_clash(&t.batch).map(|clash| match clash {
+        BatchClash::Target(_, j) => (Loc::BatchAt(j), "a target is given twice"),
+        BatchClash::NewName(_, j) => (Loc::BatchAt(j), "a new name is given twice"),
+        BatchClash::Chain(_, j) => {
+            (Loc::BatchAt(j), "the new name is the last component of a target of the batch")
+        }
+    })
 }
 
 /// The rows of `free_in` (WP-943), in order: empty in version 4, or not
@@ -393,6 +448,19 @@ fn enc_list(e: &mut Encoder, list: &[Vec<u8>]) {
     }
 }
 
+fn enc_rename(e: &mut Encoder, r: &Rename, version: u32) {
+    enc_list(e, &r.target);
+    enc_enum(e, r.kind);
+    e.bytes(&r.new_name);
+    enc_enum(e, r.dependent);
+    if version >= SINCE_FREE_IN {
+        e.count(r.free_in.len());
+        for name in &r.free_in {
+            enc_list(e, name);
+        }
+    }
+}
+
 pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
     let mut e = Encoder::new();
     enc_enum(&mut e, t.kind);
@@ -409,16 +477,7 @@ pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
         }
         Some(r) => {
             e.u8(1);
-            enc_list(&mut e, &r.target);
-            enc_enum(&mut e, r.kind);
-            e.bytes(&r.new_name);
-            enc_enum(&mut e, r.dependent);
-            if version >= SINCE_FREE_IN {
-                e.count(r.free_in.len());
-                for name in &r.free_in {
-                    enc_list(&mut e, name);
-                }
-            }
+            enc_rename(&mut e, r, version);
         }
     }
     match &t.script {
@@ -429,6 +488,12 @@ pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
             e.u8(1).digest(&s.id).bytes(&s.file);
             enc_list(&mut e, &s.options);
             e.uv(s.steps).uv(s.bytes).uv(s.depth);
+        }
+    }
+    if version >= SINCE_BATCH {
+        e.count(t.batch.len());
+        for r in &t.batch {
+            enc_rename(&mut e, r, version);
         }
     }
     seal(Transform::KIND, version, &[(TRANSFORM, e.as_bytes())], extras)
@@ -449,6 +514,8 @@ struct Offsets {
     free_in: usize,
     free_in_at: Vec<usize>,
     script: usize,
+    batch: usize,
+    batch_at: Vec<usize>,
 }
 
 impl Offsets {
@@ -467,6 +534,8 @@ impl Offsets {
             Loc::FreeIn => self.free_in,
             Loc::FreeInAt(i) => self.free_in_at[i],
             Loc::Script => self.script,
+            Loc::Batch => self.batch,
+            Loc::BatchAt(i) => self.batch_at[i],
         }
     }
 }
@@ -521,9 +590,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
         let options = dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))?;
         Ok(Script { id, file, options, steps: d.uv()?, bytes: d.uv()?, depth: d.uv()? })
     })?;
+    o.batch = d.offset();
+    let batch = if opened.version >= SINCE_BATCH {
+        dec_list(&mut d, Some(&mut o.batch_at), |d| {
+            let target = dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))?;
+            let kind = dec_enum(d)?;
+            let new_name = d.bytes()?.to_vec();
+            let dependent = dec_enum(d)?;
+            let free_in = dec_list(d, None, |d| dec_list(d, None, |d| Ok(d.bytes()?.to_vec())))?;
+            Ok(Rename { target, kind, new_name, dependent, free_in })
+        })?
+    } else {
+        Vec::new()
+    };
     d.finish()?;
     let ownership = Ownership { owned, readonly, rebuilt };
-    let t = Transform { kind, ownership, indivisible, rename, script };
+    let t = Transform { kind, ownership, indivisible, rename, batch, script };
     if let Some((l, what)) = violation(&t, opened.version) {
         return Err(malformed(o.of(l), what));
     }
@@ -539,6 +621,42 @@ fn json_list(list: &[Vec<u8>]) -> Value {
     Value::Array(list.iter().map(|b| json_bytes(b)).collect())
 }
 
+fn render_rename(r: &Rename, version: u32) -> Value {
+    let mut members = vec![
+        ("target", json_list(&r.target)),
+        ("kind", json_enum(r.kind)),
+        ("new_name", json_bytes(&r.new_name)),
+        ("dependent", json_enum(r.dependent)),
+    ];
+    if version >= SINCE_FREE_IN {
+        let names = r.free_in.iter().map(|n| json_list(n)).collect();
+        members.push(("free_in", Value::Array(names)));
+    }
+    object(members)
+}
+
+fn read_rename(v: &Value, at: &At<'_>, has_free_in: bool) -> JResult<Rename> {
+    let (target, kind, new_name, dependent, free_in) = if has_free_in {
+        let [target, kind, new_name, dependent, free_in] =
+            read_record(v, at, ["target", "kind", "new_name", "dependent", "free_in"])?;
+        (target, kind, new_name, dependent, Some(free_in))
+    } else {
+        let [target, kind, new_name, dependent] =
+            read_record(v, at, ["target", "kind", "new_name", "dependent"])?;
+        (target, kind, new_name, dependent, None)
+    };
+    Ok(Rename {
+        target: read_list(target, &at.key("target"), read_bytes)?,
+        kind: read_enum(kind, &at.key("kind"))?,
+        new_name: read_bytes(new_name, &at.key("new_name"))?,
+        dependent: read_enum(dependent, &at.key("dependent"))?,
+        free_in: match free_in {
+            Some(v) => read_list(v, &at.key("free_in"), |n, at| read_list(n, at, read_bytes))?,
+            None => Vec::new(),
+        },
+    })
+}
+
 pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
     let version = version_of(t);
     let mut ownership = vec![
@@ -548,26 +666,11 @@ pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
     if version >= SINCE_REBUILT {
         ownership.push(("rebuilt", json_list(&t.ownership.rebuilt)));
     }
-    let transform = object(vec![
+    let mut transform = vec![
         ("kind", json_enum(t.kind)),
         ("ownership", object(ownership)),
         ("indivisible", Value::Bool(t.indivisible)),
-        (
-            "rename",
-            json_opt(t.rename.as_ref(), |r| {
-                let mut members = vec![
-                    ("target", json_list(&r.target)),
-                    ("kind", json_enum(r.kind)),
-                    ("new_name", json_bytes(&r.new_name)),
-                    ("dependent", json_enum(r.dependent)),
-                ];
-                if version >= SINCE_FREE_IN {
-                    let names = r.free_in.iter().map(|n| json_list(n)).collect();
-                    members.push(("free_in", Value::Array(names)));
-                }
-                object(members)
-            }),
-        ),
+        ("rename", json_opt(t.rename.as_ref(), |r| render_rename(r, version))),
         (
             "script",
             json_opt(t.script.as_ref(), |s| {
@@ -581,7 +684,12 @@ pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
                 ])
             }),
         ),
-    ]);
+    ];
+    if version >= SINCE_BATCH {
+        let batch = t.batch.iter().map(|r| render_rename(r, version)).collect();
+        transform.push(("batch", Value::Array(batch)));
+    }
+    let transform = object(transform);
     render_container(Transform::KIND, version, &NAMES, vec![("transform", transform)], extras)
 }
 
@@ -601,8 +709,18 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("transform");
-    let [kind, ownership, indivisible, rename, script] =
-        read_record(section, &at, ["kind", "ownership", "indivisible", "rename", "script"])?;
+    let (kind, ownership, indivisible, rename, script, batch) = if s.version >= SINCE_BATCH {
+        let [kind, ownership, indivisible, rename, script, batch] = read_record(
+            section,
+            &at,
+            ["kind", "ownership", "indivisible", "rename", "script", "batch"],
+        )?;
+        (kind, ownership, indivisible, rename, script, Some(batch))
+    } else {
+        let [kind, ownership, indivisible, rename, script] =
+            read_record(section, &at, ["kind", "ownership", "indivisible", "rename", "script"])?;
+        (kind, ownership, indivisible, rename, script, None)
+    };
     let kind = read_enum(kind, &at.key("kind"))?;
     let o_at = at.key("ownership");
     let (owned, readonly, rebuilt) = if s.version >= SINCE_REBUILT {
@@ -623,25 +741,7 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
     };
     let indivisible = read_bool(indivisible, &at.key("indivisible"))?;
     let rename = read_opt(rename, &at.key("rename"), |v, at| {
-        let (target, kind, new_name, dependent, free_in) = if s.version >= SINCE_FREE_IN {
-            let [target, kind, new_name, dependent, free_in] =
-                read_record(v, at, ["target", "kind", "new_name", "dependent", "free_in"])?;
-            (target, kind, new_name, dependent, Some(free_in))
-        } else {
-            let [target, kind, new_name, dependent] =
-                read_record(v, at, ["target", "kind", "new_name", "dependent"])?;
-            (target, kind, new_name, dependent, None)
-        };
-        Ok(Rename {
-            target: read_list(target, &at.key("target"), read_bytes)?,
-            kind: read_enum(kind, &at.key("kind"))?,
-            new_name: read_bytes(new_name, &at.key("new_name"))?,
-            dependent: read_enum(dependent, &at.key("dependent"))?,
-            free_in: match free_in {
-                Some(v) => read_list(v, &at.key("free_in"), |n, at| read_list(n, at, read_bytes))?,
-                None => Vec::new(),
-            },
-        })
+        read_rename(v, at, s.version >= SINCE_FREE_IN)
     })?;
     let script = read_opt(script, &at.key("script"), |v, at| {
         let [id, file, options, steps, bytes, depth] =
@@ -655,7 +755,13 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
             depth: read_uv(depth, &at.key("depth"))?,
         })
     })?;
-    let t = Transform { kind, ownership, indivisible, rename, script };
+    let batch = match batch {
+        Some(v) => {
+            read_list(v, &at.key("batch"), |v, at| read_rename(v, at, s.version >= SINCE_FREE_IN))?
+        }
+        None => Vec::new(),
+    };
+    let t = Transform { kind, ownership, indivisible, rename, batch, script };
     if let Some((l, what)) = violation(&t, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
