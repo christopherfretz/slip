@@ -190,7 +190,8 @@ int main() { return touch(legacy::X{}, &o::S::m); }
 }
 
 /// Without `--closed-world` another build can declare a function that this one does not
-/// show, and the place counts as before.
+/// show, and the place counts as before: the unit is refused, and is an item of the list
+/// (WP-1007).
 #[test]
 fn in_an_open_world_a_touched_place_stops_the_run() {
     let main = call("", "");
@@ -198,7 +199,8 @@ fn in_an_open_world_a_touched_place_stops_the_run() {
     each(|compiler, standard| {
         let (code, said, ran) = case.run_beside(compiler, standard, &[ENGINE], "\"-c\"", &[]);
         assert_eq!(code, 1, "{}: {said}", ran.at);
-        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("fold_error"), "{}", ran.at);
+        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("conflicts"), "{}", ran.at);
+        assert_eq!(get_u64(&ran.summary, "plan_gaps"), Some(1), "{}", ran.at);
         assert!(said.contains("lookup_unknown: ") && said.contains(NOT_WHOLE), "{said}");
         assert_eq!(ran.patch, "", "{}", ran.at);
     });

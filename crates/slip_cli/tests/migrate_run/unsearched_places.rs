@@ -1,6 +1,7 @@
 //! A call for which another compiler searches a namespace or a class that the front end
-//! does not (`spec/migrate.md` §2.2, kind 7, item (8)). Such a place stops the run only if
-//! the move can change what it holds, and it holds a function of the name (WP-1006).
+//! does not (`spec/migrate.md` §2.2, kind 7, item (8)). Such a place keeps the run from
+//! publishing only if the move can change what it holds, and it holds a function of the name
+//! (WP-1006).
 
 use super::emitted_images::{Compiler, clang, gccs};
 use super::equal_undecided::{Case, ENGINE, LADDERS, moved, value};
@@ -38,7 +39,7 @@ fn published(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
     });
 }
 
-/// The run stops before any plan, at the lookup.
+/// The plan is made without the unit, which is an item of the list for its lookup (WP-1007).
 fn refused(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
     let case = Case::new(tag, files);
     each(|compiler, standard| {
@@ -46,7 +47,8 @@ fn refused(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
         let (code, said, ran) = case.run_beside(compiler, standard, &options, "\"-c\"", &[]);
         assert_eq!(value(compiler, standard, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
         assert_eq!(code, 1, "{}: {said}", ran.at);
-        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("fold_error"), "{}", ran.at);
+        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("conflicts"), "{}", ran.at);
+        assert_eq!(get_u64(&ran.summary, "plan_gaps"), Some(1), "{}", ran.at);
         assert!(said.contains("lookup_unknown: ") && said.contains(NOT_WHOLE), "{said}");
         assert_eq!(ran.patch, "", "{}", ran.at);
     });

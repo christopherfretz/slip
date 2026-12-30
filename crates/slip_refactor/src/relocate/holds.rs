@@ -29,6 +29,7 @@ use slip_model::migrate::{
     FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
     RouteKind as ModelRouteKind, UnitRef,
 };
+use slip_model::refused_unit;
 use slip_model::transform::FileClass;
 
 use super::holder::{
@@ -316,7 +317,8 @@ fn collect_from_refs(
             &mut ordinary,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, e.range.lo))?;
         let row = RawRow::entry(refs, &moved, id, e);
         process_row(
             ast,
@@ -332,7 +334,8 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
     }
 
     // 2. Per-specialisation rows (`SpecRef`, §18.13.6).
@@ -352,7 +355,8 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
     }
 
     // 3. Substitution rows (`SubstRef`, §18.14).
@@ -373,7 +377,8 @@ fn collect_from_refs(
                 &row,
                 &mut per_file,
                 &mut paired_reach,
-            )?;
+            )
+            .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
         }
     }
 
@@ -394,7 +399,8 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
     }
 
     // 5. Non-member functions and the classes that bring them (WP-346).
@@ -1785,6 +1791,20 @@ fn resolve_site(
     }
     Err("lookup_unknown: hold row has no valid file location (`spec/migrate.md` §2.2, kind 7)"
         .to_owned())
+}
+
+/// The refusal `why`, with the place `loc` of the name whose lookup it is about, if a file
+/// has it (`spec/landed/migrate/WP-1007.md` §1).
+pub(super) fn refused_at(
+    why: &str,
+    sm: &SourceManager,
+    file_cache: &mut FileCache<'_>,
+    loc: Loc,
+) -> String {
+    match resolve_site(sm, None, file_cache, loc) {
+        Ok((path, offset)) => refused_unit::message(why, Some((&path, offset))),
+        Err(_) => why.to_owned(),
+    }
 }
 
 fn row_label(ast: &Ast, row: &RawRow<'_>) -> String {

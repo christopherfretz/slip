@@ -47,12 +47,18 @@ const TEXT: &str = "conflicts.txt";
 /// only around it.
 const NAMED: usize = 5;
 const AROUND: usize = 12;
-/// The class and the kind of what the plan was made without (WP-992).
+/// The class of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
-const PLAN_KIND: &str = "unit_unknown";
+/// What such an item says of the lines of the steps file that ask for what only its reader
+/// may declare.
+const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
 /// What an item of the class `plan` says in place of a step (WP-999).
 const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
                        report it with the unit's name and the item's place";
+/// The same for a lookup that the extract cannot answer (WP-1007).
+const NO_STEP_FOR_LOOKUP: &str = "no step lifts a plan gap: qualify the name at the item's place \
+                                  by hand, as in `::f(x)`, then run again; report it with the \
+                                  item's words";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -597,6 +603,13 @@ struct Item {
 }
 
 impl Item {
+    /// The field of an item for a refused reader, if a line of the steps file was
+    /// `unchecked` for it (WP-1007).
+    fn unchecked(&self, unchecked: bool) -> Option<(&'static str, Value)> {
+        let of_reader = self.row.class == Class::Plan && !self.readers.is_empty();
+        (unchecked && of_reader).then(|| ("steps_file", Value::Str(UNCHECKED.into())))
+    }
+
     fn evidence(&self) -> String {
         let mut evidence = Encoder::new();
         for row in &self.evidence {
@@ -1445,8 +1458,11 @@ impl Judged<'_> {
     /// survey was refused has it instead of the row that says it has no plan.
     fn add_plan_gaps(&self, rows: &mut Vec<Row>) {
         for gap in self.basis.plan_gaps {
-            let mut row = Row::new(None, Class::Plan, PLAN_KIND);
-            row.at = gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec()));
+            let mut row = Row::new(None, Class::Plan, gap.word());
+            row.at = match &gap.place {
+                Some((path, offset)) => Some(self.at(path, *offset)),
+                None => gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec())),
+            };
             row.message = self.root.without(&gap.words);
             if gap.kind == PlanGapKind::Observer {
                 row.reader = self.refused().contains(&gap.what).then_some(gap.what);
@@ -1460,9 +1476,8 @@ impl Judged<'_> {
 
     /// How many readers are known to read the file of a unit without a plan.
     fn file_readers(&self, row: &Row) -> Option<(&'static str, Value)> {
-        let Some(At::File(path)) = row.at.as_ref().filter(|_| row.class == Class::Plan) else {
-            return None;
-        };
+        let at = row.at.as_ref().filter(|_| row.class == Class::Plan);
+        let Some(At::File(path) | At::Offset(path, _)) = at else { return None };
         let path = self.root.whole(path);
         let readers = self.basis.tracks.iter().filter(|t| t.inputs.contains(&path));
         Some(("file_readers", json_u64(readers.count() as u64)))
@@ -1659,7 +1674,8 @@ impl Judged<'_> {
 
     /// The spellings that the search judged at the place of an item.
     fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
-        let Some(At::Offset(path, lo)) = &item.row.at else { return Vec::new() };
+        let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
+        let Some(At::Offset(path, lo)) = at else { return Vec::new() };
         let path = self.root.whole(path);
         let mut out = Vec::new();
         for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
@@ -1778,7 +1794,7 @@ impl Judged<'_> {
     /// The item, and what can be done about it.
     fn item(
         &self,
-        (item, waived, left_out): (&Item, bool, &LeftOut),
+        (item, waived, left_out, unchecked): (&Item, bool, &LeftOut, bool),
         name: &dyn Fn(&Digest) -> String,
         told: &BTreeMap<Digest, Told>,
         texts: &mut Texts<'_>,
@@ -1847,7 +1863,6 @@ impl Judged<'_> {
             let kinds = kinds.into_iter().map(Value::Str).collect();
             json_obj(vec![("spelling", Value::Str(text)), ("refuted_by", Value::Array(kinds))])
         });
-        let tried = tried.collect();
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
@@ -1865,11 +1880,12 @@ impl Judged<'_> {
         } else {
             ("message", Value::Str(item.row.message.clone()))
         });
+        fields.extend(item.unchecked(unchecked));
         fields.extend([
             ("entities", Value::Array(entities)),
             ("entities_omitted", json_u64(omitted as u64)),
             ("evidence", evidence),
-            ("tried", Value::Array(tried)),
+            ("tried", Value::Array(tried.collect())),
         ]);
         fields.extend(self.front_end_words(item).map(|words| ("front_end", Value::Array(words))));
         let steps = resolutions.iter().map(Resolution::json).collect();
@@ -2025,6 +2041,7 @@ impl Judged<'_> {
                 all: BTreeMap::new(),
                 over: Overruled::default(),
                 by_rule: waive::Accepted::default(),
+                unchecked: false,
             })
         };
         let mut all = BTreeMap::new();
@@ -2038,7 +2055,9 @@ impl Judged<'_> {
             }
             causes = group_all(&all)?;
         }
-        Ok(Causes { all, over, by_rule, ..causes })
+        let told = self.can_be_told(waivers, &causes.items).count() == waivers.len();
+        let unchecked = self.basis.steps_unchecked || !told;
+        Ok(Causes { all, over, by_rule, unchecked, ..causes })
     }
 
     fn all(&self, id: Digest) -> Result<All> {
@@ -2083,6 +2102,21 @@ impl Judged<'_> {
         }
     }
 
+    /// The lines of `waivers` that are about `items` as they are. A line that is not is an
+    /// error of the steps file, unless a refused reader has no record (WP-1007): what it was
+    /// about can be of that reader.
+    fn can_be_told<'w>(
+        &self,
+        waivers: &'w [WaiverStep],
+        items: &[Item],
+    ) -> impl Iterator<Item = &'w WaiverStep> {
+        let is_of = |line: &WaiverStep, item: &Item| {
+            line.id == item.id && item.evidence().starts_with(&line.evidence)
+        };
+        let whole = self.basis.refused_surveys.is_empty();
+        waivers.iter().filter(move |line| whole || items.iter().any(|item| is_of(line, item)))
+    }
+
     /// The items for the waivers.
     fn for_waivers(&self, causes: &Causes) -> Vec<waive::Cause> {
         let mut texts = self.texts();
@@ -2119,7 +2153,7 @@ impl Judged<'_> {
     /// The list of `causes`, of which the steps file waives the items `waived`.
     fn list(&self, causes: &Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         let name = |id: &Digest| self.main(id);
-        let Causes { items, left_out, told, .. } = causes;
+        let Causes { items, left_out, told, unchecked, .. } = causes;
         let collisions = items.iter().filter(|item| item.row.class == Class::Declaration);
         let collisions = collisions.map(|item| (item.id.clone(), self.to_stay(item))).collect();
         let mut texts = self.texts();
@@ -2141,7 +2175,7 @@ impl Judged<'_> {
         let listed = causes.listed.as_ref().unwrap_or(items);
         let listed = listed.iter().filter(|item| left_out.lists(item));
         let one = |item: &Item| {
-            let item = (item, waived.contains(&item.id), left_out);
+            let item = (item, waived.contains(&item.id), left_out, *unchecked);
             self.item(item, &name, told, &mut texts, &rules)
         };
         let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
@@ -2196,6 +2230,7 @@ impl Judged<'_> {
             }
             return Ok(Applied::Accepted(causes.by_rule, causes.over));
         }
+        let waivers: Vec<_> = self.can_be_told(waivers, &causes.items).cloned().collect();
         if waivers.is_empty() && class.is_none() {
             return self.left(causes, &BTreeSet::new());
         }
@@ -2208,7 +2243,7 @@ impl Judged<'_> {
         let name = |id: &Digest| self.main(id);
         Ok(
             match waive::decide(
-                (waivers, class),
+                (&waivers, class),
                 &items,
                 &self.said(&causes),
                 but_for.as_ref(),
@@ -2377,6 +2412,14 @@ struct Causes {
     over: Overruled,
     /// Those that are accepted for the spelled texts that differ in them (WP-982).
     by_rule: waive::Accepted,
+    /// Whether a line of the steps file is about something that only a refused reader may
+    /// have (WP-1007).
+    unchecked: bool,
+}
+
+/// What an item of the class `plan` says in place of a step.
+fn no_step(kind: &str) -> &'static str {
+    if kind.ends_with("lookup_unknown") { NO_STEP_FOR_LOOKUP } else { NO_STEP }
 }
 
 /// Every finding of one reader.
@@ -2454,7 +2497,7 @@ fn report(
     let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
     let _ = write!(out, "\nsaid: {}", item.row.message);
     if item.row.class == Class::Plan {
-        let _ = write!(out, "\n{NO_STEP}");
+        let _ = write!(out, "\n{}", no_step(&item.row.kind));
         return out;
     }
     for (text, kinds) in tried {
@@ -2588,12 +2631,15 @@ fn words(list: &Value) -> String {
         } else {
             lines.push(word(item, "message"));
         }
+        if item.get("steps_file").is_some() {
+            lines.push(word(item, "steps_file"));
+        }
         let entities = item.get("entities").and_then(Value::as_array).unwrap_or_default();
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();
         let room = LINES - lines.len();
         // The steps come before what is only near, and leave two lines at least.
         let steps = if word(item, "class") == PLAN {
-            vec![NO_STEP.to_owned()]
+            vec![no_step(&word(item, "kind")).to_owned()]
         } else {
             steps(item, room.saturating_sub(2))
         };
