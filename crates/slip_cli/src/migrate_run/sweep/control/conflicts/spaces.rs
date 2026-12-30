@@ -3,9 +3,9 @@
 //! is no unit of the plan, so what the list says of one is from the survey's openings.
 use super::*;
 use slip_model::keys::Parent;
-use slip_model::migrate::namespace_parent;
+use slip_model::migrate::{MigrateRule, namespace_parent};
 
-/// A namespace that owned files open.
+/// A namespace of the moving root that owned files open.
 #[derive(Debug, Default)]
 pub(in super::super) struct Space {
     pub name: String,
@@ -25,18 +25,23 @@ impl Space {
 pub(in super::super) type Spaces = BTreeMap<Digest, Space>;
 
 impl Judged<'_> {
-    /// Every named namespace that an owned file opens. It is read once, and only for a
-    /// reader with such an error.
+    /// Every named namespace of the moving root that an owned file opens: one of the
+    /// destination does not move. It is read once, and only for a reader with such an error.
     fn read_spaces(&self) -> Spaces {
         let files = &self.basis.request.1.ownership;
+        let [from, to] = [&self.basis.args.from, &self.basis.args.to].map(|p| p.to_string_lossy());
+        let Ok(rule) = MigrateRule::parse(&from, &to) else { return Spaces::new() };
         let mut all = BTreeMap::<Vec<Vec<u8>>, Space>::new();
         let read = self.p.survey.each_opening(self.basis.store, |file, opening| {
             let path = opening.namespace_path;
-            if path.iter().any(Vec::is_empty) || !files.is_owned(file) {
+            if path.iter().any(Vec::is_empty)
+                || !path.starts_with(&rule.from)
+                || !files.is_owned(file)
+            {
                 return;
             }
             // A member is one of each namespace around it.
-            for depth in 1..=path.len() {
+            for depth in rule.from.len()..=path.len() {
                 let of = all.entry(path[..depth].to_vec()).or_default();
                 of.units.extend(opening.members.iter().map(|member| member.key));
             }

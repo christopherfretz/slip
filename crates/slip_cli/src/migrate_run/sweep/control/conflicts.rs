@@ -2613,6 +2613,9 @@ fn steps(item: &Value, room: usize) -> Vec<String> {
         let text = |key: &str| step.get(key).and_then(Value::as_str);
         let what = text("line").or_else(|| text("effect")).unwrap_or("?");
         let mut line = format!("> {what}");
+        if let Some(when) = text("when") {
+            let _ = write!(line, " ({when})");
+        }
         if step.get("workaround").is_some() {
             line.push_str(" (workaround)");
         }

@@ -1463,3 +1463,66 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     assert_eq!(offered(|_| ()), (false, true));
     assert_eq!(offered(|m| m.found.push(found(FOUND))), (true, false));
 }
+
+const THERE: Digest = Digest([0x13; 32]);
+
+/// A declaration at `at` of the image. `source` is its unit before the edits, and the key
+/// that the rule gives it.
+fn declared(kind: KeyKind, name: &str, at: u64, key: Digest, source: [Digest; 2]) -> Declared {
+    let place = (b"/s/a".to_vec(), at);
+    let source = Some(slip_kiln::diagnostics::Ruled { unit: source[0], key: source[1] });
+    Declared { written: place.clone(), expanded: place, key, kind, name: name.into(), source }
+}
+
+/// The movers, and the names that they meet, if an error at the first of `twice` shows a
+/// namespace beside another entity. `MOVER` is a namespace of the moving root.
+fn beside(twice: Vec<Declared>) -> Option<(BTreeSet<Digest>, Vec<String>)> {
+    let image = Some(twice[0].written.clone());
+    let about = About { image, twice, ..About::default() };
+    of(&nothing(), &Physical::default(), |judged| {
+        let openings = BTreeSet::from([(b"/s/a".to_vec(), 7)]);
+        let space = spaces::Space { name: "legacy::format".into(), openings, ..Default::default() };
+        assert!(judged.spaces.set(BTreeMap::from([(MOVER, space)])).is_ok());
+        let two = judged.beside_namespace(&about)?;
+        Some((two.movers, two.met.into_values().map(|met| met.name).collect()))
+    })
+}
+
+/// `spec/landed/migrate/WP-997.md` §1: the rule gives the mover the key that its
+/// declaration has in the image, and the other keeps its own.
+#[test]
+fn wp997_a_declaration_with_another_key_than_the_rule_gives_shows_no_collision() {
+    let opening = |ruled| declared(KeyKind::Namespace, "acme::format", 7, FOUND, [MOVER, ruled]);
+    let other = |ruled| declared(KeyKind::Function, "acme::format(int)", 3, THERE, [THERE, ruled]);
+    let both = beside(vec![opening(FOUND), other(THERE)]);
+    assert_eq!(both, Some((BTreeSet::from([MOVER]), vec!["acme::format(int)".into()])));
+    assert_eq!(beside(vec![opening(OTHER), other(THERE)]), None);
+    assert_eq!(beside(vec![opening(FOUND), other(OTHER)]), None);
+}
+
+/// §1: the two have one name. One that only starts with that of the namespace is another.
+#[test]
+fn wp997_a_name_that_starts_with_that_of_the_namespace_is_another_name() {
+    let opening = declared(KeyKind::Namespace, "acme::format", 7, FOUND, [MOVER, FOUND]);
+    let other = |kind, name| declared(kind, name, 3, THERE, [THERE; 2]);
+    for (kind, longer, same) in [
+        (KeyKind::Function, "acme::formatter(int)", "acme::format(int)"),
+        (KeyKind::Class, "acme::formatter", "acme::format"),
+    ] {
+        let longer = other(kind, longer);
+        assert_eq!(beside(vec![opening.clone(), longer.clone()]), None, "{}", longer.name);
+        // It is not taken for the one that is there too.
+        let found = beside(vec![opening.clone(), longer, other(kind, same)]);
+        assert_eq!(found, Some((BTreeSet::from([MOVER]), vec![same.to_owned()])));
+    }
+}
+
+/// §1: one of the two moves. The other entity is the mover only if the image moves it.
+#[test]
+fn wp997_an_entity_that_does_not_move_is_no_mover_beside_a_namespace() {
+    let opening = declared(KeyKind::Namespace, "acme::format", 7, THERE, [THERE; 2]);
+    let other = |unit| declared(KeyKind::Class, "acme::format", 3, FOUND, [unit, FOUND]);
+    let moves = beside(vec![opening.clone(), other(OTHER)]);
+    assert_eq!(moves, Some((BTreeSet::from([OTHER]), vec!["acme::format".into()])));
+    assert_eq!(beside(vec![opening, other(FOUND)]), None);
+}

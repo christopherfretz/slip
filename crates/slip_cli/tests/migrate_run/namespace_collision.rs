@@ -24,7 +24,8 @@ const BY_HAND: &str = "rename the namespace in the source by hand, then run agai
 const DIFFERENT: &str = "sema_redefinition_different_kind";
 /// What a namespace can do about it.
 const STEPS: [[Option<&str>; 3]; 2] =
-    [[Some("stay"), Some(STAY), None], [Some("rename"), None, None]];
+    [[Some("rename"), None, None], [Some("stay"), Some(STAY), None]];
+const ONLY_IF: &str = "only if the namespace has to keep its old root";
 
 /// A reader of both headers. `value` is 1.
 fn main_of(value: &str) -> String {
@@ -42,13 +43,25 @@ struct Ran {
 }
 
 fn run(name: &str, policy: &str, files: &[(&str, &str)]) -> Ran {
-    run_in(test_root(&format!("wp997-{name}")), policy, files)
+    run_with(test_root(&format!("wp997-{name}")), ENGINE, policy, files)
 }
 
-fn run_in(root: case_scratch::Scratch, policy: &str, files: &[(&str, &str)]) -> Ran {
+/// The same from the root `roots[0]` to `roots[1]`.
+fn run_between(name: &str, roots: [&str; 2], files: &[(&str, &str)]) -> Ran {
+    let root = test_root(&format!("wp997-{name}"));
+    let (switches, _) = ENGINE.split_at(ENGINE.len() - 4);
+    run_with(root, &[switches, &["--from", roots[0], "--to", roots[1]]].concat(), "", files)
+}
+
+fn run_with(
+    root: case_scratch::Scratch,
+    engine: &[&str],
+    policy: &str,
+    files: &[(&str, &str)],
+) -> Ran {
     let [rounds, declared] = ["rounds", "declared"].map(|f| root.join(f).display().to_string());
     let own = ["--rounds-dir", &rounds, "--declared", &declared];
-    let options: Vec<_> = ENGINE.iter().chain(&own).copied().collect();
+    let options: Vec<_> = engine.iter().chain(&own).copied().collect();
     let [(_, main), rest @ ..] = files else { panic!("no file") };
     let (code, said, summary) =
         run_to_end(&root, "40", main, policy, rest, (&options, "c++23"), |_| ());
@@ -123,7 +136,9 @@ fn wp997_a_namespace_beside_a_function_template_is_one_conflict() {
     assert_eq!((at(item), declaration(item)), (("f.h", 2, 11), ("d.h", 2)));
     assert_eq!((opened(item), count(item)), ([Some(1); 2], Some(1)));
     assert_eq!(steps(item), STEPS);
-    assert_eq!(get_str(&rows(item, "resolutions")[1], "effect"), Some(BY_HAND));
+    let [by_hand, stay] = rows(item, "resolutions") else { panic!("{item:?}") };
+    assert_eq!([by_hand, stay].map(|step| get_str(step, "when")), [None, Some(ONLY_IF)]);
+    assert_eq!(get_str(by_hand, "effect"), Some(BY_HAND));
     // The use only follows, and is no root of its own.
     let [_, next] = items(&list) else { panic!("{list:?}") };
     assert_eq!(what(next)[..2], ["spelling", "sema_ambiguous_reference"]);
@@ -131,12 +146,15 @@ fn wp997_a_namespace_beside_a_function_template_is_one_conflict() {
     assert_eq!(get_str(item, "state"), Some("looked_past"));
     let past = get_field(&list, "look_past").unwrap();
     assert_eq!(strings(past, "stays"), ["old::format::width()"]);
-    assert_eq!(file(&ran.root, "steps.proposed"), format!("{STAY}\n"));
+    // Nobody has decided that the namespace stays, so no file proposes it.
+    for name in ["steps.proposed", "steps.next"] {
+        assert_eq!(file(&ran.root, name), "", "{name}");
+    }
     let text = file(&ran.root, "conflicts.txt");
     for line in [
         "  1 opening(s) in 1 file(s)\n",
         "  subject old::format (namespace): moves\n  other neu::format (function_template): read_only\n",
-        &format!("  > {STAY}\n  > {BY_HAND}\n"),
+        &format!("  > {BY_HAND}\n  > {STAY} ({ONLY_IF})\n"),
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
@@ -217,6 +235,73 @@ fn wp997_an_entity_that_lands_beside_a_namespace_is_a_conflict() {
     }
 }
 
+/// §2: only a namespace of the moving root moves. A function lands beside a namespace that
+/// the destination has in an owned file, and its item is what it is without the collision
+/// of another namespace, in another reader or in the same one.
+#[test]
+fn wp997_a_namespace_of_the_destination_does_not_move() {
+    for (name, from, to) in [
+        ("roots", "old", "neu"),
+        // The two are in one namespace, which is of neither. A run takes no other nesting.
+        ("siblings", "old::in", "old::out"),
+    ] {
+        let there = format!("namespace {to} {{\ninline int aa(int) {{ return 1; }}\n}}\n");
+        let space =
+            format!("namespace {to} {{\nnamespace bb {{ inline int w() {{ return 2; }} }}\n}}\n");
+        let moving =
+            format!("namespace {from} {{\nnamespace aa {{ inline int x() {{ return 3; }} }}\n}}\n");
+        let function = format!("namespace {from} {{\ninline int bb(int) {{ return 4; }}\n}}\n");
+        let headers =
+            [("aa.h", &there[..]), ("nb.h", &space), ("f.h", &moving), ("g.h", &function)];
+        let b = format!(
+            "#include \"nb.h\"\n#include \"g.h\"\n\
+             int b() {{ return ::{from}::bb(0) + ::{to}::bb::w(); }}\n"
+        );
+        let value = format!("::{from}::aa::x() + ::{to}::aa(0)");
+        let two = format!(
+            "#include \"aa.h\"\n#include \"f.h\"\nint b();\n\
+             int main() {{ return {value} + b() - 10; }}\n"
+        );
+        let one = format!(
+            "#include \"aa.h\"\n#include \"f.h\"\n{b}int main() {{ return {value} + b() - 10; }}\n"
+        );
+        let alone = "int b();\nint main() { return b() - 6; }\n";
+        let (subject, other) = (format!("{from}::bb(int)"), format!("{to}::bb"));
+        // The item of the function, and what the run proposes.
+        let of = |case: &str, files: &[(&str, &str)]| {
+            let files = [files, &headers[..]].concat();
+            let ran = run_between(&format!("{name}-{case}"), [from, to], &files);
+            let list = ran.list();
+            let found = items(&list).iter().find(|item| {
+                what(item)[2] == "conflict" && entities(item)[0][..2] == [&subject[..], "subject"]
+            });
+            let item = found.unwrap_or_else(|| panic!("{name} {case}: {list:?}"));
+            let same = ["id", "class", "kind", "place", "declaration", "entities", "resolutions"];
+            // Each run has a directory of its own.
+            let here = ran.root.display().to_string();
+            let same = same.map(|key| format!("{:?}", get_field(item, key)).replace(&here, ""));
+            assert_eq!(entities(item)[1][..2], [&other[..], "other"], "{name} {case}");
+            assert_ne!(entities(item)[1][2], "moves", "{name} {case}");
+            assert_eq!(opened(item), [None; 2], "{name} {case}");
+            let conflicts = items(&list).iter().filter(|item| what(item)[2] == "conflict").count();
+            (same, conflicts, file(&ran.root, "steps.proposed"))
+        };
+        let (expected, conflicts, proposed) = of("alone", &[("m.cpp", alone), ("b.cpp", &b)]);
+        let leaf = from.rsplit("::").next().unwrap();
+        let rename = format!("rename {from}::bb bb_{leaf} function\n");
+        assert_eq!((conflicts, &proposed), (1, &rename), "{name}");
+        // In one reader the error of the function is not the first, and only a first one has
+        // its step proposed.
+        for (case, files, proposed) in [
+            ("two", &[("m.cpp", &two[..]), ("b.cpp", &b)][..], &rename[..]),
+            ("one", &[("m.cpp", &one)], ""),
+        ] {
+            let expected = (expected.clone(), 2, proposed.to_owned());
+            assert_eq!(of(case, files), expected, "{name} {case}");
+        }
+    }
+}
+
 #[test]
 fn wp997_two_namespaces_of_one_name_merge() {
     let there = "namespace neu {\nnamespace format { inline int one() { return 1; } }\n}\n";
@@ -238,7 +323,7 @@ fn wp997_a_nested_namespace_is_named_with_its_path() {
     let sides =
         [["old::a::format", "subject", "moves"], ["neu::a::format(int)", "other", "read_only"]];
     assert_eq!(entities(item), sides);
-    assert_eq!(steps(item)[0][1], Some("stay old::a::format::*"));
+    assert_eq!(steps(item)[1][1], Some("stay old::a::format::*"));
 }
 
 /// What each reader has first is not what the item says: neither which of the openings,
@@ -282,7 +367,7 @@ fn wp997_an_owned_entity_beside_the_namespace_can_be_renamed() {
     assert_eq!(entities(item), sides);
     let rename = [Some("rename"), Some("rename neu::format format_old function"), None];
     assert_eq!(steps(item), [STEPS[0], rename, STEPS[1]]);
-    assert_eq!(file(&ran.root, "steps.proposed"), format!("{STAY}\n"));
+    assert_eq!(file(&ran.root, "steps.proposed"), "");
     // The printed command, then the same move.
     let command = get_str(&rows(item, "resolutions")[1], "command").unwrap();
     let (code, said) = shell(&ran.root, command);
@@ -295,14 +380,14 @@ fn wp997_an_owned_entity_beside_the_namespace_can_be_renamed() {
     assert!(patch.contains("return neu::format::width() + neu::format_old(0)"), "{patch}");
 }
 
-/// The proposed line. The rest of the source moves.
+/// The line written by hand into the steps file. The rest of the source moves.
 #[test]
 fn wp997_the_namespace_stays_by_the_line_of_its_item() {
     let main = main_of("neu::format(0)");
     let own = "#include \"f.h\"\nnamespace old { int own() { return format::width(); } }\n";
     let files = [("m.cpp", &main[..]), ("dep/d.h", TEMPLATE), ("f.h", FORMAT), ("own.cpp", own)];
     let list = run("stay-list", "", &files).list();
-    assert_eq!(steps(one(&list))[0][1], Some(STAY));
+    assert_eq!(steps(one(&list))[1][1], Some(STAY));
     let patch = run("stay", &format!("{STAY}\n"), &files).patch();
     assert!(patch.contains("own.cpp") && !patch.contains("--- f.h"), "{patch}");
     assert!(
@@ -384,7 +469,7 @@ fn wp997_an_empty_namespace_is_renamed_by_hand() {
     let files = [("m.cpp", &main[..]), ("dep/d.h", TEMPLATE), ("f.h", here)];
     let ran = run("empty", "", &files);
     let list = ran.list();
-    assert_eq!(steps(one(&list)), STEPS[1..]);
+    assert_eq!(steps(one(&list)), STEPS[..1]);
     assert_eq!(file(&ran.root, "steps.proposed"), "");
 }
 
@@ -428,4 +513,20 @@ fn limit_wp997_a_namespace_that_a_macro_writes_whole_and_a_using_enum_stay_a_gap
         assert!(items(&list).iter().all(|item| what(item)[2] == "gap"), "{name}: {list:?}");
         assert_eq!(what(&items(&list)[0])[..2], ["spelling", DIFFERENT], "{name}");
     }
+}
+
+/// Known loss: of an alias template that lands beside a namespace the list has no other
+/// declaration and no rename, only that it can stay.
+#[test]
+fn limit_wp997_an_alias_template_beside_a_namespace_stays_a_gap() {
+    let there = "namespace neu {\nnamespace format { inline int width() { return 3; } }\n}\n";
+    let here = "namespace old {\ntemplate <class T> using format = T;\n}\n";
+    let main = "#include \"dep/d.h\"\n#include \"f.h\"\n\
+                int main() { return neu::format::width() + old::format<int>(1) - 4; }\n";
+    let files = [("m.cpp", main), ("dep/d.h", there), ("f.h", here)];
+    let list = run("alias-template", "", &files).list();
+    let item = &items(&list)[0];
+    assert_eq!(what(item), ["spelling", DIFFERENT, "gap", "not_parsed"], "{list:?}");
+    assert_eq!((at(item).0, at(item).1), ("f.h", 2));
+    assert_eq!(steps(item), [[Some("stay"), Some("stay old::format"), None]]);
 }
