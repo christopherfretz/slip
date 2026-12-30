@@ -11,7 +11,7 @@
 use super::built::{gcc, with_linker};
 use super::emitted_ends::{ORDER, refused};
 use super::guide_constraint_rows::refusals_at;
-use super::wp438_judge::{run_configured, run_with_standard};
+use super::wp438_judge::{run_configured, run_to_end, run_with_standard};
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
@@ -702,7 +702,8 @@ int main() { return n; }
 /// which instantiates `St<int>::v` first. Clang 19 and the front end stop at
 /// `foo`, so no row says that something changed. After the move g++ 13, 14 and
 /// 16.1 return 50, Clang 19 and 22 return 7.
-/// The judged engine and the site ladders publish none of the four.
+/// The judged engine and the site ladders publish none of the four with g++ in the
+/// database. With Clang in it they publish the last one, for which Clang's code is the same.
 #[test]
 fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_by_the_ordinary_mode() {
     let _back_out = back_out::back_out();
@@ -742,6 +743,9 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 (&["--site-ladders"], "reader_not_accepted"),
                 (&[], "refusal_free"),
             ] {
+                // The comparison asks the compiler of the database, and it is Clang here.
+                let equal = name == "pointer-to-member";
+                let stop = if equal { "refusal_free" } else { stop };
                 let at = format!("member-call-{name}-{standard}{}", mode.concat());
                 let root = test_root(&at);
                 let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
@@ -749,7 +753,7 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 let extra = [("dep/dep.h", dep.as_str())];
                 let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
-                if mode.is_empty() {
+                if mode.is_empty() || equal {
                     published_value_changes(&at, standard, &root, 7, gcc.as_ref());
                 } else {
                     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -768,6 +772,46 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                     assert!(rows.iter().any(unresolved), "{at}: {rows:?}");
                 }
             }
+        }
+    }
+}
+
+/// KNOWN WRONG with the outcome digest, not a wanted result: the last program of the test
+/// above, with g++ in the database. The digest is that of the front end's reading, which
+/// stops at `foo`, so it is equal, and g++ is not asked. The image returns 50. The run says
+/// that it did not ask. It publishes nothing if it does ask: with the cross-check, or
+/// without a digest.
+#[test]
+fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_for_its_digest() {
+    let Some(gcc) = gcc("the arguments of a failed member call, by the digest") else { return };
+    let clang = oracle::oracle().as_command_word().display().to_string();
+    let by_gcc = |db: &Path| {
+        let raw = fs::read_to_string(db).unwrap();
+        assert!(raw.contains(&clang), "{raw}");
+        fs::write(db, raw.replace(&clang, gcc.path().to_str().unwrap())).unwrap();
+    };
+    let (digest, cross) = ("--outcome-digest", "--cross-check-compiled");
+    for (options, asks) in [
+        (&["--judged-control"][..], true),
+        (&["--judged-control", digest, "first"], false),
+        (&["--judged-control", digest, "only"], false),
+        (&["--judged-control", digest, "first", cross], true),
+        (&["--judged-control", digest, "only", cross], true),
+    ] {
+        let at = format!("member-call-digest{}", options.concat());
+        let root = test_root(&at);
+        let extra = [("dep/dep.h", TO_MEMBER)];
+        let how = (options, "c++20");
+        let (code, said, summary) =
+            run_to_end(&root, "40", USES_TO_MEMBER, "", &extra, how, by_gcc);
+        let unasked = get_u64(&summary, "front_end_reading_only");
+        if asks {
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            assert_eq!((code, &*patch), (1, ""), "{at}: {said}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("conflicts"), "{at}");
+        } else {
+            assert_eq!((code, unasked), (0, Some(1)), "{at}: {said}");
+            published_value_changes(&at, "c++20", &root, 7, Some(&gcc));
         }
     }
 }
