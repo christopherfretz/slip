@@ -20,6 +20,7 @@ use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
+use slip_reduce::fold::PlanGapKind;
 use slip_reduce::ladder::Piece;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
@@ -42,6 +43,8 @@ const TEXT: &str = "conflicts.txt";
 const NAMED: usize = 5;
 const AROUND: usize = 12;
 /// What is said of an item whose readers can have several causes.
+const PLAN: &str = "plan";
+const PLAN_KIND: &str = "unit_unknown";
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
 /// makes from names (`spec/landed/migrate/WP-963.md`).
@@ -343,10 +346,12 @@ enum Class {
     Proof,
     NameText,
     Unattributed,
+    /// WP-992: a unit that the plan was made without.
+    Plan,
 }
 
-/// The classes that each list counts. One with an item of [`Class::NameText`] counts
-/// that too.
+/// The classes that each list counts. One with an item of [`Class::NameText`] or of
+/// [`Class::Plan`] counts that too.
 const CLASSES: [Class; 5] =
     [Class::Spelling, Class::Declaration, Class::Binding, Class::Proof, Class::Unattributed];
 
@@ -359,6 +364,7 @@ impl Class {
             Self::Proof => "proof",
             Self::NameText => NAME_TEXT,
             Self::Unattributed => "unattributed",
+            Self::Plan => PLAN,
         }
     }
 
@@ -367,7 +373,7 @@ impl Class {
     fn label(self) -> &'static str {
         match self {
             Self::Declaration | Self::Binding | Self::NameText => "conflict",
-            Self::Spelling | Self::Proof | Self::Unattributed => "gap",
+            Self::Spelling | Self::Proof | Self::Unattributed | Self::Plan => "gap",
         }
     }
 }
@@ -590,6 +596,7 @@ impl Item {
     /// Why no line of the steps file accepts it.
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
+            Class::Plan => Some("the plan was made without the unit"),
             _ if self.not_parsed => Some("a reader of the item does not parse"),
             _ if self.readers.is_empty() => Some("the item is of the image and of no reader"),
             Class::Spelling => Some("the image does not parse at the place"),
@@ -1394,6 +1401,30 @@ impl Judged<'_> {
         refused.difference(&told).filter_map(row).collect()
     }
 
+    /// WP-992: a row for each unit that the plan was made without. A reader whose
+    /// survey was refused has it instead of the row that says it has no plan.
+    fn add_plan_gaps(&self, rows: &mut Vec<Row>) {
+        for gap in self.basis.plan_gaps {
+            let mut row = Row::new(None, Class::Plan, PLAN_KIND);
+            row.at = gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec()));
+            row.message = self.root.without(&gap.words);
+            if gap.kind == PlanGapKind::Observer {
+                row.reader = self.refused().contains(&gap.what).then_some(gap.what);
+                rows.retain(|row| row.reader != Some(gap.what) || row.kind != "map_failed");
+            } else {
+                row.subjects.insert(gap.what);
+            }
+            rows.push(row);
+        }
+    }
+
+    /// How many readers are known to read the file of `at`.
+    fn file_readers(&self, at: &At) -> u64 {
+        let At::File(path) = at else { return 0 };
+        let path = self.root.whole(path);
+        self.basis.tracks.iter().filter(|t| t.inputs.contains(&path)).count() as u64
+    }
+
     /// What a message calls an entity: never by its key.
     fn words_of(&self, key: &Digest, name: Option<String>) -> String {
         let name = name.or_else(|| self.name(key));
@@ -1687,6 +1718,10 @@ impl Judged<'_> {
             equal: item.equal,
         });
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
+        let file_readers = (item.row.class == Class::Plan)
+            .then(|| item.row.at.as_ref())
+            .flatten()
+            .map(|at| ("file_readers", json_u64(self.file_readers(at))));
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
             ("class", Value::Str(class.into())),
@@ -1712,6 +1747,7 @@ impl Judged<'_> {
         let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
         fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
         fields.push(("place", at));
+        fields.extend(file_readers);
         fields.extend(declared.map(|at| ("declaration", at)));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
@@ -1836,6 +1872,7 @@ impl Judged<'_> {
             let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
             let mut rows: Vec<_> = rows.collect();
             rows.extend(self.digest_rows(&refused, &rows));
+            self.add_plan_gaps(&mut rows);
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
@@ -1844,7 +1881,10 @@ impl Judged<'_> {
             // The items, with the reasons against the image that none of `seen` names.
             let with_others = |seen: &[&Item]| {
                 let unparsed = seen.iter().any(|item| item.not_parsed);
-                let mut others = self.others(seen, unparsed, accepted);
+                // A unit without a plan hides no reason that names it.
+                let seen: Vec<_> =
+                    seen.iter().copied().filter(|item| item.row.class != Class::Plan).collect();
+                let mut others = self.others(&seen, unparsed, accepted);
                 locals(&mut others);
                 if others.is_empty() {
                     return None;
@@ -2001,8 +2041,8 @@ impl Judged<'_> {
         let mut causes = self.causes(waivers, self.overruled(agree)?)?;
         // Nobody else refuses it. A line about it would have no item.
         if causes.refused.is_empty() && !causes.over.accepted.is_empty() && waivers.is_empty() {
-            // No plan that looks past a collision is published.
-            if self.p.trace.past.plans > 0 {
+            // No plan that looks past a collision is published, and none with a gap.
+            if self.p.trace.past.plans > 0 || !self.basis.plan_gaps.is_empty() {
                 return Ok(Applied::Refused(self.list(&causes, &BTreeSet::new())?, causes.over));
             }
             return Ok(Applied::Accepted(waive::Accepted::default(), causes.over));
@@ -2023,6 +2063,10 @@ impl Judged<'_> {
                 but_for.as_ref(),
                 &name,
             ) {
+                Ok(waive::Decision::All(accepted)) if !self.basis.plan_gaps.is_empty() => {
+                    let list = self.list(&causes, &accepted.items())?;
+                    Applied::Refused(list, causes.over)
+                }
                 Ok(waive::Decision::All(accepted)) => {
                     Applied::Accepted(accepted, std::mem::take(&mut causes.over))
                 }
@@ -2056,8 +2100,8 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         json_u64(items.iter().filter(has).count() as u64)
     };
     let mut classes = CLASSES.map(|c| (c.name(), number("class", c.name()))).to_vec();
-    let name_text = (NAME_TEXT, number("class", NAME_TEXT));
-    classes.extend(Some(name_text).filter(|(_, n)| n.as_u64() != Some(0)));
+    let more = [NAME_TEXT, PLAN].map(|class| (class, number("class", class)));
+    classes.extend(more.into_iter().filter(|(_, n)| n.as_u64() != Some(0)));
     let numbers = [
         ("classes", json_obj(classes)),
         ("conflict", number("label", "conflict")),
@@ -2339,6 +2383,9 @@ fn words(list: &Value) -> String {
         let at = item.get("place").unwrap_or(&none);
         if at.get("file").is_some() {
             lines.push(format!("at {}", at_text(at)));
+        }
+        if let Some(count) = item.get("file_readers").and_then(Value::as_u64) {
+            lines.push(format!("{count} reader(s) read the file"));
         }
         if let Some(image) = at.get("image") {
             lines.push(format!("in the image {}", at_text(image)));

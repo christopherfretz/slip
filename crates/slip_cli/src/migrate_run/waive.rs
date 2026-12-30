@@ -167,6 +167,13 @@ pub(super) struct Accepted {
     name_text: Vec<(Waived, String, NameText)>,
 }
 
+impl Accepted {
+    /// The ids of the items that a line accepts.
+    pub fn items(&self) -> BTreeSet<String> {
+        self.items.iter().map(|item| item.id.clone()).collect()
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Item {
     id: String,

@@ -267,6 +267,9 @@ impl Rules<'_> {
 
     /// The recommended one first.
     pub fn of(&self, cause: &Cause<'_>) -> Vec<Resolution> {
+        if cause.class == PLAN {
+            return cause.sides.iter().filter(|side| side.label.is_some()).map(Self::stay).collect();
+        }
         let movers = || cause.sides.iter().filter(|side| side.moves);
         let others = cause.sides.iter().filter(|side| !side.moves);
         let stays: Vec<_> = movers().map(Self::stay).collect();

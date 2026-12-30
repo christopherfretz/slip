@@ -46,6 +46,8 @@ mod body;
 mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
+mod plan_gaps;
+pub use plan_gaps::{PlanGap, PlanGapKind};
 mod physical;
 pub use physical::{DeclarationRoot, Physical, Written};
 
@@ -276,6 +278,10 @@ pub struct FoldOptions {
     /// class allocation function that only constructor and destructor definitions use
     /// does not hold its class (WP-780). `false`, the default, holds it.
     pub closed_world: bool,
+    /// Go on past a unit that cannot be placed (`spec/landed/migrate/WP-992.md`), and
+    /// say so in [`FoldOutput::plan_gaps`]. `false`, the default, fails the fold. Only
+    /// a run that then publishes nothing may set it.
+    pub list_plan_gaps: bool,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -297,6 +303,7 @@ impl fmt::Debug for FoldOptions {
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
             .field("closed_world", &self.closed_world)
+            .field("list_plan_gaps", &self.list_plan_gaps)
             .finish()
     }
 }
@@ -327,6 +334,7 @@ impl FoldOptions {
             derived,
             unlisted_readonly: false,
             closed_world: false,
+            list_plan_gaps: false,
         }
     }
 }
@@ -831,6 +839,9 @@ pub struct FoldOutput {
     pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
+    /// WP-992: what this plan was made without, observers first. Never filled without
+    /// [`FoldOptions::list_plan_gaps`]. A plan with one is not to be published.
+    pub plan_gaps: Vec<PlanGap>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1062,6 +1073,7 @@ pub fn fold(
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
     let mut shard_opens: u64 = 0;
+    let mut plan_gaps = Vec::new();
 
     for i in 0..shards.len() {
         let expected_obs = shards.observer(i);
@@ -1091,6 +1103,10 @@ pub fn fold(
         }
         // SF2' (`09` §3.1): an observer with error diagnostics fails the fold, naming
         // every such observer and its first error.
+        if let Some(gap) = PlanGap::of_observer(options, shards, i, &shard) {
+            plan_gaps.push(gap);
+            continue;
+        }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
             let file = observer_error_file(shards, i, &shard, expected_obs);
             errored_observers.push(ObserverError {
@@ -1152,7 +1168,13 @@ pub fn fold(
         total_blob_refs,
         shard_opens,
     };
-    fold_from_summary(summary, blobs, options)
+    let mut out = fold_from_summary(summary, blobs, options)?;
+    if !plan_gaps.is_empty() {
+        plan_gaps.sort_by(|a: &PlanGap, b| (&a.file, a.what).cmp(&(&b.file, b.what)));
+        plan_gaps.append(&mut out.plan_gaps);
+        out.plan_gaps = plan_gaps;
+    }
+    Ok(out)
 }
 
 /// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the
@@ -2031,6 +2053,23 @@ fn fold_from_summary(
         ));
     }
 
+    // WP-992: the units that the run lists instead of failing. They stay, and nothing
+    // else is said of them.
+    let mut unplaced: BTreeSet<Digest> = BTreeSet::new();
+    if options.list_plan_gaps {
+        let locals =
+            local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
+        let all = entities.iter().map(|(key, info)| (*key, info)).chain(locals);
+        // An opening of a rebuilt file has no members fact, and is held by S1g.
+        let unknown = all.filter(|(key, info)| {
+            info.ever_owned
+                && info.ever_unit
+                && !info.ever_rebuilt_opening
+                && !all_member_units.contains(key)
+        });
+        unplaced.extend(unknown.map(|(key, _)| key));
+    }
+
     // Pre-fixpoint unit check on kind 7 `lookup_holds` (`spec/migrate.md` §4.3, WP-226 FR1 F1):
     // every `UnitRef::Keyed(k)` in `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers`
     // must name a known fold unit (in `all_member_units` with `ever_unit != false`, or an
@@ -2057,7 +2096,11 @@ fn fold_from_summary(
             }
         };
         let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
-        check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+        if options.list_plan_gaps {
+            unplaced.extend(unknown_hold_units(&all_lookup_holds, &is_known_hold_unit));
+        } else {
+            check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+        }
     }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
@@ -2305,6 +2348,11 @@ fn fold_from_summary(
         prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
+    for key in &unplaced {
+        stay_set.entry(*key).or_default().insert(StayReason::S6Pin);
+        prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("unit_unknown"));
+    }
+
     for (key, at) in ordinary_seeds {
         if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
             prov.insert(
@@ -2509,14 +2557,23 @@ fn fold_from_summary(
         // N2: the `held_in_rebuilt_opening` bypass of WA3 is for real namespace-scope
         // units (`info.ever_unit`, `is_held_rebuilt_unit`).
         let held_in_rebuilt_opening = is_held_rebuilt_unit(key);
-        if !dep_in_every_observer {
+        if unplaced.contains(key) {
+            // WP-992: listed. The kept export names only what a members fact holds.
+        } else if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
             // fail-closed error (`unit_unknown`), never a silent move. Units held by S1g
             // in an unedited `--rebuilt` root opening have no owned `MembersFact` row
             // (rebuilt files are not in `MembersFact`), and MUST still be exported into
             // `kept` / `local_kept` so `slip verify` treats them as kept stayers and
             // guard RB stays quiet.
-            if !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening {
+            let unknown =
+                !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening;
+            if unknown && options.list_plan_gaps {
+                unplaced.insert(*key);
+                entries_map.insert(*key, reasons_list);
+                continue;
+            }
+            if unknown {
                 return Err(FoldError::UnitUnknown {
                     key: *key,
                     name: entity_info.map(|info| info.name.clone()),
@@ -2571,6 +2628,17 @@ fn fold_from_summary(
         }
     }
     let (movers, stayers) = (mover_units.len() as u64, stayer_units.len() as u64);
+    // The seed of WP-992 has its own arm, so what else keeps such a unit shows.
+    let unplaced = unplaced.into_iter().map(|key| {
+        let local = scoped_to_local.get(&key);
+        let info = entities.get(&key).or_else(|| local.and_then(|at| local_entities.get(at)));
+        let seeded =
+            prov.get(&(key, StayReason::S6Pin)).is_some_and(|prov| prov.arm == "unit_unknown");
+        let stays = !seeded || stay_set.get(&key).is_some_and(|reasons| reasons.len() > 1);
+        (key, (info.map(|info| info.name.clone()), stays))
+    });
+    let plan_gaps =
+        plan_gaps::of_units(unplaced.collect(), blob_counts.keys().copied(), blobs)?;
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -3720,6 +3788,7 @@ fn fold_from_summary(
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
+        plan_gaps,
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -4677,6 +4746,31 @@ fn check_hold_units(
     Ok(())
 }
 
+/// The keys for which [`check_hold_units`] fails.
+fn unknown_hold_units(
+    rows: &[(Vec<u8>, HoldRow)],
+    is_known_unit: &dyn Fn(&Digest) -> bool,
+) -> BTreeSet<Digest> {
+    let mut unknown = BTreeSet::new();
+    for (_, row) in rows {
+        let mut refs: Vec<UnitRef> = row.holder.into_iter().collect();
+        for route in &row.routes {
+            refs.push(route.found);
+            match &route.kind {
+                RouteKind::AdlNs { bringers: more } | RouteKind::OrdUdir { directives: more } => {
+                    refs.extend(more);
+                }
+                RouteKind::OrdNs => {}
+            }
+        }
+        unknown.extend(refs.into_iter().filter_map(|unit| match unit {
+            UnitRef::Keyed(key) if !is_known_unit(&key) => Some(key),
+            _ => None,
+        }));
+    }
+    unknown
+}
+
 /// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
 /// Every `lookup_holds` row must have at least one live route once the stay set is at
 /// its fixed point, except a lost potential reach (an `h_reach` row whose function
@@ -5440,6 +5534,10 @@ fn verify_basis_evidence(
                 observer: obs,
                 detail: "survey fallback is not from the adopted survey round".to_owned(),
             });
+        }
+        // The plan was made without it too, so it is no observer of the basis.
+        if PlanGap::of_observer(options, shards, i, &shard).is_some() {
+            continue;
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
             let file = observer_error_file(shards, i, &shard, obs);

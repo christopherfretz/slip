@@ -268,6 +268,8 @@ pub(super) fn run(
     // The caller can plan again. A list is of the last plan alone, and of those
     // that only look past what it shows.
     let looks_past = p.trace.past.plans > 0;
+    // WP-992: a plan with a gap is listed as well, whoever accepts its image.
+    let lists = looks_past || !basis.plan_gaps.is_empty();
     let mut next = None;
     if let Some(dir) = basis.args.rounds_dir.as_ref().filter(|_| !looks_past) {
         conflicts::clear(dir, basis.args.policy.as_deref(), Some(basis.given))?;
@@ -328,7 +330,7 @@ pub(super) fn run(
             }
             let mut stop = result.stop.as_str();
             let accepted = result.stop == protocol::Stop::Published;
-            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| accepted && !looks_past) {
+            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| accepted && !lists) {
                 return Err(Failure::Input(why));
             }
             if let Some(c) = result.control.take() {
@@ -344,7 +346,7 @@ pub(super) fn run(
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
                 let mut unpublished = None;
-                if !accepted || looks_past {
+                if !accepted || lists {
                     let judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
@@ -395,6 +397,9 @@ pub(super) fn run(
                 if let Some((why, list)) = unpublished {
                     if let Value::Object(fields) = &mut trace {
                         fields.push(("unpublished".into(), why));
+                    }
+                    if accepted {
+                        stop = crate::migrate_run::one_pass::CONFLICTS;
                     }
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
