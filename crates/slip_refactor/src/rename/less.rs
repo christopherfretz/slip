@@ -10,20 +10,38 @@
 //!
 //! The front end has no record of this lookup, and it reads less-than in both
 //! programs, so equal digests show nothing here. The rename of a namespace
-//! therefore decides nothing about the shape. It is read from the front end's
-//! expressions: a less-than whose left operand ends with the member name.
+//! therefore refuses the shape. It is read from the front end's expressions: a
+//! less-than whose left operand ends with the member name. Where the reader
+//! declares no template of the name, no lookup finds one, and nothing is refused.
 
 use std::collections::HashSet;
 
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::{Ast, ExprId, RawId as _};
 use slip_kiln::kiln::source::Loc;
+use slip_kiln::written::DeclName;
 
 /// Where a member name spelled `name`, of a dependent object, ends the left
-/// operand of a `<`.
-pub(crate) fn members_before_less(ast: &Ast, name: &[u8]) -> HashSet<Loc> {
+/// operand of a `<`. None when no template is among `declared`, the
+/// declarations of that name.
+pub(crate) fn members_before_less(ast: &Ast, name: &[u8], declared: &[DeclName]) -> HashSet<Loc> {
     let mut members = HashSet::new();
+    let template = |d: &DeclName| {
+        matches!(
+            ast.decls.get(d.decl).kind(),
+            DeclKind::ClassTemplate
+                | DeclKind::FunctionTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::Concept
+                | DeclKind::TemplateTemplateParm
+        )
+    };
+    if !declared.iter().any(template) {
+        return members;
+    }
     let Some(symbol) = std::str::from_utf8(name).ok().and_then(|s| ast.symbols().get(s)) else {
         return members;
     };

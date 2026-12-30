@@ -16,7 +16,7 @@
 //! in a template hold too: a lookup that an instantiation does is one of a
 //! member or by a call's arguments, and neither finds a namespace. An A that
 //! the tables take for nothing they can name leaves N2 unknown
-//! (`spec/landed/edits/WP-998.md` §6).
+//! (`spec/landed/edits/WP-998.md` §7).
 //!
 //! The names are the front end's. Its lexer says where a file that the unit
 //! read has an identifier A or B; its preprocessing record says what became of

@@ -19,8 +19,8 @@ pub struct OneName<'a> {
 /// same old one. An overload set has a rule for each of its entities.
 ///
 /// The rule of a namespace counts only when the run is a rename request
-/// (`rename_request`) and has no other rule: that of a migration can look the
-/// same, and only the request tells the two apart.
+/// (`rename_request`), and beside no rule of another kind: that of a migration
+/// can look the same, and only the request tells the two apart.
 pub fn one_new_name(rules: &RuleTable, rename_request: bool) -> Option<OneName<'_>> {
     let rules = rules.rules();
     let first = rules.first()?;
@@ -29,7 +29,7 @@ pub fn one_new_name(rules: &RuleTable, rename_request: bool) -> Option<OneName<'
         return None;
     };
     let namespace = first.kind == KeyKind::Namespace;
-    if namespace && !(rename_request && rules.len() == 1) {
+    if namespace && !rename_request {
         return None;
     }
     let one = rules.iter().all(|r| {

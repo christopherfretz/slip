@@ -3682,3 +3682,6 @@ mod wp970;
 
 #[path = "rename/wp998.rs"]
 mod wp998;
+
+#[path = "rename/wp998_dependent.rs"]
+mod wp998_dependent;

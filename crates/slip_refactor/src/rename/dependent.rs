@@ -170,15 +170,25 @@ pub(crate) fn claim_all(ctx: &mut Ctx<'_, '_, '_>) {
     // No dependent name denotes a namespace, in no instantiation: a class has
     // no namespace for a member, and a lookup by the arguments of a call finds
     // functions (WP-998). What the namespace is called still decides how
-    // `t.A < x` is read ([`less`]), so such a name is not decided.
+    // `t.A < x` is read ([`less`]), which nothing after this can see.
     if ctx.asks_for_namespaces() {
-        let undecided = less::members_before_less(ctx.unit.ast(), ctx.old);
+        let refused = less::members_before_less(ctx.unit.ast(), ctx.old, &ctx.named.old);
+        let subjects: Vec<KeyId> = ctx.subjects.entities().iter().map(|&(id, _)| id).collect();
         for name in &names {
-            if undecided.contains(&name.name.lo) {
-                ctx.claims.unresolved(&ctx.sites, name.name);
-            } else {
+            if !refused.contains(&name.name.lo) {
                 ctx.claims.keep(&ctx.sites, name.name);
+                continue;
             }
+            ctx.claims.refuse(&ctx.sites, name.name, &subjects, Reason::UnsupportedRole);
+            let message = "a member name before `<`: what the namespace is called can decide \
+                           whether it names a template";
+            let report = Report {
+                place: None,
+                severity: Severity::Note,
+                message: message.as_bytes().to_vec(),
+                attached: false,
+            };
+            ctx.claims.report(name.name, report);
         }
         return;
     }

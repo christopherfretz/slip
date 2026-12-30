@@ -10,24 +10,24 @@ use std::path::Path;
 
 use super::{Out, SLIP, Tree, last_state, oracle, proc, run_bounded};
 
-type File = (&'static str, &'static str);
+pub type File = (&'static str, &'static str);
 
-const OLD: &str = "format";
-const NEW: &str = "format_legacy";
-const STD: &str = "-std=gnu++23";
+pub const OLD: &str = "format";
+pub const NEW: &str = "format_legacy";
+pub const STD: &str = "-std=gnu++23";
 
-fn image(text: &str, name: &str) -> String {
+pub fn image(text: &str, name: &str) -> String {
     text.replace('@', name)
 }
 
 /// The files that are compiled: all but the headers.
-fn units(files: &[File]) -> Vec<&'static str> {
+pub fn units(files: &[File]) -> Vec<&'static str> {
     let source = |p: &&str| Path::new(p).extension().is_some_and(|e| e != "h");
     files.iter().map(|f| f.0).filter(source).collect()
 }
 
 /// The tree of `files` before the rename, compiled with `flags`.
-fn tree_with(name: &str, files: &[File], flags: &str) -> Tree {
+pub fn tree_with(name: &str, files: &[File], flags: &str) -> Tree {
     let t = Tree::new(&format!("wp998-{name}"));
     for (path, text) in files {
         t.write(path, &image(text, OLD));
@@ -64,7 +64,7 @@ fn rename_to(t: &Tree, to: &str, more: &[&str]) -> Out {
     t.slip(&args)
 }
 
-fn rename(t: &Tree, more: &[&str]) -> Out {
+pub fn rename(t: &Tree, more: &[&str]) -> Out {
     rename_to(t, NEW, more)
 }
 
@@ -118,7 +118,7 @@ fn refused(name: &str, files: &[File], more: &[&str], lines: &[&str]) -> Out {
 }
 
 /// The brief's program P1.
-const P1: &[File] = &[
+pub const P1: &[File] = &[
     (
         "dep/d.h",
         "#pragma once\nnamespace acme { template <class T> int format(T) { return 1; } }\n",
@@ -143,7 +143,7 @@ const P1: &[File] = &[
     ("src/b.cpp", "#include \"f.h\"\nint g() { return ::legacy::@::width(); }\n"),
 ];
 
-const F: File = (
+pub const F: File = (
     "src/f.h",
     "#pragma once\nnamespace legacy { namespace @ { inline int width() { return 3; } \
      struct Style { int w; }; } }\n",

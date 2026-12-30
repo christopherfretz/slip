@@ -5,8 +5,9 @@
 use slip_model::container::{Reader, Writer};
 use slip_model::digests::{Digests, SCHEME, tu_digest};
 use slip_model::formats::{dump, undump};
-use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, OneName, one_new_name};
 use slip_model::json::parse;
+use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::{Binding, Counter, Digest, Outcome, Phase, Shard, Status};
@@ -153,4 +154,49 @@ fn wp948_section_71_refuses_what_no_worker_writes() {
     let verified = shard(VerdictKind::Verified, Some(sample()));
     let e = verified.validate().unwrap_err();
     assert!(e.contains("without a mismatch verdict"), "{e}");
+}
+
+/// The rule that leads from `now` back to `was` in scope `scope`.
+fn rule(kind: KeyKind, scope: u8, was: &str, now: &str, disc: u8) -> Rule {
+    let parent = Parent::Unit(d(scope));
+    Rule {
+        parent,
+        kind,
+        name: Name::Identifier(now.into()),
+        disc: (kind == KeyKind::Function).then(|| d(disc)),
+        to_parent: parent,
+        to_name: Name::Identifier(was.into()),
+    }
+}
+
+/// `spec/landed/edits/WP-998.md` §7: the rule of a namespace is one new name
+/// only in a rename request, and only alone. The rules of the other kinds are
+/// answered alike with and without the request.
+#[test]
+fn wp998_one_new_name() {
+    let table = |rules: &[Rule]| RuleTable::new(rules.to_vec()).unwrap();
+    let is = |namespace| Some(OneName { was: "a", now: "b", namespace });
+
+    let space = rule(KeyKind::Namespace, 7, "a", "b", 0);
+    let one = table(std::slice::from_ref(&space));
+    assert_eq!(one_new_name(&one, true), is(true));
+    assert_eq!(one_new_name(&one, false), None);
+    let f = |scope, was, now, disc| rule(KeyKind::Function, scope, was, now, disc);
+    for more in [f(7, "a", "b", 1), rule(KeyKind::Namespace, 8, "a", "b", 0)] {
+        assert_eq!(one_new_name(&table(&[space.clone(), more]), true), None);
+    }
+
+    for request in [false, true] {
+        assert_eq!(one_new_name(&table(&[f(7, "a", "b", 1)]), request), is(false));
+        assert_eq!(
+            one_new_name(&table(&[f(7, "a", "b", 1), f(7, "a", "b", 2)]), request),
+            is(false)
+        );
+        let class = rule(KeyKind::Class, 7, "a", "b", 0);
+        assert_eq!(one_new_name(&table(&[class]), request), is(false));
+        assert_eq!(one_new_name(&table(&[]), request), None);
+        for other in [f(8, "a", "b", 2), f(7, "c", "b", 2), f(7, "a", "c", 2)] {
+            assert_eq!(one_new_name(&table(&[f(7, "a", "b", 1), other]), request), None);
+        }
+    }
 }

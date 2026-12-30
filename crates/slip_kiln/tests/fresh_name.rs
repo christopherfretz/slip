@@ -9,6 +9,15 @@ use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
 /// The facts of `text`, in which each `B` marked as `B$` is a token of the
 /// rename (the `$` is taken out).
 fn facts_with(text: &str, std: &str, extra: &Extra<'_>) -> FreshName {
+    facts_of(text, std, extra, false)
+}
+
+/// The same for the rename of a namespace (WP-998).
+fn of_namespace(text: &str) -> FreshName {
+    facts_of(text, "c++20", &Extra::default(), true)
+}
+
+fn facts_of(text: &str, std: &str, extra: &Extra<'_>, namespace: bool) -> FreshName {
     let (mut clean, mut wrote) = (String::new(), Vec::new());
     for part in text.split_inclusive('$') {
         clean.push_str(part.trim_end_matches('$'));
@@ -21,7 +30,7 @@ fn facts_with(text: &str, std: &str, extra: &Extra<'_>) -> FreshName {
     let snippet = Snippet { files: &files, main: "t.cpp", include: &[], std };
     parse_with_tables(&snippet, extra, |p: &Parsed<'_>| {
         let written = |_: &[u8], lo: u64, hi: u64| wrote.contains(&(lo, hi));
-        facts(p.unit(), &Rename { was: "A", now: "B", namespace: false, wrote: &written })
+        facts(p.unit(), &Rename { was: "A", now: "B", namespace, wrote: &written })
     })
     .unwrap()
 }
@@ -679,4 +688,37 @@ fn wp948_n2_a_declaration_in_a_lambda_of_a_template() {
     free(&of(
         "int B$();\nint v = [](int A) { return A; }(1);\nauto l = [] { int A = 1; return A; };\n",
     ));
+}
+
+/// `spec/landed/edits/WP-998.md` §7: no dependent name is a namespace, and
+/// what is declared in a template is none.
+#[test]
+fn wp998_n2_of_a_namespace() {
+    for text in [
+        "template <class T> int g(T t) { return A(t); }\n",
+        "template <class T> typename T::A g(T t) { t.A(); }\n",
+        "template <class T> struct D : T::A { using T::A; };\n",
+        "template <class T> struct W { friend void A(W) {} };\n",
+        "template <class T> struct W { int A; int g() { return A + this->A; } };\n",
+        "template <class A> void g(A a);\n",
+        "int A(); int x = A();\n",
+    ] {
+        let text = format!("namespace n {{ namespace B$ {{ int w(); }} }}\n{text}");
+        free(&of_namespace(&text));
+    }
+}
+
+#[test]
+fn wp998_n2_of_a_namespace_that_does_not_hold() {
+    // The new name, as for every rename.
+    let f = of_namespace(
+        "namespace n { namespace B$ {} struct S {}; int B(S); }\n\
+         template <class T> int g(T t) { return B(t); }\n",
+    );
+    fails(&f.n2, "a dependent name", "B", (2, 40));
+    // A name that the tables take for no entity and for no dependent name.
+    let f = of_namespace("namespace n { namespace B$ {} }\nint x = A;\n");
+    assert_eq!(f.n2.state, FreshState::Unknown, "{f:#?}");
+    assert_eq!(f.n2.why, "a name without a recorded entity", "{f:#?}");
+    assert_eq!((f.n2.name.as_str(), f.n2.line, f.n2.column), ("A", 2, 9), "{f:#?}");
 }

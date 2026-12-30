@@ -998,4 +998,18 @@ mod fresh_name_tests {
             assert!(!one_rename(TransformKind::Rename, &two));
         }
     }
+
+    /// WP-998: a migration of the same scope has a rule like the one of a
+    /// namespace's rename. Only the request tells them apart.
+    #[test]
+    fn wp998_the_rule_of_a_namespace_counts_in_a_rename_request() {
+        let n = Parent::Unit(Digest([7; 32]));
+        let space = Rule { kind: KeyKind::Namespace, disc: None, ..rule(n, "a", "b", 1) };
+        let one = declared(vec![space.clone()], Vec::new());
+        assert!(one_rename(TransformKind::Rename, &one));
+        assert!(!one_rename(TransformKind::Script, &one));
+        // Beside another rule it is not that of a rename.
+        let two = declared(vec![space, rule(n, "a", "b", 1)], Vec::new());
+        assert!(!one_rename(TransformKind::Rename, &two));
+    }
 }
