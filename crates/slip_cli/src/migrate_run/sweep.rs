@@ -1939,8 +1939,8 @@ fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
     failed.map(|t| t.observer).collect()
 }
 
-/// Every reader has a survey or is listed without one (WP-992), and each one with a plan has a pre-image to
-/// compare with.
+/// Every reader has a survey or is listed without one (WP-992), and each one with a
+/// plan has a pre-image to compare with.
 fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
     Ok(basis.selected.len() == basis.plan.observers.len()
         && basis

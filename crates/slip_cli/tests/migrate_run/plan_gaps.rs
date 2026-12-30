@@ -137,6 +137,17 @@ fn wp992_a_reader_that_the_extract_refuses_is_an_item_and_the_others_are_judged(
     }
 }
 
+/// With no other reader there is nothing to edit, and the item is listed all the same.
+#[test]
+fn wp992_a_reader_that_is_refused_alone_is_listed() {
+    for standard in STANDARDS {
+        let ran = run("only", standard, "", &[("m.cpp", REFUSED)], &[]);
+        let list = ran.writes_nothing(1);
+        assert_eq!((count(&list, "total"), count(&list, "accepted")), (1, 0), "{list:?}");
+        assert_eq!((file(gap_of(&list)), items(&list).len()), ("m.cpp", 1), "{list:?}");
+    }
+}
+
 /// The purpose of the list: one run shows both.
 #[test]
 fn wp992_a_plan_gap_and_a_cause_of_another_reader_are_in_one_list() {

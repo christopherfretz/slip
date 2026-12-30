@@ -1072,8 +1072,7 @@ pub fn fold(
     let mut errored_observers: Vec<ObserverError> = Vec::new();
     let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
-    let mut shard_opens: u64 = 0;
-    let mut plan_gaps = Vec::new();
+    let (mut shard_opens, mut refused) = (0u64, Vec::new());
 
     for i in 0..shards.len() {
         let expected_obs = shards.observer(i);
@@ -1104,7 +1103,7 @@ pub fn fold(
         // SF2' (`09` §3.1): an observer with error diagnostics fails the fold, naming
         // every such observer and its first error.
         if let Some(gap) = PlanGap::of_observer(options, shards, i, &shard) {
-            plan_gaps.push(gap);
+            refused.push(gap);
             continue;
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
@@ -1168,13 +1167,7 @@ pub fn fold(
         total_blob_refs,
         shard_opens,
     };
-    let mut out = fold_from_summary(summary, blobs, options)?;
-    if !plan_gaps.is_empty() {
-        plan_gaps.sort_by(|a: &PlanGap, b| (&a.file, a.what).cmp(&(&b.file, b.what)));
-        plan_gaps.append(&mut out.plan_gaps);
-        out.plan_gaps = plan_gaps;
-    }
-    Ok(out)
+    fold_from_summary(summary, blobs, options).map(|out| plan_gaps::with_readers(out, refused))
 }
 
 /// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the

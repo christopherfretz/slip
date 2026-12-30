@@ -9,7 +9,7 @@ use slip_model::migrate::{
 };
 use slip_model::{Shard, Status};
 
-use super::{BlobStore, FoldError, FoldOptions, observer_error_file};
+use super::{BlobStore, FoldError, FoldOptions, FoldOutput, observer_error_file};
 use crate::Shards;
 
 /// How the message begins of an extract that refuses its whole translation unit.
@@ -58,6 +58,13 @@ impl PlanGap {
             words: shard.outcome.message.clone(),
         })
     }
+}
+
+/// `out` with the gaps of the readers before those of the units, by file.
+pub(super) fn with_readers(mut out: FoldOutput, mut refused: Vec<PlanGap>) -> FoldOutput {
+    refused.sort_by(|a, b| (&a.file, a.what).cmp(&(&b.file, b.what)));
+    refused.append(&mut out.plan_gaps);
+    FoldOutput { plan_gaps: refused, ..out }
 }
 
 /// The gaps of `units`: each unit with its name, and whether anything but the gap

@@ -318,6 +318,30 @@ pub(super) fn run(
     let mut refutations = Vec::new();
     let mut trace;
     let stop = match searched {
+        // WP-992: the units without a plan are listed also if there is nothing to judge.
+        Err(Refused { why, .. }) if !basis.plan_gaps.is_empty() && !looks_past => {
+            let (m, image) = (Measured::nothing(Frame::capture(&p)), BTreeSet::new());
+            let judged = conflicts::Judged {
+                m: &m,
+                tried: &tried,
+                refused: basis.selected.iter().map(|o| o.id).collect(),
+                image: (&m.image, &image),
+                proposed: &movers,
+                plan,
+                owned: &owned,
+                decided: driver.images.decided(None, basis.selected.len()),
+                equal_by: &|_| None,
+                table: context.table,
+                p: &p,
+                basis,
+                root: conflicts::Root::of(basis.args),
+                accepted: false,
+            };
+            let list = judged.unjudged()?;
+            p.list_alone(list, basis)?;
+            trace = no_image(crate::migrate_run::one_pass::CONFLICTS, why);
+            crate::migrate_run::one_pass::CONFLICTS
+        }
         Err(Refused { stop, why }) => {
             trace = no_image(stop, why);
             stop

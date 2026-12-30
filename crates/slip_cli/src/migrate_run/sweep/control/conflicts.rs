@@ -2030,6 +2030,11 @@ impl Judged<'_> {
         Ok((json_obj(fields), collisions, steps))
     }
 
+    /// The list of a run that has no image.
+    pub fn unjudged(&self) -> Result<Listed> {
+        self.list(&self.causes(&[], Overruled::default())?, &BTreeSet::new())
+    }
+
     /// What the lines `waivers` of the steps file accept, and its line `class`. If a
     /// refused reader is left, the answer has the list. A line that cannot be applied
     /// fails the run, and the list is there for the one who corrects it.
