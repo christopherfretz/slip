@@ -1981,6 +1981,8 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   is first declared: in the source, or in the image for an `added` row. `file` is
   empty for an entity that no file declares. `key` is absent for one that the front
   end cannot key. `rows` has first the pairs with a known difference (`different`, `added`, `removed`), and in both parts the front end's order.
+- **The side of an unknown.** The front end's reason has `source: ` or `image: ` in front
+  (`spec/landed/migrate/WP-978.md` §1).
 - **The class of the target.** On some targets each unit has the front end's own
   class `std::__va_list`. The reason of such a row has the words
   ``, `std::__va_list` of the target`` at its end in `reasons`, so that it is not

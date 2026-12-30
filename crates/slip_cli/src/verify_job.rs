@@ -262,6 +262,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
     if let Some(sides) = sides {
         shard.outcome_digest = sides.record(store, job, &shard);
+        if shard.outcome.status == Status::Ok {
+            sides.record_counts(&mut shard);
+        }
     }
     work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
