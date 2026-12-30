@@ -1,6 +1,6 @@
-# The wide stand-in, step 0: report
-
 wide database: 3,945 units (LLVM 2,702, clang 1,243); sections: 11 (clang 4, LLVM 7), largest 459 units; set-up on this machine: 6.7 minutes, 2.3 GiB; headers missing after item 3: 0 units; section run `clang-analysis`, 150 units: ended exit 143, stopped by hand after 121 minutes in its second plan round, before any judgment, survey 5.4 minutes, whole pass 121.1 minutes (not finished), CPU 16.2 hours, coordinating process peak 1.69 GiB, largest worker 1.04 GiB; units that did not parse: 0; plan gaps: not known; readers accepted / refused: none judged; list items by class: no list.
+
+# The wide stand-in, step 0: report
 
 ## Not done
 
