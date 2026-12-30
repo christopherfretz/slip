@@ -142,6 +142,7 @@ impl Projection {
         (list, collisions, steps): conflicts::Listed,
         basis: &Basis<'_>,
         table: &Physical,
+        driver: &Driver,
         judges: u64,
     ) -> Result<bool> {
         let Some(dir) = &basis.args.rounds_dir else { return Ok(false) };
@@ -158,7 +159,7 @@ impl Projection {
         let mut again = false;
         if let Some(refold) = basis.refold.filter(|_| left) {
             let all = self.trace.run.pins_with(past.stays().chain(more.iter().copied()));
-            let folded = refold(&Pins::Exactly(all));
+            let folded = refold(&Pins::Exactly(all), driver);
             let past = &mut self.trace.past;
             match folded {
                 Ok(_) => {

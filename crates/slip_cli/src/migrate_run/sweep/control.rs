@@ -296,7 +296,7 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
-    if complete && p.keep_unwritten(basis, first_id, context.table)? {
+    if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
         let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }
@@ -492,7 +492,7 @@ pub(super) fn run(
                         stop = crate::migrate_run::one_pass::CONFLICTS;
                         set_stop(&mut trace, stop);
                     }
-                    if p.look_past(list, basis, context.table, judges)? {
+                    if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
                         if looks_past {
                             let at = (basis.round, basis_id, p.last_round);
@@ -512,9 +512,12 @@ pub(super) fn run(
                     stop = if image.unchanged { "base_verified" } else { "refusal_free" };
                     held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
                     winner = Some(Winner {
+                        carried: None,
                         set_id: image.set_id,
                         set: image.set,
                         final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
+                        sites: image.choices.into_iter().collect(),
+                        rejected: None,
                     });
                 }
                 gate = Some(m.verdict);
