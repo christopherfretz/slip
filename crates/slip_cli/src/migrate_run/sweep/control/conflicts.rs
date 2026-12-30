@@ -23,8 +23,10 @@ use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
 use slip_reduce::fold::PlanGapKind;
 use slip_reduce::ladder::Piece;
+use slip_refactor::declared_twice::beside_namespace;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -33,7 +35,9 @@ use std::path::Path;
 
 mod overrule;
 mod resolutions;
+mod spaces;
 use resolutions::{Cause, Names, Resolution, Rules, Side};
+use spaces::Spaces;
 
 /// The field of the control's report that names the list.
 pub(super) const FIELD: &str = "conflicts";
@@ -46,6 +50,9 @@ const AROUND: usize = 12;
 /// The class and the kind of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
 const PLAN_KIND: &str = "unit_unknown";
+/// What an item of the class `plan` says in place of a step (WP-999).
+const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
+                       report it with the unit's name and the item's place";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -135,7 +142,9 @@ impl About {
                 own.file.path == row.expanded.0 && u64::from(own.lo) == row.expanded.1
             };
             let keys: BTreeSet<_> = twice.iter().filter(of).map(|row| row.key).collect();
-            twice.retain(|row| keys.is_empty() || keys.contains(&row.key));
+            // A namespace and what it lands beside have two keys (WP-997).
+            let spaces = beside_namespace(&twice);
+            twice.retain(|row| spaces || keys.is_empty() || keys.contains(&row.key));
         }
         // The same choice as `Place::of_error`, in the body of a macro too.
         let first = |kind| d.sites.iter().find(|s| s.kind == kind);
@@ -432,7 +441,10 @@ struct Collision {
     met: BTreeMap<Digest, Met>,
     /// The first mover's name, before the edits and in the image.
     at: At,
-    image: (Vec<u8>, u64),
+    image: Option<(Vec<u8>, u64)>,
+    /// The declaration that the mover meets, if it is not the one that the error names
+    /// beside its own.
+    other: Option<At>,
 }
 
 /// One reason against one reader.
@@ -915,6 +927,8 @@ pub(super) struct Judged<'a> {
     /// Where the digest judges, the readers that are accepted for their texts
     /// ([`Self::in_core`]).
     pub for_texts: &'a [overrule::InCore],
+    /// What owned files open, once an error of a namespace asks for it (WP-997).
+    pub spaces: OnceCell<Spaces>,
 }
 
 fn text(bytes: &[u8]) -> Value {
@@ -1060,8 +1074,11 @@ impl Judged<'_> {
         of.retain(|_, rows| rows.len() > 1);
         let count = of.len();
         let two = of.into_iter().filter_map(|(key, rows)| self.collision(key, &rows));
-        let two: Vec<_> = two.collect();
+        let mut two: Vec<_> = two.collect();
         let all = two.len() == count && count > 0;
+        let beside = self.beside_namespace(about);
+        let all = all || beside.is_some();
+        two.extend(beside);
         (two, all)
     }
 
@@ -1081,7 +1098,7 @@ impl Judged<'_> {
         let (path, offset) = first.filter(|_| movers.len() + met.len() > 1)?;
         let before = blame::before(self.image.0, path, *offset);
         let at = self.at(path, before);
-        Some(Collision { movers, met, at, image: (path.clone(), *offset) })
+        Some(Collision { movers, met, at, image: Some((path.clone(), *offset)), other: None })
     }
 
     /// The first mover that an error names whose key in the image is not the one
@@ -1162,7 +1179,8 @@ impl Judged<'_> {
                 let mut row = Row { class: Class::Declaration, keys: None, ..row.clone() };
                 (row.subjects, row.met) = (two.movers, two.met);
                 row.rivals = row.subjects.iter().chain(row.met.keys()).copied().collect();
-                (row.at, row.image) = (Some(two.at), Some(two.image));
+                (row.at, row.image) = (Some(two.at), two.image);
+                row.declared = two.other.or(row.declared);
                 row.declared = row.declared.filter(|at| Some(at) != row.at.as_ref());
                 out.push(row);
             }
@@ -1461,6 +1479,9 @@ impl Judged<'_> {
         if let Some(name) = self.table.label(key).or_else(resident) {
             return Some(name.into());
         }
+        if let Some(space) = self.space(key) {
+            return Some(space.name.clone());
+        }
         let found = self.m.found.iter().filter(|f| f.after == *key && !f.name.is_empty());
         found.map(|f| f.name.clone()).min().or_else(|| {
             // Entities of several files with one key have one name.
@@ -1602,7 +1623,9 @@ impl Judged<'_> {
     }
 
     fn kind(&self, key: &Digest) -> Option<KeyKind> {
-        self.table.kind(key).or_else(|| self.table.resident(key).map(|(kind, _)| kind))
+        let resident = || self.table.resident(key).map(|(kind, _)| kind);
+        let space = || self.space(key).map(|_| KeyKind::Namespace);
+        self.table.kind(key).or_else(resident).or_else(space)
     }
 
     /// The entities that the resolutions of an item are about: its subjects and
@@ -1611,7 +1634,7 @@ impl Judged<'_> {
     fn sides(&self, item: &Item, names: &Names, told: &BTreeMap<Digest, Told>) -> Vec<Side> {
         // What stays for an opening is to move, though not in this image.
         let kept = item.row.kind == NOT_WRITTEN;
-        let moves = |key: &&Digest| kept || self.image.1.contains(key);
+        let moves = |key: &&Digest| kept || self.image.1.contains(key) || self.space(key).is_some();
         let around = item.enclosing.iter().filter(moves);
         let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
         let side = |key: &Digest| {
@@ -1619,6 +1642,8 @@ impl Judged<'_> {
             let met = item.met.get(key);
             let label = self.name(key).or_else(|| met.map(|met| met.name.clone()));
             let resident = || names.resident(key, label.as_deref()?);
+            // No line of the steps file binds a namespace without a unit (WP-997).
+            let empty = self.space(key).is_some_and(|space| space.units.is_empty());
             Side {
                 key: *key,
                 path: own.unwrap_or_else(resident),
@@ -1626,7 +1651,7 @@ impl Judged<'_> {
                 moves: moves(&key),
                 rival: item.rivals.contains(key),
                 owned: self.side(key, met, told.get(key)).1,
-                label,
+                label: label.filter(|_| !empty),
             }
         };
         item.subjects.iter().chain(item.met.keys()).chain(around).map(side).collect()
@@ -1671,7 +1696,7 @@ impl Judged<'_> {
         if self.basis.plan_gaps.iter().any(|gap| gap.what == *key) {
             // The plan is made as if it stayed.
             Some("stays")
-        } else if self.image.1.contains(key) {
+        } else if self.image.1.contains(key) || self.space(key).is_some() {
             Some("moves")
         } else if self.table.resident(key).is_some() {
             Some("destination")
@@ -1714,10 +1739,9 @@ impl Judged<'_> {
         (role, met): (&str, Option<&Met>),
         told: &BTreeMap<Digest, Told>,
     ) -> Value {
-        let resident = self.table.resident(key);
         let told = told.get(key);
-        let kind = self.table.kind(key).or(resident.map(|(kind, _)| kind));
-        let kind = kind.or(met.and_then(|met| met.kind)).or(told.and_then(|told| told.kind));
+        let kind =
+            self.kind(key).or(met.and_then(|met| met.kind)).or(told.and_then(|told| told.kind));
         let (side, owned) = self.side(key, met, told);
         let mut names = met.map(|met| &met.name).into_iter().chain(told.map(|told| &told.name));
         let own = move || names.find(|name| !name.is_empty()).cloned();
@@ -1739,6 +1763,16 @@ impl Judged<'_> {
         fields.extend(local.map(|(_, file)| ("local_to", text(file))));
         fields.extend(apart.then_some(("local_to", Value::Null)));
         json_obj(fields)
+    }
+
+    /// How many uses `item` has, and where the first of them are.
+    fn uses(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(&'static str, Value)> {
+        if item.uses.is_empty() {
+            return Vec::new();
+        }
+        let first = item.uses.iter().take(NAMED);
+        let first = first.map(|at| place(Some(at), None, &self.root, texts)).collect();
+        vec![("uses", json_u64(item.uses.len() as u64)), ("used_at", Value::Array(first))]
     }
 
     /// The item, and what can be done about it.
@@ -1806,7 +1840,8 @@ impl Judged<'_> {
         fields.extend(item.after.clone().map(|id| ("after", Value::Str(id))));
         let report = resolutions::to_file(class).then(|| {
             let at = item.row.at.is_some().then_some(&at);
-            report(item, at, witness.as_deref(), &tried)
+            let unit = item.subjects.first().filter(|_| class == PLAN);
+            report(item, (at, unit.and_then(|key| self.name(key))), witness.as_deref(), &tried)
         });
         let tried = tried.into_iter().map(|(text, kinds)| {
             let kinds = kinds.into_iter().map(Value::Str).collect();
@@ -1822,12 +1857,8 @@ impl Judged<'_> {
         fields.push(("place", at));
         fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
-        if !item.uses.is_empty() {
-            let first = item.uses.iter().take(NAMED);
-            let first = first.map(|at| place(Some(at), None, &self.root, texts)).collect();
-            fields.push(("uses", json_u64(item.uses.len() as u64)));
-            fields.push(("used_at", Value::Array(first)));
-        }
+        fields.extend(self.opened(item));
+        fields.extend(self.uses(item, texts));
         fields.extend(item.row.symbol_fields());
         fields.push(if bucket {
             ("causes", Value::Str(NOT_APART.into()))
@@ -2075,12 +2106,22 @@ impl Judged<'_> {
         Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new() }
     }
 
+    /// What stays in a plan that looks past `item`: its subjects, of a namespace all that
+    /// is in it.
+    fn to_stay(&self, item: &Item) -> BTreeSet<Digest> {
+        let units = |key: &Digest| match self.space(key) {
+            Some(space) => space.units.intersection(self.image.1).copied().collect(),
+            None => BTreeSet::from([*key]),
+        };
+        item.subjects.iter().flat_map(units).collect()
+    }
+
     /// The list of `causes`, of which the steps file waives the items `waived`.
     fn list(&self, causes: &Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         let name = |id: &Digest| self.main(id);
         let Causes { items, left_out, told, .. } = causes;
         let collisions = items.iter().filter(|item| item.row.class == Class::Declaration);
-        let collisions = collisions.map(|item| (item.id.clone(), item.subjects.clone())).collect();
+        let collisions = collisions.map(|item| (item.id.clone(), self.to_stay(item))).collect();
         let mut texts = self.texts();
         let names = Names::read(&self.p.survey, self.basis.store, &self.basis.request.1.ownership)?;
         let args = self.basis.args;
@@ -2395,11 +2436,14 @@ fn symbols_text(count: u64, what: &str, first: &[String]) -> String {
 /// What to file with the owner of the tool about an item.
 fn report(
     item: &Item,
-    place: Option<&Value>,
+    (place, unit): (Option<&Value>, Option<String>),
     witness: Option<&str>,
     tried: &[(String, Vec<String>)],
 ) -> String {
     let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
+    if let Some(unit) = unit {
+        let _ = write!(out, "\nunit: {unit}");
+    }
     let at = |key: &str| place.and_then(|at| at.get(key));
     if let Some(file) = at("file").and_then(Value::as_str) {
         let _ = write!(out, "\nplace: {file}");
@@ -2409,6 +2453,10 @@ fn report(
     }
     let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
     let _ = write!(out, "\nsaid: {}", item.row.message);
+    if item.row.class == Class::Plan {
+        let _ = write!(out, "\n{NO_STEP}");
+        return out;
+    }
     for (text, kinds) in tried {
         let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
     }
@@ -2521,6 +2569,11 @@ fn words(list: &Value) -> String {
         if let Some(at) = item.get("declaration") {
             lines.push(format!("declared at {}", at_text(at)));
         }
+        let opened = item.get("openings").is_some();
+        if opened {
+            let [openings, files] = ["openings", "opening_files"].map(|key| word(item, key));
+            lines.push(format!("{openings} opening(s) in {files} file(s)"));
+        }
         if let Some(count) = item.get("uses").and_then(Value::as_u64) {
             let first = item.get("used_at").and_then(Value::as_array).unwrap_or_default();
             let first: Vec<_> = first.iter().map(at_text).collect();
@@ -2539,7 +2592,11 @@ fn words(list: &Value) -> String {
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();
         let room = LINES - lines.len();
         // The steps come before what is only near, and leave two lines at least.
-        let steps = steps(item, room.saturating_sub(2));
+        let steps = if word(item, "class") == PLAN {
+            vec![NO_STEP.to_owned()]
+        } else {
+            steps(item, room.saturating_sub(2))
+        };
         let room = room - steps.len();
         let all = entities.len() <= room && omitted == 0;
         let shown = if all { entities.len() } else { entities.len().min(room - 1) };
@@ -2551,7 +2608,8 @@ fn words(list: &Value) -> String {
             }
             let name = entity.get("name").and_then(Value::as_str).map(|_| word(entity, "name"));
             let name = in_words(entity.get("local_to") == Some(&Value::Null), name.as_deref());
-            lines.push(format!("{} {name}: {}", word(entity, "role"), word(entity, "side")));
+            let kind = if opened { format!(" ({})", word(entity, "kind")) } else { String::new() };
+            lines.push(format!("{} {name}{kind}: {}", word(entity, "role"), word(entity, "side")));
         }
         if first == shown {
             lines.extend(steps);
@@ -2575,6 +2633,9 @@ fn steps(item: &Value, room: usize) -> Vec<String> {
         let text = |key: &str| step.get(key).and_then(Value::as_str);
         let what = text("line").or_else(|| text("effect")).unwrap_or("?");
         let mut line = format!("> {what}");
+        if let Some(when) = text("when") {
+            let _ = write!(line, " ({when})");
+        }
         if step.get("workaround").is_some() {
             line.push_str(" (workaround)");
         }

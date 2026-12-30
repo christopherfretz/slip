@@ -105,6 +105,30 @@ impl Ran {
     }
 }
 
+/// What an item of a plan gap says in place of a step (WP-999).
+const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
+                       report it with the unit's name and the item's place";
+
+impl Ran {
+    /// WP-992 §3: the item has no step, and its report and the text say so.
+    fn says_no_step(&self, gap: &Value) {
+        assert!(rows(gap, "resolutions").is_empty(), "{gap:?}");
+        assert_eq!(get_str(gap, "report").unwrap().lines().last(), Some(NO_STEP), "{gap:?}");
+        let text = fs::read_to_string(self.root.join("rounds/conflicts.txt")).unwrap();
+        let item = text.split("\n\n").find(|item| item.starts_with(id(gap))).unwrap();
+        assert!(item.lines().any(|line| line.trim() == NO_STEP), "{text}");
+        assert!(!item.lines().any(|line| line.trim().starts_with('>')), "{text}");
+    }
+
+    /// The same, where the list has no other item: no line is proposed.
+    fn proposes_nothing(&self, gap: &Value) {
+        self.says_no_step(gap);
+        for file in ["steps.proposed", "steps.next"] {
+            assert_eq!(fs::read_to_string(self.root.join("rounds").join(file)).unwrap(), "");
+        }
+    }
+}
+
 fn gap_of(list: &Value) -> &Value {
     let gaps: Vec<_> = items(list).iter().filter(|i| get_str(i, "class") == Some("plan")).collect();
     let [gap] = gaps[..] else { panic!("{list:?}") };
@@ -139,12 +163,34 @@ fn wp992_a_stayer_without_a_place_is_an_item_and_the_readers_are_judged() {
         assert!(said.starts_with("fold: unit_unknown: owned stay-set unit "), "{said}");
         is_unplaced(gap);
         assert_eq!(get_u64(readers(gap), "count"), Some(0));
-        let [step] = rows(gap, "resolutions") else { panic!("{gap:?}") };
-        let line = format!("stay {NAME}");
-        assert_eq!(get_str(step, "line"), Some(&*line));
-        // KNOWN LIMIT: it stays already, so the line does not give it a place.
-        let ran = run("stayer-stays", standard, &format!("{line}\n"), &[("m.cpp", UNPLACED)], &[]);
-        is_unplaced(gap_of(&ran.writes_nothing(1)));
+        ran.proposes_nothing(gap);
+        let report = get_str(gap, "report").unwrap();
+        assert!(report.contains(&format!("\nunit: {NAME}\n")), "{report}");
+    }
+}
+
+/// WP-999: no step lifts a plan gap, so none is proposed. This is the line that the list
+/// proposed before, written by hand. KNOWN LIMIT: the unit stays already, so the gap stays,
+/// and the reader that the image passed without the line does not parse any more.
+#[test]
+fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
+    for standard in STANDARDS {
+        let files = [("m.cpp", UNPLACED), ("b.cpp", FINE)];
+        let ran = run("stayer-stays", standard, &format!("stay {NAME}\n"), &files, &[]);
+        let list = ran.writes_nothing(1);
+        let gap = gap_of(&list);
+        is_unplaced(gap);
+        ran.says_no_step(gap);
+        let counts = ["total", "accepted", "not_parsed"].map(|what| count(&list, what));
+        assert_eq!(counts, [2, 1, 1], "{list:?}");
+        let others: Vec<_> =
+            items(&list).iter().filter(|i| get_str(i, "class") != Some("plan")).collect();
+        let [other] = others[..] else { panic!("{list:?}") };
+        assert_eq!(what(other)[1], "sema_unknown_typename", "{list:?}");
+        // The other item has its steps, and the gap adds none to them.
+        let proposed = fs::read_to_string(ran.root.join("rounds/steps.proposed")).unwrap();
+        assert!(proposed.contains("stay legacy::proj::run()\n"), "{proposed}");
+        assert!(!proposed.contains(NAME), "{proposed}");
     }
 }
 
@@ -179,7 +225,11 @@ fn wp992_a_reader_that_the_extract_refuses_is_an_item_and_the_others_are_judged(
         assert_eq!((file(gap), get_u64(gap, "file_readers")), ("a.cpp", Some(1)));
         let [first] = strings(readers(gap), "first")[..] else { panic!("{gap:?}") };
         assert!(first.ends_with("/a.cpp"), "{first}");
-        assert!(rows(gap, "resolutions").is_empty(), "{gap:?}");
+        ran.proposes_nothing(gap);
+        let report = get_str(gap, "report").unwrap();
+        let place = report.lines().find_map(|line| line.strip_prefix("place: "));
+        assert!(place.is_some_and(|file| file.ends_with("a.cpp")), "{report}");
+        assert!(report.contains("\nsaid: unit_unknown: unit legacy::Y "), "{report}");
     }
 }
 

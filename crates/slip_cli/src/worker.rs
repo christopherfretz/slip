@@ -1767,6 +1767,8 @@ pub struct VerifyTask {
     observe: Option<(MigrateRule, std::path::PathBuf)>,
     /// The rule of the migration whose images the jobs judge (`Params::moved`).
     moved: Option<MigrateRule>,
+    /// `Params::rename_request`.
+    rename_request: bool,
     /// `Params::outcome_digest`.
     outcome_digest: bool,
     /// `Params::spelling_query`.
@@ -1793,6 +1795,7 @@ impl VerifyTask {
             ladders: false,
             observe: None,
             moved: None,
+            rename_request: false,
             outcome_digest: false,
             spelling_query: SpellingQuery::Off,
             kept: None,
@@ -1808,6 +1811,7 @@ impl VerifyTask {
     /// The file of the compilers cannot be read.
     pub fn configure_diagnostics(&mut self, args: &WorkerArgs) -> Result<(), String> {
         self.ladders = args.verify_ladders;
+        self.rename_request = args.rename_request;
         self.outcome_digest = args.outcome_digest;
         self.spelling_query = args.spelling_query;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
@@ -1872,6 +1876,7 @@ pub(crate) fn make_params(
         declared_id: id,
         image,
         moved: None,
+        rename_request: false,
         outcome_digest: false,
         spelling_query: SpellingQuery::Off,
         limit,
@@ -1922,6 +1927,7 @@ impl Task for VerifyTask {
             self.kept.take(),
         )?;
         params.moved.clone_from(&self.moved);
+        params.rename_request = self.rename_request;
         params.outcome_digest = self.outcome_digest;
         params.spelling_query = self.spelling_query;
         let mut capture = if self.ladders {
@@ -2772,14 +2778,20 @@ int use() { return hdr_a() + hdr_b(); }
         };
         let loaded_plain = super::post::Loaded::new(&empty_overlay, Digest([1; 32]));
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&empty, &loaded_plain, &[])
+            crate::verify_job::overlay_walk_parse_options(&empty, false, &loaded_plain, &[])
                 .effective_recording(),
             rec(true, true, false, false, false, false, true)
         );
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[])
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, false, &loaded_plain, &[])
                 .effective_recording(),
             rec(true, true, false, true, true, false, true)
+        );
+        // The same rule in a rename request (WP-998).
+        assert_eq!(
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, true, &loaded_plain, &[])
+                .effective_recording(),
+            rec(true, true, true, true, true, false, true)
         );
         let obligated_overlay = Overlay {
             edits: Digest([0; 32]),
@@ -2801,13 +2813,13 @@ int use() { return hdr_a() + hdr_b(); }
         };
         let renamed = Declared::new(vec![renamed], vec![], vec![], vec![]).unwrap();
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&renamed, &loaded_plain, &[])
+            crate::verify_job::overlay_walk_parse_options(&renamed, false, &loaded_plain, &[])
                 .effective_recording(),
             rec(true, true, true, true, true, false, true)
         );
         let loaded_ob = super::post::Loaded::new(&obligated_overlay, Digest([3; 32]));
         assert_eq!(
-            crate::verify_job::overlay_walk_parse_options(&empty, &loaded_ob, &[])
+            crate::verify_job::overlay_walk_parse_options(&empty, false, &loaded_ob, &[])
                 .effective_recording(),
             rec(true, true, true, true, false, false, true)
         );

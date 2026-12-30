@@ -256,7 +256,10 @@ impl Declared {
                     namespace or in more than one scope"
                 .into();
         };
-        let written = self.command(step, &path.join("::"), step.kind.map(RenameKind::name), a);
+        // Without a kind the command asks for no namespace (WP-998).
+        let space = there.iter().any(|(_, kind)| *kind == Some(KeyKind::Namespace));
+        let kind = step.kind.or(space.then_some(RenameKind::Namespace));
+        let written = self.command(step, &path.join("::"), kind.map(RenameKind::name), a);
         written.map_or_else(|| needs("name"), |command| format!("run\n{command}"))
     }
 
