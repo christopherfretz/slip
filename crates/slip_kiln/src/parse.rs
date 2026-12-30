@@ -36,6 +36,7 @@ use crate::kiln::source::fx::FxHashSet;
 use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
+use crate::linkage_deps::NameDependencies;
 use crate::lookups::{Driver, Lookups};
 use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
@@ -533,6 +534,9 @@ pub struct Unit<'r> {
     outcome: Option<&'r OutcomeOf<'r>>,
     /// The front end's query for spellings; `None` as for `outcome`.
     spelling: Option<&'r SpellingOf<'r>>,
+    /// The front end's walk for [`Unit::name_dependencies`]; `None` as for `outcome`.
+    ask_name_dependencies: Option<&'r (dyn Fn() -> NameDependencies + 'r)>,
+    name_dependencies: std::sync::OnceLock<NameDependencies>,
     /// [`ParseOptions::builtin_literals`], in a unit that imports nothing.
     literal_table: bool,
 }
@@ -585,6 +589,8 @@ impl<'r> Unit<'r> {
             file_names: std::sync::Mutex::default(),
             outcome: None,
             spelling: None,
+            ask_name_dependencies: None,
+            name_dependencies: std::sync::OnceLock::new(),
             literal_table: false,
         }
     }
@@ -642,6 +648,15 @@ impl<'r> Unit<'r> {
         let (mut ask, mut said) = (Some(ask), None);
         self.spelling?(&mut |query| said = ask.take().map(|ask| ask(query)));
         said
+    }
+
+    /// The declarations in the linkage names of the unit (WP-1004), from one walk
+    /// of the front end's mangler at the first call. The answers need a parse with
+    /// [`ParseOptions::written`] or [`ParseOptions::written_refs`]; without it no
+    /// name is answered. `None` as for [`Unit::outcome`].
+    pub fn name_dependencies(&self) -> Option<&NameDependencies> {
+        let ask = self.ask_name_dependencies?;
+        Some(self.name_dependencies.get_or_init(ask))
     }
 
     /// Whether [`Self::outcome`] tells a place that a builtin macro wrote from the
@@ -1433,6 +1448,16 @@ pub fn observer_frontend_runs() -> u64 {
     FRONTEND_RUNS.get()
 }
 
+/// The inclusions of the record that the front end kept, if it kept one.
+fn inclusions_of(fe: &FrontEnd<'_, '_>) -> Option<Inclusions> {
+    let rec = fe.pp.record()?;
+    let mut inc = Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+    if let Some(log) = fe.lookups {
+        inc.search_origins.clone_from(&log.list_origins);
+    }
+    Some(inc)
+}
+
 /// [`parse_observer_with`] with a hook run on the finished front end
 /// immediately before [`collect_inputs`] (used by tests to mutate a file
 /// between parsing and input collection).
@@ -1497,16 +1522,11 @@ fn parse_observer_hooked<R: Send>(
             });
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
-        let inclusions = fe.pp.record().map(|rec| {
-            let mut inc = Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
-            if let Some(log) = fe.lookups {
-                inc.search_origins.clone_from(&log.list_origins);
-            }
-            inc
-        });
+        let inclusions = inclusions_of(fe);
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
         let spelling = |ask: &mut dyn FnMut(&SpellingQuery<'_>)| ask(&spelling_query_of(fe));
+        let name_dependencies = || NameDependencies::of(fe);
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1530,6 +1550,8 @@ fn parse_observer_hooked<R: Send>(
             file_names: std::sync::Mutex::default(),
             outcome: Some(&outcome),
             spelling: Some(&spelling),
+            ask_name_dependencies: Some(&name_dependencies),
+            name_dependencies: std::sync::OnceLock::new(),
             literal_table: options.builtin_literals && fe.ast.modules.units.len() <= 1,
         };
         let value = Some(f(&unit));

@@ -99,6 +99,8 @@ fn run_slip_once(
     if let Some(v) = friend_lines {
         cmd.env("SLIP_TRIAL_FRIEND_LINES", v);
     }
+    // So is the cross-check of WP-1004.
+    cmd.env_remove("SLIP_S2_LINKAGE_CHECK");
     // So is the trial of WP-819 (`migrate_run/reach_holds.rs`).
     cmd.env_remove("SLIP_TRIAL_REACH_HOLDS");
     if let Some(v) = harness {
