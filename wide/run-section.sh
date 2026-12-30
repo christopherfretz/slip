@@ -33,7 +33,8 @@ mkdir -p "$OUT"
 cd "$OUT"
 
 # The kit, from the public branch, in OUT/onboarding.
-git -C "$here" archive "${WIDE_KIT_REF:-origin/probes/onboarding}" onboarding | tar x -C "$OUT"
+top="$(git -C "$here" rev-parse --show-toplevel)"
+git -C "$top" archive "${WIDE_KIT_REF:-origin/probes/onboarding}" onboarding | tar x -C "$OUT"
 K="$OUT/onboarding"
 git -C "$here" rev-parse "${WIDE_KIT_REF:-origin/probes/onboarding}" > kit-commit.txt
 
