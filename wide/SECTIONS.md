@@ -7,7 +7,7 @@ read by a unit or not.
 
 | Section | From | To | Destination | Units | Owned paths | Owned files |
 |---|---|---|---|---|---|---|
-| `clang-ast-sema` | `clang` | `llvm` | full | 309 | 32 | 791 |
+| `clang-ast-sema` | `clang` | `llvm` | full | 309 | 32 | 793 |
 | `clang-analysis` | `clang` | `llvm` | full | 305 | 26 | 471 |
 | `clang-codegen-driver` | `clang` | `llvm` | full | 311 | 67 | 543 |
 | `clang-tooling` | `clang` | `llvm` | full | 318 | 64 | 535 |
