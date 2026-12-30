@@ -5,7 +5,7 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.13, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.14, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the
@@ -118,7 +118,42 @@ N=1    # the number of this run
 mkdir "$OUT/run$N"
 cp "$OUT/rounds/conflicts.json" "$OUT/rounds/conflicts.txt" "$OUT/rounds/steps.proposed" \
    "$OUT/steps" "$OUT/summary.json" "$OUT/migrate.log" "$OUT/run$N/"
+cp "$OUT/rounds/run.log" "$OUT/rounds/run-times.json" "$OUT/run$N/"    # of every run, since v0.14
 ```
+
+### While it runs
+
+Since v0.14 the run says where it is, on standard error, so with the command above in `migrate.log`. Each
+step says its start and its end, and every 30 seconds how far it is:
+
+```text
+slip: [survey] start: 3090 units
+slip: [survey] 1204 of 3090, 8 running, 90 s, top process 640 MiB
+slip: [survey] still running after 60 s: <file>
+slip: [survey] done: 3090 units, 412.3 s, top process 812 MiB
+```
+
+**Normal is** the name of a step, a count that grows from one line to the next, and then the next step. A step
+that a run can take more than once has a number (`fold 2`, `judgment 2`). The steps `database`, `compilers`,
+`fold <n>`, `reduce <n>`, `image <n>`, `list <n>` and `publication` do not count what is done: their line has
+the seconds and the memory alone. A job that has run for 60 s is named, and again every 5 minutes; a file
+that is named again and again is the unit that costs. `failed:` in place of `done:` says that the run failed
+in that step.
+
+- `$OUT/rounds/run.log` has the same lines with the time of day (UTC) in front, and what explains a step:
+  each job at its end with its seconds and its peak memory, each fold with its movers and stayers, each plan
+  gap, and why a run failed. Each line is written when it is made, so the log of a run that was stopped or
+  killed ends in the step it was in. Look at it from a second shell: `tail -f "$OUT/rounds/run.log"`. **It
+  holds paths and names, and does not leave the machine** (Rule 3).
+- `$OUT/rounds/run-times.json` is written at the end of the run, also of one that ends with a list, with a
+  failure or by SIGTERM. It has the seconds of each step and the size of the top process, and neither a path
+  nor a name. Send it back as numbers, see "The report".
+- `--quiet` switches the lines on standard error off. The two files are the same with it.
+
+A new run with the same `OUT` begins both files anew: copy them as above. A run that ends before it opens its
+store (a bad line of the steps file, for example, or a store that another run holds) writes neither, and the
+files that are there are then of an earlier run. Only `migrate run` writes them. `slip rename` says the same
+lines for its own steps and writes no file.
 
 ## Step 2: read the list
 
@@ -212,6 +247,7 @@ For each root item, in this order (Rule 2):
 
 1. **Rename with `slip rename`** when the name collides with one in `NEW`. The entity then moves with
    everything else. Names are the owner's decision: take the proposed name only if nobody has a better one.
+   Several renames of one list go into one run (`--renames`, below).
 2. **Edit the source by hand** when the language is in the way and Slip has no step for the edit: the entity
    is of a kind that `slip rename` does not take (see below), or the cure is another edit altogether, such as
    a qualifier or a using-declaration. One commit for each such edit, before the next pass, and one line in
@@ -295,6 +331,59 @@ Read the end of the log even after 0:
   compiler has seen it. Look at each one, or build once without `NDEBUG`.
 - **Left** places still have the old name: text under `#if 0`, or an operand of `#` or `##`.
 - Mentions in comments and strings are listed and never changed.
+
+The log also has the lines of "While it runs", for the steps `database`, `map`, `reduce`, `judgment`,
+`judgment, read` and `write`. `--quiet` leaves them out.
+
+**Several renames in one run** (new in v0.14). Use it when one list gives you more than one rename. Write
+the `rename` lines into a file and give it with `--renames`, in place of `--from`, `--to` and `--kind`:
+
+```bash
+grep '^rename ' "$OUT/rounds/steps.proposed" > "$OUT/renames"    # then delete and edit lines as you decided
+"$S" plan --closed-world --db db-b.json --store "$OUT/store" -j "$JOBS" > "$OUT/plan.txt"
+PLAN=$(sed -n 's/^plan //p' "$OUT/plan.txt")
+"$S" rename --plan "$PLAN" --renames "$OUT/renames" --free-in "$NEW" \
+  "${owned[@]}" --store "$OUT/store" -j "$JOBS" --memory 9G --write > "$OUT/rename.log" 2>&1
+echo "exit $?"
+```
+
+- **The file.** A line is `rename <qualified old name> <new identifier> [class|function|variable]`, as in
+  the steps file; or a comment that begins with `#`; or empty. Any other line, such as a `stay`, is refused
+  with its number (status 2), so the steps file itself can be given only if it has nothing else. The kind
+  is given on each line; a line without one means what the command without `--kind` means. `--free-in` is
+  given on the command line and holds for **every** line, as does every other option: put a rename whose
+  command has another `--free-in`, or none, into a run of its own. A line of the kind `namespace` is refused:
+  rename a namespace alone, with `--kind namespace`.
+- **Every old name is a name of the source before the run.** After `rename n::Alpha Omega class`, a member
+  is still written `n::Alpha::f` in the file. The order of the lines has no meaning.
+- **Refused before any work** (status 2, with the numbers of both lines): two lines with one old name; two
+  lines with one new identifier, in whatever namespaces; and a new identifier that is the last part of
+  another line's old name (a chain or a swap). Do such renames in two runs.
+- **One run does all of them**: one plan, one map of every reader, one image with all edits, one judgment.
+  Measured on an open-source library of 157 translation units with 8 workers: four renames took 498 s one
+  after the other and 132 s in one run, and wrote the same bytes.
+- **All are written or none.** If the edits of one line are refused (`name_taken`, for example), or one
+  reader is not accepted, the status is 1 and nothing is written. After the lines of a single rename (there
+  `renamed <n> places; …` is the total), the log has the places of each line of the file, a line for each
+  refused reader, and a line for each rename:
+
+  ```text
+  line 2: renamed 5 places; 0 written unjudged; 0 left
+  refused reader <file>: mismatch; lines 2, 3
+  rename 2 n::Alpha -> First: accepted in 3 readers, refused in 0
+  rename 3 n::Beta -> late: accepted in 2 readers, refused in 1: mismatch
+  ```
+
+  `refused reader` names the lines whose edits or names that reader holds, not the line that is the cause.
+  A refused run does not say which lines would be accepted without the others: take the lines that the
+  refused readers name out of the file, run the rest, and run those lines one at a time. The exit statuses
+  are those of the table above.
+- **Two old names with one last part** (`a::size` and `b::size`) are allowed in one file. Such a run can be
+  refused where the two renames one after the other are accepted, and with `--write-unjudged` it writes no
+  unjudged place of that name and lists them as left. If that happens, run these two one after the other.
+
+The form with `--from` and `--to` works as before, and a file of one line is the same run. After the run, add
+the `rename` lines to the steps file as for single renames: the next pass checks each of them.
 
 Then rebuild the component, run its tests, look at `git diff`, and commit. Regenerate generated files if the
 rename touched what they are made from. A rename changes the text of `typeid(T).name()` for a renamed class,
@@ -463,7 +552,8 @@ first, with the kind of the item.
     `sema_redefinition_different_kind`. What follows from it is marked `after`. (Before, it was dozens of
     `spelling` items without a step.) The first step of the item says to rename the namespace by hand, and
     has no line and no command. **Use `slip rename` instead**, in the form of Step 3:
-    `--from "$OLD::format" --to format_old --kind namespace --free-in "$NEW"`. It edits every opening and
+    `--from "$OLD::format" --to format_old --kind namespace --free-in "$NEW"` (alone: a `--renames` file
+    takes no namespace). It edits every opening and
     every place that names the namespace. It is refused, and nothing is written, if a macro's body writes one
     of these places (then edit by hand and log it), or if a file you may not edit opens or names the
     namespace (then it has a reason to stay). The last step, `stay OLD::format::*`, is only for a namespace
@@ -501,28 +591,47 @@ run is for:
   commands, how many parse, and the error classes of those that do not, as `counts.py` prints them.
 - **Time and memory**: the wall time of each phase and the largest resident memory of any process. Take them
   from the summary and the log; for the top process use `/usr/bin/time -v` in front of the command of Step 1.
+  Since v0.14 `counts.py --run-times` prints the seconds of each step and the size of the top process
+  ("While it runs" in Step 1): send its output.
   Give `-j` the cores you have and `--memory` what all workers together may use.
 - **The plan**: entities proposed to move, and those that stay, by rule (the census in the log).
 - **The causes**: `conflicts root_label`, `conflicts root_class`, `conflicts kind`, `blocked_readers_distinct`,
   and who decided. Not the items themselves.
 
 If it runs out of memory or of time, that is the result: stop it with SIGTERM (never SIGKILL the top `slip`
-process), and report the phase it was in, the last `wall` and `peak_rss` lines and the size of the store. If a
+process), and report the step it was in and the times of the steps before it (`counts.py --run-times`, which
+a run stopped by SIGTERM still writes), the last `wall` and `peak_rss` lines and the size of the store. If a
 command does not parse, the pass stops before judging: report Part A's counts, take those commands out as
 "Between A and B" says, and run the pass on the rest.
 
-**Look for `not re-read` in the log.** If something that was planned to move stays in the image after all, the
-readers of its declarations read their definition sets again. Since v0.13 the workers do that, as many at once
-as `-j` and `--memory` allow; before, one reader after the other was read in the top process. The log has
-`slip: definition sets: re-read <n> of <m> readers`, and for a reader without an answer
+**Look for `read in this process` in the log.** If something that was planned to move stays in the image
+after all, the readers of its declarations read their definition sets again (the step `definition sets,
+re-read <n>`). The workers do that, as many at once as `-j` and `--memory` allow. The log has
+`slip: definition sets: re-read <n> of <m> readers in <s> s, at most <k> at once`, and after it, for each
+reader whose worker left no answer,
 
 ```text
-slip: definition sets: not re-read: <file>: <why>
+slip: definition sets: read in this process: <file>: <why>
 ```
 
-Its worker crashed twice, needed more memory than the pool allows, or took longer than `--observer-timeout`. The
-run goes on without that answer. **Do not trust the list of such a run**: report the number of these lines and
-the reasons, give `--memory` more or `-j` less, and run again.
+Its worker crashed twice (`the worker ended without answering …`) or did not start, was stopped at the memory
+limit (`killed: resident size … exceeded the cap of …`) or at `--observer-timeout` (`killed: exceeded the
+observer timeout of …`), or could not write its answer; or the answer cannot be read (`its answer: …`).
+Since v0.14 the run then **reads that reader itself**, in the top process, with the call that a worker
+makes, and takes what it answers. **The result of such a run stands**: exit status, list, patch and summary
+are those of a run in which every worker answered. (In v0.13 the line was `not re-read`, the run went on
+without the answer, and its list was not to be trusted.)
+
+What these lines cost is time, and nothing is wrong with the result. The run reads such readers one after
+the other, after the jobs of the step, with no memory limit and no time limit of its own; `<n>` of the line
+above leaves them out. A few such lines need nothing. **Many of them say that the memory budget or
+`--observer-timeout` is too small for this machine**: the step is then slow, as it was before v0.13, when
+the top process read every such reader. Give `--memory` more or `-j` less (or `--observer-memory` more, if
+you set it), or a longer `--observer-timeout`, in the next run. A reader that never ends holds the run: stop
+it with SIGTERM and report the step. Report the number of these lines and the causes by word (memory,
+timeout, crash, not started, answer), without the paths.
+
+The words `not re-read` are no longer in the tool. A log that has them is of v0.13: update, and run again.
 
 **Cut a large database into sections.** A pass reads every unit several times and plans every place where a
 moved name is written. Measured on open-source code with 4 to 8 workers: 100 to 170 units take 13 to 26 minutes when
@@ -532,9 +641,11 @@ cost is per unit and differs by a factor of ten between units. So start with a s
 that build one library and its tests, with the rest read-only, take its time per unit, and then choose the
 size of the next.
 
-**A pass that is stopped leaves no list.** The list is written when the pass ends, `rounds/` stays empty until
-the first judgment, and the log is empty until the end. Progress shows only in the time stamps of the files
-under `$OUT/store/runs`. Leave out `-j` on a machine where a job server sets the number of workers.
+**A pass that is stopped leaves no list.** The list is written when the pass ends. Since v0.14 a stopped pass
+does leave `rounds/run.log`, whose last line is `slip: interrupted in [<step>] after <s> s`, and
+`rounds/run-times.json` with the steps it had done: see "While it runs" in Step 1. (Before v0.14 the log was
+empty until the end, and progress showed only in the time stamps of the files under `$OUT/store/runs`.) Leave
+out `-j` on a machine where a job server sets the number of workers.
 
 The number of blocked readers of such a run is an upper bound. In v0.11 the readers of limits 6 and 12 are no
 longer blocked (limit 6 with its line), so a run of v0.10 over the same commands is not comparable: run the
@@ -562,11 +673,25 @@ The `report` field of an item holds paths and names. Do not send it from code th
 Counts only. After each run, before the next one removes the list:
 
 ```bash
-python3 "$K/counts.py" --summary "$OUT/summary.json" --conflicts "$OUT/rounds/conflicts.json"
+python3 "$K/counts.py" --summary "$OUT/summary.json" --conflicts "$OUT/rounds/conflicts.json" \
+  --run-times "$OUT/rounds/run-times.json"
 ```
 
-Leave out `--conflicts` for a run that published. Read the output before you send it. The lines that begin with
-`conflicts` are:
+Leave out `--conflicts` for a run that published, and `--run-times` for a run that wrote no such file. Read
+the output before you send it. `--run-times` (since v0.14) prints the step times, in milliseconds and MiB,
+with a fixed word for each step:
+
+| Line | Is |
+|---|---|
+| `run_times end …`, `run_times exit_status` | how the run ended: `exit` with its status, `failure` or `interrupted` |
+| `run_times last_step <step>` | the step the run was in at its end |
+| `run_times wall_ms`, `run_times top_process_peak_mib` | the time of the run, and the largest size of the top process |
+| `run_times steps` | how many steps the run took |
+| `step <step> times`, `wall_ms`, `top_process_mib` | for each step in the order of the run: how often the run took it, its time, and the size of the top process at its end. A step with a number (`judgment 1`, `judgment 2`) is one group: the times added up, the largest size |
+
+The memory of the workers is not in this file: it is in the lines `phase … peak_rss_mib` of the summary.
+
+The lines that begin with `conflicts` are:
 
 | Line | Is |
 |---|---|
@@ -584,7 +709,8 @@ Leave out `--conflicts` for a run that published. Read the output before you sen
 
 1. Machine, compiler version, Slip's `--version` line and commit.
 2. Part A of the first look, if it is new: the counts.
-3. For each run: exit status, wall time, and the counts.
+3. For each run: exit status, wall time, and the counts, with the step times (`--run-times`) and the number
+   of `read in this process` lines with their causes by word.
 4. For each turn: how many `rename` and `stay` steps you used, and the reason for each stay in a word;
    how many renames were refused and with which of Slip's words; how many places were written unjudged or
    left; **the edits by hand** (for each: the shape in general words, why Slip had no step, places and files);
@@ -600,8 +726,10 @@ Leave out `--conflicts` for a run that published. Read the output before you sen
 |---|---|
 | `stop_reason` `fold_error` | a unit does not parse (`observer_errors`), or a `stay` line is bad: see Step 4. Anything else under that word is a defect: report the text of the `fold_error` with every name replaced. Since v0.13 a unit that parses and that Slip refuses to plan never ends here, whatever the reason: it is an item of the class `plan` |
 | the first line of the output is `plan gaps <n>: nothing can be published` | the list has items of the class `plan`. Report each message with every name replaced, and a minimized program. For `lookup_unknown`, qualify the named call by hand (Step 2). Resolve the rest of the list as usual: the readers were judged |
-| the pass was stopped, and there is no list | a list is written only when the pass ends, and the log is empty until then: see "A whole code base: measure first" |
-| the log has lines with `not re-read` | a worker gave no answer: do not trust the list, see "A whole code base: measure first" |
+| the pass was stopped, and there is no list | a list is written only when the pass ends. `rounds/run.log` ends in the step it was in, and `rounds/run-times.json` has the times of the steps: see "While it runs" in Step 1 |
+| a step says nothing new for minutes | its lines come every 30 s; a step of the top process has no count, only seconds. Look at `rounds/run.log` for the jobs that ended last and for `still running after` |
+| the log has lines with `read in this process` | a worker gave no answer and the run read that reader itself. The result stands; many such lines cost time: see "A whole code base: measure first" |
+| the log has lines with `not re-read` | the tool is older than v0.14: update, rebuild, and run again |
 | `slip migrate run --help` says `unknown option` | this command has no help text yet. The options are those of Step 1 |
 | exit status 3 at a `waive-class` line | the line needs `--outcome-digest only`, as in Step 1, and a reason that is not empty |
 | `judged_control.stop` in the summary is `budget_exhausted` | the list may be incomplete. Resolve it, or run again with `--judge-rounds 80` |

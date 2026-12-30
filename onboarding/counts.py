@@ -3,9 +3,10 @@
 
     counts.py --parse-out F --parse-err F
               [--summary F] [--rounds-dir D --store D --slip BIN] [--conflicts F]
+              [--run-times F]
 
 Each group of options can stand alone. `--conflicts` takes the `conflicts.json`
-of a run that published nothing.
+of a run that published nothing, `--run-times` the `run-times.json` of a run.
 
 Every printed word is a word of this file, or `judgment_` with the number of a
 judgment, and every value is a whole number.
@@ -334,6 +335,47 @@ TEXT_FIELDS = ("waived_name_text", "accepted_spelled_text")
 DIGEST_WORDS = words("digest_table decided_by_digest_as rows").union(
     DIGEST_RECORDS, DIGEST_SAYS, TEXT_CLASSES, RUN_COUNTS, DIGEST_READERS, TEXT_FIELDS)
 
+# The steps of a run, as its `run-times.json` names them, and the word that is
+# printed for each. A step that a run can take more than once has a number in
+# its name, which is taken out: such steps are added up.
+STEP_NAMES = {
+    "steps file": "steps_file",
+    "store": "store",
+    "database": "database",
+    "compilers": "compilers",
+    "survey": "survey",
+    "survey, read": "survey_read",
+    "excluded commands": "excluded_commands",
+    "survey, placements: discover": "survey_placements_discover",
+    "survey, placements: check": "survey_placements_check",
+    "survey, placements: rediscover": "survey_placements_rediscover",
+    "survey, placements: recheck": "survey_placements_recheck",
+    "survey, with placements": "survey_with_placements",
+    "fold": "fold",
+    "plan, placements: discover": "plan_placements_discover",
+    "plan, placements: check": "plan_placements_check",
+    "plan, placements: rediscover": "plan_placements_rediscover",
+    "plan, placements: recheck": "plan_placements_recheck",
+    "plan": "plan",
+    "plan, read": "plan_read",
+    "reduce": "reduce",
+    "plain map": "plain_map",
+    "plain map, read": "plain_map_read",
+    "definition sets, re-read": "definition_sets_reread",
+    "image": "image",
+    "judgment": "judgment",
+    "judgment, read": "judgment_read",
+    "compiled comparison": "compiled_comparison",
+    "list": "list",
+    "publication": "publication",
+}
+STEP_NUMBER = re.compile(r" [1-9][0-9]*(?=,|\Z)", re.ASCII)
+STEP_ENDS = words("failure interrupted")
+STEP_WORDS = words("""
+    run_times end exit exit_status last_step steps step times top_process_mib
+    top_process_peak_mib
+""").union(STEP_NAMES.values(), STEP_ENDS)
+
 # The words that this script puts around those.
 OWN = words("""
     accepted attempted by_class by_rule by_state census command control excluded forward_stop hold holds
@@ -356,7 +398,7 @@ ALL_WORDS = frozenset().union(
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
     CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
     LIST_LABELS, LIST_CLASSES, LIST_STATES, LIST_STEPS, LIST_READERS, LIST_DECIDED, LIST_KINDS,
-    DIGEST_WORDS,
+    DIGEST_WORDS, STEP_WORDS,
 )
 
 # The first word of the lines of one judgment.
@@ -372,6 +414,7 @@ ERRORS = {
     "store": "counts.py: not exactly one plan of --store has that verify round",
     "slip": "counts.py: --slip cannot read a shard of --store",
     "conflicts": "counts.py: cannot read the file of --conflicts as a list of causes",
+    "run_times": "counts.py: cannot read the file of --run-times as the step times of a run",
     "label": "counts.py: refused to print a word or a value that is not allowed",
     "internal": "counts.py: stopped by an error in the script or in the form of a file",
 }
@@ -826,6 +869,52 @@ def count_conflicts(listed):
     emit("conflicts without_ready_step", without)
 
 
+# The step times.
+
+def step_word(name):
+    """The word of the step `name`, without the number of a step taken again."""
+    if not isinstance(name, str):
+        return "other"
+    return STEP_NAMES.get(STEP_NUMBER.sub("", name, count=1), "other")
+
+
+def milliseconds(value):
+    """The seconds `value` in whole milliseconds, or None if it is no such number."""
+    if type(value) not in (int, float) or not 0 <= value < 1e12:
+        return None
+    return int(round(value * 1000))
+
+
+def count_run_times(times):
+    end = times.get("end")
+    status = re.match(r"exit ([0-9]{1,3})\Z", end) if isinstance(end, str) else None
+    if status:
+        emit("run_times end exit", 1)
+        emit("run_times exit_status", int(status.group(1)))
+    else:
+        emit("run_times end " + known(STEP_ENDS, end), 1)
+    if times.get("last_step") is not None:
+        emit("run_times last_step " + step_word(times["last_step"]), 1)
+    emit_number("run_times wall_ms", milliseconds(times.get("wall_s")))
+    emit_number("run_times top_process_peak_mib", number(times.get("top_process_peak_mib")))
+    steps = rows(times.get("steps"))
+    emit("run_times steps", len(steps))
+    # One group of lines for each step, in the order of the run. A step that
+    # the run took more than once has the sum of its times and its largest size.
+    order, taken, wall, size = [], {}, {}, {}
+    for step in steps:
+        word = step_word(step.get("name"))
+        if word not in taken:
+            order.append(word)
+        add(taken, word)
+        add(wall, word, milliseconds(step.get("wall_s")) or 0)
+        size[word] = max(size.get(word, 0), number(step.get("top_process_mib")) or 0)
+    for word in order:
+        emit("step %s times" % word, taken[word])
+        emit("step %s wall_ms" % word, wall[word])
+        emit("step %s top_process_mib" % word, size[word])
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Stop("usage")
@@ -834,13 +923,14 @@ class Parser(argparse.ArgumentParser):
 def main(argv):
     parser = Parser(prog="counts.py", add_help=False, allow_abbrev=False)
     for name in ("parse-out", "parse-err", "summary", "rounds-dir", "store", "slip",
-                 "conflicts"):
+                 "conflicts", "run-times"):
         parser.add_argument("--" + name)
     args = parser.parse_args(argv)
     judgment = (args.rounds_dir, args.store, args.slip)
     if (args.parse_out is None) != (args.parse_err is None) \
             or any(judgment) != all(judgment) \
-            or not (args.parse_out or args.summary or args.conflicts or all(judgment)):
+            or not (args.parse_out or args.summary or args.conflicts or args.run_times
+                    or all(judgment)):
         raise Stop("usage")
     if args.parse_out is not None:
         count_parse(read_text(args.parse_out, "parse_out"),
@@ -857,6 +947,11 @@ def main(argv):
         if not isinstance(listed, dict) or not isinstance(listed.get("items"), list):
             raise Stop("conflicts")
         count_conflicts(listed)
+    if args.run_times is not None:
+        times = read_json(args.run_times, "run_times")
+        if not isinstance(times, dict) or not isinstance(times.get("steps"), list):
+            raise Stop("run_times")
+        count_run_times(times)
 
 
 def run(argv):

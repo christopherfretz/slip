@@ -734,7 +734,7 @@ impl Offers {
     ) -> crate::commands::Result<Rechecked> {
         self.recheck_readers(basis.selected, affected, |asked| {
             let answers = super::reread::run(basis, rule, live, asked, err)?;
-            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites))
+            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites, err))
         })
     }
 
@@ -770,6 +770,14 @@ impl Offers {
             asked.push((observer, sites.iter().map(at).collect()));
             wanted.push(sites);
         }
+        let of = "definition sets, re-read";
+        slip_exec::progress::next(of);
+        slip_exec::progress::begin(&format!("{of} #"), asked.len(), "readers");
+        slip_exec::progress::note(|| {
+            let affected = affected.len();
+            let sites: usize = wanted.iter().map(BTreeSet::len).sum();
+            format!("for units that stay: {affected} readers affected, {sites} sites to look up")
+        });
         let mut rechecked = Rechecked { keys: Vec::new() };
         if asked.is_empty() {
             return Ok(rechecked);
@@ -1426,6 +1434,8 @@ pub(super) mod tests {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         };
         shard.validate().unwrap();

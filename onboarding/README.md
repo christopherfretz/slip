@@ -16,7 +16,7 @@ Scripts used by the procedures are in this folder:
 | `mkdb.py` | writes a changed copy of a compilation database |
 | `mkwhich.py`, `which.cpp` | show which standard library the front end reads |
 | `gxx-wrapper.sh` | removes the front end’s GCC directory option before calling the build compiler |
-| `counts.py` | prints the counts of a census and of a run, with no path, name or source text |
+| `counts.py` | prints the counts of a census and of a run, and the times of a run's steps, with no path, name or source text |
 | `counts_test.py` | checks that |
 
 ## Rules common to every procedure
@@ -41,6 +41,32 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
 git rev-parse HEAD
 ```
+
+**v0.14, 2026-12-30 (evening).** Update as above (the front end's revision did not change), rebuild, and use a
+new output directory. Run [up-front.md](up-front.md); the command of the pass is the same.
+
+- **A run says where it is.** `migrate run` prints a line at the start and the end of each step, and every
+  30 seconds how far the step is (`slip: [survey] 1204 of 3090, 8 running, 90 s, top process 640 MiB`); a job
+  that runs for 60 s is named. The lines are on standard error, so in `migrate.log`, and with the time of day
+  in `$OUT/rounds/run.log`, which is written line by line and so ends in the step in which a run was stopped.
+  `$OUT/rounds/run-times.json` has the seconds of each step and the size of the top process. `--quiet`
+  switches the lines off; `slip rename` has them too. **Do differently:** watch `run.log` during a long run
+  ("While it runs" in Step 1), keep it local (it holds paths and names), and send the step times with
+  `counts.py --run-times "$OUT/rounds/run-times.json"`, which prints numbers only.
+- **Several renames in one run.** `slip rename --renames <file>` takes a file of `rename <old name> <new
+  identifier> [class|function|variable]` lines, as in the steps file, and does them with one map, one image
+  and one judgment. All are written or none; the log says for each line how many readers accepted it, and
+  for each refused reader which lines it holds. **Do differently:** when one list gives several renames,
+  put them into one file and run once (Step 3, `rename`). The form with `--from` and `--to` works as
+  before; a namespace is still renamed alone, with `--kind namespace`.
+- **A reader that no worker answers for is read by the run itself.** In v0.13 a re-read worker that was
+  stopped at the memory limit or the time limit, crashed, or could not write its answer left a line
+  `not re-read`, and the list of that run was not to be trusted. Now the top process reads that reader and
+  says `slip: definition sets: read in this process: <file>: <why>`. **The result of such a run stands.**
+  **Do differently:** do not run again for these lines. Report their number and the causes by word. Many of
+  them say that `--memory` or `--observer-timeout` is too small for the machine: the run is slower, not
+  wrong. A log with `not re-read` is of an older tool.
+- `counts.py` has `--run-times`, and `counts_test.py` covers it.
 
 **v0.13, 2026-12-30 (afternoon).** Update as above (the front end's revision did not change), rebuild, and use a
 new output directory. Run [up-front.md](up-front.md); the command of the pass is the same.

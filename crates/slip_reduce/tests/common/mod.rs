@@ -61,6 +61,7 @@ pub fn script() -> Transform {
         ownership: ownership(),
         indivisible: false,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: d(0x5c),
             file: b"/s/t.cc".to_vec(),
@@ -85,6 +86,7 @@ pub fn rename() -> Transform {
             dependent: slip_model::transform::Dependent::Offer,
             free_in: Vec::new(),
         }),
+        batch: Vec::new(),
         script: None,
     }
 }
@@ -629,6 +631,8 @@ impl ShardB {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         }
     }

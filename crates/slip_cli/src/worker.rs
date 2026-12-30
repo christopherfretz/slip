@@ -769,9 +769,7 @@ fn map_shard_with_reach_net(
             // complete, and only after a walk that succeeded.
             let edits = match (transform, &walked) {
                 (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
-                    let ran = transform::run_transform(t, id, unit, input, script)?;
-                    let uncovered = transform::uncovered(t, unit, &ran.0);
-                    Ok((ran, uncovered))
+                    transform::run_request(t, id, unit, input, script, false)
                 })),
                 _ => None,
             };
@@ -812,10 +810,9 @@ fn map_shard_with_reach_net(
                             (Some((t, id)), Some(Ok(_))) => {
                                 Some(with_input(unit, &identity, |input| {
                                     let script = script.as_deref_mut();
-                                    let ran = transform::run_transform(t, id, unit, input, script)?;
                                     // Its bytes are an image's, not the tree's:
                                     // nothing is written unjudged there.
-                                    Ok((ran, None))
+                                    transform::run_request(t, id, unit, input, script, true)
                                 }))
                             }
                             _ => None,
@@ -855,11 +852,15 @@ fn map_shard_with_reach_net(
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
         if let Some((_, id)) = transform {
-            let (ran, uncovered) = edits.unzip();
+            let (ran, uncovered, more) = match edits {
+                Some(r) => (Some((r.edits, r.counters)), r.uncovered, r.more),
+                None => (None, None, None),
+            };
             let (section, edit_counters) = checked_edits(ran, id)?;
             shard.counters.extend(edit_counters);
             shard.edits = Some(section);
-            shard.uncovered = uncovered.flatten();
+            shard.uncovered = uncovered;
+            shard.line_edits = more;
         }
         if let Some((files_id, _, store, published)) = owned {
             let (section, owned_counters) = publish_owned_lists(
@@ -2551,6 +2552,7 @@ int use() { return hdr_a() + hdr_b(); }
                 dependent: slip_model::transform::Dependent::Offer,
                 free_in: Vec::new(),
             }),
+            batch: Vec::new(),
             script: None,
         };
         let script = Transform {
@@ -2558,6 +2560,7 @@ int use() { return hdr_a() + hdr_b(); }
             ownership: ownership.clone(),
             indivisible: false,
             rename: None,
+            batch: Vec::new(),
             script: None,
         };
         assert_eq!(super::owned_for_map(None, Some(&rename)), None);

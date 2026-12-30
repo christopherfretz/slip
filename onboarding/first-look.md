@@ -273,8 +273,11 @@ judgments. It gives no final migration count.
 
 ### Reading the result
 
-**Progress.** Most lines in `migrate.log` appear when the run ends.
-From a second shell with the same `OUT`, list completed phase records and
+**Progress.** Since v0.14 the run says each step as it goes: lines
+`slip: [<step>] …` in `migrate.log`, and the same with the time of day
+in `$OUT/rounds/run.log` (it holds paths and names: keep it local). The
+other lines in `migrate.log` appear when the run ends. From a second
+shell with the same `OUT` you can also list completed phase records and
 judgments in time order. Check the final summary for publication.
 
 ```bash

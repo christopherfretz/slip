@@ -55,8 +55,15 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--report <file>]
                   [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed]
                   [--allow-partial] [--allow-errors] [--residue-ext <list>] [--findings <n>]
-                  [--locate <n>]
+                  [--locate <n>] [--quiet]
                   [the store, selection, memory, timeout and worker options of parse]
+       slip rename --renames <file> [--free-in <qualified namespace>]...
+                  [the options of rename above, without --from, --to and --kind]
+                  several renames in one run: one map, one image, one judgment; all are written or
+                  none. A line is `rename <qualified name> <identifier> [function|variable|class]`,
+                  a `#` comment or empty. Every name is as in the source before the run. Refused
+                  before any work: two lines with one old name or one new identifier, and a new
+                  identifier that is the last part of an old name. Namespaces are not taken.
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
                   [--report <file>] [--allow-unparsed] [--residue-ext <list>]
@@ -378,6 +385,18 @@ pub struct RenameTarget {
     pub free_in: Vec<OsString>,
 }
 
+/// What `slip rename` renames, as given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameInput {
+    One(RenameTarget),
+    /// `--renames <file>` (`spec/landed/edits/WP-1005.md`), with each
+    /// `--free-in`, for every line.
+    File {
+        file: PathBuf,
+        free_in: Vec<OsString>,
+    },
+}
+
 /// `slip map` (§8.11, `spec/edits.md` §10.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapArgs {
@@ -392,7 +411,7 @@ pub struct MapArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameArgs {
     pub source: PlanSource,
-    pub target: RenameTarget,
+    pub target: RenameInput,
     /// `--write` or `--patch <file>`; `None`: nothing outside the store.
     pub output: Option<ApplyAction>,
     /// `--candidate-patch <file>` (`spec/edits.md` §8.6): the patch of the
@@ -404,6 +423,8 @@ pub struct RenameArgs {
     /// `--owned` (at least one), `--readonly`, the `--allow-*` options,
     /// `--relative-to`, `--residue-ext`.
     pub options: TransformOptions,
+    /// `--quiet`: nothing on standard error of how far the command is (WP-1009).
+    pub quiet: bool,
     pub run: RunArgs,
 }
 
@@ -632,6 +653,10 @@ pub struct MigrateRunArgs {
     pub rounds_dir: Option<PathBuf>,
     pub summary: Option<PathBuf>,
     pub relative_to: Option<PathBuf>,
+    /// `--quiet` and `-v`: nothing, or also the details, of what the run says of
+    /// itself on standard error (WP-1009).
+    pub quiet: bool,
+    pub verbose: bool,
     pub run: RunArgs,
 }
 
@@ -794,6 +819,8 @@ const FLAGS: &[&str] = &[
     "--members-only",
     "--json",
     "--unlisted-readonly",
+    "--quiet",
+    "-v",
 ];
 
 /// The options of the commands of a transform that take no value (§8):
@@ -808,6 +835,7 @@ const TRANSFORM_FLAGS: &[&str] = &[
     "--allow-partial",
     "--allow-errors",
     "--indivisible",
+    "--quiet",
 ];
 
 /// One element of the command line after the command.
@@ -867,9 +895,7 @@ fn scan_with<'a>(
             }
             _ => (bytes, None),
         };
-        let Some(&name) =
-            options.iter().find(|o| o.as_bytes() == name_bytes && o.starts_with("--"))
-        else {
+        let Some(&name) = options.iter().find(|o| o.as_bytes() == name_bytes && **o != "-j") else {
             return usage(format!("unknown option `{}`", arg.to_string_lossy()));
         };
         if flags.contains(&name) {
@@ -1445,6 +1471,18 @@ fn rename_target(values: &Values, command: &str) -> Result<RenameTarget, UsageEr
     }
 }
 
+/// `--renames`, or else [`rename_target`].
+fn rename_input(values: &Values) -> Result<RenameInput, UsageError> {
+    let Some(file) = values.one("--renames") else {
+        return rename_target(values, "rename").map(RenameInput::One);
+    };
+    if let Some(o) = ["--from", "--to", "--kind"].into_iter().find(|o| values.one(o).is_some()) {
+        return usage(format!("`--renames` cannot be given with `{o}`"));
+    }
+    let free_in = values.all("--free-in").cloned().collect();
+    Ok(RenameInput::File { file: PathBuf::from(file), free_in })
+}
+
 /// `--readonly` and `--rebuilt` (WP-118 R1.1) only with `--owned`.
 fn needs_owned_for(
     owned: &[PathBuf],
@@ -1526,6 +1564,7 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
+        "--renames",
         "--from",
         "--to",
         "--kind",
@@ -1550,6 +1589,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--residue-ext",
         "--findings",
         "--locate",
+        "--quiet",
     ];
     let values = options_only_with(
         args,
@@ -1558,7 +1598,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         &["--db", "--free-in", "--only", "--owned", "--readonly", "--rebuilt"],
     )?;
     let source = plan_or_db(&values, "rename")?;
-    let target = rename_target(&values, "rename")?;
+    let target = rename_input(&values)?;
     let output = match (values.flag("--write"), values.one("--patch")) {
         (true, Some(_)) => return usage("`--write` and `--patch` cannot both be given"),
         (true, None) => Some(ApplyAction::Write),
@@ -1588,6 +1628,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         options,
+        quiet: values.flag("--quiet"),
         run: values.run()?,
     }))
 }
@@ -1738,7 +1779,9 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     for (i, arg) in args.iter().enumerate() {
         expanded.push(arg.clone());
         if arg == "--passes"
-            && args.get(i + 1).is_none_or(|v| v == "-j" || v.as_encoded_bytes().starts_with(b"--"))
+            && args
+                .get(i + 1)
+                .is_none_or(|v| v == "-j" || v == "-v" || v.as_encoded_bytes().starts_with(b"--"))
         {
             expanded.push("2".into());
         }
@@ -1789,6 +1832,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--rounds-dir",
         "--summary",
         "--relative-to",
+        "--quiet",
+        "-v",
     ];
     // Never accepts `--write` (`docs/wp/WP-272.md` Scope 1).
     let values = options_only(
@@ -1899,6 +1944,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
     let summary = values.one("--summary").map(PathBuf::from);
     let relative_to = values.one("--relative-to").map(PathBuf::from);
+    let (quiet, verbose) = (values.flag("--quiet"), values.flag("-v"));
+    if quiet && verbose {
+        return usage("`--quiet` and `-v` exclude each other");
+    }
     let mut run = values.run()?;
     // The second judge pairs symbols by the front end's names of them. With
     // `--records-only` there is none, and nothing says whose names they are.
@@ -1944,6 +1993,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rounds_dir,
         summary,
         relative_to,
+        quiet,
+        verbose,
         run: RunArgs { trial_friend_lines: judged_control, ..run },
     }))
 }

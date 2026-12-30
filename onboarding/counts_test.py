@@ -193,6 +193,29 @@ CONFLICTS = {
     ],
 }
 
+# The step times of a run. The file itself has no path and no name.
+RUN_TIMES = {
+    "version": 1, "end": "exit 1", "last_step": "publication", "wall_s": 585.183,
+    "top_process_peak_mib": 1504,
+    "steps": [
+        {"name": "steps file", "count": 0, "of": "lines", "wall_s": 0.006, "top_process_mib": 9},
+        {"name": "store", "count": None, "of": None, "wall_s": 0.002, "top_process_mib": 9},
+        {"name": "survey", "count": 157, "of": "units", "wall_s": 55.491, "top_process_mib": 18},
+        {"name": "survey, placements: check", "count": 157, "of": "units", "wall_s": 24.479,
+         "top_process_mib": 129},
+        {"name": "plan 1, read", "count": 157, "of": "readers", "wall_s": 1.736,
+         "top_process_mib": 498},
+        {"name": "definition sets, re-read 1", "count": 16, "of": "readers", "wall_s": 0.932,
+         "top_process_mib": 500},
+        {"name": "judgment 1", "count": 157, "of": "readers", "wall_s": 127.176,
+         "top_process_mib": 748},
+        {"name": "judgment 2", "count": 157, "of": "readers", "wall_s": 107.432,
+         "top_process_mib": 1274},
+        {"name": "list 2", "count": None, "of": None, "wall_s": 0.5, "top_process_mib": None},
+        {"name": "publication", "count": 0, "of": "files", "wall_s": 2, "top_process_mib": 1314},
+    ],
+}
+
 FAKE_SLIP = """#!%s
 import os, sys
 assert os.environ["SLIP_HARNESS"] == "1" and sys.argv[1] == "dump"
@@ -240,6 +263,7 @@ class Case(unittest.TestCase):
         self.write("err", err)
         self.write("summary", json.dumps(summary))
         self.write("conflicts", json.dumps(CONFLICTS))
+        self.write("times", json.dumps(RUN_TIMES))
         self.write("rounds/site-ladders-7.json", json.dumps(dict(LADDERS, verify_round=5)))
         self.write("rounds/site-ladders-4.json", json.dumps(ladders))
         for i, shard in enumerate(shards):
@@ -249,6 +273,7 @@ class Case(unittest.TestCase):
     CENSUS = ["--parse-out", "out", "--parse-err", "err"]
     RUN = ["--summary", "summary"]
     LIST = ["--conflicts", "conflicts"]
+    TIMES = ["--run-times", "times"]
     JUDGMENT = ["--rounds-dir", "rounds", "--store", "store", "--slip", "slip"]
 
     def counts(self, options):
@@ -285,6 +310,12 @@ class Leaks(Case):
             for listed in spoil(CONFLICTS, text):
                 self.write("conflicts", json.dumps(listed))
                 self.check_clean(self.LIST)
+
+    def test_every_field_of_the_step_times(self):
+        for text in HOSTILE:
+            for times in spoil(RUN_TIMES, text):
+                self.write("times", json.dumps(times))
+                self.check_clean(self.TIMES)
 
     def test_every_string_of_the_list_at_once(self):
         def fill(value, text):
@@ -335,6 +366,9 @@ class Leaks(Case):
             ["--conflicts", "secret-none"],
             ["--conflicts", "out"],
             ["--conflicts", "summary"],
+            ["--run-times", "secret-none"],
+            ["--run-times", "out"],
+            ["--run-times", "summary"],
             ["--secret-option", "secret"],
             ["--rounds-dir", "store", "--store", "store", "--slip", "slip"],
             ["--rounds-dir", "rounds", "--store", "rounds", "--slip", "slip"],
@@ -583,6 +617,50 @@ class Values(Case):
                 "ready_step rename": 1, "ready_step stay": 1, "ready_step_workaround stay": 1,
                 "without_ready_step": 2}
         self.assertEqual(got, {"conflicts " + k: str(v) for k, v in want.items()})
+
+    def test_step_times(self):
+        got = self.lines(self.TIMES)
+        want = {"run_times end exit": 1, "run_times exit_status": 1,
+                "run_times last_step publication": 1, "run_times wall_ms": 585183,
+                "run_times top_process_peak_mib": 1504, "run_times steps": 10,
+                "step steps_file times": 1, "step steps_file wall_ms": 6,
+                "step store wall_ms": 2, "step survey wall_ms": 55491,
+                "step survey top_process_mib": 18,
+                "step survey_placements_check wall_ms": 24479,
+                "step plan_read times": 1, "step plan_read wall_ms": 1736,
+                "step definition_sets_reread wall_ms": 932,
+                # A step that the run took twice: the sum, and the larger size.
+                "step judgment times": 2, "step judgment wall_ms": 234608,
+                "step judgment top_process_mib": 1274,
+                "step list times": 1, "step list wall_ms": 500, "step list top_process_mib": 0,
+                "step publication wall_ms": 2000}
+        self.assertEqual({k: got.get(k) for k in want}, {k: str(v) for k, v in want.items()})
+        self.assertFalse([k for k in got if "other" in k.split()], got)
+        self.check_clean(self.TIMES)
+        # The steps come in the order of the run.
+        _, out, _ = self.counts(self.TIMES)
+        order = [line.split()[1] for line in out.splitlines() if " times " in line]
+        self.assertEqual(order, ["steps_file", "store", "survey", "survey_placements_check",
+                                 "plan_read", "definition_sets_reread", "judgment", "list",
+                                 "publication"])
+
+    def test_step_times_of_a_run_that_was_stopped(self):
+        steps = RUN_TIMES["steps"][:3] + [{"name": "secret step 3", "wall_s": "secret"}]
+        self.write("times", json.dumps({"version": 1, "end": "interrupted", "last_step": "survey",
+                                        "wall_s": 31.4, "top_process_peak_mib": None,
+                                        "steps": steps}))
+        got = self.lines(self.TIMES)
+        want = {"run_times end interrupted": 1, "run_times last_step survey": 1,
+                "run_times wall_ms": 31400, "run_times steps": 4,
+                "step other times": 1, "step other wall_ms": 0}
+        self.assertEqual({k: got.get(k) for k in want}, {k: str(v) for k, v in want.items()})
+        self.assertNotIn("run_times exit_status", got)
+        self.assertNotIn("run_times top_process_peak_mib", got)
+        self.write("times", json.dumps(dict(RUN_TIMES, end="failure")))
+        self.assertEqual(self.lines(self.TIMES).get("run_times end failure"), "1")
+        self.write("times", json.dumps(dict(RUN_TIMES, end="exit secret")))
+        self.assertEqual(self.lines(self.TIMES).get("run_times end other"), "1")
+        self.check_clean(self.TIMES)
 
     def test_a_list_without_its_header(self):
         self.write("conflicts", json.dumps({"items": CONFLICTS["items"]}))
