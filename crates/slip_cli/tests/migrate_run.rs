@@ -3866,6 +3866,8 @@ mod list_equal_rows;
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
+#[path = "migrate_run/macro_written_unit.rs"]
+mod macro_written_unit;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
 #[path = "migrate_run/openings_not_written.rs"]
