@@ -278,7 +278,7 @@ impl<'a> Keys<'a> {
             return None;
         }
         match self.w.key_of_mapped(ns) {
-            crate::keys::KeyRes::Key { id, cause: None, .. } => Some(id),
+            KeyRes::Key { id, cause: None, .. } => Some(id),
             _ => None,
         }
     }

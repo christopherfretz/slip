@@ -210,6 +210,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
+            spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
         })
@@ -473,7 +474,8 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
         of(&nothing(), &Physical::default(), |judged| {
             let main = format!("{root}/{main}");
             let root = Root(Some(root.as_bytes().to_vec()));
-            let judged = Judged { root, refused: BTreeSet::new(), ..*judged };
+            let judged =
+                Judged { root, refused: BTreeSet::new(), spaces: OnceCell::new(), ..*judged };
             judged.compiled(&mut row, &refusal, Some(main.as_bytes()));
         });
         row
@@ -858,6 +860,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 tried: &Tried::new(),
                 accepted: false,
                 for_texts: &[],
+                spaces: OnceCell::new(),
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
             let for_waivers = judged.for_waivers(&causes);
@@ -988,6 +991,7 @@ fn with_refused<R>(
             tried: &Tried::new(),
             accepted: false,
             for_texts: &[],
+            spaces: OnceCell::new(),
         };
         test(&judged, of.stop)
     })
@@ -1073,7 +1077,14 @@ fn wp980_an_opening_without_a_line_says_so() {
         plan.pin_names = names;
         let rows = with(&nothing(), &Physical::default(), &p, |judged| {
             let root = Root(judged.root.0.clone());
-            Judged { plan: &plan, refused: BTreeSet::new(), root, ..*judged }.openings()
+            Judged {
+                plan: &plan,
+                refused: BTreeSet::new(),
+                root,
+                spaces: OnceCell::new(),
+                ..*judged
+            }
+            .openings()
         });
         let [row] = &rows[..] else { panic!("{rows:?}") };
         assert_eq!((&*row.kind, &row.subjects), (NOT_WRITTEN, &subjects));
@@ -1335,7 +1346,13 @@ fn wp984_an_accepted_class_in_each_row_of_the_table() {
                     let refusing = for_texts.iter().any(|(.., rows)| !rows.is_empty());
                     assert_eq!(refusing, row == "proof rows", "{at}");
                     let (refused, root) = (judged.refused.clone(), Root::default());
-                    let judged = &Judged { refused, root, for_texts: &for_texts, ..*judged };
+                    let judged = &Judged {
+                        refused,
+                        root,
+                        for_texts: &for_texts,
+                        spaces: OnceCell::new(),
+                        ..*judged
+                    };
                     if let Applied::Refused(_, over, _) = judged.apply((&[], None), stop).unwrap() {
                         let told = BTreeSet::from_iter(refusing.then_some(READER));
                         assert_eq!(over.for_texts, told, "{at}");
