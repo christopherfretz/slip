@@ -3872,6 +3872,8 @@ mod macro_written_unit;
 mod made_guide_unit;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
+#[path = "migrate_run/namespace_collision.rs"]
+mod namespace_collision;
 #[path = "migrate_run/openings_not_written.rs"]
 mod openings_not_written;
 #[path = "migrate_run/plan_gaps.rs"]
