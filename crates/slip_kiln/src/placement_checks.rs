@@ -952,6 +952,32 @@ mod tests {
         out
     }
 
+    /// Opens a namespace in an arm that is not taken.
+    const HIDDEN: &str = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\n";
+
+    /// A program, its cuts that Kiln admits, and those that it refuses.
+    type TableProgram = (&'static str, String, &'static [&'static str], &'static [&'static str]);
+
+    /// The programs of `the_rows_of_the_table_are_the_findings_of_every_cut`.
+    fn table_programs() -> [TableProgram; 4] {
+        let chain = format!(
+            "{HIDDEN}namespace legacy {{\nint a;\n#ifndef MISSING\nint b;\n#ifdef MORE\n\
+             namespace more {{\n#endif\nint c;\n#endif\nint d;\n}}\n"
+        );
+        let twice = "#include \"t.h\"\nnamespace legacy {\nint a;\n}\n#include \"t.h\"\n\
+             namespace legacy {\nint b;\nint c;\n}\n"
+            .to_owned();
+        let refused = format!("{HIDDEN}namespace legacy {{\nint a;\nint b;\n}}\n");
+        // `defined` in a macro has no place of its own that a cut could follow.
+        let sites = "#define CHECK defined(X)\nnamespace legacy {\nint a;\nint b;\n}\n".to_owned();
+        [
+            ("chain", chain, &["int a;", "int b;", "int c;", "int d;"], &[]),
+            ("twice", twice, &["int a;", "int b;", "int c;"], &[]),
+            ("refused", refused, &["int a;", "int b;"], &["a;", "b;"]),
+            ("sites", sites, &["int a;", "int b;"], &[]),
+        ]
+    }
+
     /// `spec/landed/migrate/WP-1001.md`, "The table": what a checked plan
     /// keeps from the ranges of its cuts is what the whole report of every
     /// cut gives, for cuts inside and outside a conditional chain, after a
@@ -962,28 +988,10 @@ mod tests {
     #[test]
     fn the_rows_of_the_table_are_the_findings_of_every_cut() {
         use crate::openings::PlacementOptions;
-        let hidden = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\n";
-        let chain = format!(
-            "{hidden}namespace legacy {{\nint a;\n#ifndef MISSING\nint b;\n#ifdef MORE\n\
-             namespace more {{\n#endif\nint c;\n#endif\nint d;\n}}\n"
-        );
-        let twice = "#include \"t.h\"\nnamespace legacy {\nint a;\n}\n#include \"t.h\"\n\
-             namespace legacy {\nint b;\nint c;\n}\n"
-            .to_owned();
-        let refused = format!("{hidden}namespace legacy {{\nint a;\nint b;\n}}\n");
-        // `defined` in a macro has no place of its own that a cut could follow.
-        let sites = "#define CHECK defined(X)\nnamespace legacy {\nint a;\nint b;\n}\n".to_owned();
-        // The program, its cuts that Kiln admits, and those that it refuses.
-        let programs = [
-            ("chain", &chain, &["int a;", "int b;", "int c;", "int d;"][..], &[][..]),
-            ("twice", &twice, &["int a;", "int b;", "int c;"][..], &[][..]),
-            ("refused", &refused, &["int a;", "int b;"][..], &["a;", "b;"][..]),
-            ("sites", &sites, &["int a;", "int b;"][..], &[][..]),
-        ];
         let parent =
             crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-hazard-table").unwrap();
-        for (name, source, admitted, not) in programs {
-            let files = [("m.cpp", source.as_bytes()), ("t.h", hidden.as_bytes())];
+        for (name, source, admitted, not) in table_programs() {
+            let files = [("m.cpp", source.as_bytes()), ("t.h", HIDDEN.as_bytes())];
             let tree = Tree::new(&parent, name, &files).unwrap();
             let observer = tree.observer("m.cpp", "c++17", &[]);
             let at = |text: &str| u32::try_from(source.find(text).unwrap()).unwrap();
