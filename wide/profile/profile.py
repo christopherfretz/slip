@@ -12,7 +12,7 @@ frame inwards:
   (d) Slip     below Slip's callback; `d1` when the innermost named frames
                are front end code that Slip asked, `d2` when they are Slip's
   other        neither (start, exit)
-Then the functions by inclusive time (a function counts once in a sample), and
+Then (d) by piece, the functions by self time, and the functions by inclusive time (a function counts once in a sample), and
 with --tree the call tree down to DEPTH. --under keeps the samples that hold
 the function NAME and starts their stacks there.
 """
@@ -100,7 +100,14 @@ def kind(stack):
     return 'other'
 
 
+PIECES = (('placement of the cuts', r'placement_at|placement_checks|observed_at|placement_admissible'),
+          ('requalification', r'relocate::requalify|kiln_driver::requal'),
+          ('survey rows', r'extract_with_declarations|collect_survey_rows'),
+          ('spelling checks', r'slip_digest::spelling'),
+          ('walk of the tree into keys', r'slip_digest::'),
+          ('rest of Slip', r'slip_\w+::'))
 kinds, incl, total = collections.Counter(), collections.Counter(), 0
+pieces, leaf = collections.Counter(), collections.Counter()
 root = {}
 for comm, stack in stacks():
     stack = [f for f in stack if f != '[unknown]']
@@ -110,7 +117,12 @@ for comm, stack in stacks():
             continue
         stack = stack[at:]
     total += 1
-    kinds[kind(stack)] += 1
+    k = kind(stack)
+    kinds[k] += 1
+    if k[0] == 'd':
+        pieces[next((n for n, r in PIECES if any(re.search(r, f) for f in stack)), 'rest of Slip')] += 1
+    if stack:
+        leaf[stack[-1]] += 1
     for f in set(stack):
         incl[f] += 1
     node = root
@@ -122,6 +134,12 @@ for comm, stack in stacks():
 print('%s: %d samples, %d files' % (phase, total, len(files)))
 for k, n in sorted(kinds.items()):
     print('  %-28s %5.1f %%' % (k, 100 * n / max(total, 1)))
+print('(d) by piece:')
+for k, n in pieces.most_common():
+    print('  %-28s %5.1f %%' % (k, 100 * n / total))
+print('self:')
+for f, n in leaf.most_common(12):
+    print('  %5.1f %%  %s' % (100 * n / total, f[:150]))
 print('inclusive:')
 for f, n in incl.most_common(top):
     who = 'Slip' if SLIP.search(f) else 'front end' if KILN.search(f) else '-'
