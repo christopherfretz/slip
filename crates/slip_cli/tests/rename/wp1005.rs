@@ -790,7 +790,7 @@ fn wp1005_a_place_left_of_the_second_line_is_counted() {
     let t = case.tree("batch");
     let out = case.batch(&t);
     assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(out.value("state"), Some("verified_with_residue"), "{out:?}");
+    assert!(out.has_line("state verified_with_residue"), "{out:?}");
     let places = [
         "line 2: renamed 2 places; 0 written unjudged; 0 left",
         "line 3: renamed 2 places; 0 written unjudged; 1 left",
