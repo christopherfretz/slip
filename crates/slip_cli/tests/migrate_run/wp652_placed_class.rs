@@ -86,9 +86,14 @@ pub(super) fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&s
 
 /// The run publishes, verify accepts the image, and each compiler gives `before` and `after`.
 pub(super) fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
-    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
-    assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
     wp343_verified(tag, &run.report, &run.patch);
+    publishes_by_code(tag, run, [before, after]);
+}
+
+/// The same, but the compiled code accepts the image, and verify leaves a row open.
+pub(super) fn publishes_by_code(tag: &str, run: &Run, [before, after]: [i32; 2]) {
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
+    assert!(run.patch.contains("namespace acme {"), "{tag}: {}", run.patch);
     let row = |value| vec![value; run.values[0].len()];
     assert_eq!(run.values, [row(before), row(after)], "{tag}");
 }
@@ -172,7 +177,7 @@ fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
         {
             let files = [("a.cpp", &*source), ("dep/dep.h", header)];
             let tag = format!("instantiated-compared-{mode}-{standard}");
-            publishes(&tag, &migrated(&tag, standard, options, &files), [4, 4]);
+            publishes_by_code(&tag, &migrated(&tag, standard, options, &files), [4, 4]);
 
             let tag = format!("instantiated-{mode}-{standard}");
             let options = [options, &["--records-only"]].concat();

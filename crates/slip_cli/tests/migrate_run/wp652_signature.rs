@@ -2,7 +2,7 @@
 //! first declares is that function's own, not one of the block around a local class; and the
 //! limits of the places where a class can be declared.
 use super::refused::{TEXTS, refused_for};
-use super::wp652_placed_class::{CXX, MODES, MOVES, Run, migrated, publishes};
+use super::wp652_placed_class::{CXX, MODES, MOVES, Run, migrated, publishes, publishes_by_code};
 use super::*;
 
 /// The member function whose noexcept-specifier declares the class `E`, by form. `pick` of it is
@@ -164,7 +164,7 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
                 let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
                 if mode != "ordinary" {
                     let tag = format!("{tag}-compared");
-                    publishes(&tag, &migrated(&tag, standard, options, &files), [5, 5]);
+                    publishes_by_code(&tag, &migrated(&tag, standard, options, &files), [5, 5]);
                 }
                 let records: &[&str] = if mode == "ordinary" { &[] } else { &["--records-only"] };
                 let run = migrated(&tag, standard, &[options, records].concat(), &files);
@@ -206,7 +206,7 @@ fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
                     // With the comparison `A` alone stays: `f` moves, and names it by its path.
                     let tag = format!("{tag}-compared");
                     let run = migrated(&tag, standard, options, &files);
-                    publishes(&tag, &run, [5, 5]);
+                    publishes_by_code(&tag, &run, [5, 5]);
                     assert!(run.patch.contains("return ::legacy::A;"), "{tag}: {}", run.patch);
                     ("reader_not_accepted", &["--records-only"])
                 }

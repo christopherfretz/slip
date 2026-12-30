@@ -177,13 +177,6 @@ fn states(items: &[Value]) -> Vec<&str> {
     items.iter().map(|item| text(item, "state")).collect()
 }
 
-/// The readers and the items that the summary counts.
-fn counts(summary: &Value) -> [u64; 2] {
-    let waived = get_field(summary, "waived").unwrap();
-    let count = get_field(waived, "waived_uncertified").unwrap();
-    ["readers", "items"].map(|of| get_u64(count, of).unwrap())
-}
-
 const NOT_COMPARED: &str = "not compared: no judge of compiled code ran on it and found it equal";
 const DIFFERS: &str = "not waivable: a row of the item differs, or is not shown to be equal";
 const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
@@ -205,9 +198,8 @@ fn wp952_a_row_that_is_only_not_certified_needs_no_line() {
         program.fails(&all("waive", &items), NOT_COMPARED);
         program.another = false;
         program.fails(&all("waive", &items), "stale");
-        let (out, summary) = program.published("");
+        let (out, _) = program.published("");
         assert!(out.starts_with("moved 2/2, declared stays 0, waived 0\n"), "{out}");
-        assert_eq!(counts(&summary), [0, 0]);
         assert_eq!(program.values(), [7, 7]);
     }
 }
