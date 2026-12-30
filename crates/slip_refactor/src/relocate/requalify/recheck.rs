@@ -34,7 +34,7 @@ fn subject(error: DeclIdentityMoveError) -> Option<DeclId> {
         StayIsSpecialization, Unkeyable,
     };
     match error {
-        InvalidNamespacePath => None,
+        InvalidNamespacePath | DeclIdentityMoveError::UndecidedQualifier { .. } => None,
         InvalidSelection(d)
         | InvalidStay(d)
         | StayInUnnamedNamespace(d)
@@ -172,7 +172,12 @@ mod tests {
                 kind: DestinationCollisionKind::Redundant,
             },
             Error::DestinationInlineMismatch { incoming: d, existing: other },
-            Error::DestinationAmbiguous { incoming: d, scope: other },
+            Error::DestinationCollision {
+                incoming: d,
+                existing: other,
+                kind: DestinationCollisionKind::DifferentTargets,
+            },
+            Error::DestinationAmbiguous { incoming: d, scope: other, existing: other },
         ] {
             assert_eq!(subject(error), Some(d), "{error:?}");
         }

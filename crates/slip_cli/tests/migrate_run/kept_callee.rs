@@ -845,20 +845,20 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
     }
 }
 
-/// A known limit of the engine, not of this rule: `legacy` has a
-/// using-declaration of a function of a third namespace, a template names it as
-/// `legacy::isa`, and `acme` has that name too. In `same-using` the ladders keep
-/// the using-declaration back and move the rest. In `better-overload` it must stay:
-/// with all of the old root renamed by hand the program gives 1.
+/// `legacy` has a using-declaration of a function of a third namespace, a template names
+/// it as `legacy::isa`, and `acme` has that name too. Neither mode publishes anything, so
+/// the program keeps its value. In `better-overload` that is needed: with all of the old
+/// root renamed by hand the program gives 1.
 ///
-/// Old loop only: the ladders published the last three as well before WP-967. The
-/// front end refused the movement of the using-declaration, so it stayed. Now it
-/// moves with the rest. In `other-overload` and `better-overload` the call then
-/// finds two functions in place of one. That is another set, and it is refused as
-/// it has to be. In `same-directive` the set is the same, and the comparison
-/// refuses the namespace in front of the name, `legacy` before and `acme` after.
+/// The using-declaration moves with the rest. In `other-overload` and `better-overload`
+/// the call then finds two functions in place of one. That is another set, and it is
+/// refused as it has to be. In `same-using` and `same-directive` the set is the same, and
+/// the comparison refuses the namespace in front of the name, `legacy` before and `acme`
+/// after. The front end took no move of the using-declaration of `same-using` before
+/// WP-978, and that of the other three before WP-967. So the ladders kept it back and
+/// moved the rest.
 #[test]
-fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
+fn wp801_a_call_by_the_old_name_beside_two_using_declarations_publishes_nothing() {
     const OTHER: &str = "#pragma once\nnamespace other {";
     let _back_out = back_out::back_out();
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
@@ -871,7 +871,8 @@ fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
             .with("c.cpp", "int two() { return 5; }\n")
             .value(2)
     };
-    program("same-using", "using other::isa;").ends(ALL, [REFUSED, MOVED]);
+    // The ladders moved `Token` and `go`: old search only; not cured.
+    program("same-using", "using other::isa;").ends(ALL, [REFUSED; 2]);
     program("same-directive", "using namespace other;").ends(ALL, [REFUSED; 2]);
     let unlike = "template <class To> bool isa(int f) { return f == To::K; }";
     program("other-overload", unlike).ends(ALL, [REFUSED; 2]);
