@@ -147,8 +147,8 @@ int main() { return L::m::u0() + a() + n(); }\n";
 /// function that both files declare. No edit reaches `a.cpp` then, and its rows
 /// say nothing of the move (WP-623). That does not excuse `m.cpp`. There the
 /// moved `h(...)` is found by the argument's type and the kept `h(int)` is not,
-/// and the image that has them apart is refused too. The compiled code names `A`
-/// then (WP-863), so it stays as well, and `h(...)` moves alone. In the twin nothing is
+/// and the image that has them apart is refused too. So `A` and `h(...)` stay as
+/// well, and nothing moves. In the twin nothing is
 /// apart. An `asm` in `a.cpp` with a linkage name can say what no digest has, so
 /// that file is judged although no edit reaches it, and the run ends there. With
 /// another text (WP-921) it ends as the twin does. All this is with
@@ -178,11 +178,11 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
     let twin = m("", "legacy::h");
     let first = ["a.cpp: unverified: Indeterminate"];
     let kept = "unsupported local/closure-owner: all that a.cpp reads: legacy::h(int)";
-    let rest = "emitted: legacy::A";
+    let rest = "finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h(...)";
     let gcc = gcc("the image that has the overloads apart");
     for standard in ["c++20", "c++23"] {
         for (name, main, a, stop, stays) in [
-            ("apart", &apart, a(""), "refusal_free", &[kept, rest][..]),
+            ("apart", &apart, a(""), "base_verified", &[kept, rest][..]),
             ("twin", &twin, a(""), "refusal_free", &[kept]),
             ("asm", &twin, a("asm(\".globl _Zunused\");\n"), "rejected", &[kept]),
             ("asm-other", &twin, a("asm(\".globl unused_label\");\n"), "refusal_free", &[kept]),
@@ -208,12 +208,11 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
             }
             answered(&run.root, &run.summary, &first, stop, stays);
             assert!(matches!(overruled[..], [main] if main.ends_with("/a.cpp")), "{overruled:?}");
-            assert_eq!(run.side("movers").len(), 1);
+            assert_eq!(run.side("movers").len(), usize::from(name != "apart"));
             if name != "apart" {
                 continue;
             }
-            // The image that the second refusal is for, beside the published one.
-            fs::rename(run.root.join("image"), run.root.join("published")).unwrap();
+            // The image that the second refusal is for.
             let image = &rows(report(&run.summary), "blame")[1];
             let image = write_image(&run.root, get_str(image, "overlay").unwrap());
             let mut compilers = vec![oracle::oracle().link()];
