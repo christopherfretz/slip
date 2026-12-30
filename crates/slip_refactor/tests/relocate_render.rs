@@ -12400,6 +12400,21 @@ fn extracted_unnamed_units(fx: &Fixture) -> Vec<(Digest, u8)> {
     units
 }
 
+/// The files that scope an unnamed unit's id where that is not its opening's file, by
+/// name, one per recorded unit (`spec/landed/migrate/WP-988.md`).
+fn foreign_scopes(fx: &Fixture) -> Vec<String> {
+    let mut names = Vec::new();
+    for (blob, _) in fx.extracted.iter().flat_map(|obs| obs.blobs.values()) {
+        let Some(row) = blob.row(FACT_KIND_MEMBERS) else { continue };
+        for op in MembersFact::from_bytes(row).unwrap().openings {
+            names.extend(op.unnamed.into_iter().filter_map(|u| u.scope).map(|file| {
+                String::from_utf8(file.rsplit(|&c| c == b'/').next().unwrap().to_vec()).unwrap()
+            }));
+        }
+    }
+    names
+}
+
 /// Design 232r Q7 (TU-local identity): the same using-directive in the unnamed
 /// namespaces of two headers of one TU. Each copy is TU-local, so its unit id is
 /// `local_unit_key(key, file)` with its own file: two units, no collision, no Rule C
@@ -12661,12 +12676,13 @@ fn render_wp232r_du_cross_root_control_no_directive() {
     assert_eq!((staying, moving), (at(0), at(1)));
 }
 
-/// Review 232c MF 2 (design 232r §3.1): a TU-local directive written by an `#include`
-/// inside an unnamed namespace has its file (`inner.inc`), not the opening's (`x.h`);
-/// the unit id would be scoped by the wrong file, so the extract fails closed with
-/// `unit_unknown: unnamed_scope`. Kills "`unnamed_scopes_check` off" end to end.
+/// Review 232c MF 2, restated by WP-988: a TU-local directive written by an `#include`
+/// inside an unnamed namespace has its file (`inner.inc`), not the opening's (`x.h`). The
+/// extract failed closed here (`unit_unknown: unnamed_scope`), because the fold made the
+/// unit id with the opening's file. The unit now carries its file, so the id is the one
+/// the image is judged by, and the directive goes where the text of its opening goes.
 #[test]
-fn render_wp232r_tu_local_include_in_unnamed_fails_closed() {
+fn render_wp232r_tu_local_include_in_unnamed_keeps_its_own_file() {
     let u = "#pragma once\nnamespace ext { struct E { int e; }; }\n";
     let inc = "using namespace ::ext;\n";
     let x = "#pragma once\n#include \"u.h\"\n\
@@ -12675,12 +12691,16 @@ fn render_wp232r_tu_local_include_in_unnamed_fails_closed() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){{1}}.x.e + $(legacy::M){2}.m; }\n";
     let files = [("u.h", u), ("inner.inc", inc), ("x.h", x), ("m.cpp", m)];
-    let Err((_tree, _scratch, e)) =
-        Fixture::try_build("wp232r_tu_inc_unnamed", &files, &one("m.cpp"))
-    else {
-        panic!("expected the extract to fail closed with `unit_unknown: unnamed_scope`");
-    };
-    assert!(e.contains("unit_unknown: unnamed_scope"), "{e}");
+    for (name, policy, kept) in
+        [("wp232r_tu_inc_moves", "", 0), ("wp232r_tu_inc_stays", "stay legacy::S\n", 1)]
+    {
+        let r = run(name, &files, &one("m.cpp"), policy);
+        assert_eq!(r.stays("legacy::S"), kept == 1, "{}", r.summary());
+        assert_eq!(foreign_scopes(&r.fx), ["inner.inc"], "{name}");
+        let local = &r.out.stay_set.local_kept;
+        assert_eq!(local.len(), kept, "{local:?}");
+        assert!(local.iter().all(|unit| unit.file.ends_with(b"/inner.inc")), "{local:?}");
+    }
 }
 
 /// Review 232c N 2, Kiln WP-4009 (sema; #1075 `9ba2e8364`): `friend class Y;` inside

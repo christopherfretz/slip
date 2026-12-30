@@ -407,9 +407,23 @@ pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut 
             | bit(ExprFlags::DEPENDENT_CALLEE_LOOKUP),
         Cause::Unaccounted("ExprNode/CallExpr.bits"),
     );
-    out.push(Item::Flags(call_flags(w, e)));
+    let callee = ExprId::try_new(n.a).filter(|&c| crate::gpat::callee_form(w.ast, c).is_some());
+    out.push(match callee {
+        Some(callee) => Item::CallFlags(call_flags(w, e), e, callee),
+        None => Item::Flags(call_flags(w, e)),
+    });
     child(out, n.a, Cause::Unaccounted("ExprNode/CallExpr.a"));
     child_list(w, s, out, n.b, Cause::Unaccounted("ExprNode/CallExpr.b"));
+}
+
+/// Stands in `stream'` for a `bool` or a presence bit that says how a callee is
+/// written (`spec/digest.md` §8.1, WP-973): the strict stream has 0 or 1 there.
+pub(crate) const FORM_LEFT_OUT: u8 = 2;
+
+/// Stands in `stream'` for the flags `f` of a call: only the first bit is no
+/// part of the callee's form. The strict stream has no fourth bit.
+pub(crate) fn call_mark(ast: &slip_kiln::kiln::ast::Ast, call: ExprId) -> u8 {
+    8 | u8::from(ast.exprs.get(call).has(ExprFlags::ASSUME_IGNORED))
 }
 
 /// ABI participation and ADL open at instantiation are separate Kiln facts.

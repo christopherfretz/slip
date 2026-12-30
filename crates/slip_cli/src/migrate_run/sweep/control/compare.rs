@@ -555,7 +555,7 @@ impl Engine<'_, '_> {
                     add(rows::diagnostic(d, overlay), is, detail, &mut { at });
                 }
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
-                    let at = blame.finding_sites.get(&(id, i)).into_iter();
+                    let at = blame.finding_sites.get(&(id, i)).into_iter().flatten();
                     let is = RowId::finding(id, "finding", f, overlay);
                     let is = (is, Some(About::finding(i, f, overlay)));
                     add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });

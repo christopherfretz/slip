@@ -2749,6 +2749,20 @@ pair of `D` is marked, and only if no site refuses for another reason: a set wit
 string. A run that compares compiled code may ask it about the reader then
 (`spec/landed/migrate/WP-799.md` §1).
 
+**The form of a callee** (WP-973; `digest.md` §8.1). A site at the callee of a dependent call has
+the form of the callee, which the relaxed digests have not. If it is bare in one image and
+written with a path in the other, the site never passes. It refuses like the classes of the
+elements, so that the row is marked sets-only and stays `changed`, if all of these hold:
+- both images found the same at the definition: the payloads are equal, the set is not empty and each
+  element has a key;
+- each payload is the one of its elements, `keep` is not set, and a namespace rule is used.
+
+The row is `lost` if the image after the edit has the path, since the arguments add nothing there,
+and else `gained`. Any other difference of the form refuses the row for good: a path in both images
+with another spelling or another set, and a form in one image alone. The selections of the
+instantiations are in the relaxed digests as for every set site. An instantiation that selects another
+function makes them unequal, wherever it is needed, and the row is not marked.
+
 A pair of `V` is never marked. Where only the classes of the elements, or a
 statement site that differs, refuse one, its row is a `derived_changed` like any
 other (counted in `.refused.site`), and its key is **not** in
@@ -4901,6 +4915,9 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trusted after the unwind), so the image's remaining wanted units have no
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
+- A call whose callee takes its function from a set (`digest.md` §8.1, "The form of a callee") has
+  the mark of the callee's name also before its flags, which say whether the arguments can add
+  to the set. So the site of a callee that got a path is the name and not the call (WP-973).
 - A content-keyed unit and the order unit have the first mark only.
 - A nominee unit (`digest-kinds.md` §11.12) is traced at its declaration.
 - An operand unit (`digest.md` §2.4) is traced as its parent's stream
