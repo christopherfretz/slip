@@ -883,3 +883,61 @@ fn wp222_oracle_own_g_rebuilt_root_and_fragment() {
 }
 
 use common::case_scratch;
+
+/// Every ownership entry of `source`, once: its name, `is_unit`, and the name of `unit`.
+fn unit_entries(name: &str, source: &str) -> Vec<(String, bool, Option<String>)> {
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &[("m.cpp", source.as_bytes())]).unwrap();
+    let owned = vec![tree.root().to_string_lossy().into_owned().into_bytes()];
+    let own = Ownership { owned, readonly: Vec::new(), rebuilt: Vec::new() };
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    check_clang(tree.root(), "m.cpp", name);
+    let (_, facts, oracle) = extract_with_oracle(&tree, "m.cpp", &rule, &own);
+    wp222_oracle::assert_clean(name, &oracle);
+    let entries: Vec<_> = facts
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(slip_model::migrate::FACT_KIND_OWNERSHIP))
+        .map(|row| slip_model::migrate::OwnershipFact::from_bytes(row).unwrap())
+        .flat_map(|fact| fact.entities.into_iter().chain(fact.local))
+        .collect();
+    let names: BTreeMap<_, _> = entries.iter().map(|e| (e.key, e.name.clone())).collect();
+    let label = |key: Digest| names.get(&key).cloned().unwrap_or_else(|| key.to_string());
+    let mut found: Vec<_> =
+        entries.iter().map(|e| (e.name.clone(), e.is_unit, e.unit.map(label))).collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// WP-993: a deduction guide that the front end made is no unit of its own. Its unit is
+/// the template that it deduces. A guide that the source writes is a unit.
+#[test]
+fn a_made_guide_goes_with_its_template() {
+    const CLASS: &str = "template <class S> concept Sink = requires(S s) { s.put(1); };\n\
+        template <Sink S> struct Writer { S& s; explicit Writer(S& to) : s(to) {} };\n";
+    const ALIAS: &str = "template <Sink S> using Alias = Writer<S>;\n";
+    const WRITTEN: &str = "template <Sink S> Writer(S&, int) -> Writer<S>;\n";
+    let guide = |of: &str| format!("legacy::<deduction guide for {of}>");
+    let with = |of: &str| (guide(of), false, Some(format!("legacy::{of}")));
+    let own = (guide("Writer"), true, None);
+    for (name, more, used, expected) in [
+        ("class", "", "Writer", vec![with("Writer")]),
+        ("alias", ALIAS, "Alias", vec![with("Alias")]),
+        ("written-beside", WRITTEN, "Writer", vec![with("Writer"), own]),
+        ("unconstrained", "", "Writer", vec![]),
+    ] {
+        let class = if name == "unconstrained" {
+            CLASS.replace("<Sink S>", "<class S>")
+        } else {
+            CLASS.into()
+        };
+        let source = format!(
+            "namespace legacy {{\n{class}{more}}}\nstruct Counter {{ void put(int); }};\n\
+             void use(Counter& c) {{ legacy::{used} w(c); }}\n"
+        );
+        let mut entries = unit_entries(&format!("o993_{name}"), &source);
+        entries.retain(|(name, ..)| name.contains("deduction guide"));
+        assert_eq!(entries, expected, "{name}");
+    }
+}

@@ -3868,6 +3868,8 @@ mod look_past;
 mod look_past_keys;
 #[path = "migrate_run/macro_written_unit.rs"]
 mod macro_written_unit;
+#[path = "migrate_run/made_guide_unit.rs"]
+mod made_guide_unit;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
 #[path = "migrate_run/openings_not_written.rs"]

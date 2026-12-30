@@ -4150,7 +4150,8 @@ fn build_declared_with_repairs(
     let verify_rule = MigrateRule { from: rule.to.clone(), to: rule.from.clone() }.to_key_rule();
     let rules = RuleTable::new(vec![verify_rule.clone()])
         .map_err(|e| Failure::Input(format!("migrate run: declared rule: {e}")))?;
-    let kept = crate::declare::cover_records::kept(store, survey, &stayers, &rules)?;
+    let owners = &fold_out.member_owners;
+    let kept = crate::declare::cover_records::kept(store, survey, &stayers, owners, &rules)?;
     let decl =
         Declared::new(vec![verify_rule], Vec::new(), created.iter().copied().collect(), Vec::new())
             .and_then(|d| d.with_kept(kept))
