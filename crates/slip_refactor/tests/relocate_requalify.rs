@@ -3682,6 +3682,82 @@ fn rq_row_class_x_macro_mid_qualifier() {
     assert_eq!(s.sites.len(), 2, "{d}");
 }
 
+/// The read-only header of the WP-1034 rows: `legacy::vend` stays.
+const MACRO_LAST: &str = "namespace legacy { namespace vend { enum Id { real_id = 1, other_id = 2 }; inline int make(int x) { return x; } } }\n#define ALIAS_ID other_id\n#define MAKE(x) make(x)\n";
+
+/// One unit in `legacy::proj` beside [`MACRO_LAST`], with `line` on its line 3.
+fn macro_last(name: &str, line: &str) -> Seen {
+    let main =
+        format!("#include \"dep/vend.h\"\nnamespace legacy {{ namespace proj {{\n{line}\n}} }}\n");
+    one(name, &[("dep/vend.h", MACRO_LAST), ("a.cpp", &main)], Some("dep"), "")
+}
+
+/// WP-1034 (`spec/migrate.md` §11.3 X, `spec/landed/migrate/WP-1034.md` §1): the qualifier is
+/// file text and an object-like macro after its `::` spells the last name. The site is the
+/// qualifier, which gets the path that it gets before a last name of the file (the control,
+/// `vend::real_id`); the macro's use is not edited.
+#[test]
+fn rq_macro_last_name_object_like() {
+    let s = macro_last(
+        "rq-macro-last-object",
+        "inline int f() { return vend::real_id; }\ninline int g() { return vend::ALIAS_ID; }",
+    );
+    let d = dump(&s);
+    let real = s.claim("a.cpp", "vend::real_id");
+    assert_eq!((real.stance, &real.image[..]), (Stance::Replace, "::legacy::vend::real_id"), "{d}");
+    let alias = s.claim("a.cpp", "vend");
+    assert_eq!((alias.stance, &alias.image[..]), (Stance::Replace, "::legacy::vend"), "{d}");
+    assert_eq!((alias.tiers, real.tiers), (tiers::T0, tiers::T0), "{d}");
+}
+
+/// The same with a function-like macro: `vend::MAKE(1)`.
+#[test]
+fn rq_macro_last_name_function_like() {
+    let s = macro_last("rq-macro-last-function", "inline int g() { return vend::MAKE(1); }");
+    let made = s.claim("a.cpp", "vend");
+    let want = (Stance::Replace, "::legacy::vend", tiers::T0);
+    assert_eq!((made.stance, &made.image[..], made.tiers), want, "{}", dump(&s));
+}
+
+/// WP-1034 §1: a qualifier that names a namespace that moves gets the spelling of the
+/// destination, led by `::` when it was, as before a last name of the file.
+#[test]
+fn rq_macro_last_name_in_a_namespace_that_moves() {
+    let s = one(
+        "rq-macro-last-moves",
+        &[(
+            "a.cpp",
+            "#define LAST value\nnamespace legacy { namespace proj { inline int value = 1; } }\nint a() { return legacy::proj::LAST; }\nint b() { return ::legacy::proj::LAST; }\nint c() { return legacy::proj::value; }\n",
+        )],
+        None,
+        "",
+    );
+    let d = dump(&s);
+    for (text, image) in [
+        ("legacy::proj", "acme::proj"),
+        ("::legacy::proj", "::acme::proj"),
+        ("legacy::proj::value", "acme::proj::value"),
+    ] {
+        let claim = s.claim("a.cpp", text);
+        assert_eq!((claim.stance, &claim.image[..]), (Stance::Replace, image), "{d}");
+    }
+}
+
+/// WP-1034 §2: no site when the `::` is not the file's (`vend LAST` with
+/// `#define LAST ::other_id`), when a macro spells the qualifier, and when the whole name is in
+/// the argument of a macro. Nothing of any of them is edited.
+#[test]
+fn rq_macro_last_name_without_a_qualifier_of_the_file() {
+    let s = macro_last(
+        "rq-macro-last-none",
+        "#define LAST ::other_id\n#define SPACE vend\n#define WHOLE(x) (x)\ninline int a() { return vend LAST; }\ninline int b() { return SPACE::ALIAS_ID; }\ninline int c() { return WHOLE(vend::ALIAS_ID); }",
+    );
+    let d = dump(&s);
+    assert!(s.sites.is_empty(), "{d}");
+    let replaced = s.claims().iter().filter(|c| c.stance == Stance::Replace && c.text != "legacy");
+    assert_eq!(replaced.count(), 0, "{:#?}", s.claims());
+}
+
 /// WP-248 re-check e N2 (E12): H skips implicit and invalid members
 /// (`is_synthetic_or_invalid`, §11.2). A class template argument deduction in a
 /// root renamed whole (`Case::whole`; π `M`) whose `Box` stays (σ `S`): one violation, `Box`'s.
