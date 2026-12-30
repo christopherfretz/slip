@@ -146,6 +146,9 @@ pub enum TargetKind {
     /// [`TargetKind::Any`] and [`TargetKind::Class`]: what the command line
     /// asks for without `--kind`, since WP-944.
     AnyWithClass = 4,
+    /// A named namespace (WP-998). Asked for by its own word alone: no other
+    /// value takes in a namespace.
+    Namespace = 5,
 }
 
 /// What a rename does with dependent names (`spec/edits.md` §3, §9.4).

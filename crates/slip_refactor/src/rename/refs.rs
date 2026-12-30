@@ -45,12 +45,14 @@ enum Action {
 /// The role × target kind table (`spec/edits.md` §9.3, WP-149 item 1).
 /// Every `written::Role` is matched explicitly with no wildcard so a role
 /// Kiln adds cannot compile undecided.
-/// `classes`: the request's kind allows a class (`Ctx::asks_for_classes`).
-fn action(role: Role, kind: Option<KeyKind>, classes: bool) -> Action {
+/// `classes`, `namespaces`: the request's kind allows one
+/// (`Ctx::asks_for_classes`, `Ctx::asks_for_namespaces`).
+fn action(role: Role, kind: Option<KeyKind>, classes: bool, namespaces: bool) -> Action {
     let is_function = matches!(kind, Some(KeyKind::Function | KeyKind::FunctionTemplate));
     let is_variable = matches!(kind, Some(KeyKind::Variable | KeyKind::VariableTemplate));
     let is_template = matches!(kind, Some(KeyKind::FunctionTemplate | KeyKind::VariableTemplate));
     let is_class = classes && kind == Some(KeyKind::Class);
+    let is_namespace = namespaces && kind == Some(KeyKind::Namespace);
     let edit = |served: bool| if served { Action::Edit } else { Action::Refuse };
     match role {
         // A class: `p->~T()` (`member`), `struct N::T {}` (`redecl`).
@@ -59,20 +61,21 @@ fn action(role: Role, kind: Option<KeyKind>, classes: bool) -> Action {
         }
         Role::Template => edit(is_template),
         Role::Elaborated => edit(is_function || is_class),
+        // A qualifier names a class (WP-944) or a namespace (WP-998).
+        Role::Nns => edit(is_class || is_namespace),
         // The roles a class alone is named in (WP-944).
-        Role::Type | Role::Nns | Role::Base | Role::MemInit => edit(is_class),
+        Role::Type | Role::Base | Role::MemInit => edit(is_class),
+        // The roles a namespace alone is named in (WP-998): the nominated
+        // namespace of a directive, the target of an alias.
+        Role::UsingDirective | Role::NamespaceAlias => edit(is_namespace),
         Role::UsingDecl => Action::UsingDecl,
-        // Not served: §9.1 does not allow namespaces, fields, concepts,
+        // Not served: §9.1 does not allow fields, concepts,
         // labels or operators yet; `Operator` and `UdSuffix` are also left
         // out at `written::left_out`, WP-163; `Label` is a local entity from
         // Kiln WP-3688, WP-191).
-        Role::UsingDirective
-        | Role::NamespaceAlias
-        | Role::Concept
-        | Role::Designator
-        | Role::Operator
-        | Role::UdSuffix
-        | Role::Label => Action::Refuse,
+        Role::Concept | Role::Designator | Role::Operator | Role::UdSuffix | Role::Label => {
+            Action::Refuse
+        }
     }
 }
 
@@ -83,6 +86,7 @@ fn span_key(s: Span) -> (u32, u32) {
 /// Claims `hits`, the references `target::seeds` kept.
 pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
     let classes = ctx.asks_for_classes();
+    let namespaces = ctx.asks_for_namespaces();
     let ast = ctx.unit.ast();
     let using_spans: HashSet<(u32, u32)> = ctx
         .named
@@ -135,7 +139,7 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
         };
         // `using B::B;` names the class, and no overload set: no follower
         // row serves it, the reference does (WP-944).
-        let action = match action(r.role, kind, classes) {
+        let action = match action(r.role, kind, classes, namespaces) {
             Action::UsingDecl if classes && kind == Some(KeyKind::Class) => Action::Edit,
             a => a,
         };
@@ -189,6 +193,7 @@ mod tests {
     ///   unreachable: Kiln never records `Role::Elaborated` for a variable.
     #[test]
     fn wp149_role_table_covers_every_kiln_role() {
+        let action = |role, kind, classes| action(role, kind, classes, false);
         let fn_kinds = [KeyKind::Function, KeyKind::FunctionTemplate];
         let var_kinds = [KeyKind::Variable, KeyKind::VariableTemplate];
         let other_kinds = [
@@ -278,6 +283,21 @@ mod tests {
         }
     }
 
+    /// WP-998: the roles a namespace is edited in, and every other refused;
+    /// under a request of another kind, every one refused as before.
+    #[test]
+    fn wp998_role_table_of_a_namespace() {
+        for role in Role::ALL {
+            let edited = matches!(role, Role::Nns | Role::UsingDirective | Role::NamespaceAlias);
+            let old = if role == Role::UsingDecl { Action::UsingDecl } else { Action::Refuse };
+            let new = if edited { Action::Edit } else { old };
+            assert_eq!(action(role, Some(KeyKind::Namespace), false, true), new, "{role:?}");
+            assert_eq!(action(role, Some(KeyKind::Namespace), true, false), old, "{role:?}");
+            // An alias is another entity, and so is everything else.
+            assert_eq!(action(role, Some(KeyKind::NamespaceAlias), false, true), old, "{role:?}");
+        }
+    }
+
     /// WP-944: the roles a class is edited in, and every other refused; under
     /// a request of an older kind, every one refused as before.
     #[test]
@@ -301,8 +321,8 @@ mod tests {
             } else {
                 (Action::Refuse, Action::Refuse)
             };
-            assert_eq!(action(role, Some(KeyKind::Class), true), new, "{role:?}");
-            assert_eq!(action(role, Some(KeyKind::Class), false), old, "{role:?}");
+            assert_eq!(action(role, Some(KeyKind::Class), true, false), new, "{role:?}");
+            assert_eq!(action(role, Some(KeyKind::Class), false, false), old, "{role:?}");
         }
     }
 
