@@ -182,6 +182,19 @@ pub(super) fn by_rule(refused: impl Iterator<Item = (Digest, String, Refused, bo
     Accepted { spelled_text: accepted.collect(), ..Accepted::default() }
 }
 
+/// The class of the texts for which `reader` is accepted, whatever is said of the others:
+/// without a line, or by `line`. `alone`: nothing but these texts speaks against it.
+pub(super) fn class_of(
+    reader: Digest,
+    said: &Refused,
+    alone: bool,
+    line: Option<&ClassWaiver>,
+) -> Option<TextClass> {
+    let classes = [Some(TextClass::Spelled), line.map(|_| TextClass::Name)];
+    let is = |class: &TextClass| Waived::by_class(reader, said, *class, alone).is_some();
+    classes.into_iter().flatten().find(is)
+}
+
 #[derive(Clone, Debug)]
 struct Item {
     id: String,

@@ -418,3 +418,20 @@ fn wp990_known_limit_a_comparison_of_the_text_that_the_compiler_computes() {
         }
     }
 }
+
+/// §2: a reader that the line accepts beside findings is told with its rows, and counted as
+/// accepted on the front end's reading, also where another reader holds the image back
+/// (WP-984 §3). Verify cannot decide the first program and refuses the second.
+#[test]
+fn wp984_a_reader_of_the_line_beside_findings_is_told_in_a_held_image() {
+    for program in PROGRAMS {
+        let more = &[("n.cpp", wp984::COLUMN)];
+        let of = Of { policy: LINE, more, ..mode(&ONLY) };
+        let ended = program.run("c++20", ("held", NAMED.1), of);
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
+        let [(main, told)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
+        assert_eq!((*main, told.iter().eq(program.rows)), ("m.cpp", true), "{told:?}");
+        assert_eq!(ended.count("decided_by_digest_over_records"), Some(1), "{}", ended.out);
+        assert_eq!(ended.count("front_end_reading_only"), Some(1), "{}", ended.out);
+    }
+}
