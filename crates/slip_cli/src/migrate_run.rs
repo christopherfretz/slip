@@ -1185,6 +1185,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         let _ = fs::remove_dir_all(&sites_dir);
+        if let Some(offers) = &judge_offers {
+            let _ = writeln!(err, "slip: {}", offers.held());
+        }
 
         // A unit that nothing in the plan writes stays, and the rest is planned
         // again. They are movers, so this ends.

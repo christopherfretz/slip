@@ -245,7 +245,56 @@ pub(super) struct Offers {
     next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
 }
 
+/// What [`Offers`] holds, counted and in bytes ([`Offers::held`]). The bytes are
+/// those the values ask for: no slack of a map node or of the allocator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Held {
+    pub sites: u64,
+    /// Pairs of a site and a reader.
+    pub offers: u64,
+    /// Bodies held. Two equal ones count twice where each has its own copy.
+    pub bodies: u64,
+    /// The rows that lead from a site and a reader to a body.
+    pub row_bytes: u64,
+    pub path_bytes: u64,
+    pub candidate_bytes: u64,
+    pub replacement_bytes: u64,
+}
+
+impl std::fmt::Display for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { sites, offers, bodies, .. } = self;
+        write!(f, "judge offers: {offers} at {sites} sites, {bodies} bodies; bytes: ")?;
+        let (rows, paths) = (self.row_bytes, self.path_bytes);
+        write!(f, "rows {rows}, paths {paths}, candidates {}, ", self.candidate_bytes)?;
+        write!(f, "replacements {}", self.replacement_bytes)
+    }
+}
+
+fn bytes_of<T>(n: usize) -> u64 {
+    (n * size_of::<T>()) as u64
+}
+
 impl Offers {
+    pub fn held(&self) -> Held {
+        let mut held = Held { sites: self.by_site.len() as u64, ..Held::default() };
+        let path = |site: &Site| site.file.path.capacity() as u64;
+        held.path_bytes += self.by_site.keys().map(path).sum::<u64>();
+        held.path_bytes += self.arguments.iter().map(|(site, _)| path(site)).sum::<u64>();
+        held.path_bytes += self.next.keys().map(path).sum::<u64>();
+        for readers in self.by_site.values() {
+            held.offers += readers.len() as u64;
+            held.row_bytes += bytes_of::<(Digest, Offer)>(readers.len());
+            for offer in readers.values() {
+                held.bodies += 1;
+                held.path_bytes += path(&offer.site);
+                held.candidate_bytes += bytes_of::<Candidate>(offer.candidates.capacity());
+                held.replacement_bytes += replacement_bytes(&offer.candidates);
+            }
+        }
+        held
+    }
+
     pub fn add_readers(&mut self, observers: &[super::UnitTrack]) {
         for observer in observers {
             for path in &observer.inputs {
@@ -586,6 +635,14 @@ pub(super) struct Joined<'a> {
     pub rung: JudgeRung,
     pub action: &'a JudgeAction,
     pub readings: BTreeMap<Digest, &'a Candidate>,
+}
+
+fn replacement_bytes(candidates: &[Candidate]) -> u64 {
+    let texts = candidates.iter().map(|candidate| match &candidate.action {
+        JudgeAction::Keep => 0,
+        JudgeAction::Replace(text) => text.capacity() as u64,
+    });
+    texts.sum()
 }
 
 /// Choose from the intersection of the complete set of reader offers.
