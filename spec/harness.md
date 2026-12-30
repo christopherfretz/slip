@@ -1384,7 +1384,8 @@ A `post/` file equal to its `pre/` file (bytes and mode), or with no
 is `verified` or `verified_by_outcome`, or `verified_with_residue` with
 `allow: residue` or `allow: errors` (a result of these states permits
 writing only so, and one by outcome that has a reason needs the `allow` line
-too, `spec/edits.md` §8.5). A test that may write has a `post/` holding at least one file, or
+too, `spec/edits.md` §8.5; a `rename` in a whole run writes with residue
+without the option, so the test of its refusal runs with `--strict-residue`). A test that may write has a `post/` holding at least one file, or
 says `post: none` (its run writes nothing, and the expected post-image is
 `pre/`); either is required, and both are an error. `post: none` is
 checked again against the run's record (§6.3 step 4): it is for a result

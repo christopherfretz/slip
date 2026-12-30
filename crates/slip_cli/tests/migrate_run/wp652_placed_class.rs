@@ -157,8 +157,9 @@ fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
 
 /// LIMIT, to turn when the front end lists the classes of an instantiated body. `other::o` is
 /// instantiated here, so its definition uses a `Y` that no list has. It stays indeterminate,
-/// `undeclared_local`, the engine and the site ladders publish nothing, and the program is as
-/// it was. The template itself has a digest (the test before this one).
+/// `undeclared_local`. By the records alone the engine and the site ladders publish nothing, and
+/// the program is as it was. The comparison finds the same code, and then both publish. The
+/// template itself has a digest (the test before this one).
 #[test]
 fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
     let _back_out = back_out::back_out();
@@ -169,9 +170,13 @@ fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
         for (mode, options, stop) in
             [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, "reader_not_accepted")]
         {
+            let files = [("a.cpp", &*source), ("dep/dep.h", header)];
+            let tag = format!("instantiated-compared-{mode}-{standard}");
+            publishes(&tag, &migrated(&tag, standard, options, &files), [4, 4]);
+
             let tag = format!("instantiated-{mode}-{standard}");
-            let run =
-                migrated(&tag, standard, options, &[("a.cpp", &source), ("dep/dep.h", header)]);
+            let options = [options, &["--records-only"]].concat();
+            let run = migrated(&tag, standard, &options, &files);
             assert_eq!(get_str(&run.summary, "stop_reason"), Some(stop), "{tag}");
             assert_eq!(run.patch, "", "{tag}");
             assert!(

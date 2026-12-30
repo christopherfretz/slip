@@ -9,7 +9,7 @@ use super::wp571_split::{
 use super::wp584_compilers::code_at;
 use super::wp584_operators::judged_image;
 use super::wp636_stays::{
-    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, stays,
+    Then, answered, bounded, first_answer, first_answer_of, first_search, parts, same_value, stays,
 };
 use super::*;
 
@@ -364,7 +364,7 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
             let written: Vec<_> =
                 run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
             assert_eq!(written, ["+#define OPEN namespace acme"], "{tag}");
-            wp636_stays::same_value(standard, &run.root, &run.summary, 0);
+            same_value(standard, &run.root, &run.summary, 0);
         }
     }
 }
@@ -530,7 +530,7 @@ fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
     let [reader] = rows(refused, "readers") else { panic!("{refused:?}") };
     let reason = get_field(reader, "reason").unwrap();
     let reason = ["reason", "detail"].map(|key| get_str(reason, key));
-    assert_eq!(reason, [Some("undecided"), None]);
+    assert_eq!(reason, [Some("finding"), None]);
 }
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
@@ -716,17 +716,41 @@ const LATER: &str = "namespace legacy { inline int f(A) { return 9; } }\n";
 const STAY: &str = "stay legacy::call\nstay legacy::A\n";
 
 fn lookup(rounds: u64, name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
+    lookup_with(rounds, name, parts, dep, policy, JUDGED)
+}
+
+fn lookup_with(
+    rounds: u64,
+    name: &str,
+    parts: &[&str],
+    dep: &str,
+    policy: &str,
+    options: &[&str],
+) -> Run {
     let main = format!(
         "#include \"dep/dep.h\"\n{TYPE}{}int main() {{ return legacy::call(legacy::A{{}}); }}\n",
         parts.concat()
     );
     let tag = format!("wp584-lookup-{name}");
-    migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], policy, JUDGED, None)
+    migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], policy, options, None)
 }
 
 /// The first answer of such a run. In the end every mover of the file stays.
 fn lost_lookup(name: &str, text: &[&str], dep: &str, policy: &str, stays: &str) -> Run {
-    let run = |rounds, mark: &str| lookup(rounds, &format!("{name}-{mark}"), text, dep, policy);
+    lost_lookup_with(name, text, dep, policy, stays, JUDGED)
+}
+
+fn lost_lookup_with(
+    name: &str,
+    text: &[&str],
+    dep: &str,
+    policy: &str,
+    stays: &str,
+    options: &[&str],
+) -> Run {
+    let run = |rounds, mark: &str| {
+        lookup_with(rounds, &format!("{name}-{mark}"), text, dep, policy, options)
+    };
     first_answer("c++23", &Then { stop: "base_verified", stays: &[stays], value: 9 }, parts, run)
 }
 
@@ -753,19 +777,27 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
 }
 
-/// A STATED LIMIT, not wanted behaviour. Both programs have a right image,
-/// which returns 9 as they do. It needs a `using` declaration that lets the
+/// A STATED LIMIT, not wanted behaviour. The second program has a right image,
+/// which returns 9 as it does. It needs a `using` declaration that lets the
 /// kept call find the moved template. The ladder loop adds one as a repair.
 /// The control only chooses among the steps of the sites, and has none here.
+/// In the first the kept call still finds the overload through its argument:
+/// the records alone reject that too, and the compiled code is the same.
 #[test]
 fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
     let _back_out = back_out::back_out();
-    let run = lost_lookup(
+    let type_moves = [GENERIC, CALL, LATER];
+    let run = lookup(5, "type-moves-compared", &type_moves, "", "stay legacy::call\n");
+    assert_eq!(get_str(control(&run.summary), "stop"), Some("published"), "{}", run.patch);
+    assert!(run.patch.contains("return legacy::call(acme::A{});"), "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 9);
+    let run = lost_lookup_with(
         "type-moves",
-        &[GENERIC, CALL, LATER],
+        &type_moves,
         "",
         "stay legacy::call\n",
         "finding: Changed: all of m.cpp: legacy::A; legacy::f; legacy::f(legacy::A)",
+        &[JUDGED, &["--records-only"]].concat(),
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");

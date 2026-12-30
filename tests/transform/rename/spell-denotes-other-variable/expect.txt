@@ -22,5 +22,6 @@ spellings: passed 0, failed 1
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
+renamed 2 places; 0 written unjudged; 0 left
 finding changed a::u(): 1 observer(s), first a.cpp: a.cpp:5:10
 spelling denotes_other: a.cpp:5:10: meant 838b73fc914591bf, found w (1 observer(s))

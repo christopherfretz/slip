@@ -32,7 +32,7 @@ fn program<'a>(root: &'a Path, standard: &'a str, digest: &'a str, main: &str) -
         main: main.to_owned(),
         files: vec![("dep/lib.h", LIB.to_owned())],
         options: vec![DIGEST, digest],
-        held: false,
+        missing: false,
         compiler: Rc::new(clang()),
     }
 }
@@ -183,7 +183,7 @@ fn wp963_every_row_of_every_reader_is_told() {
 }
 
 /// Verify cannot decide a row of the reader. The digest could accept it, and so can the
-/// line. With `--hold-unseen-rows` neither can.
+/// line. With a command of the database left out neither can.
 #[test]
 fn wp963_a_reader_that_verify_leaves_open_is_accepted_where_a_digest_is() {
     for digest in MODES {
@@ -199,7 +199,7 @@ fn wp963_a_reader_that_verify_leaves_open_is_accepted_where_a_digest_is() {
         let (_, summary) = program.published(LINE);
         assert_eq!(waived(&summary).0, [1, 1]);
         assert_eq!(program.values(), [7, 7]);
-        program.held = true;
+        program.missing = true;
         let items = program.refused(LINE);
         assert!(items.iter().all(|item| what(item) != CLASS), "{items:?}");
         assert!(states(&items).iter().all(|state| *state == "open"), "{items:?}");

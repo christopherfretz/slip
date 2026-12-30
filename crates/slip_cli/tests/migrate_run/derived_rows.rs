@@ -583,24 +583,33 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
     all
 }
 
-/// The options of the judged engine for the fixture `tag`. It goes by the rows alone,
-/// but for a program of these fixtures the comparison of the compiled code names what
-/// stays, and the rest is published (WP-799).
+/// The options of the site ladders for the fixture `tag`. They go by the rows alone, but
+/// where the comparison of the compiled code has to list the texts.
+fn ladders(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "documented" => &["--site-ladders", "--judge-rounds", "20"],
+        _ => &["--site-ladders", "--judge-rounds", "20", "--records-only"],
+    }
+}
+
+/// The same of the judged engine. For a program of three more fixtures the comparison
+/// names what stays, and the rest is published (WP-799).
 fn engine(tag: &str) -> &'static [&'static str] {
     match tag {
-        "library" | "entity" | "one-image" => &["--judged-control"],
+        "documented" | "library" | "entity" | "one-image" => &["--judged-control"],
         _ => &["--judged-control", "--records-only"],
     }
 }
 
 /// Runs the programs of `fixture` as one migration in the ordinary mode, one
-/// with site ladders and one with the judged engine, the last two by the rows
-/// alone (`--records-only`), and compares each program's own result with what
-/// its first line says, which must be `right` for this fixture. Where readers stop the run with site ladders or with the
-/// engine, their programs are held, or kept if the gate gave the reader up, as
-/// the summary says; the others are run again without them. The program `control_<...>` of a fixture moves and is right:
-/// it shows that the run published, so that nothing of another program is a
-/// result.
+/// with site ladders and one with the judged engine, the last two as [`ladders`]
+/// and [`engine`] say, and compares each program's own result with what its
+/// first line says, which must be `right` for this fixture. Where readers stop
+/// the run with site ladders or with the engine, their programs are held, or
+/// kept if the gate gave the reader up, as the summary says; the others are run
+/// again without them. The program `control_<...>` of a fixture moves and is
+/// right: it shows that the run published, so that nothing of another program is
+/// a result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
     check_with(tag, &programs, &at_one_standard(&programs), right);
@@ -666,8 +675,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let flags = ["--site-ladders", "--judge-rounds", "20", "--records-only"];
-        let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
+        let run = Run::new(root.join(format!("ladders-{again}")), &left, ladders(tag));
         if again == 0 {
             for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
                 assert_eq!(exit, Some(p.before), "{tag}: {} before, {}", p.name, p.standard);

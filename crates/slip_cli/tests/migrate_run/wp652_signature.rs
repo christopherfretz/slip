@@ -146,9 +146,9 @@ fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_ru
 
 /// LIMIT: a friend declaration in a local class declares the class of the block first, and no
 /// list has it. The function stays indeterminate, also where the class is named again behind
-/// it. The engine and the site ladders publish nothing. The ordinary mode keeps the function,
-/// since what the two images recorded differs, and publishes 5, not verified. The ends are
-/// those without the digest of this unit.
+/// it. By the records alone the engine and the site ladders publish nothing. The comparison finds
+/// the same code, and then both publish. The ordinary mode keeps the function,
+/// since what the two images recorded differs, and publishes 5, not verified.
 #[test]
 fn wp652_limit_a_class_that_a_friend_declares_first() {
     let _back_out = back_out::back_out();
@@ -162,7 +162,12 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
             for standard in CXX {
                 let tag = format!("friend-{form}-{mode}-{standard}");
                 let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
-                let run = migrated(&tag, standard, options, &files);
+                if mode != "ordinary" {
+                    let tag = format!("{tag}-compared");
+                    publishes(&tag, &migrated(&tag, standard, options, &files), [5, 5]);
+                }
+                let records: &[&str] = if mode == "ordinary" { &[] } else { &["--records-only"] };
+                let run = migrated(&tag, standard, &[options, records].concat(), &files);
                 match mode {
                     "engine" => publishes_nothing(&tag, &run, "base_verified", 5),
                     "ladders" => publishes_nothing(&tag, &run, "reader_not_accepted", 5),
@@ -182,7 +187,8 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
 
 /// LIMIT, with no class of a block in it: a lambda in the initializer of an enumerator has no
 /// digest, so the enumerator is indeterminate. The destination's `pick` is the better match for
-/// the call in it. No mode publishes.
+/// the call in it. No mode publishes the enumerator, and only the site ladders with the comparison
+/// publish the rest.
 #[test]
 fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
     let _back_out = back_out::back_out();
@@ -194,12 +200,20 @@ fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
         for standard in ["c++20", "c++23"] {
             let tag = format!("enumerator-{mode}-{standard}");
             let files = [("a.cpp", source), ("dep/dep.h", dependency)];
-            let stop = match mode {
-                "engine" => "base_verified",
-                "ladders" => "reader_not_accepted",
-                _ => "verify_rejected",
+            let (stop, records): (_, &[&str]) = match mode {
+                "engine" => ("base_verified", &[]),
+                "ladders" => {
+                    // With the comparison `A` alone stays: `f` moves, and names it by its path.
+                    let tag = format!("{tag}-compared");
+                    let run = migrated(&tag, standard, options, &files);
+                    publishes(&tag, &run, [5, 5]);
+                    assert!(run.patch.contains("return ::legacy::A;"), "{tag}: {}", run.patch);
+                    ("reader_not_accepted", &["--records-only"])
+                }
+                _ => ("verify_rejected", &[]),
             };
-            publishes_nothing(&tag, &migrated(&tag, standard, options, &files), stop, 5);
+            let options = [options, records].concat();
+            publishes_nothing(&tag, &migrated(&tag, standard, &options, &files), stop, 5);
         }
     }
 }

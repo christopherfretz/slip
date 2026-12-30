@@ -22,4 +22,5 @@ spellings: passed 1, failed 0
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
+renamed 2 places; 0 written unjudged; 0 left
 finding changed u(): 1 observer(s), first a.cpp: a.cpp:10:10

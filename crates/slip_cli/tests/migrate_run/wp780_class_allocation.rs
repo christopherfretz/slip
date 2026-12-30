@@ -7,7 +7,7 @@
 //! Each run migrates several programs, each with its own header and unit. A
 //! program that needs a definition which nobody has does not link, so a link
 //! says whether the objects need it.
-use super::wp438_judge::run_configured;
+use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::wp584_operators::write_image;
 use super::wp630_known_base::both_gcc;
@@ -266,12 +266,16 @@ fn migrate_in(
     writeln!(main, "int main() {{ return {} ? 7 : 1; }}", calls.join(" && ")).unwrap();
     fs::write(root.join("library.cpp"), library).unwrap();
     let files: Vec<_> = files.iter().map(|(f, text)| (f.as_str(), text.as_str())).collect();
-    let summary = run_configured(&root, "40", &main, "", &files, options, |db| {
+    let parse = (options, "c++20");
+    let (code, said, summary) = run_to_end(&root, "40", &main, "", &files, parse, |db| {
         let raw = fs::read_to_string(db).unwrap();
         fs::write(db, raw.replace("-std=c++20", &format!("-std={standard}"))).unwrap();
         configure(db);
     });
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    // 4: published, and a command of the database is not compiled.
+    let without = options.iter().any(|option| option.starts_with("--allow-not-compiled="));
+    assert_eq!(code, if without && !patch.is_empty() { 4 } else { 0 }, "{said}");
     let mut trees = vec![root.join("src")];
     if !patch.is_empty() {
         let image = write_image(&root, get_str(&summary, "overlay").unwrap());

@@ -542,21 +542,29 @@ pub(super) fn write_image(root: &Path, overlay: &str) -> PathBuf {
 
 /// Every reader is rejected by its own row, and Clang gives the image that
 /// the run refused the answers that the row stands for. The run has one
-/// judgment, so no unit can stay (WP-636).
-fn refused(standard: &str, programs: &[Program]) {
-    let ran = run_within("1", "split", standard, programs, true, &[]);
+/// judgment, so no unit can stay (WP-636). With the comparison of the compiled
+/// code (`compared`) a reader is rejected for every program that answers
+/// otherwise, and is accepted only for one that answers the same.
+fn refused(standard: &str, programs: &[Program], compared: bool) {
+    let (tag, options): (_, &[&str]) =
+        if compared { ("split-compared", &[]) } else { ("split", &["--records-only"]) };
+    let ran = run_within("1", tag, standard, programs, true, options);
     assert_eq!(get_u64(ran.control(), "judgments"), Some(1));
     let rejected = ran.rejected("budget_exhausted");
     let image = judged_image(&ran.root, &ran.summary);
-    let mut wrong = String::new();
+    let (mut wrong, mut accepted) = (String::new(), vec![]);
     for (i, p) in programs.iter().enumerate() {
-        let rows = rejected.get(&unit(i)).unwrap_or_else(|| panic!("{} is accepted", p.name));
+        let Some(rows) = rejected.get(&unit(i)) else {
+            assert!(compared, "{} is accepted", p.name);
+            accepted.push(p.name.as_str());
+            continue;
+        };
         let own = |&(reason, kind, _): &(&str, &str, &str)| match p.row {
             Changed => (reason, kind) == ("finding", "DerivedChanged"),
             Pattern { .. } => (reason, kind) == ("finding", "Changed"),
             Diagnostic => reason == "diagnostic",
         };
-        assert!(rows.iter().any(own), "{} {standard}: {rows:?}", p.name);
+        assert!(compared || rows.iter().any(own), "{} {standard}: {rows:?}", p.name);
         let same = p.row == Pattern { same_answer: true };
         if p.row == Diagnostic {
             // Take a right answer for it, so that the others can link.
@@ -571,7 +579,7 @@ fn refused(standard: &str, programs: &[Program]) {
         }
     }
     // `m.cpp` only calls the programs.
-    assert_eq!(rejected.len(), programs.len(), "{rejected:?}");
+    assert_eq!(rejected.len() + accepted.len(), programs.len(), "{rejected:?}");
     let answers = answer(&ran.root, standard, &sources(&image, programs.len()), false);
     assert_eq!(answers, (50, wrong), "{standard}");
 }
@@ -581,12 +589,13 @@ fn wp584_a_class_split_from_its_functions_is_refused() {
     let _back_out = back_out::back_out();
     let programs = all();
     assert_eq!(programs.len(), 80);
-    refused("c++23", &programs);
+    refused("c++23", &programs, false);
+    refused("c++23", &programs, true);
     // C++20 has the same results. One program keeps watch: `<utility>` is the
     // cheapest of the standard headers here.
     let watch: Vec<_> = programs.into_iter().filter(|p| p.name == "equal-base-pair").collect();
     assert_eq!(watch.len(), 1);
-    refused("c++20", &watch);
+    refused("c++20", &watch, false);
 }
 
 /// The image of the first split is refused. The function that lost its class

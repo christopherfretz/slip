@@ -147,7 +147,8 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
 /// holds no moved name, and the judge would accept an image in which `g` moves. A
 /// build with `LIB_OWN` would then return 45 and not 12: `lib` finds the function
 /// of the library and not that of `b.h`. Before WP-242 that image was published,
-/// a known wrong one. WP-242 cured it: the include refuses the run whatever stays.
+/// a known wrong one. WP-242 cured it: the include refuses the run whatever stays, where
+/// a command of the database is left out, which can be that build.
 fn a_skipped_include_publishes_nothing(name: &str, include: &str, call: &str, stays: &[&str]) {
     let lib = "#pragma once\nnamespace legacy { inline int g(...) { return 40; } }
 #if LIB_OWN\n#include \"../b.h\"\nnamespace legacy { inline int lib() { return g(1) - 2; } }
@@ -167,11 +168,19 @@ int t() {{ return legacy::q(); }}\n"
     let main = "#include \"b.h\"\nint t();\nint main() { return legacy::g(1) + t(); }\n";
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("wp636-library-{name}-{standard}"));
-        let options = ["--judged-control"];
+        let options = ["--judged-control", "--allow-not-compiled=cl"];
         let summary = run_configured(&root, "", main, "", &files, &options, |db| {
             let raw = fs::read_to_string(db).unwrap();
             let flags = format!("\"-std={standard}\", \"-DLIB_OWN=0\"");
-            fs::write(db, raw.replace("\"-std=c++20\"", &flags)).unwrap();
+            let raw = raw.replace("\"-std=c++20\"", &flags);
+            // Slip does not read this command, so the run does not see every build.
+            let src = root.join("src").display().to_string();
+            let left_out = format!(
+                ",{{\"directory\":\"{src}\",\"file\":\"left.cpp\",\
+                 \"arguments\":[\"cl\",\"/c\",\"left.cpp\"]}}]\n"
+            );
+            let raw = raw.trim_end().strip_suffix(']').unwrap().to_owned();
+            fs::write(db, raw + &left_out).unwrap();
         });
         let first = ["t.cpp: unverified: Indeterminate"];
         answered(&root, &summary, &first, "gate_rejected", stays);
@@ -253,7 +262,9 @@ const INFO_H: &str = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\
 
 /// What the printer tries first differs, and a deduction has no digest in
 /// either image. The file's own function stays, which cures neither. Then all
-/// that the file reads stays, and the file that is independent of it moves.
+/// that the file reads stays, and the file that is independent of it moves. This is
+/// by the records alone: the comparison finds the same code, and `Info` moves too
+/// (`skipped_includes.rs`).
 #[test]
 fn wp636_all_that_a_file_reads_stays_last_when_it_has_a_difference() {
     let _back_out = back_out::back_out();
@@ -264,7 +275,7 @@ int main() { return legacy::q(); }\n";
     let files = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H), ("a.h", INFO_H), ("z.cpp", other)];
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp636-difference-last-{standard}"));
-        let options = ["--judged-control"];
+        let options = ["--judged-control", RECORDS];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let stays = [
@@ -296,7 +307,7 @@ int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
     ];
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp636-class-not-read-{standard}"));
-        let options = ["--judged-control"];
+        let options = ["--judged-control", RECORDS];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let cause = "finding: DerivedChanged: all that m.cpp reads: ";

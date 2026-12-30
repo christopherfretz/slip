@@ -557,12 +557,13 @@ fn framework(name: &str) {
 
 /// `program` includes `<string>`: published at C++17 with the reader
 /// accepted. Since C++20 the front end does not say what some substitutions
-/// in the standard library's concepts depend on, so the reader is not
-/// accepted, whatever the library skips. No row is a skipped include's. In the
-/// engine all that the reader has stays then, and nothing is left to publish.
+/// in the standard library's concepts depend on, so by the records the reader is
+/// not accepted, whatever the library skips. No row is a skipped include's. In the
+/// engine all that the reader has stays then, and nothing is left to publish. The
+/// comparison of the compiled code accepts the reader.
 fn reads_string(program: &Program<'_>, name: &str) {
     const UNACCOUNTED: &str = "unaccounted substitution/";
-    program.every(name, &[], |what, did| {
+    let by_records = |what: &str, did: &Did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
         if what.contains(STANDARDS[0]) {
             did.is_published(what, (8, 8));
@@ -572,7 +573,22 @@ fn reads_string(program: &Program<'_>, name: &str) {
             did.has_value(what, (8, 8));
             assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
         }
+    };
+    program.every(name, &[], |what, did| {
+        if !what.contains(ENGINE[0]) && !what.contains(LADDERS[0]) {
+            return by_records(what, did);
+        }
+        assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
+        did.has_value(what, (8, 8));
     });
+    let standards = if program.full { &STANDARDS[..] } else { &["c++20"][..] };
+    for std in standards {
+        for mode in [&ENGINE, &LADDERS] {
+            let options = [&mode[..], &["--records-only"]].concat();
+            let did = program.migrate(&format!("{name}-records"), std, &options);
+            by_records(&format!("{name} {std} {options:?}"), &did);
+        }
+    }
 }
 
 // None of these groups leaves a row on a reader: the change is published and
@@ -1317,14 +1333,15 @@ fn a_dependency_that_keeps_the_root_and_skips_a_system_header_stops_nothing() {
 // Two causes in one reader. The skipped include is gone, and the other stays:
 // the attempt that finds the dependency's operator before the move and not
 // after it is not accounted for, and two of its substitutions are gone. The
-// changed rows refuse the reader in every mode (WP-609), though the change is
-// right: every mode leaves `Info` where it is and moves the rest, which the
-// reader does not read. In the engine that is a stay (WP-636).
+// changed rows refuse the reader by its records in every mode (WP-609), though
+// the change is right: `Info` is left where it is and the rest moves, which the
+// reader does not read. In the engine with `--records-only` that is a stay
+// (WP-636). Where a judged run compares, `Info` moves too.
 #[test]
 fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
     let _back_out = back_out::back_out();
     let program = Program { old_gcc: true, ..under_flag(&TRIES_THE_ROOT, &["-DM=0"]) };
-    program.every("two-causes", &[], |what, did| {
+    let by_records = |what: &str, did: &Did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
         if !what.contains(ENGINE[0]) {
             did.is_published(what, (40, 40));
@@ -1375,7 +1392,22 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
             ("DerivedIndeterminate", "kit.h", "unaccounted substitution/unaccounted"),
         ];
         assert_eq!(rows, left, "{what}");
+    };
+    program.every("two-causes", &[], |what, did| {
+        if !what.contains(ENGINE[0]) && !what.contains(LADDERS[0]) {
+            return by_records(what, did);
+        }
+        // The comparison accepts the whole move: the emitted code is the same.
+        did.is_published(what, (40, 40));
+        assert!(did.patch.contains("code/a.h"), "{what}: {}", did.patch);
     });
+    for std in STANDARDS {
+        for mode in [&ENGINE, &LADDERS] {
+            let options = [&mode[..], &["--records-only"]].concat();
+            let did = program.migrate("two-causes-records", std, &options);
+            by_records(&format!("two-causes {std} {options:?}"), &did);
+        }
+    }
 }
 
 // What a skipped include of owned code withholds is published in no mode, also

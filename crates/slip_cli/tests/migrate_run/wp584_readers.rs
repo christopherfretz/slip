@@ -72,13 +72,24 @@ const SWAP: &str = "emitted: legacy::swap(legacy::Arg &, legacy::Arg &)";
 /// The row and the stay of a file whose comparison of two `Arg` is lost.
 const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
 
-/// The first answer of a run with `--records-only` that is rejected. It then ends as
-/// `then` says.
+/// The first answer of a run that is rejected. It then ends as `then` says.
 fn first(
     tag: &str,
     main: &str,
     extra: &[(&str, &str)],
     policy: &str,
+    then: (&str, &[&str]),
+) -> Judged {
+    first_with(tag, main, extra, policy, &[], then)
+}
+
+/// The same with `options`: `--records-only` where the comparison would decide the row.
+fn first_with(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
     (stop, stays): (&str, &[&str]),
 ) -> Judged {
     first_answer(
@@ -87,7 +98,7 @@ fn first(
         |run: &Judged| (&run.root, &run.summary),
         |rounds, mark| {
             let (rounds, tag) = (rounds.to_string(), format!("{tag}-{mark}"));
-            judge_within(&rounds, &tag, main, extra, policy, &["--records-only"])
+            judge_within(&rounds, &tag, main, extra, policy, options)
         },
     )
 }
@@ -382,7 +393,8 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
         ("lost-plain", &plain, used, changed, ("base_verified", &["finding: legacy::f"])),
     ];
     for (name, main, dep, wanted, then) in programs {
-        let run = first(name, main, &[("dep/dep.h", dep)], "", then);
+        let records: &[&str] = if name == "lost-read" { &["--records-only"] } else { &[] };
+        let run = first_with(name, main, &[("dep/dep.h", dep)], "", records, then);
         let mut rejected = run.stopped("budget_exhausted");
         for rows in rejected.values_mut() {
             rows.sort_unstable();
@@ -482,7 +494,8 @@ fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
             continue;
         }
         let stays = ["unsupported local/closure-owner: all that b.cpp reads: legacy::moves()"];
-        let run = first(name, MOVES, &extra, "", ("base_verified", &stays));
+        let then = ("base_verified", &stays[..]);
+        let run = first_with(name, MOVES, &extra, "", &["--records-only"], then);
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
         assert_eq!(run.stopped("budget_exhausted"), wanted, "{name}");
         let readers = rows(run.why(), "readers");

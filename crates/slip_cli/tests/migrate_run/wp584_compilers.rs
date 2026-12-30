@@ -341,7 +341,7 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
             };
             let reason = get_field(reader, "reason").unwrap();
             let reason = ["reason", "detail"].map(|key| get_str(reason, key));
-            assert_eq!(reason, [Some("undecided"), None], "{at}");
+            assert_eq!(reason, [Some("finding"), None], "{at}");
 
             inside_compared(&at, standard, &dep, (name == "k", by_gcc), &others);
             a_second_judge_of_another_family(&at, standard, &dep, &others);

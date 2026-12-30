@@ -194,11 +194,10 @@ int main() { return touch(legacy::X{}, &o::S::m); }
 #[test]
 fn where_a_command_is_missing_a_touched_place_stops_the_run() {
     let main = call("", "");
-    let low = ("low.S", "  .section .note.GNU-stack,\"\",@progbits\n");
-    let case = Case::new("named-open", &[("m.cpp", &main), low]);
+    let case = Case::new("named-open", &[("m.cpp", &main), ("other.cpp", "int other;\n")]);
     each(|compiler, standard| {
-        let left_out: &[&[&str]] = &[&[compiler.path.to_str().unwrap(), "-c", "low.S"]];
-        let options = [ENGINE, "--publish-unconfirmed=LOW"];
+        let left_out: &[&[&str]] = &[&["cl", "/c", "other.cpp"]];
+        let options = [ENGINE, "--allow-not-compiled=cl"];
         let (code, said, ran) = case.run_beside(compiler, standard, &options, "\"-c\"", left_out);
         assert_eq!(code, 1, "{}: {said}", ran.at);
         assert_eq!(get_str(&ran.summary, "stop_reason"), Some("conflicts"), "{}", ran.at);

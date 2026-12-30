@@ -234,11 +234,12 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 }
 
 /// The printer calls a function with a deduced return type, so the attempt that vanishes
-/// does not account for all that it looked up. The engine publishes nothing for that
-/// open account in `kit.h`: every mover stays. With the ladders the end is
+/// does not account for all that it looked up. By the records the engine publishes nothing
+/// for that open account in `kit.h`: every mover stays. With the ladders the end is
 /// `base_verified` too, because the gate rejects the reader for a definite finding and
 /// freezes it, so the base stands. The directives and `sys::host` beside it are not the
-/// cause: without them it ends the same way.
+/// cause: without them it ends the same way. The compiled code is equal, so with the
+/// comparison both publish the move.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
     let _back_out = back_out::back_out();
@@ -306,8 +307,16 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         ("dep/kit.h", &kit),
     ];
     for standard in STANDARDS {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            let tag = format!("open-account-compared-{mode}-{standard}");
+            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert!(patch.contains("+int main() { return acme::sys::host().n"), "{tag}: {patch}");
+            assert_eq!(values, [row.clone(), row.clone()], "{tag}");
+        }
+        let [engine, ladders] = [ENGINE, LADDERS].map(|o| [o, &["--records-only"]].concat());
         let tag = format!("open-account-engine-{standard}");
-        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, ENGINE, &files);
+        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, &engine, &files);
         let reasons = rejected(&tag, &summary, &patch);
         assert!(reasons.iter().all(|row| *row == ("finding", "")), "{tag}: {reasons:?}");
         let control = wp463_ladders::report(&summary).get("judged_control").unwrap();
@@ -321,7 +330,7 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         assert!(open, "{tag}: {readers:?}");
         assert_eq!(values[0], row, "{tag}");
         let tag = format!("open-account-ladders-{standard}");
-        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, LADDERS, &files);
+        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, &ladders, &files);
         let stop = get_str(&summary, "stop_reason");
         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
         assert_eq!(values[0], row, "{tag}");
