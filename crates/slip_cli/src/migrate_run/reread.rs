@@ -524,8 +524,9 @@ mod tests {
         assert!(decode_answer(&[9, 0], &sites).is_err());
     }
 
-    const TEXT: &[u8] =
-        b"template<class T> int pick(T); template<class T> int f(T t) { return pick(t); }";
+    const TEXT: &[u8] = b"namespace legacy { template<class T> int pick(T t) { return int(t); } }
+template<class T> int f(T t) { return legacy::pick(t); }
+";
 
     /// The readers `t.cpp` and `u.cpp`, and the step's directory for `t.cpp` before a
     /// worker has it.
@@ -548,9 +549,10 @@ mod tests {
             let [reader, other] = ["t.cpp", "u.cpp"].map(|f| tree.observer(f, "c++20", &[]));
             let map = slip_kiln::parse_observer(&reader, Phase::Map, 1).unwrap();
             let file = map.inputs.unwrap().into_iter().find(|f| f.path.ends_with(b"/t.cpp"));
-            let lo = TEXT.windows(7).position(|w| w == b"pick(t)").unwrap();
+            let name = b"legacy::pick";
+            let lo = TEXT.windows(name.len()).position(|w| w == name).unwrap();
             let lo = u32::try_from(lo).unwrap();
-            let sites = BTreeSet::from([(file.unwrap().path, lo, lo + 4)]);
+            let sites = BTreeSet::from([(file.unwrap().path, lo, lo + 12)]);
             let rule = MigrateRule::parse("legacy", "acme").unwrap();
             Self { _tree: tree, scratch, reader, other, rule, sites }
         }

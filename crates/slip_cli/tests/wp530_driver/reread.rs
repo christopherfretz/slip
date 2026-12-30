@@ -9,8 +9,8 @@ use std::{env, fs, path::Path};
 const HEADER: &str = "#pragma once
 namespace legacy { inline struct Common { int v; } zero{0};
 template<class T> int pick(T t) { return int(t); }
-inline int pick(int t) { return t; }
-inline int value(const Common &c) { return c.v; } }
+inline int pick(int t) { return t; } }
+namespace legacy { inline int value(const Common &c) { return c.v; } }
 template<class T> int use(T t) { return legacy::pick(t); }
 ";
 const UNITS: [&str; 8] = ["a.cpp", "b.cpp", "c.cpp", "d.cpp", "e.cpp", "f.cpp", "g.cpp", "m.cpp"];
