@@ -421,7 +421,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let released = second::released(a, &selected, &outside)?;
     let with_second = a.site_ladders && !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
-    let second = with_second.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    let second = with_second.then(|| second::judge(a, &plan, &store, readers, err)).transpose()?;
     // Without a second judge no compiler is asked anything, and none is named.
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
     let named = named.transpose()?;
@@ -684,7 +684,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     judge_driver.name_text = name_text;
     judge_driver.second = second.map(|judge| {
         let digests = second::Use { digest: a.outcome_digest, cross_check: a.cross_check_compiled };
-        let how = (a.hold_unseen_rows, digests);
+        let how = (a.hold_unseen_rows, digests, judge_driver.name_text.clone());
         second::Second::new(judge, &ownership, entities, released, how)
     });
     judge_driver.images.outside = outside;
@@ -2569,9 +2569,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
     let decided = judge_driver.images.decided(judged, selected.len());
     let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
+    let overruled = judge_driver.images.overruled(judged);
+    // An image that is not published can have such readers beside a refused one.
+    let asks_texts = judge_driver.images.asks_texts(judged);
+    let of_rule = judge_driver.waived(asks_texts);
+    let others = asks_texts
+        .map_or_else(Vec::new, |image| judge_driver.images.told_texts(image, &selected, of_rule));
+    let spelled = asks_texts.map(|_| waive::ByTexts::spelled(of_rule, &others));
     let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
     let name_text = judge_driver.name_text.as_ref().filter(|_| overlay_id.is_some());
-    let name_text = name_text.map(|line| waive::ByNameText::of(line, waived));
+    let name_text = name_text.map(|line| waive::ByTexts::name(line, waived));
     // It ends the first line.
     let mut reading_only = judge_driver.images.reading_only(judged);
     let alias_count = published_alias_count(overlay_id, &aliases);
@@ -2654,11 +2661,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if a.spelling_query {
                 fields.push(("spelling_query".into(), judge_driver.spelling_query.json()));
             }
+            if one_pass {
+                let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
+                fields.extend(sweep::unwritten::summary(last));
+            }
             if let Some(waived) = waived.and_then(waive::Accepted::json) {
                 fields.push(("waived".into(), waived));
             }
-            if let Some(of) = name_text {
-                fields.push((waive::ByNameText::FIELD.into(), of.json()));
+            for of in [name_text, spelled].into_iter().flatten() {
+                fields.push((of.field().into(), of.json()));
             }
             if !renames.is_empty() {
                 let done = renames.iter().map(|step| Value::Str(steps::checked(step)));
@@ -2680,7 +2691,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if one_pass && overlay_id.is_some() {
         let reading_only = std::mem::take(&mut reading_only);
-        let _ = writeln!(out, "{}{reading_only}", share_moved.line(waived, name_text));
+        let first = share_moved.line(waived, overruled, [name_text, spelled]);
+        let _ = writeln!(out, "{first}{reading_only}");
     }
     let mut share = String::new();
     if a.site_ladders
@@ -2738,7 +2750,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(out, "{line}");
     }
     let of_items = waived.into_iter().flat_map(waive::Accepted::lines);
-    for line in of_items.chain(name_text.into_iter().flat_map(waive::ByNameText::lines)) {
+    let of_texts = [name_text, spelled].into_iter().flatten().flat_map(waive::ByTexts::lines);
+    for line in of_items.chain(of_texts) {
         let _ = writeln!(out, "{line}");
     }
     for step in &renames {

@@ -5248,25 +5248,30 @@ fn wp187_step4_parse_options_and_production_invariance() {
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
     // `digest.relax.no_tables.pp_record`), and a genuine mismatch (entering
     // step 4): production Relax admits no sites, writes no section 58, emits
-    // no relax/relaxed counters, and keeps the verdict.
+    // no relax/relaxed counters, and keeps the verdict. The callee is in
+    // parentheses, which is no site.
     let pre = "namespace old { void f(int); }\n\
                void sink(const char*);\n\
-               template <class T> void pat(T x) { old::f(x); sink(\"hi\"); }\n\
+               template <class T> void pat(T x) { (old::f)(x); sink(\"hi\"); }\n\
                void g() { pat(1); }\n";
     let post = "namespace fresh { void f(int); void f(double); }\n\
                 void sink(const char*);\n\
-                template <class T> void pat(T x) { fresh::f(x); sink(\"hi\"); }\n\
+                template <class T> void pat(T x) { (fresh::f)(x); sink(\"hi\"); }\n\
                 void g() { pat(1); }\n";
-    let tree = Tree::new("wp187_prod", &[("a.cpp", pre)]);
-    write(&tree.post.join("a.cpp"), post);
-    let o = tree.observer();
-    tree.map(&o);
-    let declared = declared_of(&tree, rename_ns("fresh", "old"), &[]);
-    let params = tree.params(declared);
-    let v = tree.verify_with(&o, &params).unwrap();
-    v.validate().unwrap();
-    assert_eq!(kind(&v), VerdictKind::Mismatch);
-    assert!(v.relaxed.is_none(), "production Relax must not write section 58");
+    let verdict = |name: &str, pre: &str, post: &str| {
+        let tree = Tree::new(name, &[("a.cpp", pre)]);
+        write(&tree.post.join("a.cpp"), post);
+        let o = tree.observer();
+        tree.map(&o);
+        let declared = declared_of(&tree, rename_ns("fresh", "old"), &[]);
+        let params = tree.params(declared);
+        let v = tree.verify_with(&o, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(kind(&v), VerdictKind::Mismatch);
+        assert!(v.relaxed.is_none(), "production Relax must not write section 58");
+        v
+    };
+    let v = verdict("wp187_prod", pre, post);
     assert!(
         v.counters
             .iter()
@@ -5274,6 +5279,13 @@ fn wp187_step4_parse_options_and_production_invariance() {
         "production Relax must not emit relax counters: {:?}",
         v.counters
     );
+
+    // WP-973: a callee with a path is a site, since the other image can have it bare. An
+    // image is digested without the other, so this is counted, and nothing else changes.
+    let written = |text: &str| text.replace("(old::f)", "old::f").replace("(fresh::f)", "fresh::f");
+    let v = verdict("wp973_prod", &written(pre), &written(post));
+    let sites = v.counters.iter().find(|c| c.name == "digest.relax.sites.sets");
+    assert_eq!(sites.map(|c| c.value), Some(1), "{:?}", v.counters);
 }
 
 // WP-189 end-to-end `slip_cli::verify_job::verify` test:

@@ -95,6 +95,11 @@ impl Mapped {
     /// The digest of an image that is the source as it is now, whose verify result
     /// has `status`.
     fn digest(&self, status: Status) -> OutcomeDigest {
+        self.told(status).0
+    }
+
+    /// The same, with whether a place is told from a spelled text.
+    fn told(&self, status: Status) -> (OutcomeDigest, bool) {
         let sides = Sides::asked(&self.params).unwrap();
         let mut options = ParseOptions::default();
         Sides::recording(Some(&sides), &mut options);
@@ -121,6 +126,17 @@ fn wp953_a_source_that_changed_since_the_map_phase_is_unknown() {
     assert_eq!(said.unit, UnitVerdict::Unknown);
     let what = "a.h changed since the map phase";
     assert!(said.reason.starts_with("source: ") && said.reason.ends_with(what), "{}", said.reason);
+}
+
+/// `spec/landed/migrate/WP-982.md` §1: both sides are read with the table of the literals
+/// that builtin macros made. A digest that is not known tells nothing.
+#[test]
+fn wp982_both_sides_have_the_table() {
+    let mapped = Mapped::new("wp982-table");
+    assert!(mapped.told(Status::Ok).1);
+    assert!(!mapped.told(Status::Diagnosed).1);
+    fs::write(mapped.root.join("a.h"), "inline int a() { return 8; }\n").unwrap();
+    assert!(!mapped.told(Status::Ok).1);
 }
 
 /// An outcome with rows of an image that verify does not use is not used here either.

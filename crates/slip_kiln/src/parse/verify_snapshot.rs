@@ -180,6 +180,7 @@ pub fn with_verify_snapshot<T: Send>(
                     placement_discovery: std::sync::Mutex::default(),
                     outcome: None,
                     spelling: None,
+                    literal_table: false,
                 }))
             })
             .ok()?

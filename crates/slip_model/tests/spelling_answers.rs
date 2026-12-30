@@ -143,6 +143,7 @@ fn every_form() -> SpellingAnswers {
         (text(1, true, &["b", "a"]), Disproof::FoundNothing),
         (text(0, false, &[]), Disproof::FoundAnotherEntity),
         (text(255, false, &["a"]), Disproof::Ambiguous),
+        (text(0, true, &["a"]), Disproof::WrongKind),
     ];
     answers.extend(RefusalWord::ALL.iter().map(|&word| {
         let disproofs = if word == RefusalWord::NoCandidate { tried.clone() } else { Vec::new() };

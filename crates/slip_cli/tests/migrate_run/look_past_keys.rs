@@ -288,5 +288,17 @@ fn wp950_what_an_opening_keeps_back_stays_beside_the_collision() {
         assert_eq!(seen_past(pick).len(), 2);
         assert_eq!(get_str(pick, "class"), Some("collision/binding"));
         assert_eq!(past(&list), (1, vec!["old::S", "old::T"]));
+
+        // `V` stays only in that plan, so nothing is said of its opening (WP-980 §1). If
+        // `S` is declared to stay, the plan that is proposed keeps `V` back.
+        let root = test_root(&format!("wp980-past-{standard}"));
+        let (code, summary, list, out) =
+            run_with(&root, "stay old::S\n", main, &files, standard, &[]);
+        assert_eq!((code, get_u64(&summary, "openings_not_written")), (1, Some(1)), "{out}");
+        let list = list.unwrap();
+        let mut gaps =
+            items(&list).iter().filter(|i| get_str(i, "kind") == Some("opening_not_written"));
+        assert_eq!(entities(gaps.next().unwrap()), [["old::V", "subject", "stays"]]);
+        assert!(gaps.next().is_none(), "{list:?}");
     }
 }

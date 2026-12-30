@@ -228,6 +228,7 @@ fn refusal(of: &kiln::SpellingRefusal, interner: &Interner) -> model::Refusal {
             kiln::Later::Friend => Word::LaterFriend,
             kiln::Later::MemInit => Word::LaterMemInit,
             kiln::Later::ClosedDependentCall => Word::LaterClosedDependentCall,
+            kiln::Later::ScopedEnumerator => Word::LaterScopedEnumerator,
         },
     };
     model::Refusal { word, disproofs }
@@ -238,6 +239,7 @@ fn disproof(why: kiln::Disproof) -> model::Disproof {
         kiln::Disproof::FoundAnotherEntity => model::Disproof::FoundAnotherEntity,
         kiln::Disproof::FoundNothing => model::Disproof::FoundNothing,
         kiln::Disproof::Ambiguous => model::Disproof::Ambiguous,
+        kiln::Disproof::WrongKind => model::Disproof::WrongKind,
     }
 }
 
@@ -278,6 +280,7 @@ mod tests {
             Said::Later(Later::Friend),
             Said::Later(Later::MemInit),
             Said::Later(Later::ClosedDependentCall),
+            Said::Later(Later::ScopedEnumerator),
         ];
         let interner = Interner::new();
         let words: Vec<_> = said.iter().map(|of| refusal(of, &interner).word.word()).collect();
@@ -297,6 +300,7 @@ mod tests {
             (tried(true, &["b", "a"]), kiln::Disproof::FoundNothing),
             (tried(false, &[]), kiln::Disproof::FoundAnotherEntity),
             (tried(false, &["a"]), kiln::Disproof::Ambiguous),
+            (tried(false, &["b"]), kiln::Disproof::WrongKind),
         ];
         let of = refusal(&kiln::SpellingRefusal::NoCandidate { disproofs }, &interner);
         let texts: Vec<_> = of
@@ -308,6 +312,7 @@ mod tests {
             (1, true, "b::a".to_owned(), "FoundNothing"),
             (1, false, String::new(), "FoundAnotherEntity"),
             (1, false, "a".to_owned(), "Ambiguous"),
+            (1, false, "b".to_owned(), "WrongKind"),
         ];
         assert_eq!(texts, expected);
     }

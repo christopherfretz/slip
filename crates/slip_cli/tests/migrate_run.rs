@@ -3840,6 +3840,8 @@ mod wp827_friend_lines;
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]
 mod conflict_resolutions;
+#[path = "migrate_run/dependent_callee.rs"]
+mod dependent_callee;
 #[path = "migrate_run/destructor_qualifier.rs"]
 mod destructor_qualifier;
 #[path = "migrate_run/empty_parts.rs"]
@@ -3852,6 +3854,8 @@ mod friend_block_5751;
 mod front_end_fix_6863;
 #[path = "migrate_run/global_name_paths.rs"]
 mod global_name_paths;
+#[path = "migrate_run/included_unnamed_units.rs"]
+mod included_unnamed_units;
 #[path = "migrate_run/item_symbols.rs"]
 mod item_symbols;
 #[path = "migrate_run/list_equal_rows.rs"]
@@ -3862,6 +3866,8 @@ mod look_past;
 mod look_past_keys;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
+#[path = "migrate_run/openings_not_written.rs"]
+mod openings_not_written;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
 #[path = "migrate_run/refuted_name_holds.rs"]
@@ -3883,5 +3889,7 @@ mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
 
+#[path = "migrate_run/wp989_literal_then_macro.rs"]
+mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;

@@ -25,19 +25,19 @@ pub struct OutcomeDigest {
     pub reasons: Vec<(String, u64)>,
     /// Live pairs that are not equal: first those with a known difference, then the
     /// others, both in the front end's order. `live` says how many there are. At
-    /// most [`LISTED_MAX`], or all if each differs in nothing but a string made
-    /// from a name.
+    /// most [`LISTED_MAX`], or all if each differs in nothing but the texts of strings.
     pub rows: Vec<OutcomeRow>,
 }
 
 impl OutcomeDigest {
     /// Whether the unit is equal in core and `rows` are all of its live pairs that
-    /// are not equal, each with no other difference than a string made from a name
-    /// (WP-963). Its list has no end, since a report names each of them.
+    /// are not equal, each with no other difference than the text of a string: one made
+    /// from a name (WP-963), or from written tokens (WP-982). Its list has no end, since
+    /// a report names each of them.
     pub fn lists_all(&self) -> bool {
         self.unit == UnitVerdict::EqualInCore
             && self.live.unequal() == Some(self.rows.len() as u64)
-            && self.rows.iter().all(OutcomeRow::is_name_text)
+            && self.rows.iter().all(OutcomeRow::is_text)
     }
 
     /// Of a reader that has no comparison, for the reason `why`.
@@ -148,6 +148,13 @@ pub struct Components {
 impl Components {
     /// Strings made from names, and nothing else.
     pub const NAME_TEXT: Self = Self { position: false, name_text: true, spelled_text: false };
+    /// Strings made from written tokens, and nothing else.
+    pub const SPELLED_TEXT: Self = Self { position: false, name_text: false, spelled_text: true };
+
+    /// Only texts of strings differ, and at least one.
+    pub fn is_text(self) -> bool {
+        !self.position && self.any()
+    }
 
     pub fn any(self) -> bool {
         self.position || self.name_text || self.spelled_text
@@ -186,8 +193,8 @@ pub struct OutcomeRow {
 }
 
 impl OutcomeRow {
-    /// Nothing differs but a string that the compiler makes from a name.
-    pub fn is_name_text(&self) -> bool {
-        self.verdict == RowVerdict::EqualInCore && self.components == Components::NAME_TEXT
+    /// Nothing differs but the texts of strings.
+    pub fn is_text(&self) -> bool {
+        self.verdict == RowVerdict::EqualInCore && self.components.is_text()
     }
 }

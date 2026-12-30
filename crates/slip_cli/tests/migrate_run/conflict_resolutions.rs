@@ -15,12 +15,12 @@ const STAY: &str = "stay old::pick(unsigned char)";
 const POLICY: &str = "# what is known\nmoves old::pick";
 
 /// Step, line, and what it needs.
-fn steps(item: &Value) -> Vec<[Option<&str>; 3]> {
+pub(super) fn steps(item: &Value) -> Vec<[Option<&str>; 3]> {
     let all = rows(item, "resolutions").iter();
     all.map(|r| ["step", "line", "needs"].map(|key| get_str(r, key))).collect()
 }
 
-fn file(root: &Path, name: &str) -> String {
+pub(super) fn file(root: &Path, name: &str) -> String {
     fs::read_to_string(root.join("rounds").join(name)).unwrap()
 }
 

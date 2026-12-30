@@ -1,7 +1,8 @@
 //! WP-571. An image which leaves one declaration of a mover under the old
 //! name still parses, and each reader can agree with its own pre-image.
 //! Only the program fails to link. Verify's stale row names the entity.
-use super::wp438_judge::run_configured;
+use super::conflict_list::strings;
+use super::wp438_judge::{run_configured, run_to_end};
 use super::wp463_ladders::rows;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,9 +19,31 @@ pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 /// opening that is not written stays before it (WP-726).
 const REPAIR: &[&str] = &["--site-ladders", "--passes", "2"];
 
+/// A run of the judged control that publishes nothing, since `movers` stay for openings
+/// that are not written (WP-980). Its summary, and the steps file for the next run.
+pub(super) fn listed_first(
+    standard: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    movers: &[&str],
+) -> (Value, String) {
+    let root = test_root(&format!("{tag}-first"));
+    let rounds = root.join("rounds");
+    let options = [options, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let parse = (&options[..], standard);
+    let (code, said, summary) = run_to_end(&root, "5", main, policy, extra, parse, |_| {});
+    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
+    assert!(!root.join("final.patch").exists(), "{tag}: {said}");
+    assert_eq!(strings(&summary, "openings_not_written_movers"), movers, "{tag}: {said}");
+    (summary, fs::read_to_string(rounds.join("steps.next")).unwrap())
+}
+
 /// The end with one pass of a program whose split is judged with two. The units
 /// `stay` have an opening that is not written, and stay before the first image
-/// is judged. `written` are the new lines, `moved` and `code` the movers and what
+/// is judged. The judged control wants them declared, and then publishes the same. `written` are the new lines, `moved` and `code` the movers and what
 /// the program returns.
 pub(super) fn with_one_pass(
     tag: &str,
@@ -33,10 +56,14 @@ pub(super) fn with_one_pass(
     for standard in ["c++17", "c++20", "c++23"] {
         for mode in ["--judged-control", "--site-ladders"] {
             let tag = format!("{tag}-one-pass-{standard}{mode}");
+            let first = (mode == "--judged-control")
+                .then(|| listed_first(standard, &tag, main, extra, policy, &[mode], stay));
+            let policy = first.as_ref().map_or(policy, |(_, lines)| lines);
             let run = migrate_at(standard, &tag, main, extra, policy, &[mode], None);
             let stop = if written.is_empty() { "base_verified" } else { "refusal_free" };
             assert_eq!((run.stop(), run.code), (stop, code), "{tag}: {:?}", run.summary);
-            let ladders = wp463_ladders::report(&run.summary);
+            let kept = first.as_ref().map_or(&run.summary, |(summary, _)| summary);
+            let ladders = wp463_ladders::report(kept);
             let [plan] = rows(ladders, "unwritten_openings") else { panic!("{tag}: {ladders:?}") };
             let mut names: Vec<_> =
                 rows(plan, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();

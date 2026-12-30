@@ -47,6 +47,9 @@ fn key(
     expected.decl_extents_only = ladder;
     // The same walk alone asks which functions the unit uses (WP-799).
     expected.odr_uses = ladder;
+    // A kept parse has no table of literals, and gives no outcome digest, which alone
+    // asks for one (WP-982).
+    expected.builtin_literals = opts.builtin_literals;
     if opts != expected {
         return None;
     }
