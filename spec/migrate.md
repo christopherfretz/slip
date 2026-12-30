@@ -109,7 +109,8 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
 - explicit and partial template specialisations under `from`, classified by
   `spec/verify.md` §2.1 (`Keys::owned`),
 - written deduction guides under `from`, classified by `Keys::owned` of the
-  template they guide (`09` §4 S1), and
+  template they guide (`09` §4 S1); one that the front end made is no unit
+  and has its template's ([WP-993](landed/migrate/WP-993.md)), and
 - internal-linkage / unnamed-namespace units under `from` (which are omitted
   from `made`/`fixed`), stored separately in `local` under the entity's first
   declaring file so unrelated translation units defining the same local name
