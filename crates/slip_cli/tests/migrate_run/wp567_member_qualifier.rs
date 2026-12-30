@@ -697,14 +697,7 @@ fn wp567_c_linkage_redeclared_in_the_target_is_refused() {
     let node = get_str(get_field(row, "post").unwrap(), "node");
     assert_eq!(node, Some("RequiresExpr"));
 
-    conflicts_beside(
-        dep,
-        "c-linkage",
-        body,
-        4,
-        &[],
-        &["DerivedChanged a.cpp:4", "digest_unknown"],
-    );
+    conflicts_beside(dep, "c-linkage", body, 4, &[], &["DerivedChanged a.cpp:4", "digest_unknown"]);
 }
 
 /// A KNOWN LIMIT, not a wanted result: a wrong spelling is written, and the
