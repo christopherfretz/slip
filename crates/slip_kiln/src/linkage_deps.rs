@@ -53,18 +53,14 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// A template is found under its own key and under that of what it declares. A
-    /// declaration without a key is in no answered name: a name that visits one has
+    /// A declaration without a key is in no answered name: a name that visits one has
     /// no complete attribution.
     #[must_use]
     pub fn new(ast: &Ast, sm: &SourceManager, declarations: &[DeclId]) -> Self {
         let mut at = HashMap::new();
         for (i, &d) in declarations.iter().enumerate() {
-            let pattern = ast.template_info(d).and_then(|t| t.pattern);
-            for part in [Some(d), pattern].into_iter().flatten() {
-                if let Some(key) = decl_identity_key(ast, sm, part, None) {
-                    at.entry(key).or_insert(i);
-                }
+            if let Some(key) = decl_identity_key(ast, sm, d, None) {
+                at.entry(key).or_insert(i);
             }
         }
         Self { order: declarations.to_vec(), at }
