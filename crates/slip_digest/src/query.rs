@@ -34,7 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
@@ -1076,6 +1076,35 @@ pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
         Linkage::External => false,
         Linkage::None | Linkage::Module => ast.in_anonymous_namespace(e),
     }
+}
+
+/// Whether `d` is a deduction guide that Kiln made, the function template of
+/// one, or a specialisation of either (WP-993): no source text declares it.
+/// The one answer to that question.
+///
+/// Kiln marks a guide `IMPLICIT` that it makes from a constructor, for an
+/// aggregate or as the copy deduction candidate. A guide that it forms from
+/// another guide, for an alias template or for a class that inherits
+/// constructors, has the mark of that other guide, so one formed from a
+/// written guide has none. Its link to the guide it was formed from tells it
+/// apart (`Ast::instantiated_from`). A written guide that is instantiated
+/// with the class around it has such a link too, but as a member of a
+/// specialisation: that one is text.
+#[must_use]
+pub fn is_made_guide(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> bool {
+    let is_guide = |x: DeclId| ast.decls.get(x).kind() == DeclKind::CXXDeductionGuide;
+    let template = ast.spec_info(d).map_or(d, |(_, spec)| spec.template);
+    let guide = ast.template_info(template).and_then(|t| t.pattern).unwrap_or(template);
+    if !is_guide(guide) {
+        return false;
+    }
+    let member = |x: DeclId| {
+        matches!(ast.templ_link(x).get(), Some((TemplLinkKind::MemberOfSpecialization, _)))
+    };
+    ast.decls.get(guide).has(DeclFlags::IMPLICIT)
+        || (!member(guide)
+            && !member(template)
+            && ast.templates.instantiated_from_map(guide).is_some_and(is_guide))
 }
 
 /// Whether declarations of `kind` have no ownership row of their own:

@@ -865,8 +865,10 @@ impl Frame {
         let creations = self.creations.units();
         let original = self.stayed.union(unmoved).filter(|k| !creations.contains(k));
         let original = original.map(|&k| self.first(k)).collect();
+        // These are units, so none of them needs an owner.
+        let rules = self.declared.rules();
         let kept =
-            crate::declare::cover_records::kept(store, survey, &original, self.declared.rules())?;
+            crate::declare::cover_records::kept(store, survey, &original, &BTreeMap::new(), rules)?;
         let d = &self.declared;
         Declared::new(
             d.rules().rules().to_vec(),

@@ -7,7 +7,7 @@
 //! The right side is what the kept streams wrote (`Walk::hold_body`,
 //! `Walk::hold_expr`).
 
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted};
+use slip_kiln::kiln::ast::decl::Defaulted;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
 
 use crate::walk::{FastMap, Hold, Walk};
@@ -118,7 +118,7 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
                 f(Body { decl: d, part: Part::Body }, Hold::Body(b));
             }
         } else if let Some(x) = ast.decls.param(d).and_then(|p| p.default_arg) {
-            if !ast.decls.get(d).ctx().is_some_and(|f| implicit_guide(ast, f)) {
+            if !ast.decls.get(d).ctx().is_some_and(|f| crate::query::is_made_guide(ast, f)) {
                 expr(Part::DefaultArgument, x);
             }
         } else if let Some(x) = ast.decls.field(d).and_then(|p| p.init) {
@@ -142,12 +142,6 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
 /// The front end writes `f`'s body itself: `f` is defaulted.
 fn synthesised(ast: &Ast, f: DeclId) -> bool {
     ast.decls.function(f).is_some_and(|f| f.spec.defaulted() != Defaulted::No)
-}
-
-/// `f` is a deduction guide the front end made from a constructor.
-fn implicit_guide(ast: &Ast, f: DeclId) -> bool {
-    let n = ast.decls.get(f);
-    n.kind() == DeclKind::CXXDeductionGuide && n.has(DeclFlags::IMPLICIT)
 }
 
 #[cfg(test)]

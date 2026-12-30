@@ -1,7 +1,7 @@
 //! The round-0 pre-image records that `migrate run --declared` uses
 //! (`spec/landed/migrate/WP-322.md`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_digest::records::CoverRecord;
 use slip_exec::store::Store;
@@ -139,7 +139,15 @@ impl PreImage {
         d.finish()
     }
 
-    fn kept(self, stayers: &BTreeSet<Digest>, rules: &RuleTable) -> Result<Vec<Digest>> {
+    /// `owners` names the unit of each entity that is no unit of its own. No pre-image may
+    /// have a record of such an entity: a deduction guide that the front end made has no
+    /// text (WP-993). Its unit is a stayer too, and that one's cover is what is kept.
+    fn kept(
+        self,
+        stayers: &BTreeSet<Digest>,
+        owners: &BTreeMap<Digest, Digest>,
+        rules: &RuleTable,
+    ) -> Result<Vec<Digest>> {
         let mut kept = BTreeSet::new();
         for (line, id) in (1..).zip(stayers) {
             let key = match self.bindings.get(id) {
@@ -147,6 +155,7 @@ impl PreImage {
                 Some(&(_, true)) => {
                     return Err(declare_error(unit_fallback(&id.to_string(), "pre-images")));
                 }
+                None if owners.get(id).is_some_and(|unit| stayers.contains(unit)) => continue,
                 None => return Err(declare_error(unit_missing(&id.to_string(), "pre-images"))),
             };
             let covered = cover(key, self.keys.len(), |key| self.keys.get(&key).copied()).0;
@@ -166,6 +175,7 @@ pub(crate) fn kept(
     store: &Store,
     shards: &KeyedShards<'_>,
     stayers: &BTreeSet<Digest>,
+    owners: &BTreeMap<Digest, Digest>,
     rules: &RuleTable,
 ) -> Result<Vec<Digest>> {
     if stayers.is_empty() {
@@ -200,7 +210,7 @@ pub(crate) fn kept(
         let records = Decoder::new(&contents).bytes().map_err(|e| input(e.to_string()))?;
         pre.add(records, stayers).map_err(|e| input(e.to_string()))?;
     }
-    pre.kept(stayers, rules)
+    pre.kept(stayers, owners, rules)
 }
 
 #[cfg(test)]
@@ -244,7 +254,7 @@ mod tests {
                 &stayers,
             )
             .unwrap();
-        assert_eq!(records.kept(&stayers, &rules()).unwrap(), [parent, unfit]);
+        assert_eq!(records.kept(&stayers, &BTreeMap::new(), &rules()).unwrap(), [parent, unfit]);
     }
 
     #[test]
@@ -257,13 +267,41 @@ mod tests {
         ] {
             let mut pre = PreImage::default();
             pre.add(&encode(&records), &stayers).unwrap();
-            let Err(Failure::Input(message)) = pre.kept(&stayers, &rules()) else {
+            let Err(Failure::Input(message)) = pre.kept(&stayers, &BTreeMap::new(), &rules())
+            else {
                 panic!("missing refusal for {records:?}");
             };
             assert!(
                 message.contains(error.name()) && message.contains(&format!("@{id}")),
                 "{message}"
             );
+        }
+    }
+
+    /// WP-993: an entity with no unit of its own and no record is kept through its unit.
+    /// It is refused as before when its unit does not stay, or has no record either.
+    #[test]
+    fn a_stayer_without_a_record_is_kept_through_its_unit() {
+        let (guide, template) = (Digest([1; 32]), Digest([2; 32]));
+        let key = Some((KeyKind::ClassTemplate, Parent::Root));
+        let record = CoverRecord { id: template, unit_id: Some(template), key };
+        let owned = BTreeMap::from([(guide, template)]);
+        let both = BTreeSet::from([guide, template]);
+        let kept = |stayers: &BTreeSet<Digest>, owners, records: &[CoverRecord]| {
+            let mut pre = PreImage::default();
+            pre.add(&encode(records), stayers).unwrap();
+            pre.kept(stayers, owners, &rules())
+        };
+        assert_eq!(kept(&both, &owned, &[record]).unwrap(), [template]);
+        for (stayers, owners, records, missing) in [
+            (&both, &BTreeMap::new(), vec![record], guide),
+            (&BTreeSet::from([guide]), &owned, vec![record], guide),
+            (&both, &owned, vec![], template),
+        ] {
+            let Err(Failure::Input(message)) = kept(stayers, owners, &records) else {
+                panic!("missing refusal");
+            };
+            assert!(message.contains(&format!("@{missing}")), "{message}");
         }
     }
 }

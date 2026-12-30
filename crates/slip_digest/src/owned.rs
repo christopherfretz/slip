@@ -1188,9 +1188,7 @@ impl Walk<'_> {
     /// The template an implicit deduction guide (or the function template
     /// of one) is made from; `None` for any other entity.
     fn implicit_guide_template(&self, e: DeclId) -> Option<DeclId> {
-        self.guide(e)
-            .filter(|&g| self.ast.decls.get(g).has(DeclFlags::IMPLICIT))
-            .and_then(|g| self.template_of_guide(g))
+        crate::query::is_made_guide(self.ast, e).then(|| self.guide_template(e)).flatten()
     }
 
     /// The template a deduction guide (or the function template of one),
