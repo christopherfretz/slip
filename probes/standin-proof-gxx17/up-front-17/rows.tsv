@@ -1,0 +1,8 @@
+status	reader	digest	verdict	component	kind	name	file	offset
+UNREVIEWED	DiagnosticTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::DiagnosticTest_diagnosticError_Test::TestBody()	DiagnosticTest.cpp	3937
+UNREVIEWED	SarifTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::SarifDocumentWriterTest_settingInvalidRankWillCrash_Test::TestBody()	SarifTest.cpp	5183
+UNREVIEWED	SourceManagerTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::SourceManagerTest_isBeforeInTranslationUnit_Test::TestBody()	SourceManagerTest.cpp	4766
+UNREVIEWED	SourceManagerTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::SourceManagerTest_locationPrintTest_Test::TestBody()	SourceManagerTest.cpp	10955
+UNREVIEWED	SourceManagerTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::SourceManagerTest_isBeforeInTranslationUnitWithTokenSplit_Test::TestBody()	SourceManagerTest.cpp	6627
+UNREVIEWED	SourceManagerTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::SourceManagerTest_getMacroArgExpandedLocation_Test::TestBody()	SourceManagerTest.cpp	17082
+UNREVIEWED	SourceManagerTest.cpp	equal_in_core	equal_in_core	spelled_text	function	(anonymous namespace)::SourceManagerTest_getInvalidBOM_Test::TestBody()	SourceManagerTest.cpp	12957
