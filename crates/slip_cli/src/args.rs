@@ -595,6 +595,9 @@ pub struct MigrateRunArgs {
     /// `--outcome-digest`: whether the front end's digest of what a reader
     /// resolves to is asked before its compiler (WP-953).
     pub outcome_digest: DigestUse,
+    /// `--spelling-query ask`: the front end says, for each name that an image
+    /// refutes, which spellings reach the wanted declaration (WP-985).
+    pub spelling_query: bool,
     /// `--cross-check-compiled`: the compiler is asked about every reader that
     /// it would be asked about without a digest, and another answer ends the run.
     pub cross_check_compiled: bool,
@@ -649,6 +652,8 @@ pub struct WorkerArgs {
     pub verify_ladders: bool,
     /// Compare the front end's outcome digests of each reader (WP-953).
     pub outcome_digest: bool,
+    /// `--verify-spelling-query`: `Params::spelling_query` of every verify job.
+    pub spelling_query: bool,
     pub migrate_pre: bool,
     /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
     pub symbols: Option<(String, String)>,
@@ -1745,6 +1750,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--hold-unseen-rows",
         "--records-only",
         "--outcome-digest",
+        "--spelling-query",
         "--cross-check-compiled",
         "--no-old-spelling-aliases",
         "--patch",
@@ -1844,6 +1850,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     let (outcome_digest, cross_check_compiled) =
         parse_digest_use(&values, judged_control && !records_only)?;
+    let spelling_query = parse_spelling_query(&values, judged_control)?;
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1896,6 +1903,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         records_only,
         hold_unseen_rows,
         outcome_digest,
+        spelling_query,
         cross_check_compiled,
         compilers,
         unconfirmed,
@@ -1908,6 +1916,17 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         relative_to,
         run: RunArgs { trial_friend_lines: judged_control, ..run },
     }))
+}
+
+/// `--spelling-query`. `judged`: the run has the judged control, whose images are
+/// parsed with the evidence that the query needs.
+fn parse_spelling_query(values: &Values, judged: bool) -> Result<bool, UsageError> {
+    match values.one("--spelling-query").map(|v| v.to_str()) {
+        None | Some(Some("off")) => Ok(false),
+        Some(Some("ask")) if judged => Ok(true),
+        Some(Some("ask")) => usage("`--spelling-query ask` requires `--judged-control`"),
+        Some(_) => usage("`--spelling-query` takes `off` or `ask`"),
+    }
 }
 
 /// `--outcome-digest` and `--cross-check-compiled`. `judged`: the run has a
@@ -2051,6 +2070,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-diagnostics-dir",
             "--verify-ladders",
             "--verify-outcome-digest",
+            "--verify-spelling-query",
             "--migrate-pre",
             "--closed-world",
             "--closed-world-declared",
@@ -2067,6 +2087,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-census",
             "--verify-ladders",
             "--verify-outcome-digest",
+            "--verify-spelling-query",
             "--migrate-pre",
             "--migrate-physical",
             "--migrate-judged",
@@ -2146,6 +2167,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),
         outcome_digest: values.flag("--verify-outcome-digest"),
+        spelling_query: values.flag("--verify-spelling-query"),
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

@@ -128,6 +128,7 @@ DIGEST = {
     "digest_equal_but_refused": {"readers": 0, "named": []},
     "digest_unknown_reasons": [{"reason": "secret", "rows": 0, "readers": 1}],
     "openings_not_written": 2, "openings_not_written_movers": ["secretns::secret"],
+    "plan_gaps": 1,
     "waived_name_text": {"readers": 1, "rows": 4, "reason": "secret",
                          "items": [{"reader": "secret.cpp", "name": "secret"}]},
     "accepted_spelled_text": {"readers": 2, "rows": 30,
@@ -445,6 +446,7 @@ class Values(Case):
         want = {"run decided_by_records": 0, "run not_decided": 1, "run decided_by_digest": 5,
                 "run decided_by_digest_over_records": 3, "run front_end_reading_only": 8,
                 "run openings_not_written": 2,
+                "run plan_gaps": 1,
                 "digest_table accepted equal": 5, "digest_table accepted unknown": 1,
                 "digest_table undecided equal_in_core": 1, "digest_table refused equal_in_core": 2,
                 "decided_by_digest_as equal": 5,
@@ -488,6 +490,22 @@ class Values(Case):
                 "class change/name_text": 1, "root_class change/name_text": 1,
                 "ready_step waive-class": 1, "ready_step_workaround stay": 1,
                 "decided_by_digest": 3, "decided_by_digest_over_records": 1}
+        self.assertEqual({k: got.get("conflicts " + k) for k in want},
+                         {k: str(v) for k, v in want.items()})
+        self.assertFalse([k for k in got if "other" in k.split()], got)
+        self.check_clean(self.LIST)
+
+    def test_a_plan_gap_and_a_namespace_beside_a_function(self):
+        items = [
+            {"class": "plan", "kind": "unit_unknown", "label": "gap", "state": "refused",
+             "order": 1, "readers": {"count": 0}, "resolutions": []},
+            {"class": "spelling", "kind": "sema_unexpected_namespace_name", "label": "gap",
+             "state": "open", "order": 1, "readers": {"count": 3}, "resolutions": []},
+        ]
+        self.write("conflicts", json.dumps(dict(CONFLICTS, items=items)))
+        got = self.lines(self.LIST)
+        want = {"class plan": 1, "root_class plan": 1, "kind unit_unknown": 1,
+                "state refused": 1, "kind sema_unexpected_namespace_name": 1}
         self.assertEqual({k: got.get("conflicts " + k) for k in want},
                          {k: str(v) for k, v in want.items()})
         self.assertFalse([k for k in got if "other" in k.split()], got)

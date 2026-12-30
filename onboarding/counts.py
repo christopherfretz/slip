@@ -283,9 +283,9 @@ ROW_PLACES = (
 LIST_LABELS = words("conflict gap")
 LIST_CLASSES = words("""
     collision/declaration collision/binding spelling proof unattributed search_budget
-    change/name_text
+    change/name_text plan
 """)
-LIST_STATES = words("open waived looked_past")
+LIST_STATES = words("open waived looked_past refused")
 LIST_STEPS = words("rename stay waive waive-class rerun")
 LIST_READERS = ("total", "accepted", "not_parsed", "refused", "no_verdict")
 LIST_BLOCKED = ("not_parsed", "refused", "no_verdict")
@@ -300,12 +300,13 @@ LIST_KINDS = words("""
     ownership_pending split spelling slot not_publishable no_answer no_verdict map_failed
     definition_recheck unverified error diagnostic compiled compiled/image_rejected
     compiled/not_compared digest_different digest_unknown digest_disagrees
-    cross_check_failed cross_check_unanswered name_text opening_not_written
+    cross_check_failed cross_check_unanswered name_text opening_not_written unit_unknown
     Changed Removed Added Indeterminate DerivedChanged DerivedIndeterminate DerivedOnlyPre
     DerivedOnlyPost SideEffectUnplaced
     sema_redefinition sema_redefinition_different_concept sema_redefinition_different_kind
     sema_redefinition_different_namespace_alias sema_redefinition_different_type
     sema_redefinition_different_typedef sema_redefinition_of_enumerator
+    sema_unexpected_namespace_name
     sema_default_arg_redefinition sema_undeclared_use sema_undeclared_var_use
     sema_undeclared_var_use_suggest sema_no_member sema_no_member_template
     sema_no_member_template_suggest sema_ambiguous_reference sema_addr_ovl_ambiguous
@@ -324,7 +325,7 @@ LIST_KINDS = words("""
 DIGEST_RECORDS = ("accepted", "undecided", "refused")
 DIGEST_SAYS = ("equal", "equal_in_core", "different", "unknown")
 TEXT_CLASSES = ("name_text", "spelled_text")
-RUN_COUNTS = LIST_DECIDED + ("front_end_reading_only", "openings_not_written")
+RUN_COUNTS = LIST_DECIDED + ("front_end_reading_only", "openings_not_written", "plan_gaps")
 DIGEST_READERS = (
     "refused_over_records", "records_accept_digest_unknown", "digest_equal_but_refused",
 )

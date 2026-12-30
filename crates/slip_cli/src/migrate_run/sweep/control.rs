@@ -269,6 +269,8 @@ pub(super) fn run(
     // The caller can plan again. A list is of the last plan alone, and of those
     // that only look past what it shows.
     let looks_past = p.trace.past.plans > 0;
+    // WP-992: a plan with a gap is listed as well, whoever accepts its image.
+    let lists = looks_past || !basis.plan_gaps.is_empty();
     let mut next = None;
     if let Some(dir) = basis.args.rounds_dir.as_ref().filter(|_| !looks_past) {
         conflicts::clear(dir, basis.args.policy.as_deref(), Some(basis.given))?;
@@ -317,6 +319,31 @@ pub(super) fn run(
     let mut refutations = Vec::new();
     let mut trace;
     let stop = match searched {
+        // WP-992: the units without a plan are listed also if there is nothing to judge.
+        Err(Refused { why, .. }) if !basis.plan_gaps.is_empty() && !looks_past => {
+            let (m, image) = (Measured::nothing(Frame::capture(&p)), BTreeSet::new());
+            let judged = conflicts::Judged {
+                m: &m,
+                tried: &tried,
+                refused: basis.selected.iter().map(|o| o.id).collect(),
+                image: (&m.image, &image),
+                proposed: &movers,
+                plan,
+                owned: &owned,
+                decided: driver.images.decided(None, basis.selected.len()),
+                equal_by: &|_| None,
+                table: context.table,
+                p: &p,
+                basis,
+                root: conflicts::Root::of(basis.args),
+                accepted: false,
+                for_texts: &[],
+            };
+            let list = judged.unjudged()?;
+            p.list_alone(list, basis)?;
+            trace = no_image(crate::migrate_run::one_pass::CONFLICTS, why);
+            crate::migrate_run::one_pass::CONFLICTS
+        }
         Err(Refused { stop, why }) => {
             trace = no_image(stop, why);
             stop
@@ -329,9 +356,10 @@ pub(super) fn run(
             }
             let mut stop = result.stop.as_str();
             let accepted = result.stop == protocol::Stop::Published;
-            // Such an image has stays that nobody declared (WP-980).
-            let publishes = accepted && !looks_past && p.trace.gaps.is_empty();
-            if accepted && !publishes && !looks_past {
+            // Such an image has stays that nobody declared (WP-980). A plan with a gap
+            // ends as one, whatever else is not written (WP-992).
+            let publishes = accepted && !lists && p.trace.gaps.is_empty();
+            if accepted && !publishes && !lists {
                 stop = NOT_WRITTEN;
                 set_stop(&mut trace, stop);
             }
@@ -417,6 +445,11 @@ pub(super) fn run(
                 if let Some((why, list)) = unpublished {
                     if let Value::Object(fields) = &mut trace {
                         fields.push(("unpublished".into(), why));
+                    }
+                    if accepted && !basis.plan_gaps.is_empty() {
+                        // Every reader accepts it, and the plan alone holds it back.
+                        stop = crate::migrate_run::one_pass::CONFLICTS;
+                        set_stop(&mut trace, stop);
                     }
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));

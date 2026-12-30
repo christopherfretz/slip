@@ -709,6 +709,7 @@ mod tests {
             pending_sites: None,
             differing_rows: None,
             outcome_digest: None,
+            spelling_answers: None,
             symbols: None,
             pins: None,
             cmdline_skipped: None,

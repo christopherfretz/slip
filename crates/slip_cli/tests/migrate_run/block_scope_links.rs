@@ -75,7 +75,7 @@ fn a_body_that_declares_a_function_no_file_defines_stays_only_if_it_uses_it() {
 }
 
 /// A declaration in a lambda that no unit writes stops the run while its facts are
-/// read, before there is a plan.
+/// read, before there is a plan. A judged run publishes nothing either.
 #[test]
 fn a_body_that_no_unit_holds_stops_before_the_plan() {
     let main = "namespace legacy {
@@ -88,7 +88,10 @@ int main() { return legacy::f(); }
         for (mode, options) in MODES.iter().enumerate() {
             let tag = format!("block-scope-unheld-{mode}-{standard}");
             let summary = run_that_stops(&test_root(&tag), main, "", &[], options, standard);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{tag}");
+            // The judged run goes on without the file, and lists it (WP-992).
+            let end = if mode == 2 { ("conflicts", Some(1)) } else { ("fold_error", None) };
+            assert_eq!(get_str(&summary, "stop_reason"), Some(end.0), "{tag}");
+            assert_eq!(get_u64(&summary, "plan_gaps"), end.1, "{tag}");
         }
     }
 }

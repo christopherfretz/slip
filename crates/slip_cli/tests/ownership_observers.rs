@@ -142,6 +142,7 @@ impl Tree {
             declared_id,
             moved: None,
             outcome_digest: false,
+            spelling_query: false,
             image: self.image(),
             symbols: None,
             limit: 64,

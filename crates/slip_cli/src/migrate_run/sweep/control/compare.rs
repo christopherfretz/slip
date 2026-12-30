@@ -207,6 +207,37 @@ impl Basis<'_> {
 }
 
 impl Measured {
+    /// What is known if there is no image to judge.
+    pub fn nothing(frame: Frame) -> Self {
+        let (edits, files, spellings) = (Digest([0; 32]), Vec::new(), Vec::new());
+        let (heads, spelling_roles, residue) = (Vec::new(), Vec::new(), Vec::new());
+        let image = Overlay { edits, files, spellings, heads, spelling_roles, residue };
+        Self {
+            frame,
+            failures: BTreeSet::new(),
+            misnamed: BTreeSet::new(),
+            units: BTreeMap::new(),
+            around: BTreeMap::new(),
+            errors: BTreeMap::new(),
+            unverifiable: BTreeMap::new(),
+            refused: protocol::Readers::new(),
+            unread: BTreeMap::new(),
+            requests: Requests::new(),
+            rows: Rows::default(),
+            verdict: publication::Verdict::default(),
+            refutations: Vec::new(),
+            found: Vec::new(),
+            evidence: Evidence::new(),
+            publishes: false,
+            but_for: None,
+            by_rows: BTreeSet::new(),
+            unverified: Vec::new(),
+            unchanged: slip_verify::run::IdenticalFold::default(),
+            image: Arc::new(image),
+            reach: slip_verify::run::EditReach::default(),
+        }
+    }
+
     /// One step for the readers that asked for another spelling of its site.
     pub(super) fn unit(&self, delta: Delta, at: &Site) -> Unit {
         let mut unit = Unit::one(delta);

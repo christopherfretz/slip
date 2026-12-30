@@ -14,7 +14,6 @@ use slip_model::migrate::MigrateRule;
 use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
-use slip_verify::run::IdenticalFold;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 use std::os::unix::ffi::OsStringExt as _;
@@ -448,35 +447,10 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
 pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
-        but_for: None,
-        by_rows: BTreeSet::new(),
-        frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
         misnamed: failures.iter().cloned().collect(),
-        units: BTreeMap::new(),
-        around: BTreeMap::new(),
-        errors: BTreeMap::new(),
-        unverifiable: BTreeMap::new(),
-        refused: protocol::Readers::new(),
-        unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
-        rows: compare::Rows::default(),
-        verdict: publication::Verdict::default(),
-        refutations: vec![],
-        evidence: Evidence::new(),
-        publishes: false,
-        unverified: vec![],
-        unchanged: IdenticalFold::default(),
-        found: vec![],
-        image: Arc::new(Overlay {
-            edits: ENTITY,
-            files: vec![],
-            spellings: vec![],
-            heads: vec![],
-            spelling_roles: vec![],
-            residue: vec![],
-        }),
-        reach: slip_verify::run::EditReach::default(),
+        ..Measured::nothing(Frame::capture(p))
     }
 }
 

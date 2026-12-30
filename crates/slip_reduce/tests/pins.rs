@@ -125,6 +125,7 @@ fn make_shard(
         pending_sites: None,
         differing_rows: None,
         outcome_digest: None,
+        spelling_answers: None,
         symbols: None,
         pins,
         cmdline_skipped: None,

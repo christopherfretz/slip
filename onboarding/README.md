@@ -42,6 +42,28 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.12, 2026-12-30 (later).** Update as above (the front end's revision did not change), rebuild, and use a
+new output directory. Run [up-front.md](up-front.md); the command of the pass is the same.
+
+- **The goal of a run is a completed migration, and `stay` is no longer the way out.** Rule 2 and "Choose" of
+  `up-front.md` are rewritten: use `slip rename` where it applies; where the language is in the way and Slip
+  has no step, **edit the source by hand** in a commit of its own and log the edit; where Slip itself is
+  wrong, report it, and count any edit around it apart; `stay` only for what has to stay. The report asks for
+  the hand edits and for the defects edited around.
+- **A unit that cannot be planned is an item of the list** (class `plan`, kind `unit_unknown`), not the end
+  of the pass. Every other unit is planned and judged, the list is complete, and nothing is published while
+  such an item is there. The output begins with `plan gaps <n>: …`.
+- **A class template constrained by a concept and used with deduced arguments** no longer stops the pass
+  (limit 18).
+- **A first run should be a section of 100 to 200 commands**, and a pass that is stopped leaves no list: "A
+  whole code base: measure first" has measured times and says where progress shows.
+- Limits 16 (a namespace named like a function of the destination: rename it by hand) and 17 (a template
+  that a library's macro writes in an unnamed namespace) are new. Both were met on the open-source stand-in
+  at 168 translation units; with one hand edit that run published, built, linked and passed its tests, with
+  no `stay` line.
+- `counts.py` knows the class `plan`, the kind `unit_unknown` and the state `refused`, and prints
+  `run plan_gaps`. `mkdb.py` no longer repeats `--gcc-install-dir` on a database that has it.
+
 **v0.11, 2026-12-30.** Update as above (the front end's revision changed), rebuild, and use a new output
 directory: stores of an earlier version cannot be used. Run [up-front.md](up-front.md). Its command has one
 new option, and `counts.py` is new too.

@@ -63,8 +63,9 @@ def main():
         if os.path.realpath(os.path.join(e.get('directory', ''), e['file'])) in refused:
             dropped += 1
             continue
-        rest = [w for w in a[1:] if w not in o.drop]
-        words += len(a) - 1 - len(rest)
+        # A copy made by this script has the option already: it is not repeated.
+        rest = [w for w in a[1:] if w not in o.drop and not w.startswith('--gcc-install-dir=')]
+        words += sum(1 for w in a[1:] if w in o.drop)
         if o.std:
             rest = ['-std=' + o.std if w.startswith('-std=') else w for w in rest]
         e = dict(e)

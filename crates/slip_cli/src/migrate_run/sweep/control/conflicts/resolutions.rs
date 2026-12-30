@@ -295,6 +295,17 @@ impl Rules<'_> {
 
     /// The recommended one first.
     pub fn of(&self, cause: &Cause<'_>) -> Vec<Resolution> {
+        if cause.class == PLAN {
+            // It already stays in the plan of the list, so the line alone lifts nothing.
+            let named = cause.sides.iter().filter(|side| side.label.is_some());
+            return named
+                .map(|side| {
+                    let stay = self.stay(side);
+                    let effect = format!("{}; the unit still has no place in a plan", stay.effect);
+                    Resolution { effect, workaround: true, ..stay }
+                })
+                .collect();
+        }
         let movers = || cause.sides.iter().filter(|side| side.moves);
         let others = cause.sides.iter().filter(|side| !side.moves);
         let stays: Vec<_> = movers().map(|side| self.stay(side)).collect();
