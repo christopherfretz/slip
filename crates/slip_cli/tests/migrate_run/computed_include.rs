@@ -5,7 +5,7 @@
 //! Where the plan leaves a command of the database out, every such directive keeps
 //! the reader back, and so does an operand that owned text defines in either.
 use super::unplanned_reader::{apply, value_of};
-use super::wp438_judge::run_configured;
+use super::wp438_judge::run_to_end;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -61,7 +61,7 @@ impl Ran {
 
 fn run(name: &str, world: &[&str], standard: &str, main: &str, files: &[(&str, &str)]) -> Ran {
     let root = test_root(&format!("computed-include-{name}-{}-{}", world.len(), &standard[3..]));
-    let summary = run_configured(&root, "", main, "", files, world, |db| {
+    let configure = |db: &Path| {
         let raw = fs::read_to_string(db).unwrap();
         let dep = root.join("src/dep");
         let flags = format!("\"-std={standard}\", \"-I{}\", \"-DCFG=\\\"a.h\\\"\"", dep.display());
@@ -75,8 +75,12 @@ fn run(name: &str, world: &[&str], standard: &str, main: &str, files: &[(&str, &
             raw.insert_str(raw.rfind(']').unwrap(), &command);
         }
         fs::write(db, raw).unwrap();
-    });
+    };
+    let (code, said, summary) = run_to_end(&root, "", main, "", files, (world, "c++20"), configure);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    // A patch that a command of the database did not judge has its own status.
+    let expected = if world == LEFT_OUT && !patch.is_empty() { 4 } else { 0 };
+    assert_eq!(code, expected, "{said}");
     Ran { root, summary, patch }
 }
 

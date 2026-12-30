@@ -577,9 +577,9 @@ fn limit_wp951_a_proposed_name_can_be_a_macro_or_an_empty_read_only_namespace() 
 }
 
 /// Known loss: what `slip rename` asks of the uses of a name is no rule of the
-/// list. A use in a file that is only read, a name written in a macro's body and a
-/// mention in text that no reader compiles each make it refuse, and nothing is
-/// written.
+/// list. A use in a file that is only read and a name written in a macro's body
+/// each make it refuse, and nothing is written. A mention in text that no command
+/// compiles does not: the rename is written, and it says what it left.
 #[test]
 fn limit_wp951_a_printed_rename_can_be_refused_for_a_use_of_the_name() {
     let main = MAIN.replace("dep/neu.h", "neu.h");
@@ -592,20 +592,22 @@ fn limit_wp951_a_printed_rename_can_be_refused_for_a_use_of_the_name() {
     let mention = format!("{MAIN}#if 0\nint pick;\n#endif\n");
     let read_only = [("neu.h", PICK), ("dep/use.h", r#use)];
     let alone = [("dep/neu.h", PICK)];
-    for (tag, main, files, line, says) in [
-        ("read-only", used, &read_only[..], there, "site_refused not_owned"),
-        ("macro", written, &alone[..], RENAME, "site_refused macro_body"),
-        ("mention", mention, &alone[..], RENAME, "residue not_compiled"),
+    let renamed =
+        mention.replacen("int pick", "int pick_old", 1).replace("old::pick", "old::pick_old");
+    for (tag, main, files, line, says, status, after) in [
+        ("read-only", &used, &read_only[..], there, "site_refused not_owned", 1, &used),
+        ("macro", &written, &alone[..], RENAME, "site_refused macro_body", 1, &written),
+        ("mention", &mention, &alone[..], RENAME, "0 written unjudged; 1 left", 0, &renamed),
     ] {
         let root = test_root(&format!("wp951-limit-use-{tag}"));
-        let (list, _) = judged(&root, &main, files, ("c++17", "1"));
+        let (list, _) = judged(&root, main, files, ("c++17", "1"));
         let [item] = items(&list) else { panic!("{tag}: {list:?}") };
         let step = rows(item, "resolutions").iter().find(|r| get_str(r, "line") == Some(line));
         let command = step.and_then(|r| get_str(r, "command")).unwrap();
         let (code, said) = shell(&root, command);
-        assert_eq!(code, 1, "{tag}: {said}");
+        assert_eq!(code, status, "{tag}: {said}");
         assert!(said.contains(says), "{tag}: {said}");
-        assert_eq!(source(&root), main, "{tag}");
+        assert_eq!(source(&root), *after, "{tag}");
         assert_eq!(fs::read_to_string(root.join("src").join(files[0].0)).unwrap(), PICK, "{tag}");
     }
 }

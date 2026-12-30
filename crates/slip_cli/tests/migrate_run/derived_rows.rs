@@ -583,8 +583,12 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
     all
 }
 
+/// The judged engine that goes by the rows alone.
+const ENGINE: [&str; 2] = ["--judged-control", "--records-only"];
+
 /// Runs the programs of `fixture` as one migration in the ordinary mode, one
-/// with site ladders and one with the judged engine, and compares each
+/// with site ladders and one with the judged engine, the last two by the rows
+/// alone (`--records-only`), and compares each
 /// program's own result with what its first line says, which must be `right`
 /// for this fixture. Where readers stop the run with site ladders or with the
 /// engine, their programs are held, or kept if the gate gave the reader up, as
@@ -656,7 +660,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let flags = ["--site-ladders", "--judge-rounds", "20"];
+        let flags = ["--site-ladders", "--judge-rounds", "20", "--records-only"];
         let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
         if again == 0 {
             for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
@@ -680,7 +684,7 @@ fn check_with(
 
     let mut left: Vec<_> = judged.iter().collect();
     for again in 0.. {
-        let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
+        let run = Run::new(root.join(format!("engine-{again}")), &left, &ENGINE);
         let rejected = run.rejected_by_the_engine();
         if again == 0 {
             let first = (rejected.len(), run.published_files());
@@ -730,7 +734,7 @@ fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> 
     if rest.is_empty() {
         return Vec::new();
     }
-    let run = Run::new(again.to_owned(), &rest, &["--judged-control"]);
+    let run = Run::new(again.to_owned(), &rest, &ENGINE);
     kept_by_the_engine(&again.join("again"), &run, &rest)
 }
 
@@ -1129,8 +1133,8 @@ fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
             for (mode, flags) in [
                 ("ordinary", &[][..]),
                 ("ladders", &["--site-ladders"]),
+                ("records", &["--judged-control", "--records-only"]),
                 ("engine", &["--judged-control"]),
-                ("closed", &["--judged-control"]),
             ] {
                 let at = format!("{}, {mode}, {}", p.name, compiler.name);
                 let mode = format!("{mode}-{}", compiler.name);

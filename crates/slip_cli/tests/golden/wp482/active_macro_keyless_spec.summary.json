@@ -60,7 +60,6 @@
   "carried_pending_by_cause": {},
   "carried_pending_count": 0,
   "changed_files": [],
-  "closed_world": true,
   "from": "legacy",
   "frozen_observers": [],
   "judge_passes": [],

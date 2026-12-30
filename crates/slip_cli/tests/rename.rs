@@ -149,10 +149,12 @@ impl Tree {
         run_within(bound, cmd)
     }
 
-    /// A plan of `cdb.json` in `store`; its id.
+    /// A plan of `cdb.json` in `store`; its id. The status is 1 beside
+    /// [`Tree::leave_out`].
     fn plan(&self, store: &str) -> String {
         let out = self.slip(&["plan", "--db", "cdb.json", "--store", store]);
-        assert_eq!(out.code(), Some(0), "{out:?}");
+        let left_out = self.read("cdb.json").contains("\"cl\"");
+        assert_eq!(out.code(), Some(i32::from(left_out)), "{out:?}");
         out.value("plan").unwrap().to_owned()
     }
 

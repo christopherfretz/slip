@@ -16,6 +16,9 @@ use closures::beside_another;
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
 const ENGINE: (&str, &[&str]) = ("engine", &["--judged-control", "--judge-rounds", "40"]);
+/// The same without the comparison of the compiled code.
+const ENGINE_BY_RECORDS: (&str, &[&str]) =
+    ("engine-records", &["--judged-control", "--judge-rounds", "40", "--records-only"]);
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 struct Ran {
@@ -76,6 +79,30 @@ fn run_in(
     } else {
         ("ordinary", &[])
     };
+    run_checked(standard, after, tag, names, files, policy, mode)
+}
+
+/// [`run_in`] with the site ladders that go by the records alone.
+fn by_records(
+    standard: &str,
+    after: i32,
+    tag: &str,
+    names: [&str; 2],
+    files: &[(&str, &str)],
+) -> Ran {
+    let mode = ("records", &["--site-ladders", "--judge-rounds", "20", "--records-only"][..]);
+    run_checked(standard, after, tag, names, files, None, mode)
+}
+
+fn run_checked(
+    standard: &str,
+    after: i32,
+    tag: &str,
+    names: [&str; 2],
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+    mode: (&str, &[&str]),
+) -> Ran {
     let ran = run_mode(standard, tag, names, files, policy, mode);
     let mode = mode.0;
     assert_eq!(value(&ran.root, standard, files, false), 7, "{tag} {standard}");
@@ -91,11 +118,25 @@ fn run_in(
 fn run_mode(
     standard: &str,
     tag: &str,
+    names: [&str; 2],
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+    mode: (&str, &[&str]),
+) -> Ran {
+    let (code, said, ran) = run_to_status(standard, tag, names, files, policy, mode);
+    assert_eq!(code, 0, "{tag} {}: {said}", mode.0);
+    ran
+}
+
+/// The same for any exit code: that and what the run said come first.
+fn run_to_status(
+    standard: &str,
+    tag: &str,
     [from, to]: [&str; 2],
     files: &[(&str, &str)],
     policy: Option<&str>,
     (mode, options): (&str, &[&str]),
-) -> Ran {
+) -> (i32, String, Ran) {
     let root = test_root(&format!("block-names-{tag}-{mode}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -129,9 +170,11 @@ fn run_mode(
         args.extend(["--readonly".into(), root.join("dep").into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    Ran { root, summary }
+    let said = format!("{out}\n{err}");
+    let summary =
+        fs::read(root.join("summary.json")).unwrap_or_else(|e| panic!("{tag}: {e}: {said}"));
+    let summary = json::parse(&summary).unwrap();
+    (code, said, Ran { root, summary })
 }
 
 impl Ran {
@@ -653,7 +696,7 @@ fn holder_moves(program: &closures::Program) -> String {
 
 /// The ordinary mode publishes `program` with its closure moved, and verify has
 /// no `changed` finding and none on the directive. The image returns `after`.
-/// Site ladders publish nothing.
+/// Site ladders that go by the records publish nothing.
 fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
     let text = holder_moves(program);
     let files = [("m.cpp", text.as_str())];
@@ -673,7 +716,7 @@ fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
             let open = ["indeterminate", "derived_indeterminate", "derived_changed"];
             assert!(open.contains(&kind), "{tag} {standard}: {kind} {name}");
         }
-        let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, true);
+        let ran = by_records(standard, 7, &tag, ["legacy", "acme"], &files);
         assert!(!ran.published(), "{tag} {standard}");
         assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
     }
@@ -768,10 +811,11 @@ fn a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong() {
     }
 }
 
-/// Site ladders publish nothing for `program`, where the edit would leave the
+/// Site ladders that go by the records publish nothing for `program`, where the edit would leave the
 /// directive naming `llvm::w::msys`, and nothing for the same program with
 /// `using namespace llvm::sys;`, whose image would be right. The second is a
-/// known loss.
+/// known loss of the records: `one_pass_publishes_no_closure_that_changes_its_answer`
+/// has what the comparison of the compiled code makes of both.
 fn withheld(program: &closures::Program) {
     let rooted = program.directive("llvm::sys");
     for (tag, text) in
@@ -779,7 +823,7 @@ fn withheld(program: &closures::Program) {
     {
         let files = [("m.cpp", text.as_str())];
         for standard in program.standards {
-            let ran = run_in(standard, 7, &tag, LL, &files, None, true);
+            let ran = by_records(standard, 7, &tag, LL, &files);
             if text != &rooted && has_a_row(program) {
                 ran.assert_unmoved(&files, &tag);
                 assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
@@ -814,7 +858,8 @@ fn closure_in_a_key(program: &closures::Program) -> bool {
         .contains(&program.tag.as_str())
 }
 
-/// The judged engine publishes no form of these programs, right or wrong. It
+/// The judged engine that goes by the records publishes no form of these programs,
+/// right or wrong. It
 /// refuses the image that has the edit: for a finding where a wrong image has a
 /// row that says so ([`has_a_row`]), else for undecided rows alone. Then all that
 /// `m.cpp` declares stays, and the run ends with the program as it was: no edit
@@ -831,7 +876,7 @@ fn rejected_by_the_engine(
         let files = [("m.cpp", text.as_str())];
         let tag = format!("{}-{form}", program.tag);
         for standard in ["c++20", "c++23"] {
-            let ran = run_mode(standard, &tag, names, &files, None, ENGINE);
+            let ran = run_mode(standard, &tag, names, &files, None, ENGINE_BY_RECORDS);
             ran.assert_source_kept(standard, &files, &tag);
             let first = ran.engine_rows();
             assert!(!first.is_empty(), "{tag} {standard}");
@@ -840,6 +885,41 @@ fn rejected_by_the_engine(
             assert!(first.iter().all(|row| row.0 == reason), "{tag} {standard}: {first:?}");
             let control = report(&ran.summary).get("judged_control").unwrap();
             assert_eq!(rows(control, "overruled").len(), 1, "{tag} {standard}");
+        }
+    }
+}
+
+/// The one pass over every form of these programs. It publishes an image only where
+/// the compiled code is the same, so no image has another answer than 7. The others
+/// are conflicts, and there is no patch.
+#[test]
+fn one_pass_publishes_no_closure_that_changes_its_answer() {
+    let mode = ("one-pass", &["--judged-control", "--outcome-digest", "only"][..]);
+    let one_pass = |form: &str, names, program: &closures::Program, text: &str| {
+        let files = [("m.cpp", text)];
+        let tag = format!("{}-{form}", program.tag);
+        let (code, said, ran) = run_to_status("c++20", &tag, names, &files, None, mode);
+        if code == 0 {
+            assert_ne!(ran.image("m.cpp"), text, "{tag}");
+            assert_eq!(value(&ran.root, "c++20", &files, true), 7, "{tag}");
+        } else {
+            assert_eq!((code, ran.stop()), (1, "conflicts"), "{tag}: {said}");
+            assert!(!ran.root.join("final.patch").exists(), "{tag}");
+        }
+        code == 0
+    };
+    for program in undecided() {
+        // No value and no emitted code depends on the directive of a measured closure.
+        let measured = program.tag.starts_with("measured-");
+        let assertions = program.tag.starts_with("assertions-");
+        let rooted = program.directive("llvm::sys");
+        assert_eq!(one_pass("wrong", LL, &program, &program.text), measured, "{}", program.tag);
+        let right = one_pass("rooted", LL, &program, &rooted);
+        assert_eq!(right, measured || assertions, "{}", program.tag);
+        if !closure_in_a_key(&program) {
+            let text = holder_moves(&program);
+            let moved = one_pass("moved", ["legacy", "acme"], &program, &text);
+            assert_eq!(moved, measured, "{}", program.tag);
         }
     }
 }
@@ -946,8 +1026,9 @@ fn withheld_for_the_key(summary: &Value, text: &str, member: &str, stayers: &[&s
 
 /// A loss against the runs before WP-602 (`spec/verify.md` §8): the function
 /// is indeterminate because its numbering does not find a closure in a
-/// dependent qualifier. The right image is not verified, and site ladders
-/// withhold it. The ordinary mode still publishes it.
+/// dependent qualifier. The right image is not verified, and site ladders that
+/// go by the records withhold it. The ordinary mode still publishes it, and so do
+/// site ladders that compare the compiled code.
 #[test]
 fn lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone() {
     let program = |argument: &str| {
@@ -966,18 +1047,14 @@ fn lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode
         for standard in ["c++20", "c++23"] {
             for ladders in MODES {
                 let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
-                if ladders && verified != 0 {
-                    assert!(!ran.published(), "{tag}");
-                    assert_eq!(ran.stop(), "reader_not_accepted", "{tag}");
-                } else {
-                    let image = ran.image("m.cpp");
-                    assert!(
-                        image.contains(&format!("using msys::V<T, {argument}>::m;")),
-                        "{image}"
-                    );
-                    assert_eq!(ran.verified(), verified, "{tag}");
-                }
+                let image = ran.image("m.cpp");
+                assert!(image.contains(&format!("using msys::V<T, {argument}>::m;")), "{image}");
+                assert_eq!(ran.verified(), verified, "{tag}");
             }
+            let ran = by_records(standard, 7, &tag, LL, &files);
+            assert_eq!(ran.published(), verified == 0, "{tag}");
+            let stop = if verified == 0 { "refusal_free" } else { "reader_not_accepted" };
+            assert_eq!(ran.stop(), stop, "{tag}");
         }
     }
 }
