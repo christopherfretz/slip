@@ -2257,18 +2257,48 @@ impl ImageLookupError {
     }
 }
 
-/// Whether the site uses an entity that stays in an unnamed namespace and is not
-/// local to the translation unit ([`slip_digest::query::is_tu_local`]). The first
-/// declaration says where the entity is: one that is declared outside before is
-/// found there under its written name. A declarator is no use, it keeps its name.
+/// Whether the site uses an entity that stays and is not local to the translation
+/// unit ([`slip_digest::query::is_tu_local`]), and found it in an unnamed namespace.
+/// Every declaration that the name found, as the front end recorded it for this
+/// use, has to be in one: the others of the entity do not count, because another
+/// reader of the file can have them in another order. Without that record the
+/// entity's first declaration answers. A declarator is no use, it keeps its name.
 fn uses_shared_stayer(ask: &Ask<'_>, side: Side) -> bool {
     let ast = ask.unit.ast();
-    let entity = ast.written_refs.get(ask.anchor).entity;
+    let refs = &ast.written_refs;
+    let row = refs.get(ask.anchor);
     side == Side::S
         && !function_or_variable_declarator(ast, ask.terminal)
-        && entity.and_then(|e| ast.redecls_of(e).last()).is_some_and(|first| {
-            ast.in_anonymous_namespace(first) && !slip_digest::query::is_tu_local(ast, first)
+        && row.entity.is_some_and(|entity| {
+            !slip_digest::query::is_tu_local(ast, entity)
+                && match found_decls(refs, ask.anchor, row) {
+                    Some(found) => found.iter().all(|&d| ast.in_anonymous_namespace(d)),
+                    None => ast.in_anonymous_namespace(ast.first(entity)),
+                }
         })
+}
+
+/// The bare name of a use that has its path from [`uses_shared_stayer`], if the entity
+/// is declared outside the unnamed namespace first. The path can name an overload that
+/// stays beside the block, and the name can find the outer declaration then. It is the
+/// form after the path, for the judge.
+pub(super) fn shared_stayer_name(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    side: Side,
+) -> Option<Vec<u8>> {
+    let ast = ask.unit.ast();
+    let first = ast.first(ast.written_refs.get(ask.anchor).entity?);
+    if !uses_shared_stayer(ask, side) || ast.in_anonymous_namespace(first) {
+        return None;
+    }
+    let (_, lo, hi) = ask.site;
+    match anchor_piece(ask, keys, false).ok()?.piece {
+        Piece::Spelled { text, .. } | Piece::Identifier { text, .. } => {
+            (u32::try_from(text.len()).ok()? == hi.checked_sub(lo)?).then_some(text)
+        }
+        _ => None,
+    }
 }
 
 /// The view's path in the image (row 111): its own names for a view that

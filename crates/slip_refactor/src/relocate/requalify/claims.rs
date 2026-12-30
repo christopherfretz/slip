@@ -367,7 +367,8 @@ struct Claim {
     /// An exact split query withheld by refused opening(s) in this unit.
     lookup_blockers: Vec<Digest>,
     /// The spelling the judged search tries after this `replace`: the rooted one, or
-    /// the bare name of a dependent call (WP-973).
+    /// the bare name of a dependent call (WP-973). After the path that is offered for a
+    /// refused view, the bare name (WP-991).
     next_rung: Option<Vec<u8>>,
 }
 
@@ -1097,6 +1098,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 planned = Ok(spell::Spelled::Replace(write));
                                 next_rung = rooted.and_then(|r| r.bytes());
                             }
+                            if builder.judged
+                                && matches!(planned, Err(Why::Other(Reason::UnnamedView)))
+                            {
+                                next_rung = spell::shared_stayer_name(&ask, keys, view_side);
+                            }
                             if collect {
                                 let judge_target = if rung == spell::Rung::Reroot {
                                     judge_views.get(&row.id).copied()
@@ -1319,6 +1325,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             judge_offers.insert(row.id, offer);
                         }
                         let mut claim = Claim::one(row.id, at, stance, false);
+                        claim.next_rung = next_rung;
                         claim.lookup_blockers = lookup_blockers;
                         claims.push(claim);
                         continue;
@@ -1962,7 +1969,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
                 )
         });
-        let next_rung = c.next_rung.filter(|_| matches!(c.stance, Stance::Replace { .. }));
+        // A view through an unnamed namespace is refused, and its path is an offer.
+        let next_rung = c.next_rung.filter(|_| match &c.stance {
+            Stance::Replace { .. } => true,
+            Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
+            _ => false,
+        });
         match c.stance {
             Stance::Keep | Stance::KeepSpelling(_) => {
                 if taken {
