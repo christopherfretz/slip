@@ -2067,6 +2067,8 @@ fn fold_from_summary(
     // WP-992: the units that the run lists instead of failing. They stay, and nothing
     // else is said of them.
     let mut unplaced: BTreeSet<Digest> = BTreeSet::new();
+    // Those of them that a row of `lookup_holds` names. The fold would end at the row.
+    let mut unknown_in_rows: BTreeSet<Digest> = BTreeSet::new();
     if options.list_plan_gaps {
         let locals =
             local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
@@ -2108,7 +2110,8 @@ fn fold_from_summary(
         };
         let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
         if options.list_plan_gaps {
-            unplaced.extend(unknown_hold_units(&all_lookup_holds, &is_known_hold_unit));
+            unknown_in_rows = unknown_hold_units(&all_lookup_holds, &is_known_hold_unit);
+            unplaced.extend(&unknown_in_rows);
         } else {
             check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
         }
@@ -2645,7 +2648,9 @@ fn fold_from_summary(
         let info = entities.get(&key).or_else(|| local.and_then(|at| local_entities.get(at)));
         let seeded =
             prov.get(&(key, StayReason::S6Pin)).is_some_and(|prov| prov.arm == "unit_unknown");
-        let stays = !seeded || stay_set.get(&key).is_some_and(|reasons| reasons.len() > 1);
+        let stays = !seeded
+            || unknown_in_rows.contains(&key)
+            || stay_set.get(&key).is_some_and(|reasons| reasons.len() > 1);
         (key, (info.map(|info| info.name.clone()), stays))
     });
     let plan_gaps = plan_gaps::of_units(unplaced.collect(), blob_counts.keys().copied(), blobs)?;

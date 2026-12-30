@@ -19,7 +19,7 @@ const REFUSED: &str = "unit_unknown:";
 pub enum PlanGapKind {
     /// The survey of a translation unit was refused, so the plan has no fact of it.
     Observer,
-    /// A unit stays, and no members fact holds it.
+    /// A unit stays or a lookup names it, and no members fact holds it.
     Stayer,
     /// Only a unit that no members fact holds, which would have moved.
     Mover,
@@ -67,8 +67,8 @@ pub(super) fn with_readers(mut out: FoldOutput, mut refused: Vec<PlanGap>) -> Fo
     FoldOutput { plan_gaps: refused, ..out }
 }
 
-/// The gaps of `units`: each unit with its name, and whether anything but the gap
-/// itself keeps it. The files are read from the facts again, which only a plan with a
+/// The gaps of `units`: each unit with its name, and whether a lookup names it or
+/// anything but the gap itself keeps it. The files are read from the facts again, which only a plan with a
 /// gap pays for.
 pub(super) fn of_units(
     units: BTreeMap<Digest, (Option<String>, bool)>,

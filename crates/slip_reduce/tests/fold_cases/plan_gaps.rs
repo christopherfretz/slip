@@ -79,7 +79,8 @@ fn wp992_what_is_tied_to_an_unplaced_mover_stays_with_it() {
     assert_eq!(out.plan_gaps.len(), 1);
 }
 
-/// A row that says what a lookup finds can name one, too.
+/// A row that says what a lookup finds can name one, too. The fold ends at the row, before
+/// it asks what moves, so the words are those of a unit that stays.
 #[test]
 fn wp992_an_unplaced_unit_that_a_lookup_finds_is_listed() {
     let hold = HoldRow {
@@ -95,8 +96,18 @@ fn wp992_an_unplaced_unit_that_a_lookup_finds_is_listed() {
     assert_eq!(error, FoldError::UnitUnknown { key: GHOST, name: None });
     let out = fold_rows(rows(), &mut options(true)).unwrap();
     let [gap] = &out.plan_gaps[..] else { panic!("{:?}", out.plan_gaps) };
-    assert_eq!((gap.what, &gap.file, &gap.name), (GHOST, &None, &None));
-    assert!(gap.words.contains("unit_unknown"), "{}", gap.words);
+    assert_eq!((gap.kind, gap.what), (PlanGapKind::Stayer, GHOST));
+    assert_eq!((&gap.file, &gap.name), (&None, &None));
+    assert_eq!(gap.words, error.to_string());
+    // So it is of a unit that would move.
+    let rows = || {
+        let owned = owns(&[(KNOWN, "legacy::K"), (GHOST, "legacy::Y")]);
+        vec![owned, members_row(&[KNOWN]), holds_row(vec![hold.clone()])]
+    };
+    let error = fold_rows(rows(), &mut options(false)).unwrap_err();
+    assert_eq!(error, FoldError::UnitUnknown { key: GHOST, name: Some("legacy::Y".into()) });
+    let out = fold_rows(rows(), &mut options(true)).unwrap();
+    assert_eq!(out.plan_gaps, [self::gap(PlanGapKind::Stayer, Some("legacy::Y"), &error)]);
     // A member that is no unit of its own has a name, and is not exported either.
     let member = OwnershipEntry {
         is_unit: false,
@@ -104,14 +115,13 @@ fn wp992_an_unplaced_unit_that_a_lookup_finds_is_listed() {
         ..owned(GHOST, KeyKind::Function, "legacy::K::m", false)
     };
     let entities = vec![owned(KNOWN, KeyKind::Class, "legacy::K", false), member];
-    let rows = vec![
-        OwnershipFact { entities, local: Vec::new() }.into_row(),
-        members_row(&[KNOWN]),
-        holds_row(vec![hold]),
-    ];
-    let out = fold_rows(rows, &mut options(true)).unwrap();
-    let [gap] = &out.plan_gaps[..] else { panic!("{:?}", out.plan_gaps) };
-    assert_eq!((gap.what, gap.name.as_deref()), (GHOST, Some("legacy::K::m")));
+    let rows = || {
+        let owned = OwnershipFact { entities: entities.clone(), local: Vec::new() }.into_row();
+        vec![owned, members_row(&[KNOWN]), holds_row(vec![hold.clone()])]
+    };
+    let error = fold_rows(rows(), &mut options(false)).unwrap_err();
+    let out = fold_rows(rows(), &mut options(true)).unwrap();
+    assert_eq!(out.plan_gaps, [self::gap(PlanGapKind::Stayer, Some("legacy::K::m"), &error)]);
     assert!(!out.stay_set.kept.contains(&GHOST));
 }
 
