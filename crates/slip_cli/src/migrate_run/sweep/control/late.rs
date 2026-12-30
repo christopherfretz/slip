@@ -61,7 +61,7 @@ fn standing(ladders: &Ladders) -> impl Iterator<Item = &Site> {
 impl Engine<'_, '_> {
     /// Half of the judgments of the run are for what goes on without a late
     /// spelling.
-    fn late_is_over(&self) -> bool {
+    pub(super) fn late_is_over(&self) -> bool {
         self.judges.saturating_mul(2) >= self.basis.args.judge_rounds
     }
 

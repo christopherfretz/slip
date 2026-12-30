@@ -240,7 +240,7 @@ fn wp987_each_proposed_text_is_counted_once() {
     assert_eq!(count(&holds), (1, vec![("Agrees", 1)], 1));
     // The last image has the text and refutes it: it is not accepted.
     front.judged.insert(image(3), BTreeSet::from([at.clone()]));
-    let refuted = super::super::tests::measured(&p, &[at.clone()], &[]);
+    let refuted = super::super::tests::measured(&p, std::slice::from_ref(&at), &[]);
     let mut uses = spelling_query::Uses::default();
     front.count(Some(&refuted), &mut uses);
     assert_eq!((uses.accepted, uses.unread), (0, 1));

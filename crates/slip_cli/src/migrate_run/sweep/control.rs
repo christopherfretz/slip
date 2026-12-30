@@ -189,6 +189,14 @@ impl protocol::Driver for Engine<'_, '_> {
         self.gives_up_late(&c.judgment.evidence, batch)
     }
 
+    fn refutes(
+        &self,
+        trial: &protocol::Judgment<Measured>,
+        batch: &[Unit],
+    ) -> BTreeSet<protocol::UnitId> {
+        self.refuted_texts(&trial.evidence, batch)
+    }
+
     fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {
         answer.evidence.publishes
     }

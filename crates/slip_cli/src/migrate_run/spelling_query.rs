@@ -162,8 +162,16 @@ impl Uses {
             "no_site" => self.no_site.len() as u64,
             why => self.fell_back.values().filter(|of| **of == why).count() as u64,
         };
-        let reasons =
-            ["no_list", "no_usable", "no_common", "no_range", "no_site", "not_at_base", "tries"];
+        let reasons = [
+            "no_list",
+            "no_usable",
+            "no_common",
+            "no_range",
+            "no_site",
+            "not_at_base",
+            "tries",
+            "judgments",
+        ];
         let gaps = self.gaps_by_word.iter().map(|(word, n)| (word.clone(), json_u64(*n)));
         json_obj(vec![
             ("sites", json_u64(self.sites.len() as u64)),

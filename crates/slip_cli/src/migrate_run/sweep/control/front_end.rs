@@ -224,7 +224,19 @@ impl Engine<'_, '_> {
         Ok(out)
     }
 
-    /// The next text of the front end for each refuted name, one unit each.
+    /// The units of a trial that write a text at a name which its image refutes again.
+    pub(super) fn refuted_texts(&self, m: &Measured, batch: &[Unit]) -> BTreeSet<protocol::UnitId> {
+        let refuted = refuted(m);
+        let again = |delta: &Delta| {
+            self.front_end.steps.contains(delta)
+                && self.steps.get(delta).is_some_and(|(at, _)| refuted.contains(at))
+        };
+        let units = batch.iter().filter(|unit| unit.deltas.iter().any(again));
+        units.map(|unit| unit.deltas.clone()).collect()
+    }
+
+    /// The next text of the front end for each refuted name, one unit each. As for the
+    /// other spellings of kept names, half of the judgments are for what goes on without.
     pub(super) fn next_of_front_end(
         &mut self,
         m: &Measured,
@@ -252,6 +264,7 @@ impl Engine<'_, '_> {
             };
             let mut place = self.front_end.places.remove(&at).unwrap_or_default();
             let next = next_texts(&self.p.ladders, &m.image, answers, &at, &base, &mut place);
+            let next = if self.late_is_over() { next.and(Err("judgments")) } else { next };
             place.fell_back = match next.as_ref().err() {
                 // Another spelling stands there since, because of the first reason.
                 Some(&"not_at_base") => place.fell_back.or(Some("not_at_base")),

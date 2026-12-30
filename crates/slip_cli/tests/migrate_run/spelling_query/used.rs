@@ -195,6 +195,45 @@ namespace legacy { int one() { return helper(1L); } int two() { return helper(1)
     is(&ran, &counts);
 }
 
+/// Twelve uses of one name, which two readers have. `m.cpp` refutes the name, and its first
+/// text cures it there and harms `b.cpp`, which had no answer. The image of that trial
+/// names all twelve, so they go on at once, and a search for them takes no judgment.
+#[test]
+fn wp987_the_uses_of_a_name_take_the_judgments_of_one() {
+    let mut header = String::from(
+        "#pragma once
+namespace outer { namespace ext { enum E { a = 4 }; } }
+using namespace outer;
+",
+    );
+    for i in 0..12 {
+        header += &format!("namespace legacy {{ inline int u{i}() {{ return ext::a; }} }}\n");
+    }
+    let dep = "namespace acme { namespace ext { inline int z() { return 9; } } }\n";
+    let other = "namespace acme { namespace outer { struct P {}; } }\n";
+    let files = [
+        ("m.cpp", "#include \"dep/dep.h\"\n#include \"s.h\"\nint a() { return legacy::u0(); }\n"),
+        ("dep/dep.h", dep),
+        ("dep/other.h", other),
+        ("s.h", &*header),
+        ("b.cpp", "#include \"dep/other.h\"\n#include \"s.h\"\nint b() { return legacy::u0(); }\n"),
+    ];
+    let root = test_root("wp987-many");
+    let ran = run_in(&root, &files, &USE);
+    let new = "namespace acme { inline int u11() { return ::outer::ext::a; } }";
+    publishes("many", &ran, &["m.cpp", "b.cpp"], new);
+    let counts = [
+        ("sites", 12),
+        ("proposed", 24),
+        ("accepted", 12),
+        ("refuted", 12),
+        ("refuted_by_calibration.Skipped/Unresolved", 12),
+        ("refuted_by_proved.Entity", 12),
+    ];
+    is(&ran, &counts);
+    assert_eq!(ran.images.len(), 3 * 2);
+}
+
 /// Three refuted names step at once, each with a text of its own.
 #[test]
 fn wp987_each_name_has_a_unit_of_its_own() {
