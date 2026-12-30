@@ -11,6 +11,7 @@ use super::*;
 use crate::migrate_run::one_pass::NOT_WRITTEN;
 use crate::migrate_run::{protocol, reach, spelling_query, waive};
 use protocol::{Delta, Unit};
+use std::cell::OnceCell;
 use std::rc::Rc;
 #[cfg(test)]
 mod audit;
@@ -350,6 +351,8 @@ pub(super) fn run(
     let stop = match searched {
         // WP-992: the units without a plan are listed also if there is nothing to judge.
         Err(Refused { why, .. }) if !basis.plan_gaps.is_empty() && !looks_past => {
+            slip_exec::progress::next("list");
+            slip_exec::progress::begin_uncounted("list #", "items");
             let (m, image) = (Measured::nothing(Frame::capture(&p)), BTreeSet::new());
             let judged = conflicts::Judged {
                 m: &m,
@@ -368,6 +371,7 @@ pub(super) fn run(
                 root: conflicts::Root::of(basis.args),
                 accepted: false,
                 for_texts: &[],
+                spaces: OnceCell::new(),
             };
             let list = judged.unjudged()?;
             p.list_alone(list, basis)?;
@@ -410,6 +414,8 @@ pub(super) fn run(
                 p.last_round = m.verdict.verify_round;
                 let mut unpublished = None;
                 if !publishes {
+                    slip_exec::progress::next("list");
+                    slip_exec::progress::begin_uncounted("list #", "items");
                     let mut judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
@@ -427,6 +433,7 @@ pub(super) fn run(
                         root: conflicts::Root::of(basis.args),
                         accepted,
                         for_texts: &[],
+                        spaces: OnceCell::new(),
                     };
                     // No plan that looks past a collision is published, so no line is of it.
                     let lines = if looks_past {

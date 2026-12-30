@@ -11,9 +11,7 @@ use slip_model::transform::is_file_path;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Observer, Shard};
 use slip_reduce::ClaimAlternative;
-use slip_refactor::relocate::requalify::recheck::{
-    self, DefinitionSite, Failure as RecheckFailure,
-};
+use slip_refactor::relocate::requalify::recheck::{DefinitionSite, Failure as RecheckFailure};
 use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
 };
@@ -218,10 +216,10 @@ pub(super) fn unread<'a>(
     readers.map(|(&reader, &why)| (reader, why)).collect()
 }
 
-type DefinitionKeys = Result<BTreeMap<DefinitionSite, Digest>, RecheckFailure>;
+pub(super) type DefinitionKeys = Result<BTreeMap<DefinitionSite, Digest>, RecheckFailure>;
 
 // Even a named failure belongs to this round only on identical inputs.
-fn checked_keys(
+pub(super) fn checked_keys(
     status: slip_model::Status,
     inputs: Option<&[FileRef]>,
     original: Option<&[FileRef]>,
@@ -651,6 +649,9 @@ impl Site {
     }
 }
 
+/// A reader, and the sites of its definition sets.
+pub(super) type Asked<'a> = (&'a Observer, BTreeSet<DefinitionSite>);
+
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
@@ -729,51 +730,29 @@ impl Offers {
         rule: &slip_model::migrate::MigrateRule,
         live: &BTreeSet<Digest>,
         affected: &BTreeSet<Digest>,
+        err: &mut dyn std::io::Write,
     ) -> crate::commands::Result<Rechecked> {
-        use crate::commands::Failure;
-        use slip_model::Phase;
-        self.recheck_readers(basis.selected, affected, |observer, sites| {
-            let mut parse = slip_kiln::ParseOptions::default();
-            parse.written = true;
-            parse.pp_record = true;
-            parse.odr_uses = true;
-            let entries = basis
-                .pass
-                .and_then(|p| p.bank)
-                .map(super::passes::Bank::entries)
-                .unwrap_or_default();
-            parse.overlay = &entries;
-            let (shard, answer) =
-                slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
-                    recheck::recheck_definitions(unit, rule, live, sites)
-                })
-                .map_err(Failure::Input)?;
-            let original = basis
-                .store
-                .read_shard(&basis.plan_id, Phase::Map, basis.round, &observer.id)
-                .map_err(|e| crate::commands::store_failure(basis.store.root(), &e))?
-                .map(|bytes| Shard::from_bytes(&bytes))
-                .transpose()
-                .map_err(|e| Failure::Input(e.to_string()))?;
-            let keys = checked_keys(
-                shard.outcome.status,
-                shard.inputs.as_deref(),
-                original.as_ref().and_then(|s| s.inputs.as_deref()),
-                answer,
-            );
-            Ok((shard.inputs.unwrap_or_default(), keys))
+        self.recheck_readers(basis.selected, affected, |asked| {
+            let answers = super::reread::run(basis, rule, live, asked, err)?;
+            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites, err))
         })
     }
 
-    fn recheck_readers(
+    /// `ask` gets every reader once, in the order of `selected`, with its sites.
+    /// What it returns is then asked for the answers in that order, so the first
+    /// reader that ends the run is the same however many are read at once.
+    fn recheck_readers<R>(
         &self,
         selected: &[Observer],
         affected: &BTreeSet<Digest>,
-        mut read: impl FnMut(
+        ask: impl FnOnce(&[Asked<'_>]) -> crate::commands::Result<R>,
+    ) -> crate::commands::Result<Rechecked>
+    where
+        R: FnMut(
             &Observer,
             &BTreeSet<DefinitionSite>,
-        ) -> crate::commands::Result<(Vec<FileRef>, DefinitionKeys)>,
-    ) -> crate::commands::Result<Rechecked> {
+        ) -> crate::commands::Result<super::reread::Read>,
+    {
         let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
         for (site, offers) in &self.by_site {
             for (&reader, offer) in offers {
@@ -784,11 +763,28 @@ impl Offers {
                 }
             }
         }
-        let mut rechecked = Rechecked { keys: Vec::new() };
+        let at = |s: &Site| (s.file.path.clone(), s.lo, s.hi);
+        let (mut asked, mut wanted) = (Vec::new(), Vec::new());
         for observer in selected {
             let Some(sites) = requests.remove(&observer.id) else { continue };
-            let at = |s: &Site| (s.file.path.clone(), s.lo, s.hi);
-            let (files, keys) = read(observer, &sites.iter().map(at).collect())?;
+            asked.push((observer, sites.iter().map(at).collect()));
+            wanted.push(sites);
+        }
+        let of = "definition sets, re-read";
+        slip_exec::progress::next(of);
+        slip_exec::progress::begin(&format!("{of} #"), asked.len(), "readers");
+        slip_exec::progress::note(|| {
+            let affected = affected.len();
+            let sites: usize = wanted.iter().map(BTreeSet::len).sum();
+            format!("for units that stay: {affected} readers affected, {sites} sites to look up")
+        });
+        let mut rechecked = Rechecked { keys: Vec::new() };
+        if asked.is_empty() {
+            return Ok(rechecked);
+        }
+        let mut read = ask(&asked)?;
+        for ((observer, places), sites) in asked.into_iter().zip(wanted) {
+            let (files, keys) = read(observer, &places)?;
             let known = |s: &Site| files.iter().any(|f| f.path == s.file.path);
             let keys = keys.and_then(|keys| {
                 let key = |s: &Site| keys.get(&at(s)).copied().filter(|_| known(s));
@@ -1000,6 +996,112 @@ pub(super) mod tests {
         }
     }
 
+    /// Six readers, each with two places of the header, and the place of its key.
+    fn six() -> (crate::case_scratch::Scratch, Vec<Observer>, Offers) {
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp1008-readers").unwrap();
+        let names = ["a.cpp", "b.cpp", "c.cpp", "d.cpp", "e.cpp", "f.cpp"];
+        let files = names.map(|name| (name, &b""[..]));
+        let tree = slip_kiln::tree::Tree::new(&scratch, "shared", &files).unwrap();
+        // Not the order of the ids: that of the caller counts.
+        let mut readers: Vec<_> = names.iter().map(|f| tree.observer(f, "c++20", &[])).collect();
+        readers.sort_by_key(|o| std::cmp::Reverse(o.id));
+        let candidate = Candidate {
+            rung: JudgeRung::Keep,
+            action: JudgeAction::Keep,
+            certified: false,
+            expected: ExpectedBinding {
+                key: Digest([1; 32]),
+                requirement: Requirement::DefinitionCandidates,
+            },
+        };
+        let mut offers = Offers::default();
+        for lo in [4, 0] {
+            let content = Digest([2; 32]);
+            let file = FileRef { path: b"/header.h".to_vec(), size: 9, content };
+            let site = Site { file, lo, hi: lo + 1 };
+            let offer = Offer {
+                site: site.clone(),
+                start: JudgeRung::Keep,
+                original: Stance::Refuse,
+                candidates: vec![candidate.clone()],
+            };
+            let of = readers.iter().map(|o| (o.id, offer.clone())).collect();
+            offers.by_site.insert(site, of);
+        }
+        (scratch, readers, offers)
+    }
+
+    /// The key of a place for a reader.
+    fn key(reader: &Observer, lo: u32) -> Digest {
+        let mut key = reader.id;
+        key.0[0] ^= u8::try_from(lo).unwrap() + 1;
+        key
+    }
+
+    fn answer(reader: &Observer, sites: &BTreeSet<DefinitionSite>) -> super::super::reread::Read {
+        let file = FileRef { path: b"/header.h".to_vec(), size: 9, content: Digest([2; 32]) };
+        (vec![file], Ok(sites.iter().map(|s| (s.clone(), key(reader, s.1))).collect()))
+    }
+
+    /// WP-1008. All readers are asked at once, each one time, and the rows are in the
+    /// order of the readers and of their places, whichever reader is ready first.
+    #[test]
+    fn wp1008_readers_that_end_in_any_order_give_the_rows_of_one_after_the_other() {
+        let (_scratch, readers, offers) = six();
+        let ids: BTreeSet<_> = readers.iter().map(|o| o.id).collect();
+        let serial = offers.recheck_readers(&readers, &ids, each(|o: &_, s: &_| Ok(answer(o, s))));
+        let want: Vec<_> =
+            readers.iter().flat_map(|o| [0, 4].map(|lo| (lo, o.id, Ok(key(o, lo))))).collect();
+        let rows = |r: Rechecked| -> Vec<_> {
+            r.keys.into_iter().map(|(site, reader, key)| (site.lo, reader, key)).collect()
+        };
+        assert_eq!(rows(serial.unwrap()), want);
+        let mut calls = Vec::new();
+        let at_once = offers.recheck_readers(&readers, &ids, |asked| {
+            calls.push(asked.iter().map(|(o, _)| o.id).collect::<Vec<_>>());
+            // The last reader is ready first.
+            let ready: BTreeMap<_, _> =
+                asked.iter().rev().map(|(o, sites)| (o.id, answer(o, sites))).collect();
+            Ok(move |o: &Observer, _: &BTreeSet<_>| Ok(ready[&o.id].clone()))
+        });
+        assert_eq!(rows(at_once.unwrap()), want);
+        assert_eq!(calls, [readers.iter().map(|o| o.id).collect::<Vec<_>>()]);
+        // Nobody is asked for nothing.
+        let none = offers.recheck_readers(&readers, &BTreeSet::new(), |_| {
+            Ok(|_: &Observer, _: &BTreeSet<_>| panic!("no reader is affected"))
+        });
+        assert!(none.unwrap().keys.is_empty());
+    }
+
+    /// WP-1008. Two readers end the run. It ends with the failure of the first of them
+    /// in the order of the readers, though both have answered.
+    #[test]
+    fn wp1008_the_first_reader_that_fails_ends_the_run() {
+        let (_scratch, readers, offers) = six();
+        let ids = readers.iter().map(|o| o.id).collect();
+        let result = offers.recheck_readers(&readers, &ids, |asked| {
+            let ready: BTreeMap<_, _> = asked
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(n, (o, sites))| {
+                    let failed = (n == 2 || n == 4).then(|| format!("reader {n}"));
+                    (o.id, failed.map_or_else(|| Ok(answer(o, sites)), Err))
+                })
+                .collect();
+            Ok(move |o: &Observer, _: &BTreeSet<_>| {
+                ready[&o.id].clone().map_err(crate::commands::Failure::Input)
+            })
+        });
+        let Err(crate::commands::Failure::Input(why)) = result else { panic!("it ends the run") };
+        assert_eq!(why, "reader 2");
+    }
+
+    /// Asks nobody before the answers are taken: each reader answers in its turn.
+    fn each<R>(read: R) -> impl FnOnce(&[Asked<'_>]) -> crate::commands::Result<R> {
+        |_| Ok(read)
+    }
+
     #[test]
     fn wp465_late_recheck_failure_leaves_every_reader_at_the_previous_movement() {
         let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp465-readers").unwrap();
@@ -1044,16 +1146,20 @@ pub(super) mod tests {
         let mut seen = Vec::new();
         for retry in [false, true] {
             let result = offers
-                .recheck_readers(&readers, &ids, |reader, sites| {
-                    seen.push(reader.id);
-                    let key = if retry { next } else { Digest([3; 32]) };
-                    let answer = if !retry && reader.id == readers[1].id {
-                        Err(failed)
-                    } else {
-                        Ok(sites.iter().cloned().map(|s| (s, key)).collect())
-                    };
-                    Ok((vec![site.file.clone()], answer))
-                })
+                .recheck_readers(
+                    &readers,
+                    &ids,
+                    each(|reader: &Observer, sites: &BTreeSet<_>| {
+                        seen.push(reader.id);
+                        let key = if retry { next } else { Digest([3; 32]) };
+                        let answer = if !retry && reader.id == readers[1].id {
+                            Err(failed)
+                        } else {
+                            Ok(sites.iter().cloned().map(|s| (s, key)).collect())
+                        };
+                        Ok((vec![site.file.clone()], answer))
+                    }),
+                )
                 .unwrap();
             assert_eq!(result.failure(), (!retry).then_some(failed));
             // An answer changes nothing before it is adopted.
@@ -1071,10 +1177,14 @@ pub(super) mod tests {
             } else {
                 assert_eq!(keys, [(readers[0].id, Digest([3; 32]))]);
                 // The next movement that it can describe gives it a key again.
-                let again = adopted.recheck_readers(&readers, &ids, |_, sites| {
-                    let keys = sites.iter().cloned().map(|s| (s, next)).collect();
-                    Ok((vec![site.file.clone()], Ok(keys)))
-                });
+                let again = adopted.recheck_readers(
+                    &readers,
+                    &ids,
+                    each(|_: &_, sites: &BTreeSet<_>| {
+                        let keys = sites.iter().cloned().map(|s| (s, next)).collect();
+                        Ok((vec![site.file.clone()], Ok(keys)))
+                    }),
+                );
                 adopted.adopt(again.unwrap());
                 assert_eq!(adopted.sweep_choices(&actions)[&site].joined.readings.len(), 2);
             }
@@ -1082,17 +1192,13 @@ pub(super) mod tests {
         check(&offers, next);
         let [a, b] = [readers[0].id, readers[1].id];
         assert_eq!(seen, [a, b, a, b]);
-        let missing = offers
-            .recheck_readers(&readers, &ids, |_, _| {
-                Ok((vec![site.file.clone()], Ok(BTreeMap::new())))
-            })
-            .unwrap();
+        let none = each(|_: &_, _: &_| Ok((vec![site.file.clone()], Ok(BTreeMap::new()))));
+        let missing = offers.recheck_readers(&readers, &ids, none).unwrap();
         assert_eq!(missing.failure(), Some(RecheckFailure::Unavailable));
-        let missing = offers
-            .recheck_readers(&readers, &ids, |_, sites| {
-                Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
-            })
-            .unwrap();
+        let no_file = each(|_: &_, sites: &BTreeSet<_>| {
+            Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
+        });
+        let missing = offers.recheck_readers(&readers, &ids, no_file).unwrap();
         assert_eq!(missing.failure(), Some(RecheckFailure::Unavailable));
         check(&offers, next);
     }
@@ -1328,6 +1434,8 @@ pub(super) mod tests {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         };
         shard.validate().unwrap();

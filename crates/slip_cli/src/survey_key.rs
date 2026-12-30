@@ -212,6 +212,8 @@ pub(crate) struct Key {
     pub files: Digest,
     pub tool: Digest,
     pub cover_records: bool,
+    /// What the plan declares, so `plan` keys it.
+    pub closed_world: bool,
 }
 
 /// The first condition of R a stored shard failed (§1.3).
@@ -600,6 +602,7 @@ pub(crate) mod tests {
             files: Digest([0xf1; 32]),
             tool,
             cover_records: false,
+            closed_world: false,
         }
     }
 
@@ -648,6 +651,8 @@ pub(crate) mod tests {
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         }
     }

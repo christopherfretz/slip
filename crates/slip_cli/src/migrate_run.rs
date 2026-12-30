@@ -28,8 +28,8 @@ use slip_apply::Blobs as _;
 use slip_apply::PreHead;
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::{self, ProcSampler};
-use slip_exec::signals;
 use slip_exec::store::{Access, Object, Store};
+use slip_exec::{progress, signals};
 use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::edits::{Place, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
@@ -40,11 +40,12 @@ use slip_model::migrate::{
     BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Steps, local_unit_key,
 };
 use slip_model::overlay::{HeadMember, ResidueSite};
+use slip_model::refused_unit;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
-    FrozenMapFailure, PlanGap, PlanGapKind, Wraps, fold, verify_basis_with_surveys,
+    FrozenMapFailure, PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
@@ -98,6 +99,7 @@ pub(crate) mod command_files;
 mod outside;
 mod repairs;
 mod requal_chains;
+pub(crate) mod reread;
 mod rollback;
 mod second;
 mod spelling_query;
@@ -357,14 +359,45 @@ impl UnitTrack {
     }
 }
 
-/// Entry point for hidden harness-only `slip migrate run`.
-#[allow(clippy::too_many_lines)]
+/// Entry point for hidden harness-only `slip migrate run`. The run says where it
+/// is while it goes on, and how it ended (`spec/landed/migrate/WP-1009.md`).
 pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
-    let coordinator_start = Instant::now();
     // Defense-in-depth gate check (also enforced in `lib.rs::run` before arg parsing).
     if let Err(msg) = require_harness_gate() {
         return Err(Failure::Input(format!("migrate run: {msg}")));
     }
+    let file = |name: &str| a.rounds_dir.as_ref().map(|dir| dir.join(name));
+    let run = progress::Run::start(progress::To {
+        quiet: a.quiet,
+        verbose: a.verbose,
+        log: file("run.log"),
+        times: file("run-times.json"),
+        first: format!("{}, the database is not read", options_line(a)),
+    });
+    let result = run_steps(a, &run, out, err);
+    if let Err(Failure::Input(why) | Failure::Usage(why)) = &result {
+        progress::failed(|| why.clone());
+    }
+    let ended = |code: &u8| ![status::USAGE, status::INTERNAL].contains(code);
+    run.finish(result.as_ref().ok().copied().filter(ended));
+    result
+}
+
+/// What of the command line changes how long the steps take.
+fn options_line(a: &MigrateRunArgs) -> String {
+    let jobs = a.run.jobs.map_or_else(|| "default".to_owned(), |n| n.to_string());
+    format!("{}, -j {jobs}", crate::version_line())
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_steps(
+    a: &MigrateRunArgs,
+    progress_run: &progress::Run,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let coordinator_start = Instant::now();
+    progress::begin_uncounted("steps file", "lines");
     // Read once: it can be a pipe, or a file of `--rounds-dir` that this run
     // writes again (WP-951).
     let given = a.policy.as_ref().map_or(Ok(String::new()), |path| {
@@ -394,6 +427,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         steps::fits(&steps, a)?;
+        progress::count(given.lines().count());
         steps
     };
 
@@ -411,8 +445,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     unobserved.sort();
     unobserved.dedup();
 
+    progress::begin_uncounted("store", "");
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
-    signals::install(Box::new(pool::cleanup_on_signal(&store)));
+    // Not before: a run that has the store can be writing its log there.
+    if let Some(dir) = &a.rounds_dir {
+        // If this fails, the run says so where it needs the directory.
+        let _ = fs::create_dir_all(dir);
+    }
+    progress_run.write_files();
+    let (say, clean) = (progress_run.on_signal(), pool::cleanup_on_signal(&store));
+    signals::install(Box::new(|| {
+        say();
+        clean();
+    }));
+    progress::begin_uncounted("database", "entries");
 
     let (plan, plan_id) = match &a.source {
         PlanSource::Db(dbs) => {
@@ -424,6 +470,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
     };
 
+    let entries = plan.observers.len() + plan.excluded.len();
+    progress::count(entries);
+    progress::describe(&format!(
+        "{}, {} world, {entries} database entries",
+        options_line(a),
+        if plan.closed_world { "closed" } else { "open" },
+    ));
     let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
@@ -432,6 +485,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let released = second::released(a, &selected, &outside)?;
     let with_second = a.site_ladders && !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
+    progress::begin("compilers", selected.len() + outside.len(), "commands");
     let second = with_second.then(|| second::judge(a, &plan, &store, readers, err)).transpose()?;
     // Without a second judge no compiler is asked anything, and none is named.
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
@@ -456,11 +510,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         files: files_id,
         // The publication gate verifies every published image (WP-250).
         cover_records: true,
+        closed_world: crate::skipped_includes::declares_closed_world(&plan),
         tool: survey_key::require_running_image("migrate run")?,
     };
 
     // ----- Phase 1: round-0 survey -------------------------------------------
     let survey_start = Instant::now();
+    progress::begin("survey", selected.len(), "units");
     let (expected, mut survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
     let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
 
@@ -468,9 +524,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut ladder_survey = blame::Survey::default();
     ladder_survey.place_spelled = a.judged_control;
     let mut declared = renames::Declared::default();
+    // WP-992: whether a unit without a plan is listed. Only a run that lists causes and
+    // plans one pass has such units.
+    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    // WP-1007: the readers whose extract refused them, if they are listed.
+    let mut unread = 0usize;
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
+    progress::begin("survey, read", selected.len(), "readers");
+    let read = progress::counter();
     for (pos, obs) in selected.iter().enumerate() {
         let mut track = UnitTrack {
             observer: obs.id,
@@ -490,6 +553,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            unread += usize::from(lists_plan_gaps && slip_reduce::fold::refusal(&shard).is_some());
             if !renames.is_empty() {
                 declared.observe(&store, &ownership, &shard)?;
             }
@@ -531,10 +595,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         tracks.push(track);
+        read.add();
     }
 
     // Before any judgment: a rename that was not done would be one more cause.
-    declared.check(&renames, selected.len(), &rule, a)?;
+    declared.check(&renames, (selected.len(), unread), &rule, a)?;
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
@@ -544,7 +609,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // headers. Unread owned headers are counted and listed in `summary.json`
     // without refusing yet.
     let closure = check_owned_closure(&ownership, &unobserved, store.root(), &plan, &tracks)?;
+    progress::note(|| {
+        format!("{} owned files, --owned paths: {}", closure.owned_files, ownership.owned.len())
+    });
     if !closure.gaps.is_empty() {
+        let why = || {
+            let files: Vec<_> = closure.gaps.iter().map(|gap| gap.display().to_string()).collect();
+            format!("closure_gap: read by no unit of the run: {}", files.join(", "))
+        };
         let shown = closure.gaps.len().min(50);
         let _ = writeln!(
             err,
@@ -557,7 +629,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if closure.gaps.len() > shown {
             let _ = writeln!(err, "  ... and {} more", closure.gaps.len() - shown);
         }
-        return Ok(status::USAGE);
+        // WP-1007: what a refused unit reads is not recorded, and such a run publishes nothing.
+        if unread == 0 {
+            progress::failed(why);
+            return Ok(status::USAGE);
+        }
+        progress::note(why);
     }
 
     let round0_statuses: Vec<(&[u8], Status)> =
@@ -596,11 +673,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             fact_placement =
                 placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
+                    begin_placements("survey", dir, readers);
                     survey(round, dir, readers).map(drop)
                 })?;
             if fact_placement.uses_assumptions() {
                 // Preliminary passes use the reserved discovery lane.
                 survey_round = 1 << 61;
+                progress::begin("survey, with placements", selected.len(), "units");
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
@@ -630,6 +709,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         ownership: ownership.clone(),
         indivisible: true,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: content_digest(
                 format!(
@@ -722,11 +802,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_replans = 0u64;
     let mut refolded = None;
     // WP-992: the units that a plan of this run was made without, and the readers among
-    // them. Such a run publishes nothing (`may_write`). Only a run that lists causes and
-    // plans one pass has them.
-    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    // them. Such a run publishes nothing (`may_write`).
     let mut plan_gaps: Vec<PlanGap> = Vec::new();
     let mut refused_surveys = BTreeSet::new();
+    let fold = |surveys: &KeyedShards<'_>, files: &passes::Base<'_>, opts: &mut FoldOptions| {
+        said_fold(selected.len(), || slip_reduce::fold::fold(surveys, &blob_store, files, opts))
+    };
+    // WP-1007: whether a line of the steps file is about something that such a reader alone
+    // may declare.
+    let mut steps_unchecked = unread > 0 && !renames.is_empty();
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -769,7 +853,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let (mut fold_opts, folded) = refolded.take().map_or_else(
             || {
                 let mut opts = options(&pins.adopted, sweep_replans != 0, &judge_driver);
-                let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
+                let folded = fold(survey_shards, &file_source, &mut opts);
                 (opts, folded)
             },
             |(opts, folded)| (opts, Ok(folded)),
@@ -791,10 +875,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
+                progress::failed(|| e.to_string());
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 return Ok(status::USAGE);
             }
             Err(e) => {
+                progress::failed(|| e.to_string());
                 let reason = fold_kind(&e).to_owned();
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 let rs = RoundSummary {
@@ -885,7 +971,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 reached.extend(held);
                 let keys = reached.keys().copied().collect();
                 let mut opts = options(&keys, true, &judge_driver);
-                match fold(survey_shards, &blob_store, &file_source, &mut opts) {
+                match fold(survey_shards, &file_source, &mut opts) {
                     Ok(folded) => next = Some((opts, folded)),
                     Err(e) => break Some(e.to_string()),
                 }
@@ -907,8 +993,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_trace.stay_at_plan(rows, folds, refused);
         }
 
+        steps_unchecked |= !fold_out.unbound.is_empty();
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
+                progress::note(|| format!("plan gap: {}", gap.words));
                 // What an extract said is printed already, with its reader.
                 if gap.kind != PlanGapKind::Observer {
                     let _ = writeln!(err, "slip: migrate run: {}", gap.words);
@@ -964,7 +1052,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 transform_id,
                 dir,
                 (judge, census, a.site_ladders, a.judged_control),
-                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id)),
+                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id), key.closed_world),
                 &a.run,
                 err,
             )
@@ -972,11 +1060,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let planned = (|| {
             let allowed =
                 placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
+                    begin_placements("plan", dir, readers);
                     map(probe, dir, (false, false), readers).map(drop)
                 })?;
             if placement_report.enabled() {
                 fact_placement.write_for_map(&sites_dir)?;
             }
+            progress::next("plan");
+            progress::begin("plan #", selected.len(), "units");
             let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &selected)?;
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
@@ -1021,7 +1112,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut chains = census.then(requal_chains::Census::default);
         let mut unwritten = census::Unwritten::default();
 
+        progress::begin("plan #, read", selected.len(), "readers");
+        let read = progress::counter();
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
+            read.add();
             track.proposed_edits_last_round = false;
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
@@ -1036,7 +1130,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 // Without facts its own text is not edited, though it may have a map.
                 unparsed += 1;
                 let gap = plan_gaps.iter().find(|gap| gap.what == obs.id);
-                track.map_failed("unit_unknown", gap.map_or_else(String::new, |g| g.words.clone()));
+                let (word, words) = gap.map_or(("", ""), |gap| (gap.word(), &gap.words));
+                track.map_failed(word, words.to_owned());
             } else if shard.outcome.status == Status::Ok {
                 if !fact_placement.survey_inputs_match(&obs.id, shard.inputs.as_deref()) {
                     return Err(Failure::Input(format!(
@@ -1114,7 +1209,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 } else {
                     "map_failed"
                 };
-                track.map_failed(cause, shard.outcome.message.clone());
+                track.map_failed(cause, refused_unit::words(&shard.outcome.message).to_owned());
             }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
@@ -1175,6 +1270,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
         }
+        if let Some(offers) = &judge_offers {
+            progress::note(|| format!("{} offers", offers.offered_readings()));
+        }
         let _ = fs::remove_dir_all(&sites_dir);
 
         // A unit that nothing in the plan writes stays, and the rest is planned
@@ -1208,6 +1306,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             continue;
         }
 
+        progress::next("reduce");
+        progress::begin("reduce #", selected.len(), "readers");
         let failed: BTreeSet<_> = tracks
             .iter()
             .filter(|track| track.final_map_failure().is_some())
@@ -1276,7 +1376,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let refold = |pins: &sweep::Pins, driver: &judge::Driver| {
                 let pins = pins.over(adopted);
                 let mut opts = options(&pins, true, driver);
-                let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
+                let folded = fold(survey_shards, &file_source, &mut opts);
                 let folded = folded.map_err(|e| e.to_string())?;
                 let follows = census::follows(&fold_out, &folded, &pins);
                 next_fold.replace(Some((opts, folded)));
@@ -1293,6 +1393,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 plan_gaps: &plan_gaps,
                 refused_surveys: &refused_surveys,
+                steps_unchecked,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -1698,6 +1799,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 plan_gaps: &plan_gaps,
                 refused_surveys: &refused_surveys,
+                steps_unchecked,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -1962,6 +2064,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 plan_gaps: &plan_gaps,
                 refused_surveys: &refused_surveys,
+                steps_unchecked,
                 rollback: &rollback,
                 request: (transform_id, &transform),
                 round,
@@ -2261,6 +2364,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             withheld: &BTreeSet::new(),
             plan_gaps: &plan_gaps,
             refused_surveys: &refused_surveys,
+            steps_unchecked,
             request: (transform_id, &transform),
             round: frames.len() as u64,
             args: a,
@@ -2409,6 +2513,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
+    progress::begin_uncounted("publication", "files");
     retain_published_aliases(&mut aliases, final_declared.as_ref(), &sweep_created);
     let apply_start = Instant::now();
     let published_creations =
@@ -2442,10 +2547,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 && let Some(file) = unvouched_edit(edit_set, &fold.frozen_explain, &tracks)
             {
                 let file = String::from_utf8_lossy(file);
-                let _ = writeln!(
-                    err,
-                    "slip: migrate run: internal error: edit in unvouched file {file} whose readers failed their maps"
+                let why = format!(
+                    "migrate run: internal error: edit in unvouched file {file} whose readers failed their maps"
                 );
+                let _ = writeln!(err, "slip: {why}");
+                progress::failed(|| why);
                 return Ok(status::USAGE);
             }
             let declared = a
@@ -2560,6 +2666,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
+    progress::count(changed_files.len());
     // A completed sweep already reconciled even its identity and abandoned
     // images. Without a fold both drivers fall back to survey ownership.
     let unpublished =
@@ -2715,7 +2822,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if !plan_gaps.is_empty() {
                 fields.push(("plan_gaps".into(), json_u64(plan_gaps.len() as u64)));
             }
-            if !renames.is_empty() {
+            // Of a refused unit no line is checked, and its item says so (WP-1007).
+            if !renames.is_empty() && refused_surveys.is_empty() {
                 let done = renames.iter().map(|step| Value::Str(steps::checked(step)));
                 fields.push(("renames_checked".into(), Value::Array(done.collect())));
             }
@@ -2805,7 +2913,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     for line in of_items.chain(of_texts) {
         let _ = writeln!(out, "{line}");
     }
-    for step in &renames {
+    for step in renames.iter().filter(|_| refused_surveys.is_empty()) {
         let _ = writeln!(out, "checked: {}", steps::checked(step));
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
@@ -2859,7 +2967,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if let Some(ladders) = rounds.last().and_then(|r| r.ladder_report.as_ref()) {
         sweep::control::conflicts::line(out, ladders);
     }
-    Ok(if final_stop_reason == "fold_error" || one_pass && overlay_id.is_none() {
+    let code = if final_stop_reason == "fold_error" || one_pass && overlay_id.is_none() {
         status::FINDINGS
     } else if !not_confirmed.is_empty() {
         status::UNCONFIRMED
@@ -2867,7 +2975,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         status::INCOMPLETE
     } else {
         status::OK
-    })
+    };
+    // The step is done: it wrote what there was to write.
+    match code {
+        status::OK => {}
+        status::FINDINGS => progress::note(|| {
+            let gaps = plan_gaps.len();
+            format!("exit {code}: nothing is published: {final_stop_reason}, {gaps} plan gaps")
+        }),
+        _ => progress::note(|| format!("exit {code}: {}", exceptions.join("; "))),
+    }
+    Ok(code)
 }
 
 /// Whether the run may write a file: the patch, the overlay for the compiler and the
@@ -3503,6 +3621,8 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 /// input records.
 #[derive(Clone, Debug, Default)]
 struct ClosureCheck {
+    /// How many owned files there are that can be code.
+    owned_files: usize,
     /// Unread owned non-header code files not covered by `--unobserved` (refuses).
     gaps: Vec<PathBuf>,
     /// Unread owned code files covered by `--unobserved` (outside the claim).
@@ -3579,6 +3699,8 @@ fn is_header_file(path: &Path) -> bool {
 
 #[derive(Default)]
 struct ClosureSets {
+    /// Every file below the owned paths that can be code.
+    walked: BTreeSet<PathBuf>,
     gaps: BTreeSet<PathBuf>,
     unobserved_files: BTreeSet<PathBuf>,
     unread_owned_headers: BTreeSet<PathBuf>,
@@ -3640,6 +3762,7 @@ fn collect_owned_closure(
         return Ok(());
     }
     let canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+    out.walked.insert(canon.clone());
     let canon_bytes = canon.as_os_str().as_bytes();
     if read_files.contains(canon_bytes) || read_files.contains(path.as_os_str().as_bytes()) {
         return Ok(());
@@ -3743,7 +3866,9 @@ fn check_owned_closure(
             &mut sets,
         )?;
     }
+    let is_owned = |file: &&PathBuf| ownership.is_owned(file.as_os_str().as_bytes());
     Ok(ClosureCheck {
+        owned_files: sets.walked.iter().filter(is_owned).count(),
         gaps: sets.gaps.into_iter().collect(),
         unobserved_files: sets.unobserved_files.into_iter().collect(),
         unread_owned_headers: sets.unread_owned_headers.into_iter().collect(),
@@ -4022,6 +4147,34 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
     }
 }
 
+/// The step of a map that looks for placements: it is named as its directory.
+fn begin_placements(of: &str, dir: &Path, readers: &[Observer]) {
+    let pass = dir.file_name().map(std::ffi::OsStr::to_string_lossy).unwrap_or_default();
+    let pass = pass.strip_prefix("placement-").unwrap_or(&pass);
+    progress::begin(&format!("{of}, placements: {pass}"), readers.len(), "units");
+}
+
+/// A fold is a step, and says what it decided.
+fn said_fold<E: std::fmt::Display>(
+    readers: usize,
+    fold: impl FnOnce() -> std::result::Result<FoldOutput, E>,
+) -> std::result::Result<FoldOutput, E> {
+    progress::next("fold");
+    progress::begin("fold #", readers, "readers");
+    let folded = fold();
+    progress::note(|| match &folded {
+        Ok(of) => format!(
+            "{} movers, {} stayers, {} plan gaps, {} fixed-point steps",
+            of.mover_units.len(),
+            of.stayer_units.len(),
+            of.plan_gaps.len(),
+            of.fixed_point_steps,
+        ),
+        Err(why) => format!("no fold: {why}"),
+    });
+    folded
+}
+
 /// Runs one round >= 1 map pool under `basis_id` and `transform_id`.
 #[allow(clippy::too_many_arguments)]
 fn run_plan_map(
@@ -4035,7 +4188,7 @@ fn run_plan_map(
     transform_id: Digest,
     sites_dir: &Path,
     (collect_judge, census, physical, judged): (bool, bool, bool, bool),
-    (pre, base_image): (bool, Option<Digest>),
+    (pre, base_image, closed_world): (bool, Option<Digest>, bool),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -4066,6 +4219,9 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
+    if closed_world {
+        worker.args.push("--closed-world-declared".into());
+    }
     if pre {
         worker.args.push("--migrate-pre".into());
     }
@@ -5150,6 +5306,7 @@ mod tests {
             name: None,
             file: None,
             words: String::new(),
+            place: None,
         };
         for kind in [PlanGapKind::Observer, PlanGapKind::Stayer, PlanGapKind::Mover] {
             assert!(!may_write(false, &[gap(kind)]), "{kind:?}");

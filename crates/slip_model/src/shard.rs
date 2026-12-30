@@ -246,10 +246,39 @@ pub struct Shard {
     /// for phase `Verify`, status `Ok` and a `Mismatch` verdict. By itself
     /// it changes no verdict and no state.
     pub fresh_name: Option<crate::fresh_name::FreshName>,
+    /// Section 72 (ignorable): the same of each rename of a batch that has
+    /// an edit or a fact in this reader, by the new name
+    /// (`spec/landed/edits/WP-1005.md` §4); beside no `fresh_name`.
+    pub fresh_names: Option<Vec<crate::fresh_name::FreshName>>,
+    /// Section 62: what each rename of a batch but the first asks for, in
+    /// the batch's order (`spec/landed/edits/WP-1005.md` §3); only beside
+    /// `edits`, which is the first one's.
+    pub line_edits: Option<Vec<LineEdits>>,
     /// Section 51 (critical): content id of the base image (`IMAG`) observed
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.
     pub base_image: Option<Digest>,
+}
+
+/// One rename of a batch in one observer: the sections `edits` (with its
+/// `free_in`) and `uncovered` that a request for it alone would have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineEdits {
+    pub edits: Edits,
+    pub uncovered: Vec<crate::uncovered::Uncovered>,
+}
+
+impl Shard {
+    /// The renames of a batch, or the one rename, that this map shard has
+    /// edits of: the `edits` and the `uncovered` places of rename `line`.
+    pub fn line(&self, line: usize) -> Option<(&Edits, &[crate::uncovered::Uncovered])> {
+        match line.checked_sub(1) {
+            None => Some((self.edits.as_ref()?, self.uncovered.as_deref().unwrap_or(&[]))),
+            Some(i) => {
+                self.line_edits.as_deref()?.get(i).map(|l| (&l.edits, l.uncovered.as_slice()))
+            }
+        }
+    }
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key
