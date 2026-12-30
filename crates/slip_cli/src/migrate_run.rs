@@ -105,6 +105,7 @@ mod spelling_query;
 pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
+mod unparsed;
 mod waive;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -525,9 +526,10 @@ fn run_steps(
     let mut declared = renames::Declared::default();
     // WP-992: whether a unit without a plan is listed. Only a run that lists causes and
     // plans one pass has such units.
-    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
-    // WP-1007: the readers whose extract refused them, if they are listed.
+    let mut lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    // WP-1007, WP-1028: the readers that the plan is made without, if they are listed.
     let mut unread = 0usize;
+    let mut unparsed = unparsed::Unparsed::default();
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -552,7 +554,10 @@ fn run_steps(
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
-            unread += usize::from(lists_plan_gaps && slip_reduce::fold::refusal(&shard).is_some());
+            if lists_plan_gaps && let Some(why) = slip_reduce::fold::left_out(&shard) {
+                unread += 1;
+                unparsed.observe(why.kind, &shard);
+            }
             if !renames.is_empty() {
                 declared.observe(&store, &ownership, &shard)?;
             }
@@ -597,8 +602,14 @@ fn run_steps(
         read.add();
     }
 
+    // WP-1028: with so many units that did not parse nothing is listed, and the fold fails.
+    let too_many = unparsed.too_many(selected.len());
+    lists_plan_gaps &= too_many.is_none();
+
     // Before any judgment: a rename that was not done would be one more cause.
-    declared.check(&renames, (selected.len(), unread), &rule, a)?;
+    if too_many.is_none() {
+        declared.check(&renames, (selected.len(), unread), &rule, a)?;
+    }
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
@@ -628,7 +639,8 @@ fn run_steps(
         if closure.gaps.len() > shown {
             let _ = writeln!(err, "  ... and {} more", closure.gaps.len() - shown);
         }
-        // WP-1007: what a refused unit reads is not recorded, and such a run publishes nothing.
+        // WP-1007: what a unit without facts reads can be unrecorded, and such a run
+        // publishes nothing.
         if unread == 0 {
             progress::failed(why);
             return Ok(status::USAGE);
@@ -882,6 +894,10 @@ fn run_steps(
                 progress::failed(|| e.to_string());
                 let reason = fold_kind(&e).to_owned();
                 let _ = writeln!(err, "slip: migrate run: {e}");
+                if let Some(why) = &too_many {
+                    progress::note(|| why.clone());
+                    let _ = writeln!(err, "slip: migrate run: {why}");
+                }
                 let rs = RoundSummary {
                     round,
                     stop_reason: "fold_error".to_owned(),
@@ -958,12 +974,12 @@ fn run_steps(
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
                 progress::note(|| format!("plan gap: {}", gap.words));
-                // What an extract said is printed already, with its reader.
-                if gap.kind != PlanGapKind::Observer {
+                // What was said of a reader is printed already, with it.
+                if !gap.kind.is_reader() {
                     let _ = writeln!(err, "slip: migrate run: {}", gap.words);
                 }
                 plan_gaps.push(gap.clone());
-                refused_surveys.extend((gap.kind == PlanGapKind::Observer).then_some(gap.what));
+                refused_surveys.extend(gap.kind.is_reader().then_some(gap.what));
             }
         }
 
@@ -2782,6 +2798,11 @@ fn run_steps(
             }
             if !plan_gaps.is_empty() {
                 fields.push(("plan_gaps".into(), json_u64(plan_gaps.len() as u64)));
+                let unparsed = plan_gaps.iter().filter(|gap| gap.kind == PlanGapKind::Unparsed);
+                let unparsed = unparsed.count() as u64;
+                if unparsed != 0 {
+                    fields.push(("units_not_parsed".into(), json_u64(unparsed)));
+                }
             }
             // Of a refused unit no line is checked, and its item says so (WP-1007).
             if !renames.is_empty() && refused_surveys.is_empty() {
@@ -5269,7 +5290,9 @@ mod tests {
             words: String::new(),
             place: None,
         };
-        for kind in [PlanGapKind::Observer, PlanGapKind::Stayer, PlanGapKind::Mover] {
+        for kind in
+            [PlanGapKind::Observer, PlanGapKind::Unparsed, PlanGapKind::Stayer, PlanGapKind::Mover]
+        {
             assert!(!may_write(false, &[gap(kind)]), "{kind:?}");
         }
         assert!(may_write(false, &[]));

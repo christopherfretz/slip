@@ -48,7 +48,7 @@ mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
 mod plan_gaps;
-pub use plan_gaps::{PlanGap, PlanGapKind, refusal};
+pub use plan_gaps::{LeftOut, PlanGap, PlanGapKind, left_out};
 mod physical;
 pub use physical::{DeclarationRoot, Physical, Written};
 
@@ -1050,21 +1050,26 @@ fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Di
         }
         return String::from_utf8_lossy(&inputs[0].path).into_owned();
     }
-    let msg = shard.outcome.message.as_str();
-    if let Some(colon_space) = msg.find(": ") {
-        let prefix = &msg[..colon_space];
-        let mut parts = prefix.rsplitn(3, ':');
-        if let (Some(col), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next())
-            && !file.is_empty()
-            && !line.is_empty()
-            && !col.is_empty()
-            && line.bytes().all(|b| b.is_ascii_digit())
-            && col.bytes().all(|b| b.is_ascii_digit())
-        {
-            return file.to_owned();
-        }
-    }
-    obs.to_string()
+    let place =
+        split_place(&shard.outcome.message).0.and_then(|place| place.rsplitn(3, ':').last());
+    place.map_or_else(|| obs.to_string(), str::to_owned)
+}
+
+/// The first error of a shard as its `<file>:<line>:<col>`, if it has one, and its text.
+#[must_use]
+pub fn split_place(message: &str) -> (Option<&str>, &str) {
+    let number = |part: Option<&str>| {
+        part.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    message
+        .split_once(": ")
+        .filter(|(place, _)| {
+            let mut parts = place.rsplitn(3, ':');
+            number(parts.next())
+                && number(parts.next())
+                && parts.next().is_some_and(|file| !file.is_empty())
+        })
+        .map_or((None, message), |(place, text)| (Some(place), text))
 }
 
 /// Folds the raw facts of every observer in `shards` into a canonical basis

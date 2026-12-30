@@ -3900,6 +3900,8 @@ mod steps_file;
 mod tried_candidates;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unparsed_units.rs"]
+mod unparsed_units;
 #[path = "migrate_run/unreached_asm.rs"]
 mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
