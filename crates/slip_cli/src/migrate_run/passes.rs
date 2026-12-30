@@ -857,7 +857,6 @@ impl Frame {
     // Recompute creations from surviving insertion slots only.
     fn replay_declared(
         &self,
-        store: &Store,
         survey: &KeyedShards<'_>,
         created: Vec<Digest>,
         unmoved: &BTreeSet<Digest>,
@@ -867,8 +866,7 @@ impl Frame {
         let original = original.map(|&k| self.first(k)).collect();
         // These are units, so none of them needs an owner.
         let rules = self.declared.rules();
-        let kept =
-            crate::declare::cover_records::kept(store, survey, &original, &BTreeMap::new(), rules)?;
+        let kept = crate::declare::cover_records::kept(survey, &original, &BTreeMap::new(), rules)?;
         let d = &self.declared;
         Declared::new(
             d.rules().rules().to_vec(),
@@ -977,7 +975,7 @@ impl Frame {
             Arc::new(image)
         };
         let created = live.keys().into_iter().collect();
-        let attempt = self.replay_declared(store, survey, created, &unmoved);
+        let attempt = self.replay_declared(survey, created, &unmoved);
         let Some(declared) = reconcile(pass, attempt, reason)? else {
             return Ok(self.previous());
         };

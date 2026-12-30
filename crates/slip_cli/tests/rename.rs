@@ -3664,6 +3664,8 @@ fn wp294_uninstantiated_token_beside_a_by_outcome_rename() {
     assert_token_summaries(&t, &out, &[[0, 1, 0, 0, 1]]);
 }
 
+#[path = "rename/wp1009.rs"]
+mod wp1009;
 #[path = "rename/wp540.rs"]
 mod wp540;
 

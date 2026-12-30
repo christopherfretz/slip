@@ -1993,6 +1993,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `--max-rounds`;
   - the last round with a newly failed map stops `map_incomplete`;
   - a set with a blocking refusal is never applied.
+  - **progress** (`spec/landed/migrate/WP-1009.md`): the run says on standard
+    error when each of its steps starts and ends, every 30 s how far a step is,
+    and which units are slow. `--quiet` switches that off and `-v` adds details.
+    `<rounds-dir>/run.log` has all of it with the time of day, and
+    `<rounds-dir>/run-times.json` how long each step took, without a path or a
+    name of the source. None of it changes a result. `corpus migrate` leaves
+    these lines out of the messages it makes of standard error.
 
   The target registry can supply an inherited integer `residue_budget`,
   including explicit zero. An absent budget leaves the flag omitted and

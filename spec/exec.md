@@ -1333,7 +1333,7 @@ slip rename (--from <qualified name> --to <identifier> [--kind function|variable
            [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
            [--report <file>]
            [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
-           [--residue-ext <list>] [--findings <n>] [--locate <n>]
+           [--residue-ext <list>] [--findings <n>] [--locate <n>] [--quiet]
            [the store, selection, memory, timeout and worker options of `parse`]
 slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
 slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
