@@ -161,8 +161,9 @@ fn wp1009_every_step_says_its_start_and_its_end() {
     assert!(ran.log.contains("slip: [fold 1] 3 movers, 0 stayers, "), "{}", ran.log);
     // The sources and the header, not the one directory that `--owned` names.
     assert!(ran.log.contains("slip: [survey, read] 5 owned files, --owned paths: 1\n"));
-    let offers = of_steps.iter().find_map(|line| line.strip_prefix("slip: [plan 1, read] "));
-    assert_eq!(number(offers.unwrap()).unwrap().1, " offers");
+    let offers = of_steps.iter().find_map(|line| line.strip_suffix(" offers")).unwrap();
+    let offers = offers.strip_prefix("slip: [plan 1, read] ").unwrap();
+    assert!(offers.parse::<u64>().unwrap() > 0, "{offers}");
     let start = format!("slip: [compiled comparison 1] compile {main}: ");
     let line = of_steps.iter().find(|line| line.starts_with(&start)).unwrap();
     assert!(line.ends_with(" s, equal"), "{line}");
