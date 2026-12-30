@@ -1501,14 +1501,26 @@ impl Judged<'_> {
         out
     }
 
+    /// WP-980. The `stay` line of each mover that stays for an opening and that a line
+    /// can name.
+    fn kept(&self) -> BTreeMap<Digest, String> {
+        let movers = self.p.trace.gaps.values().flat_map(|gap| &gap.movers).copied();
+        resolutions::stay_lines(&movers.collect(), &self.plan.pin_names)
+    }
+
     /// WP-980. The openings that are not written, each with the movers that stay for
-    /// it and what the planner says of it.
+    /// it and what the planner says of it. A mover that no line can name is no entity of
+    /// the item.
     fn openings(&self) -> Vec<Row> {
+        let lines = self.kept();
         let gaps = self.p.trace.gaps.iter().map(|((path, lo), gap)| {
             let mut row = Row::new(None, Class::Spelling, NOT_WRITTEN);
             row.at = Some(self.at(path, *lo));
             row.message = self.root.without(&gap.message());
-            row.subjects.clone_from(&gap.movers);
+            row.subjects.extend(gap.movers.iter().filter(|key| lines.contains_key(key)));
+            if row.subjects.is_empty() {
+                row.message.push_str("; no `stay` line can name what stays for it");
+            }
             let mut said = Encoder::new();
             for reason in gap.reasons() {
                 said.str(reason);
@@ -1955,6 +1967,7 @@ impl Judged<'_> {
             |o: &slip_model::Observer| slip_kiln::cxx20_or_later(&o.command).unwrap_or(false);
         let rules = Rules {
             args,
+            kept: self.kept(),
             names: &names,
             root: from.rsplit("::").next().unwrap_or_default().trim(),
             cxx20: self.basis.selected.iter().any(cxx20),

@@ -9,6 +9,7 @@ use super::conflict_resolutions::{file, steps};
 use super::refused_openings::{ASSUME, FN, Files, LISTED, MASK, STANDARDS, TABLE, command, header};
 use super::wp463_ladders::{report, rows};
 use super::*;
+use std::collections::BTreeSet;
 
 const JUDGED: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 const GAP: [&str; 4] = ["spelling", "opening_not_written", "gap", "refused"];
@@ -48,7 +49,10 @@ struct Ran {
 
 /// A run in a new directory, with a steps file if there is one.
 fn ran(root: &Path, files: &Files, standard: &str, options: &[&str], lines: Option<&str>) -> Ran {
-    let mut args = command(root, files, standard, options);
+    go(root, command(root, files, standard, options), lines)
+}
+
+fn go(root: &Path, mut args: Vec<OsString>, lines: Option<&str>) -> Ran {
     if let Some(lines) = lines {
         let steps = root.join("steps");
         fs::write(&steps, lines).unwrap();
@@ -59,7 +63,41 @@ fn ran(root: &Path, files: &Files, standard: &str, options: &[&str], lines: Opti
     let value = |bytes: Vec<u8>| json::parse(&bytes).unwrap();
     let summary = value(read("summary.json").unwrap_or_else(|| panic!("{out}\n{err}")));
     let list = read("rounds/conflicts.json").map(value);
-    Ran { code, out, summary, patch: read("final.patch"), list }
+    Ran { code, out: out + &err, summary, patch: read("final.patch"), list }
+}
+
+/// A run that publishes nothing for an opening, the lines that it proposes, and the run
+/// of the same command with these lines as the steps file.
+struct Twice {
+    first: Ran,
+    lines: String,
+    second: Ran,
+}
+
+/// §2: the run with the proposed lines ends with exit 0, it publishes byte for byte what
+/// `--back-out` does, where the rule keeps the movers back by itself, and it has no line
+/// to propose. The two runs are of one directory, as a person's are: the id of an entity
+/// that is local to a file is of the file's whole path.
+#[track_caller]
+fn proposed_lines_publish(tag: &str, files: &Files, standard: &str, options: &[&str]) -> Twice {
+    let root = |pass: &str| test_root(&format!("wp980-{tag}-{pass}-{standard}"));
+    let now = root("now");
+    let args = command(&now, files, standard, options);
+    let first = go(&now, args.clone(), None);
+    first.refused();
+    let lines = file(&now, "steps.proposed");
+    let second = go(&now, args, Some(&lines));
+    let by_itself = [options, &["--back-out"]].concat();
+    let before = ran(&root("before"), files, standard, &by_itself, None);
+    let at = format!("{tag} {standard}: {lines}");
+    assert!(second.code == 0 && before.code == 0, "{at}{}{}", second.out, before.out);
+    assert!(second.published() == before.published(), "{at}{}", second.out);
+    assert_eq!(second.not_written(), (0, vec![]), "{at}");
+    assert!(!now.join("rounds/steps.proposed").exists(), "{at}");
+    // The same movers stay in both, and the lines name each of them.
+    let stay = |run: &Ran| run.by("S6:pin") + run.by("S3:policy");
+    assert_eq!(stay(&second), stay(&before), "{at}");
+    Twice { first, lines, second }
 }
 
 impl Ran {
@@ -119,24 +157,15 @@ fn is_gap(item: &Value, place: (&str, u64, u64), refusal: &str, movers: &[&str])
 #[track_caller]
 fn two_passes(tag: &str, files: &Files, extra: &[&str], movers: &[&str], check: impl Fn(&[Value])) {
     for standard in STANDARDS {
-        let root = |pass: &str| test_root(&format!("wp980-{tag}-{pass}-{standard}"));
         let options = [JUDGED, extra].concat();
-        let first_root = root("first");
-        let first = ran(&first_root, files, standard, &options, None);
+        let Twice { first, lines, second } = proposed_lines_publish(tag, files, standard, &options);
         check(first.refused());
         let mut sorted = movers.to_vec();
         sorted.sort_unstable();
         assert_eq!(first.not_written(), (first.refused().len() as u64, sorted));
         assert_eq!((first.held(), first.by("S6:pin")), (movers.len(), movers.len() as u64));
-        let lines: String = movers.iter().map(|mover| stay(mover) + "\n").collect();
-        assert_eq!(file(&first_root, "steps.proposed"), lines, "{tag} {standard}");
-
-        let second = ran(&root("second"), files, standard, &options, Some(&lines));
-        let by_itself = [&options[..], &["--back-out"]].concat();
-        let before = ran(&root("before"), files, standard, &by_itself, None);
-        assert_eq!(before.held(), movers.len(), "{tag} {standard}");
-        assert!(second.published() == before.published(), "{tag} {standard}: {}", second.out);
-        assert_eq!(second.not_written(), (0, vec![]));
+        let expected: String = movers.iter().map(|mover| stay(mover) + "\n").collect();
+        assert_eq!(lines, expected, "{tag} {standard}");
         let declared = movers.len() as u64;
         assert_eq!((second.held(), second.by("S6:pin"), second.by("S3:policy")), (0, 0, declared));
         assert!(second.out.contains(&format!(", declared stays {declared}, waived 0\n")));
@@ -285,5 +314,213 @@ fn wp980_the_ladders_still_publish_what_the_rule_leaves() {
         assert!(patch.contains("\n+#define OPEN namespace acme\n"), "{patch}");
         assert_eq!((run.held(), run.by("S6:pin")), (1, 1));
         assert_eq!(get_field(&run.summary, "openings_not_written"), None);
+    }
+}
+
+/// Text that a macro writes in the second of its two openings, and the same namespace
+/// opened again for `again`.
+fn written(before: &str, text: &str, again: &str, main: &str) -> String {
+    format!(
+        "{before}#define OPEN namespace legacy
+#define BOTH(N, ...) OPEN {{ }} namespace N {{ __VA_ARGS__ }}
+BOTH(legacy, {text})
+namespace legacy {{ {again} }}
+int main() {{ {main} }}
+"
+    )
+}
+
+/// The lines that a program of one opening proposes at each standard. The name of each
+/// kept entity that the item has is `names`.
+#[track_caller]
+fn lines(tag: &str, files: &Files, names: &[&str], check: impl Fn(&[&str])) {
+    for standard in STANDARDS {
+        let Twice { first, lines, .. } = proposed_lines_publish(tag, files, standard, JUDGED);
+        let [item] = first.refused() else { panic!("{tag}: {:?}", first.refused()) };
+        assert_eq!(what(item), GAP, "{tag}");
+        let expected: Vec<_> = names.iter().map(|name| [*name, "subject", "stays"]).collect();
+        assert_eq!(entities(item), expected, "{tag}");
+        let lines: Vec<_> = lines.lines().collect();
+        let own: Vec<_> = steps(item).into_iter().map(|step| step[1].unwrap()).collect();
+        assert_eq!(own.iter().collect::<BTreeSet<_>>(), lines.iter().collect(), "{tag}");
+        check(&lines);
+    }
+}
+
+/// Each line is of one unit, by its id.
+fn by_id(count: usize) -> impl Fn(&[&str]) {
+    move |lines| {
+        assert_eq!(lines.len(), count, "{lines:?}");
+        for line in lines {
+            let id = line.strip_prefix("stay @").unwrap_or_else(|| panic!("{lines:?}"));
+            assert!(Digest::from_hex(id).is_some(), "{line}");
+        }
+    }
+}
+
+/// §1: the name of a mover that stays is that of an entity that moves too. The policy
+/// binds both to it, so the line is the unit id.
+#[test]
+fn wp980_a_name_that_binds_what_moves_is_no_line() {
+    let overload = written(
+        "",
+        "template <class T> int f(T) { return 1; }",
+        "template <class T> int f(T); int f(long) { return 2; }",
+        "return legacy::f(1) + legacy::f(1L) - 3;",
+    );
+    let templates = written(
+        "",
+        "template <class T> int f(T) { return 1; }",
+        "template <class T> int f(T); template <class T> int f(T *, int) { return 2; }",
+        "int x = 0; return legacy::f(1) + legacy::f(&x, 1) - 3;",
+    );
+    let class = written(
+        "",
+        "struct v { int a = 1; };",
+        "struct v; int v = 2;",
+        "struct legacy::v x; return x.a + legacy::v - 3;",
+    );
+    for (tag, main, name) in [
+        ("overload", overload, "legacy::f"),
+        ("templates", templates, "legacy::f"),
+        ("class", class, "legacy::v"),
+    ] {
+        lines(tag, &vec![("m.cpp", main)], &[name], by_id(1));
+    }
+}
+
+/// §1: if all that has the name stays, the name is the line, once.
+#[test]
+fn wp980_a_name_that_binds_only_what_stays_is_the_line() {
+    let both = written(
+        "",
+        "template <class T> int f(T) { return 1; } template <class T> int f(T *, int) { return 2; }",
+        "template <class T> int f(T); template <class T> int f(T *, int);",
+        "int x = 0; return legacy::f(1) + legacy::f(&x, 1) - 3;",
+    );
+    lines("both", &vec![("m.cpp", both)], &["legacy::f", "legacy::f"], |lines| {
+        assert_eq!(lines, ["stay legacy::f"]);
+    });
+}
+
+/// §1: a function that is local to a file has the name of one that is local to another.
+/// The policy refuses that name, and the line is the unit id.
+#[test]
+fn wp980_a_name_that_two_files_have_is_no_line() {
+    let local = |text: &str, again: &str| written("", text, again, "return legacy::g() - 1;");
+    let user = "int use_b() { return legacy::g(); }\n";
+    let statics = vec![
+        ("m.cpp", local("static int g() { return 1; }", "static int g();")),
+        ("b.cpp", format!("namespace legacy {{ static int g() {{ return 2; }} }}\n{user}")),
+    ];
+    let unnamed = vec![
+        ("m.cpp", local("namespace { int g() { return 1; } }", "namespace { int g(); }")),
+        (
+            "b.cpp",
+            format!("namespace legacy {{ namespace {{ int g() {{ return 2; }} }} }}\n{user}"),
+        ),
+    ];
+    let header = local("static inline int g() { return 1; }", "static inline int g();");
+    let (header, main) = header.split_once("int main").unwrap();
+    let inlines = vec![
+        ("h.h", format!("#pragma once\n{header}")),
+        ("m.cpp", format!("#include \"h.h\"\nint main{main}")),
+        ("c.cpp", format!("#include \"h.h\"\n{}", user.replace("use_b", "use_c"))),
+        ("b.cpp", format!("namespace legacy {{ static inline int g() {{ return 2; }} }}\n{user}")),
+    ];
+    for (tag, files, name) in [
+        ("static", statics, "legacy::g()"),
+        ("unnamed", unnamed, "legacy::(anonymous namespace)::g()"),
+        ("inline", inlines, "legacy::g()"),
+    ] {
+        lines(tag, &files, &[name], by_id(1));
+    }
+}
+
+/// §1: the rule keeps a using-declaration back too, which is no entity that a line can
+/// name. It is no entity of the item, and the line of what it brings in is enough.
+#[test]
+fn wp980_a_using_declaration_has_no_line() {
+    for (tag, before, text, main, line) in [
+        (
+            "using",
+            "int gg() { return 1; }\n",
+            "using ::gg;",
+            "return legacy::gg() - 1;",
+            "stay legacy::gg",
+        ),
+        (
+            "using-of-another",
+            "namespace lib { int h() { return 1; } }\n",
+            "using ::lib::h;",
+            "return legacy::h() - 1;",
+            "stay legacy::h",
+        ),
+        (
+            "using-type",
+            "struct T { int a = 1; };\n",
+            "using ::T;",
+            "return legacy::T().a - 1;",
+            "stay legacy::T",
+        ),
+    ] {
+        let files = vec![("m.cpp", written(before, text, text, main))];
+        let name = line.strip_prefix("stay ").unwrap();
+        lines(tag, &files, &[name], |lines| assert_eq!(lines, [line]));
+    }
+}
+
+/// §1, WP-952 §3: an opening that is not written beside a `waive` line. The list is there
+/// for the one who corrects the line, and the run ends as with any line that is stale.
+#[test]
+fn wp980_a_stale_waiver_beside_an_opening_has_the_list() {
+    let files = vec![("m.cpp", TWO_OPENINGS.into()), ("b.cpp", USER.into())];
+    let line = "waive 1111111111111111 2222222222222222 \"x\"\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp980-waive-{standard}"));
+        let args = command(&root, &files, standard, JUDGED);
+        let steps = root.join("steps");
+        fs::write(&steps, line).unwrap();
+        let args = [args, vec!["--steps".into(), steps.into()]].concat();
+        let (code, _, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 3, "{err}");
+        assert!(err.contains("`waive 1111111111111111` in line 1 of the steps file"), "{err}");
+        assert!(!err.contains("the judge accepts every reader"), "{err}");
+        assert!(!root.join("final.patch").exists());
+        let list = fs::read(root.join("rounds/conflicts.json")).unwrap();
+        let list = json::parse(&list).unwrap();
+        let [item] = items(&list) else { panic!("{list:?}") };
+        is_gap(item, ("m.cpp", 3, 1), "include_split", &["legacy::f()"]);
+    }
+}
+
+/// §4: the fold refuses the plan in which `cf` stays, since the using-directive of its
+/// opening would stay and the copy in the other one move. So nothing is kept back. The two
+/// halves of a function with C linkage are one function in the image as well, so the judge
+/// accepts it, and the run publishes what `--back-out` does. Its opening is no item.
+#[test]
+fn wp980_an_opening_that_keeps_nothing_back_is_no_item() {
+    let main = "namespace ext { struct E {}; }
+#define OPEN namespace legacy
+#define BOTH(N, ...) OPEN { } namespace N { __VA_ARGS__ }
+namespace legacy { using namespace ::ext; extern \"C\" int cf(int); }
+namespace legacy { using namespace ::ext; struct T { E e; }; }
+BOTH(legacy, extern \"C\" int cf(int);)
+int main() { legacy::T t; (void)t; return 0; }
+";
+    let files = vec![("m.cpp", main.into())];
+    for standard in STANDARDS {
+        let root = |pass: &str| test_root(&format!("wp980-kept-refused-{pass}-{standard}"));
+        let now = ran(&root("now"), &files, standard, JUDGED, None);
+        let by_itself = [JUDGED, &["--back-out"]].concat();
+        let before = ran(&root("before"), &files, standard, &by_itself, None);
+        for run in [&now, &before] {
+            let [step] = rows(report(&run.summary), "unwritten_openings") else {
+                panic!("{:?}", run.summary)
+            };
+            assert!(get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "));
+        }
+        assert!(!now.published().is_empty() && now.published() == before.published());
+        assert_eq!((now.not_written(), now.by("S6:pin")), ((0, vec![]), 0));
     }
 }

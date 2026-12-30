@@ -10,6 +10,7 @@ use slip_model::Phase;
 use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
 use slip_model::verdict::{Site as Mark, Where};
+use slip_reduce::fold::PinNames;
 use slip_verify::run::migration::Undecided as OpenRows;
 
 fn reader(n: u8) -> Digest {
@@ -477,7 +478,13 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
             let mut texts =
                 Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
             let names = Names::default();
-            let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+            let rules = Rules {
+                args: judged.basis.args,
+                kept: BTreeMap::new(),
+                names: &names,
+                root: "old",
+                cxx20: false,
+            };
             judged
                 .item(
                     (item, false, &LeftOut::default()),
@@ -533,7 +540,13 @@ fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
     let fields = of(&nothing(), &Physical::default(), |judged| {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
-        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        let rules = Rules {
+            args: judged.basis.args,
+            kept: BTreeMap::new(),
+            names: &names,
+            root: "old",
+            cxx20: false,
+        };
         judged
             .item((&item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
             .0
@@ -616,7 +629,13 @@ fn wp945_a_bucket_names_its_witness() {
     let list = of(&nothing(), &Physical::default(), |judged| {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
-        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        let rules = Rules {
+            args: judged.basis.args,
+            kept: BTreeMap::new(),
+            names: &names,
+            root: "old",
+            cxx20: false,
+        };
         judged
             .item((item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
             .0
@@ -758,7 +777,13 @@ fn wp974_an_item_has_the_equal_rows_of_its_witness() {
         let value = of(&nothing(), &Physical::default(), |judged| {
             let mut texts = judged.texts();
             let names = Names::default();
-            let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+            let rules = Rules {
+                args: judged.basis.args,
+                kept: BTreeMap::new(),
+                names: &names,
+                root: "old",
+                cxx20: false,
+            };
             judged.item((item, false, &left_out), &name, &BTreeMap::new(), &mut texts, &rules).0
         });
         value.get("equal_uncertified_rows").and_then(Value::as_u64)
@@ -991,5 +1016,32 @@ fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
     for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
     {
         refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
+    }
+}
+
+/// WP-980 §1. An opening for which nothing stays that a line can name is an item without
+/// a subject, and its message says so. With one name the item is about that mover alone.
+#[test]
+fn wp980_an_opening_without_a_line_says_so() {
+    let mut p = Projection::default();
+    let gap = p.trace.gaps.entry((b"/src/t.h".to_vec(), 7)).or_default();
+    gap.movers.extend([MOVER, OTHER]);
+    let none = "; no `stay` line can name what stays for it";
+    let by_id = |key| (key, PinNames { by_name: None, by_id: true });
+    for (names, subjects) in [
+        (BTreeMap::new(), BTreeSet::new()),
+        (BTreeMap::from([(MOVER, PinNames::default())]), BTreeSet::new()),
+        (BTreeMap::from([by_id(MOVER)]), BTreeSet::from([MOVER])),
+        (BTreeMap::from([by_id(MOVER), by_id(OTHER)]), BTreeSet::from([MOVER, OTHER])),
+    ] {
+        let mut plan = fold_with_movers(&[]);
+        plan.pin_names = names;
+        let rows = with(&nothing(), &Physical::default(), &p, |judged| {
+            let root = Root(judged.root.0.clone());
+            Judged { plan: &plan, refused: BTreeSet::new(), root, ..*judged }.openings()
+        });
+        let [row] = &rows[..] else { panic!("{rows:?}") };
+        assert_eq!((&*row.kind, &row.subjects), (NOT_WRITTEN, &subjects));
+        assert_eq!(row.message.ends_with(none), subjects.is_empty(), "{}", row.message);
     }
 }
