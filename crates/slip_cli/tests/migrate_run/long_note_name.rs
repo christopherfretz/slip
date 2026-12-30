@@ -23,21 +23,28 @@ const ONE_PASS: [&str; 6] = [
 /// `Each` nested once for each of `types`, each time over the list of all of them. Its
 /// function returns its own name.
 fn nested(tag: &str, types: &[String]) -> Case {
-    let mut main = String::from("namespace legacy {\n");
-    for name in types {
-        main += &format!("struct {name} {{}};\n");
-    }
-    main += "struct End {};
-template <class... T> struct List {};
-template <class L, class T, class Rest> struct Each {
-  static const char *said() { return __PRETTY_FUNCTION__; }
-};
-";
-    main += &format!("using All = List<{}>;\nusing Step0 = End;\n", types.join(", "));
-    for (i, name) in types.iter().enumerate() {
-        main += &format!("using Step{} = Each<All, {name}, Step{i}>;\n", i + 1);
-    }
-    main += &format!("}}\nint main() {{ return legacy::Step{}::said()[0] == 0; }}\n", types.len());
+    let classes: Vec<_> = types.iter().map(|name| format!("struct {name} {{}};")).collect();
+    let step = |(i, name)| format!("using Step{} = Each<All, {name}, Step{i}>;", i + 1);
+    let steps: Vec<_> = types.iter().enumerate().map(step).collect();
+    let main = format!(
+        "namespace legacy {{
+{}
+struct End {{}};
+template <class... T> struct List {{}};
+template <class L, class T, class Rest> struct Each {{
+  static const char *said() {{ return __PRETTY_FUNCTION__; }}
+}};
+using All = List<{}>;
+using Step0 = End;
+{}
+}}
+int main() {{ return legacy::Step{}::said()[0] == 0; }}
+",
+        classes.join("\n"),
+        types.join(", "),
+        steps.join("\n"),
+        types.len()
+    );
     Case::new(tag, &[("m.cpp", &main)])
 }
 
