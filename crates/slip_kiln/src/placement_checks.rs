@@ -347,6 +347,9 @@ pub(crate) struct HazardLines {
     before: Vec<HazardRows>,
     /// [`FileNames::changed`] when the lines in `rows` were written.
     names: u64,
+    /// The lines written, a line that is written again counted again.
+    #[cfg(test)]
+    written: usize,
 }
 
 /// The lines of one variant of one table's rows, and the cuts that name them.
@@ -474,6 +477,10 @@ impl HazardLines {
         }
         for (variant, row, finding) in fresh {
             let line = hazard_record(unit, &mut names, &finding);
+            #[cfg(test)]
+            {
+                self.written += 1;
+            }
             self.rows.entry((table, variant)).or_default().lines.insert(row, line);
         }
         for range in &cut.ranges {
@@ -897,10 +904,6 @@ mod tests {
             let count = cuts[0].2.waived_hazards().count();
             assert!(count > 0, "the program has a waived finding");
             let (mut lines, mut again) = (HazardLines::default(), Hazards::new());
-            let written = |lines: &HazardLines| {
-                let rows = lines.before.iter().chain(lines.rows.values());
-                rows.map(|rows| rows.lines.len()).sum::<usize>()
-            };
             for (n, (key, cut, report)) in cuts.iter().enumerate() {
                 if n == 3 {
                     sm.add_virtual(sm.file_name(file), String::new()).unwrap();
@@ -916,7 +919,7 @@ mod tests {
                     entry.1.insert(text.instance);
                 }
                 // Once for the first three cuts, once more under the changed name.
-                assert_eq!(written(&lines), if n < 3 { count } else { 2 * count });
+                assert_eq!(lines.written, if n < 3 { count } else { 2 * count });
             }
 
             let mut folded = Hazards::new();
