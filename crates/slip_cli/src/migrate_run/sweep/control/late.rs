@@ -72,8 +72,9 @@ impl Engine<'_, '_> {
             let step = self.steps.get(delta);
             step.is_none_or(|(at, _)| m.frame.ladders.sites.get(at).is_none_or(|l| !l.is_kept()))
         };
+        let holding = self.front_end.holding(m);
         self.late_is_over()
-            && standing(&m.frame.ladders).next().is_some()
+            && standing(&m.frame.ladders).any(|at| !holding.contains(at))
             && batch.iter().flat_map(|unit| &unit.deltas).any(other)
     }
 
