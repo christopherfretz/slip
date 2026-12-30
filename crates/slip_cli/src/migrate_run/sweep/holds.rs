@@ -1,7 +1,6 @@
 //! WP-820. The run's ledger of holds: which rejection made entities stay, and
 //! whether it was gone in the plans after that. What the judged engine keeps back
 //! in the next plan is read from it and from nothing else.
-use slip_model::migrate::UnitRef;
 use slip_model::verdict::Finding;
 
 use super::*;
@@ -137,9 +136,6 @@ pub(super) struct StayHold {
     written: &'static str,
     /// WP-919: the writes that are taken back.
     taken: BTreeSet<Written>,
-    /// The staying entities through which alone the keys are found. None is one
-    /// that has no key.
-    bringers: BTreeSet<Option<Digest>>,
     /// The first map round in which they stay.
     plan: u64,
     state: State,
@@ -199,12 +195,6 @@ impl StayHold {
         self
     }
 
-    fn bringers(mut self, bringers: impl IntoIterator<Item = UnitRef>) -> Self {
-        let key = |unit| if let UnitRef::Keyed(key) = unit { Some(key) } else { None };
-        self.bringers = bringers.into_iter().map(key).collect();
-        self
-    }
-
     /// Whether it still keeps its entities back.
     fn keeps(&self) -> bool {
         self.state != State::Released
@@ -215,7 +205,6 @@ impl StayHold {
             && self.rows == other.rows
             && self.openings.keys().eq(other.openings.keys())
             && self.taken == other.taken
-            && self.bringers == other.bringers
     }
 
     /// What it keeps, for what, and since which plan, in words.
@@ -239,11 +228,7 @@ impl StayHold {
             let (path, lo, ..) = coordinates(site);
             format!("what is written at {}", at(path, lo))
         });
-        let bringers = self.bringers.iter().map(|key| {
-            let key = key.map_or_else(|| "without a key".into(), |key| key.to_string());
-            format!("bringer {key}")
-        });
-        let origin: Vec<_> = rows.chain(openings).chain(bringers).collect();
+        let origin: Vec<_> = rows.chain(openings).collect();
         let origin = if origin.is_empty() { "nothing".into() } else { origin.join(", ") };
         let keys: Vec<_> = keys.chain(taken).collect();
         format!("the hold of plan {} on {}, whose origin is {origin}", self.plan, keys.join(", "))
@@ -323,16 +308,6 @@ impl StayHold {
                 ("key", Value::Null),
             ]
         });
-        let bringers = self.bringers.iter().map(|key| {
-            vec![
-                ("reader", Value::Null),
-                ("kind", Value::Str("bringer".into())),
-                ("finding", Value::Null),
-                ("path", Value::Null),
-                ("offset", Value::Null),
-                ("key", key.as_ref().map_or(Value::Null, hex)),
-            ]
-        });
         let states = self.states.iter().map(|&(plan, state)| {
             json_obj(vec![("plan", json_u64(plan)), ("state", Value::Str(state.name().into()))])
         });
@@ -344,7 +319,7 @@ impl StayHold {
             ("repeated", Value::Bool(self.repeated)),
             ("keys", sorted(keys)),
             ("tied", sorted(tied)),
-            ("origin", sorted(rows.chain(places).chain(bringers))),
+            ("origin", sorted(rows.chain(places))),
         ])
     }
 }
@@ -517,23 +492,6 @@ impl Trace {
     /// made.
     pub(in super::super) fn end_past(&mut self) -> Box<control::LookPast> {
         Box::new(std::mem::take(&mut self.past))
-    }
-
-    /// WP-819, a trial: what a trial keeps back in the first plan, as the hold of
-    /// the staying entities that bring it. The result is all that stays then, with
-    /// what stayed before.
-    pub(in super::super) fn hold_reached(
-        &mut self,
-        reached: &BTreeMap<Digest, BTreeSet<UnitRef>>,
-        (follows, table): (&Follows, &Physical),
-        kept: &BTreeSet<Digest>,
-    ) -> Result<BTreeSet<Digest>> {
-        if !reached.is_empty() {
-            let keys = reached.keys().map(|key| (key, crate::migrate_run::reach::REASON.into()));
-            let hold = StayHold::new(1, keys, follows, table);
-            self.run.push(hold.bringers(reached.values().flatten().copied()), &[])?;
-        }
-        Ok(self.run.pins_with(kept.iter().copied()))
     }
 
     /// The movers that no edit writes in `plan`, after the engine's first search.

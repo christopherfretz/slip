@@ -15,7 +15,7 @@
 use crate::json::Value;
 use crate::uncovered::{Uncovered, UncoveredClass};
 use crate::wire::{Decoder, Encoder};
-use crate::{Phase, Shard, Status};
+use crate::{FileRef, Phase, Shard, Status};
 
 use super::At;
 use super::common::{
@@ -68,6 +68,14 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if list.is_empty() {
         return Some((Loc::Section, "an uncovered section is empty"));
     }
+    list_violation(list, inputs)
+}
+
+/// The first violation of a list of places of `inputs`, empty or not.
+pub(super) fn list_violation(
+    list: &[Uncovered],
+    inputs: &[FileRef],
+) -> Option<(Loc, &'static str)> {
     for (i, u) in list.iter().enumerate() {
         if i > 0 && (list[i - 1].input, list[i - 1].lo) >= (u.input, u.lo) {
             return Some((
