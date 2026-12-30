@@ -84,8 +84,6 @@ pub struct MigratePlanWorker {
     /// The plan declares a closed world that holds.
     closed_world: bool,
     pre: bool,
-    /// The refusal-chain census (`spec/harness.md` §6.6).
-    pub census: bool,
     placement: Option<placement::Pass>,
     fact_placement: Option<placement::Pass>,
 }
@@ -1587,7 +1585,7 @@ fn map_shard_migrate_plan(
                 if mp.physical && mp.judge_sites {
                     pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
                 }
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_as_worker(
                     unit,
                     rule,
                     ownership,
@@ -1596,7 +1594,6 @@ fn map_shard_migrate_plan(
                     &part_loader,
                     &classify_path,
                     mp.judge_sites,
-                    mp.census,
                     (mp.physical, mp.judged, mp.closed_world),
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
@@ -1732,11 +1729,8 @@ fn map_shard_migrate_plan(
                 raw.extend(pasted);
                 ("judge", raw)
             });
-            let census =
-                mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
             for (kind, encoded) in std::iter::once(regular)
                 .chain(judge)
-                .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
                 .chain(refused)
             {
@@ -2085,7 +2079,6 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 judged: args.migrate_judged,
                 closed_world: args.closed_world_declared,
                 pre: args.migrate_pre,
-                census: args.migrate_census,
                 placement,
                 fact_placement,
             }),

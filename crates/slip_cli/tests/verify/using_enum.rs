@@ -190,10 +190,9 @@ fn an_operand_of_the_qualifier_that_finds_another_function_changes() {
 
 /// The user's `using enum` names the enumeration through an alias that would
 /// name the destination's if it moved. An image that leaves the alias (declared
-/// `kept`), and roots the name in the moved user, verifies: `migrate run` publishes
-/// nothing for these programs because it pins the user with its alias
-/// (`migrate_run`'s `using_enum::*_stays_with_it`), not because of the
-/// comparison. The cure is WP-626. Without the rooted name the user has a
+/// `kept`), and roots the name in the moved user, verifies: that `migrate run`
+/// publishes nothing for these programs is not because of the comparison.
+/// The cure is WP-626. Without the rooted name the user has a
 /// definite row.
 #[test]
 fn an_image_that_leaves_only_the_alias_verifies() {

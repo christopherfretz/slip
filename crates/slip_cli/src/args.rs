@@ -114,8 +114,6 @@ pub const DEFAULT_FINDINGS: u64 = 64;
 /// (`spec/verify.md` §5, §6.1).
 pub const DEFAULT_LOCATE: u64 = 16;
 
-/// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
-pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
 /// `--look-past` (WP-950).
 const DEFAULT_LOOK_PAST: u64 = 2;
 
@@ -609,7 +607,6 @@ pub struct MigrateRunArgs {
     pub unobserved: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
-    pub max_rounds: u64,
     pub passes: u64,
     /// Total post-image judge pass limit.
     pub judge_rounds: u64,
@@ -685,9 +682,6 @@ pub struct WorkerArgs {
     pub migrate_physical: bool,
     /// `--migrate-judged`: the plan is for the judged search.
     pub migrate_judged: bool,
-    /// `--migrate-census`: the worker also writes its refusal chains
-    /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
-    pub migrate_census: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
     /// Collect written error sites and instantiation frames, including on stopped readers.
@@ -1800,7 +1794,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--unlisted-readonly",
         "--policy",
         "--steps",
-        "--max-rounds",
         "--passes",
         "--judge-rounds",
         "--look-past",
@@ -1865,7 +1858,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = steps_file(&values)?;
-    let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let judged_control = values.flag("--judged-control");
     if !judged_control && !values.flag("--site-ladders") {
         return usage("`migrate run` needs `--judged-control` or `--site-ladders`");
@@ -1932,7 +1924,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         unobserved,
         unlisted_readonly,
         policy,
-        max_rounds,
         passes: passes.unwrap_or(1),
         judge_rounds,
         judged_control,
@@ -2109,7 +2100,6 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-judge-sites",
             "--migrate-physical",
             "--migrate-judged",
-            "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
             "--verify-outcome-digest",
@@ -2131,7 +2121,6 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--closed-world-declared",
             "--rename-request",
             "--migrate-judge-sites",
-            "--migrate-census",
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
@@ -2185,10 +2174,6 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "`--migrate-judged` requires `--migrate-judge-sites` and `--migrate-physical`",
         );
     }
-    let migrate_census = values.flag("--migrate-census");
-    if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
-        return usage("`--migrate-census` requires the migration plan and sites directory");
-    }
     let migrate_reread = values.one("--migrate-reread").map(PathBuf::from);
     if migrate_reread.is_some() && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--migrate-reread` requires the rule and no migration plan");
@@ -2214,7 +2199,6 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judge_sites,
         migrate_physical,
         migrate_judged,
-        migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
         symbols,
         symbols_compilers,

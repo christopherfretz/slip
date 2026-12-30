@@ -226,7 +226,6 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -257,7 +256,6 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -292,7 +290,6 @@ fn s8_4_worker_findings_and_locate() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -323,7 +320,6 @@ fn s8_4_worker_findings_and_locate() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -1276,7 +1272,7 @@ fn wp1018_a_migrate_run_names_its_search() {
     }
     for search in ["--judged-control", "--site-ladders"] {
         assert_eq!(run(search), Ok(()));
-        for gone in ["--max-pins", "--residue-budget"] {
+        for gone in ["--max-pins", "--max-rounds", "--residue-budget"] {
             let error = run(&format!("{search} {gone} 0")).unwrap_err();
             assert!(error.contains(gone), "{error}");
             assert!(!error.contains("requires"), "{error}");

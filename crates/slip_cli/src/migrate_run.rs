@@ -5,10 +5,10 @@
 //! to the working tree:
 //!
 //! 1. Round 0 survey map (`migrate_survey::round0_shards`), collecting raw facts.
-//! 2. Round loop (`max_rounds` rounds, plus one for each round that grows the
-//!    directive fallback set, WP-361): fold -> publish basis -> map with
+//! 2. One plan (one for each of `--passes`): fold -> publish basis -> map with
 //!    `slip_refactor::relocate::harness::plan_unit_for_harness` -> `verify_basis`
-//!    -> `reduce_round` -> join refusal pins and newly failed maps, then replan.
+//!    -> reduce and judge (`sweep`). A unit found to stay after the fold makes
+//!    the plan again.
 //! 3. Writes per-round JSON records (when `--rounds-dir` is set), final round's
 //!    unified patch (`--patch`), clang VFS overlay JSON (`--vfs`), `DECL`
 //!    container (`--declared`), and run summary JSON (`--summary`).
@@ -44,7 +44,7 @@ use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
     FrozenMapFailure, PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
 };
-use slip_refactor::relocate::harness::require_harness_gate;
+use slip_refactor::relocate::harness::{macro_edits_by_tier, require_harness_gate};
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
 use crate::args::{MigrateRunArgs, PlanSource};
@@ -145,9 +145,10 @@ struct RoundSummary {
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
-    /// other refusal's cause), those of them with `pin none`, and the files of the
-    /// latter (WP-295, conv-plan-2 §2: the last round's are the floor).
+    /// other refusal's cause). Empty where the ladders judge the plan.
     sites_by_reason: BTreeMap<String, u64>,
+    /// The edits of the set at tier 2: in the body of an owned macro (WP-382).
+    macro_edited_t2: u64,
     block_refusals: BTreeMap<String, u64>,
     indeterminate: BTreeMap<String, u64>,
     h_violation: u64,
@@ -678,12 +679,11 @@ fn run_steps(
         fs::create_dir_all(dir).map_err(|e| Failure::Input(format!("{}: {e}", dir.display())))?;
     }
 
-    // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
+    // ----- Phase 2: fold -> plan -> reduce and judge ------------------------
     let plan_start = Instant::now();
     let mut plan_peaks = WorkerPeaks::default();
     let mut pins = RunPins::default();
-    // WP-404: per pin, the classes of the sites that pinned it in the round it joined
-    // (`PinsByClass::key_classes`), for the stayer census.
+    // Per unit that a judgment made stay, the causes, for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
     let mut unwritten_names = BTreeMap::new();
     // WP-726: the movers that stay with such a unit, and what each is tied to.
@@ -737,11 +737,7 @@ fn run_steps(
     // WP-1007: whether a line of the steps file is about something that such a reader alone
     // may declare.
     let mut steps_unchecked = unread > 0 && !renames.is_empty();
-    while if a.passes > 1 {
-        round - sweep_replans < a.passes
-    } else {
-        round - sweep_replans < a.max_rounds
-    } {
+    while round - sweep_replans < a.passes {
         round += 1;
         let file_source =
             passes::Base { rule: &rule, bank: bank.as_ref(), pass: round - sweep_replans };
@@ -1446,6 +1442,7 @@ fn run_steps(
         }
         if let Some(winner) = result.winner.take() {
             rs.edits = winner.set.edits.len() as u64;
+            rs.macro_edited_t2 = macro_edits_by_tier(&winner.set).tier2;
             rs.edit_set_id = Some(winner.set_id.to_string());
             rs.edit_set_state = Some(winner.set.state.name().to_owned());
             final_judged = winner.final_image;
@@ -1627,6 +1624,8 @@ fn run_steps(
             last.publication = Some(gate_record(&checked.verdict, &mut tracks));
             last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
             last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);
+            last.macro_edited_t2 =
+                final_edit_set.as_ref().map_or(0, |(_, s)| macro_edits_by_tier(s).tier2);
             last.edit_set_state = final_edit_set.as_ref().map(|(_, s)| s.state.name().into());
             last.stop_reason.clone_from(&final_stop_reason);
             if let Some(fold) = &final_fold {
@@ -1659,6 +1658,7 @@ fn run_steps(
         }
         if let Some(last) = rounds.last_mut() {
             (last.edit_set_id, last.edit_set_state, last.edits) = (None, None, 0);
+            last.macro_edited_t2 = 0;
             last.not_accepted = judge_driver.holding(judged);
             last.stop_reason.clone_from(&final_stop_reason);
             if let Some(fold) = &final_fold {
@@ -1908,7 +1908,6 @@ fn run_steps(
             &placement_report,
             &tool,
             &rule,
-            a.max_rounds,
             &final_stop_reason,
             plan_state,
             overlay_id,
@@ -3285,6 +3284,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("stayers", json_u64(rs.stayers)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
         ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
+        ("macro_edited_t2", json_u64(rs.macro_edited_t2)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
         ("indeterminate", map_to_json(&rs.indeterminate)),
         ("h_violation", json_u64(rs.h_violation)),
@@ -3453,7 +3453,6 @@ fn render_summary_json(
     placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
-    max_rounds: u64,
     stop_reason: &str,
     plan_state: &str,
     overlay_id: Option<Digest>,
@@ -3492,13 +3491,13 @@ fn render_summary_json(
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),
         ("to", Value::Str(MigrateRule::format_path(&rule.to))),
-        ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
         ("refutations", refutations_json(rounds)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
         ("plan_state", Value::Str(plan_state.to_owned())),
         ("frozen_observers", frozen_observers_json(frozen_explain)),
         ("pins_added", json_u64(rounds.iter().map(|r| r.pins_added).sum())),
+        ("macro_edited_t2", json_u64(rounds.last().map_or(0, |r| r.macro_edited_t2))),
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
         ("stayer_census", census::summary(final_fold, unpublished, pinned_by, follows, rounds)),

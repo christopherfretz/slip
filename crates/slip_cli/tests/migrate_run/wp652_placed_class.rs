@@ -3,6 +3,7 @@
 //! the destination has a class of that name, are in `wp734_block_class.rs`.
 use super::built::with_linker;
 use super::emitted_texts::listed_texts;
+use super::wp567_member_qualifier::refused_whole;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::both_gcc;
 use super::*;
@@ -11,9 +12,8 @@ pub(super) const CXX: [&str; 3] = ["c++17", "c++20", "c++23"];
 /// The judged modes and the one pass.
 pub(super) const MODES: [(&str, &[&str]); 3] =
     [("engine", ENGINE), ("ladders", LADDERS), ("one-pass", &ONE_PASS)];
-/// The judged modes and the old loop, for the programs that end differently on the one pass.
-pub(super) const OLD_MODES: [(&str, &[&str]); 3] =
-    [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[ORDINARY])];
+/// The judged modes alone, for the programs that end differently on the one pass.
+pub(super) const JUDGED_MODES: [(&str, &[&str]); 2] = [("engine", ENGINE), ("ladders", LADDERS)];
 
 /// What moves, in a file that names no such class. The program returns 4.
 pub(super) const MOVES: &str = "namespace legacy { int f() { return 4; } int k() { return 0; } }\n\
@@ -317,9 +317,9 @@ fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, S
 /// with a changed literal.
 ///
 /// The control has no class of a block and always ended like this, in every mode. In the other
-/// six the class had no digest, which hid the limit: no mode published them. The two judged
-/// modes compare the compiled programs, and accept the text of a printed argument too
-/// (`spec/landed/migrate/WP-713.md` §4).
+/// six the class had no digest, which hid the limit: no mode published them. Each mode accepts
+/// the text of a printed argument (`spec/landed/migrate/WP-713.md` §4). The one pass has no
+/// outcome digest of `cast` and of `condition`, and refuses them.
 #[test]
 fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let dependency = "namespace legacy::detail {\ninline int fixed() { return 0; }\n}\n\
@@ -352,13 +352,19 @@ fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
             "beside" => &["main()", "text()"],
             _ => &["main()"],
         };
-        for (mode, options) in OLD_MODES {
+        for (mode, options) in MODES {
             for standard in CXX {
                 if standard != "c++23" && mode != "engine" {
                     continue;
                 }
                 let tag = format!("string-{form}-{mode}-{standard}");
                 let files = [("a.cpp", &source[..]), ("text.h", &text), ("dep/dep.h", dependency)];
+                if mode == "one-pass" && matches!(form, "cast" | "condition") {
+                    let causes =
+                        refused_whole(&format!("wp652-{tag}"), standard, &files, &[], None);
+                    assert_eq!(causes, ["digest_unknown a.cpp:8"], "{tag}");
+                    continue;
+                }
                 let run = migrated(&tag, standard, options, &files);
                 publishes(&tag, &run, [0, after]);
                 // The rule that accepts the literal is the one for a stringised argument.
@@ -374,12 +380,13 @@ fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
                 let expected: Vec<_> = names.iter().map(|name| (*name, 1)).collect();
                 assert_eq!(listed, expected, "{tag}: {strings:?}");
                 assert_eq!(get_u64(strings, "changed"), Some(names.len() as u64), "{tag}");
-                // The comparison lists the text once for the reader, however often it is printed.
-                if mode != "ordinary" {
-                    let after = "::acme::detail::f(::acme::detail::S{})";
-                    let moved = [("detail::f(detail::S{})", after)];
-                    assert_eq!(listed_texts(&run.summary), moved, "{tag}");
+                if mode == "one-pass" {
+                    continue; // It compares no compiled program.
                 }
+                // The comparison lists the text once for the reader, however often it is printed.
+                let after = "::acme::detail::f(::acme::detail::S{})";
+                let moved = [("detail::f(detail::S{})", after)];
+                assert_eq!(listed_texts(&run.summary), moved, "{tag}");
             }
         }
     }

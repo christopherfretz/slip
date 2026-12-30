@@ -50,7 +50,7 @@ use super::{
 use crate::args::RunArgs;
 use crate::commands::{Failure, Result};
 use crate::image::Image;
-use crate::transform::reduce::{JudgeClaims, Reduced, reduce_round_with_claims};
+use crate::transform::reduce::{Reduced, reduce_round_with_ladders};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 #[derive(Default)]
@@ -328,20 +328,9 @@ pub(super) fn project(
     ladders: &Ladders,
     withheld: &BTreeSet<Digest>,
 ) -> Result<Reduced> {
-    let claims =
-        JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
     commands::with_reduce_threads(run, |threads| {
-        reduce_round_with_claims(
-            store,
-            plan_id,
-            plan,
-            round,
-            selection,
-            request,
-            threads,
-            None,
-            Some(&claims),
-            Some(withheld),
+        reduce_round_with_ladders(
+            store, plan_id, plan, round, selection, request, threads, ladders, withheld,
         )
     })
     .map_err(crate::transform::failure)

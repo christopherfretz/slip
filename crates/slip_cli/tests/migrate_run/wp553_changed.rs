@@ -18,7 +18,7 @@ fn changed(tag: &str) -> Value {
         &[("c.cpp", READER), ("hook.h", HOOK), ("dep/observe.h", SKIPPED)],
         // The pin after the second refutation is under test, not the import
         // that could repair it (WP-511).
-        &["--max-rounds", "20", "--site-ladders", "--no-old-spelling-aliases"],
+        &["--site-ladders", "--no-old-spelling-aliases"],
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("+++ hook.h"), "published a changed skipped-group input: {patch}");
@@ -153,7 +153,7 @@ fn alternate(tag: &str, caller: &str, expected: i32) {
             ("dep/observe.h", ALTERNATE),
             ("dep/call.h", caller),
         ],
-        &["--max-rounds", "20", "--site-ladders"],
+        &["--site-ladders"],
     );
     assert!(get_str(&summary, "overlay").is_some());
     let src = root.join("src");

@@ -2940,7 +2940,7 @@ same in both images, and refuses the image. For the same cause `source`, `source
 `second_opened`, `other_class` and `ordinary_lookup` are accepted by outcome
 only (§7.1). They are wrong images all the same.
 
-The ordinary mode alone publishes one more form, as *published, not verified*. In
+One more form has no finding that decides. In
 a `requires` clause or a concept, an operand names something undeclared, and the
 lookup is behind it. Such a row is always indeterminate
 (`substitution/row-unresolved`), so no finding decides. A read-only file declares
@@ -5761,7 +5761,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   Neither tier accepts it. At namespace scope the declaration's unit has
   alternates for this (`digest.md` §3.4); a function's unit has none.
 
-  What is lost is more than the function. The ordinary loop and site ladders
+  What is lost is more than the function. Site ladders
   freeze each compile command that sees it, with everything the command would
   have moved. When it is defined in a header, that is every command that
   includes the header and the dependency's. A run whose loop has no such
@@ -5777,9 +5777,8 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   right image is refused if a failed substitution looks a name up in the
   namespaces of a class that moves and a read-only file opens its destination,
   whatever that file declares there (`digest.md` §2.5), unless §4 step 3 shows
-  the selection unchanged. Since WP-609 the ordinary mode does not publish such
-  an image either, unless the row is indeterminate and what is recorded of it is
-  the same. Many wrong images are refused for this reason only, so a rule that
+  the selection unchanged. No mode publishes such
+  an image. Many wrong images are refused for this reason only, so a rule that
   accepts the right ones must tell them apart (`slip_cli` `verify` and
   `migrate_run`, `failed_lookup`).
 
@@ -5824,19 +5823,16 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 
   What a run publishes depends on its mode, and on which namespace moves.
 
-  - *The ordinary mode*, when the namespace that holds the closure moves: the
+    - When the namespace that holds the closure moves, the
     declaration in it is not edited, and finds the destination's `sys` or `E`
     in place of the one it found before. For a closure in a type at namespace
     scope and for the two assertions a row says that something changed, and
-    since WP-609 the gate refuses the image. For a closure in a base or a
-    member's type of a local class no finding says so, and the wrong image is
-    published, as before WP-602. So is one for a closure that a type only
-    measures, where no value depends on the declaration.
-    (`a_moved_closure_with_a_changed_row_is_refused`. That the other two modes
-    withhold the last two is `a_moved_closure_of_a_local_class_is_withheld` and
-    `a_moved_closure_a_type_measures_is_withheld`.)
-    When instead the namespace that the directive names moves, the ordinary
-    mode leaves the tests' programs as they are.
+    since WP-609 the gate refuses the image
+    (`a_moved_closure_with_a_changed_row_is_refused`). For a closure in a base
+    or a member's type of a local class, and for one that a type only
+    measures, no finding says so. Both modes withhold these
+    (`a_moved_closure_of_a_local_class_is_withheld`,
+    `a_moved_closure_a_type_measures_is_withheld`).
   - *Site ladders* publish none of these wrong images. For a using-directive,
     as in the tests' programs, a ladder run publishes nothing when verify does
     not accept a reader (WP-571). That is not a finding: the right images are
@@ -5868,9 +5864,8 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   of its local types does not find the closure in it (`undeclared_local`,
   `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
   and the right image is `not_verified`. Before WP-602 nothing was written and
-  the right image was `verified`, as was the wrong one. The ordinary mode still
-  publishes the right image; site ladders withhold it, because verify does not
-  accept the reader (WP-571).
+  the right image was `verified`, as was the wrong one. No mode publishes
+  the right image, because verify does not accept the reader (WP-571).
   (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
   `lost_move_a_lambda_in_a_dependent_qualifier_is_not_published`.)
 

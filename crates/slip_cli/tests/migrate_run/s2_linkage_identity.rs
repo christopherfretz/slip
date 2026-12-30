@@ -8,11 +8,9 @@ use super::*;
 struct RunOutcome {
     root: case_scratch::Scratch,
     summary: Value,
-    pins: Vec<String>,
     patch: String,
 }
 
-/// The one pass, unless `options` has [`ORDINARY`].
 fn run_s2_case(
     tag: &str,
     files: &[(&str, &str)],
@@ -51,15 +49,8 @@ fn run_s2_case(
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
-    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else {
-        panic!("{tag}: rounds: {summary:?}");
-    };
-    let pins = (1..=rounds.len())
-        .filter(|_| options.contains(&ORDINARY))
-        .map(|n| fs::read_to_string(root.join(format!("store/pins-explain.{n}"))).unwrap())
-        .collect();
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    RunOutcome { root, summary, pins, patch }
+    RunOutcome { root, summary, patch }
 }
 
 /// Compile `unseen_provider` against the pre-image headers, compile `client_tus`
@@ -173,18 +164,6 @@ fn verify_run(tag: &str, outcome: &RunOutcome) {
     wp343_verified(tag, &report, &outcome.patch);
 }
 
-fn has_linkage_pin(pins: &[String], entity_substr: &str) -> bool {
-    pins.iter().any(|p| {
-        let has_site = p.lines().any(|l| {
-            l.starts_with("site\t")
-                && l.contains("\tlinkage_identity\t")
-                && l.contains(entity_substr)
-        });
-        let has_pin = p.lines().any(|l| l.starts_with("pin\t") && l.contains("linkage_identity"));
-        has_site && has_pin
-    })
-}
-
 const BITMASK_HEADER: &str = "\
 #include <cstdint>
 #include <type_traits>
@@ -285,29 +264,6 @@ FPClassTest fneg(FPClassTest Mask) { return Mask; }
 }
 ";
 
-/// Hosted failing bitmask shape: `legacy::fneg(FPClassTest)` is declared-only
-/// (provider absent from CDB). The guard pins `FPClassTest` via
-/// `linkage_identity` so the post-image links against the pre-image
-/// `provider.o` and verifies cleanly, while unrelated entities still move.
-#[test]
-fn s2_linkage_bitmask_unseen_provider_pins_enum_and_links() {
-    let tag = "s2-linkage-bitmask-unseen";
-    let out = run_s2_case(
-        tag,
-        &[("bm.h", BITMASK_HEADER), ("fp.h", FP_HEADER), ("m.cpp", FP_CLIENT)],
-        &["m.cpp"],
-        &[ORDINARY],
-    );
-    assert!(has_linkage_pin(&out.pins, "legacy::FPClassTest"), "{tag}: {:?}", out.pins);
-    assert!(
-        out.patch.contains("acme::independent_helper()"),
-        "{tag}: unrelated helper should still move:\n{}",
-        out.patch
-    );
-    link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", FP_PROVIDER)));
-    verify_run(tag, &out);
-}
-
 /// Positive control: when `provider.cpp` IS in the closed world, `fneg` is
 /// defined, so no `linkage_identity` pin fires and `FPClassTest`, `fneg`,
 /// `Flags`, and the M4 macro body all move cleanly.
@@ -332,101 +288,6 @@ fn s2_linkage_defined_provider_in_closed_world_moves_both_and_links() {
         out.patch
     );
     link_and_run_with_provider(tag, &out.root, &["m.cpp", "provider.cpp"], None);
-    verify_run(tag, &out);
-}
-
-/// Typedef/alias indirection: `void handle(ModeAlias)` where `ModeAlias` is a
-/// type alias for `Mode`. Kiln's canonical parameter key catches `Mode` through
-/// the alias and pins it so linking against the unseen provider succeeds.
-#[test]
-fn s2_linkage_typedef_indirection_pins_underlying_type_and_links() {
-    let tag = "s2-linkage-typedef-indirection";
-    let h = "\
-namespace legacy {
-enum class Mode : unsigned { A = 1, B = 2 };
-using ModeAlias = Mode;
-int handle(ModeAlias m);
-inline int moves() { return 7; }
-}
-";
-    let m = "\
-#include \"h.h\"
-int main() { return legacy::handle(legacy::Mode::A) - legacy::moves(); }
-";
-    let provider = "\
-#include \"h.h\"
-namespace legacy {
-int handle(ModeAlias m) { return m == Mode::A ? 7 : 0; }
-}
-";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[ORDINARY]);
-    assert!(has_linkage_pin(&out.pins, "legacy::Mode"), "{tag}: {:?}", out.pins);
-    assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
-    link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
-    verify_run(tag, &out);
-}
-
-/// Unseen class-member provider: `legacy::Box::put(legacy::Tag)` holds `Box`
-/// via `S2:declared_only`, and `linkage_identity` pins `Tag` so `m.o` still
-/// links against the pre-image `provider.o`.
-#[test]
-fn s2_linkage_class_member_unseen_provider_pins_param_and_links() {
-    let tag = "s2-linkage-class-member";
-    let h = "\
-namespace legacy {
-struct Tag { int v; };
-struct Box { int put(Tag t) const; };
-inline int moves() { return 5; }
-}
-";
-    let m = "\
-#include \"h.h\"
-int main() {
-  legacy::Box b;
-  return b.put(legacy::Tag{5}) - legacy::moves();
-}
-";
-    let provider = "\
-#include \"h.h\"
-namespace legacy {
-int Box::put(Tag t) const { return t.v; }
-}
-";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[ORDINARY]);
-    assert!(has_linkage_pin(&out.pins, "legacy::Tag"), "{tag}: {:?}", out.pins);
-    assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
-    link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
-    verify_run(tag, &out);
-}
-
-/// Explicit function-template specialization with an unseen provider:
-/// `template<> int score<Key>(Key)` encodes `Key` in its mangled name, so
-/// `linkage_identity` pins `Key`.
-#[test]
-fn s2_linkage_explicit_template_spec_unseen_provider_pins_arg_and_links() {
-    let tag = "s2-linkage-explicit-spec";
-    let h = "\
-namespace legacy {
-struct Key { int v; };
-template <class T> int score(T);
-template <> int score<Key>(Key);
-inline int moves() { return 3; }
-}
-";
-    let m = "\
-#include \"h.h\"
-int main() { return legacy::score(legacy::Key{3}) - legacy::moves(); }
-";
-    let provider = "\
-#include \"h.h\"
-namespace legacy {
-template <> int score<Key>(Key k) { return k.v; }
-}
-";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[ORDINARY]);
-    assert!(has_linkage_pin(&out.pins, "legacy::Key"), "{tag}: {:?}", out.pins);
-    assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
-    link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     verify_run(tag, &out);
 }
 

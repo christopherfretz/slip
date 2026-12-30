@@ -7,7 +7,6 @@
 
 pub mod blocks;
 mod body;
-pub mod chains;
 mod defined;
 mod destination;
 pub mod directives;

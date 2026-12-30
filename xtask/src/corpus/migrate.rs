@@ -7,14 +7,14 @@
 //! ```text
 //! cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
 //!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-//!         [--only <substring>]… [--max-rounds <n>] [-j <n>]
+//!         [--only <substring>]… [-j <n>]
 //!         [--slip <path>] [--verify-timeout <seconds>] [--keep]
 //! ```
 //!
 //! Strictly read-only on the corpus source tree (`src/`). Zero string
 //! manipulation of C++. Every selected TU receives one outcome
 //! (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
-//! A `broken` observer fails a complete, partial or residue plan.
+//! A `broken` observer fails a complete or partial plan.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -48,17 +48,12 @@ use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>]
+               [--unobserved <path>]… [--only <substring>]…
+               [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>]
                [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--allow-not-asked <as written>]…
                [--publish-unconfirmed <reader>]…
                [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
-
-/// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
-/// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
-/// `max_rounds` is recorded `unfinished`, a measurement and not a result.
-pub const DEFAULT_MAX_ROUNDS: u64 = 8;
 
 /// Default `--only` list for `llvm` (`spec/harness.md` §6.6): `lib/Support` and
 /// its link-closure dependency `lib/Demangle`, matching `[lib-support-slice]`.
@@ -115,8 +110,6 @@ pub struct Options {
     pub closed_world: bool,
     /// Forward `--assert-flatten-i4` to `slip migrate run` (M4 I4 check).
     pub assert_flatten_i4: bool,
-    pub max_rounds: u64,
-    pub residue_budget: Option<u64>,
     pub site_ladders: bool,
     /// Forward `--judged-control`; sets `site_ladders` too.
     pub judged_control: bool,
@@ -142,7 +135,7 @@ pub struct Options {
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
-    /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
+    /// Stop after the plan (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
     /// Iteration mode (`spec/harness.md` §6.6, WP-480): skip independent step
@@ -528,8 +521,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut rebuilt: Vec<PathBuf> = Vec::new();
     let mut unobserved: Vec<PathBuf> = Vec::new();
     let mut only: Vec<String> = Vec::new();
-    let mut max_rounds: Option<u64> = None;
-    let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
     let mut judged_control = false;
     let mut back_out = false;
@@ -566,9 +557,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             | "--publish-unconfirmed" => {
                 compilers.extend([arg.clone(), value()?]);
             }
-            "--max-rounds" if max_rounds.is_none() => {
-                max_rounds = Some(parse_limit(arg, &value()?, 1)?);
-            }
             "--site-ladders" if !site_ladders => site_ladders = true,
             "--judged-control" if !judged_control => judged_control = true,
             "--back-out" if !back_out => back_out = true,
@@ -580,9 +568,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--judge-rounds" if judge_rounds.is_none() => {
                 judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
-            }
-            "--residue-budget" if residue_budget.is_none() => {
-                residue_budget = Some(parse_limit(arg, &value()?, 0)?);
             }
             "-j" if jobs.is_none() => {
                 let v = value()?;
@@ -621,8 +606,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             | "--judge-rounds"
             | "--from"
             | "--to"
-            | "--max-rounds"
-            | "--residue-budget"
             | "-j"
             | "--slip"
             | "--verify-timeout"
@@ -662,8 +645,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             unobserved,
             generated: Vec::new(),
             only,
-            max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
-            residue_budget,
             site_ladders,
             judged_control,
             back_out,
@@ -1111,7 +1092,6 @@ fn selection_json(
         ("readonly", relative(readonly)),
         ("rebuilt", relative(rebuilt)),
         ("only", Value::Array(opts.only.iter().cloned().map(Value::Str).collect())),
-        ("max_rounds", u64_val(opts.max_rounds)),
         ("closed_world", Value::Bool(opts.closed_world)),
     ];
     if !unobserved.is_empty() {
@@ -1262,8 +1242,6 @@ fn execute_run(
         (&opts.to).into(),
         "--store".into(),
         migrate_store_dir.as_os_str().to_owned(),
-        "--max-rounds".into(),
-        opts.max_rounds.to_string().into(),
         "--patch".into(),
         patch_path.clone().into(),
         "--vfs".into(),
@@ -1324,24 +1302,10 @@ fn execute_run(
     if let Some(n) = opts.judge_rounds {
         m_args.extend(["--judge-rounds".into(), n.to_string().into()]);
     }
-    if let Some(budget) = opts.residue_budget {
-        m_args.extend(["--residue-budget".into(), budget.to_string().into()]);
-    }
 
-    say(
-        out,
-        &format!(
-            "step migrate: started ({} {} -> {}, max_rounds={})",
-            c.name, opts.from, opts.to, opts.max_rounds
-        ),
-    );
+    say(out, &format!("step migrate: started ({} {} -> {})", c.name, opts.from, opts.to));
     let mut m_cmd = Command::new(slip);
     m_cmd.args(&m_args).env("SLIP_HARNESS", "1").stdin(Stdio::null());
-    // The refusal-chain census (`requal-chains.<round>`, `spec/harness.md` §6.6)
-    // is on in corpus runs unless the caller set it.
-    if std::env::var_os("SLIP_REQUAL_CENSUS").is_none() {
-        m_cmd.env("SLIP_REQUAL_CENSUS", "1");
-    }
     let m_out = slip_run::output_child(&mut m_cmd)
         .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let stderr = without_progress(&String::from_utf8_lossy(&m_out.stderr));
@@ -1373,7 +1337,7 @@ fn execute_run(
         .map_err(|e| format!("cannot read {}: {e}", summary_path.display()))?;
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
-    let mut summary = parse_migrate_summary(&summary_val, opts.residue_budget.unwrap_or(0))?;
+    let mut summary = parse_migrate_summary(&summary_val)?;
     // Older workers reported the attempted fold even with no overlay.
     // Both corpus commands request an actual patch.
     let published = summary.overlay_id.is_some()
@@ -1497,11 +1461,6 @@ fn execute_run(
     let summarized: BTreeSet<_> = summary.units.iter().map(|unit| unit.observer.clone()).collect();
     if summarized != selected || summarized.len() != summary.units.len() {
         return Err("migration summary units do not match the plan's selected observers"
-            .to_owned()
-            .into());
-    }
-    if !summary.residue.observers.is_subset(&selected) {
-        return Err("migration summary residue observers are outside the plan selection"
             .to_owned()
             .into());
     }
@@ -1667,10 +1626,8 @@ fn execute_run(
     let mut kept: Option<KeptCounts> = None;
     let mut verify_cause_totals: Option<VerifyCauses> = None;
     let mut verify_blame_totals: Option<VerifyBlame> = None;
-    let has_residue = !summary.residue.sites.is_empty();
     let has_judge_sites = summary.certified_sites > 0;
-    let needs_verify = (!judged_units.is_empty()
-        || ((has_residue || has_judge_sites) && !opts.plan_only))
+    let needs_verify = (!judged_units.is_empty() || (has_judge_sites && !opts.plan_only))
         && summary.overlay_id.is_some();
     if opts.iteration {
         if let (true, Some(ov_hex)) = (needs_verify, &summary.overlay_id) {
@@ -1706,21 +1663,7 @@ fn execute_run(
             kept = Some(asked::kept_counts(&report)?);
             verify_cause_totals = Some(verify_causes(&report)?);
             verify_blame_totals = Some(verify_blame(&report)?);
-            if has_residue
-                && summary
-                    .residue
-                    .observers
-                    .iter()
-                    .any(|id| !verify_verdicts.get(id).is_some_and(VerifyVerdict::is_residue))
-            {
-                return Err(
-                    "--iteration: tool judge verify report does not account for the migration's \
-                     residue observers"
-                        .to_owned()
-                        .into(),
-                );
-            }
-            if !has_residue && verify_verdicts.values().any(VerifyVerdict::is_residue) {
+            if verify_verdicts.values().any(VerifyVerdict::is_residue) {
                 return Err(
                     "--iteration: tool judge verify reported residue without any admitted \
                      migration site"
@@ -1743,7 +1686,7 @@ fn execute_run(
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
         // Post-image readers can be affected even if the pre-image did not
         // mark them edited. Verify the whole selection for an admitted site.
-        let verify_units = if plan.closed_world || has_residue || has_judge_sites {
+        let verify_units = if plan.closed_world || has_judge_sites {
             summary.units.iter().collect::<Vec<_>>()
         } else {
             judged_units.clone()
@@ -1905,20 +1848,7 @@ fn execute_run(
             verify_blame_totals = Some(verify_blame(&report)?);
             break;
         }
-        if has_residue
-            && summary
-                .residue
-                .observers
-                .iter()
-                .any(|id| !verify_verdicts.get(id).is_some_and(VerifyVerdict::is_residue))
-        {
-            return Err(
-                "slip verify report does not account for the migration's residue observers"
-                    .to_owned()
-                    .into(),
-            );
-        }
-        if !has_residue && verify_verdicts.values().any(VerifyVerdict::is_residue) {
+        if verify_verdicts.values().any(VerifyVerdict::is_residue) {
             return Err("slip verify reported residue without any admitted migration site"
                 .to_owned()
                 .into());
@@ -1938,17 +1868,9 @@ fn execute_run(
     // apart from `judged`, never summed with it; `wrong` is over both.
     let mut judged_by_outcome = 0u64;
     let mut clang_failed = 0u64;
-    // A residue observer is unverified before either judge's grade is used.
-    // The ordinary sound-plan checks still apply to all other observers.
-    let sound_plan = matches!(
-        summary.plan_state.as_str(),
-        "complete" | "declared_partial" | "partial" | "residue"
-    );
-    let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
+    let sound_plan =
+        matches!(summary.plan_state.as_str(), "complete" | "declared_partial" | "partial");
     for u in &summary.units {
-        let verify = verify_verdicts.get(&u.observer).or_else(|| {
-            summary.residue.observers.contains(&u.observer).then_some(&summary_residue)
-        });
         let ev = UnitEvidence {
             edited: u.edited,
             final_map_failed: u.final_map_failed,
@@ -1958,7 +1880,7 @@ fn execute_run(
             round0_status: &u.round0_status,
             refusal_reasons: if u.edited { &u.final_refusal_reasons } else { &u.refusal_reasons },
             clang: clang_verdicts.get(&u.observer),
-            verify,
+            verify: verify_verdicts.get(&u.observer),
         };
         if ev.clang.is_some()
             && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
@@ -2085,42 +2007,6 @@ fn execute_run(
             say(out, &line);
         }
     }
-    let residue_fields = if let Some(budget) = opts.residue_budget.filter(|&n| n > 0) {
-        say(
-            out,
-            &format!(
-                "residue: {} site(s) of budget {}, {} unverified observer(s)",
-                summary.residue.sites.len(),
-                budget,
-                totals.unverified,
-            ),
-        );
-        for site in &summary.residue.sites {
-            say(
-                out,
-                &format!(
-                    "  {}:{}..{} ({})",
-                    strip_prefixes(&site.path, &prefixes),
-                    site.lo,
-                    site.hi,
-                    site.reasons.join(", "),
-                ),
-            );
-        }
-        vec![
-            ("residue_budget", u64_val(budget)),
-            ("residue_count", u64_val(summary.residue.sites.len() as u64)),
-            (
-                "residue",
-                Value::Array(
-                    summary.residue.sites.iter().map(|site| site.json(&prefixes)).collect(),
-                ),
-            ),
-        ]
-    } else {
-        Vec::new()
-    };
-
     // ----- Step 4: write last-run JSON & append history JSONL ----------------
     let total_wall_ns = elapsed_ns(total_start);
     let rss = summary
@@ -2136,8 +2022,6 @@ fn execute_run(
 
     let summary_by_id: BTreeMap<_, _> =
         summary.units.iter().map(|unit| (unit.observer.as_str(), unit)).collect();
-    // A run stopped by `max_rounds` did not reach its fixed point: a measurement, not
-    // a result (WP-295, conv-plan-2 §2).
     let broken_plan = sound_plan && totals.broken > 0;
     let vacuous = witnesses.as_ref().is_some_and(|w| w.iter().any(|r| !r.ok()));
     let status = if fold_failed || totals.wrong > 0 || broken_plan {
@@ -2146,8 +2030,6 @@ fn execute_run(
         // A witness did not end on its side: the run proved less than the target
         // asks (§6.6.2). Never `wrong`, which is verify's and clang's alone.
         "vacuous"
-    } else if summary.stop_reason == "max_rounds" {
-        "unfinished"
     } else {
         "ok"
     };
@@ -2308,7 +2190,6 @@ fn execute_run(
         fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(generated_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-        fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(reuse) = survey_reuse {
             fields.push((
                 "survey_reuse".to_owned(),
@@ -2369,7 +2250,6 @@ fn execute_run(
     history.extend(judge_fields(opts, used));
     history.extend(generated_fields);
     history.extend(aliases);
-    history.extend(residue_fields);
     history.extend(summary.pins.fields());
     if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
         history.push(("written_declarations", written.clone()));
@@ -2416,8 +2296,6 @@ fn execute_run(
                 "corpus migrate: FAILED (vacuous: a witness did not end on its side){iter_suffix}"
             ),
         );
-    } else if status == "unfinished" {
-        say(out, &format!("corpus migrate: unfinished (max_rounds; not a result){iter_suffix}"));
     } else {
         say(out, &format!("corpus migrate: ok{iter_suffix}"));
     }
@@ -3617,9 +3495,8 @@ struct MigrateSummary {
     s8_units: u64,
     frozen_observers: Value,
     ft1_unbound_pattern_fallback: Option<u64>,
-    /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
-    /// §11.3) and whether the pins passed it; the last round's movers, stayers and
-    /// stay set by first rule.
+    /// WP-295 (D-C): the pins every round added; the last round's movers, stayers
+    /// and stay set by first rule.
     pins: PinRecord,
     overlay_id: Option<String>,
     changed_files: Vec<String>,
@@ -3643,7 +3520,6 @@ struct MigrateSummary {
     apply: PhaseMetrics,
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
-    residue: Residue,
 }
 
 impl MigrateSummary {
@@ -3709,90 +3585,10 @@ impl MigrateSummary {
     }
 }
 
-#[derive(Default)]
-struct Residue {
-    sites: Vec<ResidueSite>,
-    observers: BTreeSet<String>,
-}
-
-struct ResidueSite {
-    path: String,
-    lo: u64,
-    hi: u64,
-    expected_entities: Vec<String>,
-    reasons: Vec<String>,
-    observers: Vec<String>,
-}
-
-impl ResidueSite {
-    fn place(&self) -> (&str, u64, u64) {
-        (&self.path, self.lo, self.hi)
-    }
-
-    fn json(&self, prefixes: &[String]) -> Value {
-        let strings = |s: &[String]| Value::Array(s.iter().cloned().map(Value::Str).collect());
-        obj(vec![
-            ("path", Value::Str(strip_prefixes(&self.path, prefixes))),
-            ("lo", u64_val(self.lo)),
-            ("hi", u64_val(self.hi)),
-            ("expected_entities", strings(&self.expected_entities)),
-            ("reasons", strings(&self.reasons)),
-            ("observers", strings(&self.observers)),
-        ])
-    }
-}
-
-fn parse_residue(v: &Value, budget: u64) -> Result<Residue, String> {
-    if get_field(v, "residue").is_none() {
-        return Ok(Residue::default());
-    }
-    let rows = summary_array(v, "residue")?;
-    if budget == 0 || rows.len() as u64 > budget {
-        return Err("migration summary residue exceeds the requested budget".to_owned());
-    }
-    let canonical_digest = |s: &String| Digest::from_hex(s).is_some_and(|id| id.to_string() == *s);
-    let mut residue = Residue::default();
-    for row in rows {
-        let site = ResidueSite {
-            path: summary_string(row, "path")?.to_owned(),
-            lo: summary_number(row, "lo")?,
-            hi: summary_number(row, "hi")?,
-            expected_entities: summary_strings(row, "expected_entities")?,
-            reasons: summary_strings(row, "reasons")?,
-            observers: summary_strings(row, "observers")?,
-        };
-        if site.path.is_empty()
-            || site.lo > site.hi
-            || residue.sites.last().is_some_and(|prev| prev.place() >= site.place())
-        {
-            return Err(
-                "migration summary residue sites must have distinct, sorted physical ranges"
-                    .to_owned(),
-            );
-        }
-        if site.reasons.is_empty()
-            || site.reasons.iter().any(String::is_empty)
-            || site.observers.is_empty()
-            || !site.observers.iter().all(canonical_digest)
-            || !site.expected_entities.iter().all(canonical_digest)
-            || [&site.reasons, &site.observers, &site.expected_entities]
-                .iter()
-                .any(|items| items.windows(2).any(|w| w[0] >= w[1]))
-        {
-            return Err("migration summary residue requires sorted and unique reasons, observers, and expected entities".to_owned());
-        }
-        residue.observers.extend(site.observers.iter().cloned());
-        residue.sites.push(site);
-    }
-    Ok(residue)
-}
-
-/// The pin and stay-set fields of a convergence point (WP-295, D-C), and the floor,
-/// site and pin-split fields of conv-plan-2 §2.
+/// The pin and stay-set fields of a convergence point (WP-295, D-C), and the site
+/// fields of conv-plan-2 §2.
 struct PinRecord {
     pins_added: u64,
-    pin_budget: u64,
-    pins_over_budget: bool,
     movers: u64,
     stayers: u64,
     stay_seeds_by_rule: Value,
@@ -3800,24 +3596,6 @@ struct PinRecord {
     movers_round1: u64,
     stay_seeds_round1: Value,
     sites_round1: Value,
-    /// The last round's `pin none` sites by class, their sum and their files.
-    floor: Value,
-    floor_sites: u64,
-    floor_files: u64,
-    /// Per round: new pins some class other than H-F pins, new pins only H-F pins,
-    /// H-F roots.
-    pins_per_use: Vec<u64>,
-    pins_hf_only: Vec<u64>,
-    hf_roots: Vec<u64>,
-    /// M-0 (macro viability §3.5): the entities refused macro sites alone keep in
-    /// the old root, the last round's refused macro sites with `pin none` (and by
-    /// class), and its edits at a macro site by tier (1 = argument, 2 = replacement
-    /// list).
-    macro_held: u64,
-    macro_pin_none: u64,
-    macro_pin_none_by_reason: Value,
-    macro_edited_t1: u64,
-    macro_edited_t2: u64,
     /// WP-404: the summary's stayer census (`null` from a slip without one).
     stayer_census: Value,
 }
@@ -3887,48 +3665,24 @@ fn get_count(n: &Value) -> Option<u64> {
 
 impl PinRecord {
     /// Reads the run's pin fields from summary `v`, round 1's and the last round's
-    /// fields from `rounds` and the split from every round (none, all zero: a run
-    /// that planned no round).
+    /// fields from `rounds` (none, all zero: a run that planned no round).
     fn parse(v: &Value, rounds: &[Value]) -> Result<Self, String> {
         let empty = || Value::Object(Vec::new());
         let mut rec = PinRecord {
             pins_added: summary_number(v, "pins_added")?,
-            pin_budget: summary_number(v, "pin_budget")?,
-            pins_over_budget: summary_bool(v, "pins_over_budget")?,
             movers: 0,
             stayers: 0,
             stay_seeds_by_rule: empty(),
             movers_round1: 0,
             stay_seeds_round1: empty(),
             sites_round1: empty(),
-            floor: empty(),
-            floor_sites: 0,
-            floor_files: 0,
-            pins_per_use: Vec::with_capacity(rounds.len()),
-            pins_hf_only: Vec::with_capacity(rounds.len()),
-            hf_roots: Vec::with_capacity(rounds.len()),
-            macro_held: summary_number(v, "macro_held")?,
-            macro_pin_none: summary_number(v, "macro_pin_none")?,
-            macro_pin_none_by_reason: round_counts(v, "macro_pin_none_by_reason")?.0,
-            macro_edited_t1: summary_number(v, "macro_edited_t1")?,
-            macro_edited_t2: summary_number(v, "macro_edited_t2")?,
             stayer_census: get_field(v, "stayer_census").cloned().unwrap_or(Value::Null),
         };
         if !matches!(rec.stayer_census, Value::Null) {
             check_census(&rec.stayer_census, rounds.last())?;
         }
-        if round_counts(v, "macro_pin_none_by_reason")?.1 != rec.macro_pin_none {
-            return Err("migration summary `macro_pin_none` is not the sum of \
-                        `macro_pin_none_by_reason`"
-                .to_owned());
-        }
         for round in rounds {
             round_counts(round, "sites_by_reason")?;
-            round_counts(round, "pin_none_by_reason")?;
-            summary_number(round, "pin_none_files")?;
-            rec.pins_per_use.push(summary_number(round, "pins_per_use")?);
-            rec.pins_hf_only.push(summary_number(round, "pins_hf_only")?);
-            rec.hf_roots.push(summary_number(round, "hf_roots")?);
         }
         if let Some(first) = rounds.first() {
             rec.movers_round1 = summary_number(first, "movers")?;
@@ -3939,8 +3693,6 @@ impl PinRecord {
             rec.movers = summary_number(last, "movers")?;
             rec.stayers = summary_number(last, "stayers")?;
             rec.stay_seeds_by_rule = round_counts(last, "stay_seeds_by_rule")?.0;
-            (rec.floor, rec.floor_sites) = round_counts(last, "pin_none_by_reason")?;
-            rec.floor_files = summary_number(last, "pin_none_files")?;
         }
         Ok(rec)
     }
@@ -3959,31 +3711,17 @@ impl PinRecord {
     }
 
     fn fields(&self) -> Vec<(&'static str, Value)> {
-        let per_round = |v: &[u64]| Value::Array(v.iter().map(|&n| u64_val(n)).collect());
         vec![
             ("movers", u64_val(self.movers)),
             ("stayers", u64_val(self.stayers)),
             ("moved_pct", self.moved_pct().map_or(Value::Null, Value::Float)),
             ("stay_seeds_by_rule", self.stay_seeds_by_rule.clone()),
             ("pins_added", u64_val(self.pins_added)),
-            ("pin_budget", u64_val(self.pin_budget)),
-            ("pins_over_budget", Value::Bool(self.pins_over_budget)),
             ("movers_round1", u64_val(self.movers_round1)),
             ("movers_final", u64_val(self.movers)),
             ("loss", u64_val(self.movers_round1.saturating_sub(self.movers))),
             ("stay_seeds_round1", self.stay_seeds_round1.clone()),
             ("sites_round1", self.sites_round1.clone()),
-            ("floor", self.floor.clone()),
-            ("floor_sites", u64_val(self.floor_sites)),
-            ("floor_files", u64_val(self.floor_files)),
-            ("pins_per_use", per_round(&self.pins_per_use)),
-            ("pins_hf_only", per_round(&self.pins_hf_only)),
-            ("hf_roots", per_round(&self.hf_roots)),
-            ("macro_held", u64_val(self.macro_held)),
-            ("macro_pin_none", u64_val(self.macro_pin_none)),
-            ("macro_pin_none_by_reason", self.macro_pin_none_by_reason.clone()),
-            ("macro_edited_t1", u64_val(self.macro_edited_t1)),
-            ("macro_edited_t2", u64_val(self.macro_edited_t2)),
         ]
     }
 }
@@ -4036,24 +3774,17 @@ fn optional_summary_strings(v: &Value, field: &str) -> Result<Vec<String>, Strin
 }
 
 #[allow(clippy::too_many_lines, reason = "validates each field of the migrate summary JSON")]
-fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummary, String> {
+fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     for field in ["tool_slip", "tool_kiln", "from", "to"] {
         summary_string(v, field)?;
     }
-    summary_number(v, "max_rounds")?;
     let plan_id = summary_string(v, "plan")?.to_owned();
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
     let plan_state = summary_string(v, "plan_state")?;
     if !matches!(
         plan_state,
-        "refused"
-            | "conflicts"
-            | "incomplete"
-            | "partial"
-            | "declared_partial"
-            | "complete"
-            | "residue"
+        "refused" | "conflicts" | "incomplete" | "partial" | "declared_partial" | "complete"
     ) {
         return Err(format!("unknown migration summary plan_state {plan_state:?}"));
     }
@@ -4068,18 +3799,6 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let changed_files = summary_strings(v, "changed_files")?;
     let unobserved_files = optional_summary_strings(v, "unobserved_files")?;
     let unread_owned_headers = optional_summary_strings(v, "unread_owned_headers")?;
-    let residue = parse_residue(v, residue_budget)?;
-    if !residue.sites.is_empty() && overlay_id.is_none() {
-        return Err("migration summary lists admitted residue without an overlay".to_owned());
-    }
-    let residue_stop = stop_reason == "residue";
-    let has_residue = !residue.sites.is_empty();
-    if has_residue != residue_stop
-        || (plan_state == "residue" && !residue_stop)
-        || (residue_stop && !matches!(plan_state, "residue" | "incomplete"))
-    {
-        return Err("migration summary has inconsistent residue stop, state, or sites".to_owned());
-    }
     let line_directives = get_field(v, "line_directives")
         .map(|_| summary_number(v, "line_directives"))
         .transpose()?;
@@ -4151,7 +3870,6 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         apply: phase("apply")?,
         coordinator: phase("coordinator")?,
         units,
-        residue,
     })
 }
 

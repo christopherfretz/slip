@@ -4517,6 +4517,21 @@ fn wp261_verifies(name: &str, pre: &str, post: &str, dep: Option<&str>) {
     assert!(groups(&report).is_empty(), "{out:?}");
 }
 
+/// An anonymous union's other member gets a new name: that indirect field is
+/// lost and added, and the one the function reads is no finding.
+#[test]
+fn wp532_anonymous_union_field_rename_changes_the_indirect_field() {
+    let pre = "namespace acme { static union { int i; long l; }; }\n\
+               int read() { return acme::i; }\n";
+    let (out, report) = wp261_one("wp532-field", pre, &pre.replace("long l", "long k"), None);
+    assert_verdict(&out, &report, "not_verified");
+    let rows = groups(&report);
+    for row in [("removed", "acme::l"), ("added", "acme::k")] {
+        assert!(rows.contains(&(row.0.to_owned(), row.1.to_owned())), "{row:?}: {rows:?}");
+    }
+    assert!(!rows.iter().any(|(_, name)| name == "acme::i"), "{rows:?}");
+}
+
 /// WP-318 reads the binding reached before a failed partial match.
 #[test]
 fn wp318_verify_compares_complete_failed_matches() {

@@ -73,8 +73,6 @@ const KEYS: &[&str] = &[
     "generated_stages",
     "tier",
     "state",
-    "max_rounds",
-    "residue_budget",
     "jobs",
     "policy",
     "moved",
@@ -136,8 +134,6 @@ pub struct Target {
     /// `parked`, refused otherwise).
     pub why: Option<String>,
     pub until: Option<String>,
-    pub max_rounds: u64,
-    pub residue_budget: Option<u64>,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -404,9 +400,8 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         let e = m.keys.get(key)?;
         integer(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
     };
-    let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
-        (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
-    let residue_budget = count("residue_budget");
+    let (jobs, budget_minutes, budget_rss_gb) =
+        (count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -466,11 +461,8 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             }
         }
     }
-    for (key, n) in [("max_rounds", max_rounds), ("jobs", jobs)] {
-        if n == Some(0) {
-            problems
-                .push(Problem::new(line_of(key), format!("`{name}`: `{key}` must be positive")));
-        }
+    if jobs == Some(0) {
+        problems.push(Problem::new(line_of("jobs"), format!("`{name}`: `jobs` must be positive")));
     }
     for message in generated::check_entries(&generated, &owned, &readonly, &rebuilt, &unobserved) {
         problems.push(Problem::new(line_of("generated"), format!("`{name}`: {message}")));
@@ -554,8 +546,6 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         state,
         why,
         until,
-        max_rounds: max_rounds.unwrap_or(migrate::DEFAULT_MAX_ROUNDS),
-        residue_budget,
         jobs,
         policy,
         moved,
@@ -944,8 +934,6 @@ pub struct RunOptions {
     /// The directory of the two sides (default
     /// `<target dir>/corpus-targets/<target>`); `support-tests --work`.
     pub work: Option<PathBuf>,
-    /// Overrides the row's `max_rounds` (`support-tests --max-rounds`).
-    pub max_rounds: Option<u64>,
 }
 
 /// Parses the arguments after `corpus target run`.
@@ -1178,8 +1166,6 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         assert_flatten_i4: o.assert_flatten_i4,
-        max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
-        residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
         judged_control: o.judged_control,
         back_out: o.back_out,
@@ -1448,16 +1434,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     if let Some(count) = num(point, "unread_owned_headers_count") {
         put("unread_headers", Some(count.to_string()));
     }
-    if let Some(count) = num(point, "residue_count") {
-        put("residue_sites", Some(count.to_string()));
-    }
     put("pins", num(point, "pins_added").map(|n| n.to_string()));
-    let wraps = result
-        .and_then(|r| r.get("rounds"))
-        .and_then(Value::as_array)
-        .and_then(<[Value]>::last)
-        .and_then(|r| num(r, "wraps"));
-    put("wraps", wraps.map(|n| n.to_string()));
     // §6.6.2: policy entries asked / honoured, witnesses ok / failed, and verify's kept
     // keys held / via / held by none.
     let pair = |a: &str, b: &str| num(point, a).zip(num(point, b)).map(|(a, b)| format!("{a}/{b}"));
@@ -2040,7 +2017,6 @@ mod tests {
         assert_eq!(child.policy.as_deref(), Some("p/root.policy"));
         assert_eq!(child.excluded.len(), 1);
         assert_eq!(child.excluded[0].subject, "lib/x.cpp");
-        assert_eq!(child.max_rounds, migrate::DEFAULT_MAX_ROUNDS);
         // Two levels: the grandchild's own list replaces the inherited one.
         let grand = target(&targets, "root.child.grand");
         assert_eq!(grand.tests, ["T2", "T3"]);
@@ -2050,23 +2026,6 @@ mod tests {
             grand.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
             ["lib/y.cpp"]
         );
-    }
-
-    #[test]
-    fn residue_budget_is_inherited_and_zero_can_override_it() {
-        let text = registry(
-            "[root.budget]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\nresidue_budget = 2\n\
-             [root.inherit]\nbase = \"root.budget\"\ntier = \"nightly\"\nstate = \"planned\"\n\
-             [root.strict]\nbase = \"root.budget\"\ntier = \"nightly\"\nstate = \"planned\"\nresidue_budget = 0\n",
-        );
-        let targets = parse(&text).unwrap();
-        let options = |name| {
-            migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
-        };
-        assert_eq!(options("root").residue_budget, None);
-        assert_eq!(options("root.inherit").residue_budget, Some(2));
-        assert_eq!(options("root.strict").residue_budget, Some(0));
-        assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
     }
 
     #[test]
@@ -2092,7 +2051,7 @@ mod tests {
             ),
             ("policy = \"p/missing.policy\"\n", "`t`: policy file p/missing.policy does not exist"),
             ("corpus = \"huge\"\n", "`t`: corpus `huge` is not a table of bench/corpora.toml"),
-            ("max_rounds = 0\n", "`t`: `max_rounds` must be positive"),
+            ("jobs = 0\n", "`t`: `jobs` must be positive"),
             ("jobs = \"4\"\n", "`jobs` must be a non-negative integer"),
             ("tests = \"T1\"\n", "`tests` must be an array of strings"),
             (
@@ -2920,10 +2879,7 @@ state = \"planned\"
                 "peak_rss_sum":2147483648,"peak_rss_max":1073741824}"#,
         )
         .unwrap();
-        let result = json::parse(
-            br#"{"rounds":[{"wraps":1},{"wraps":5}],"phases":{"survey":{"wall_ns":2000000000}}}"#,
-        )
-        .unwrap();
+        let result = json::parse(br#"{"phases":{"survey":{"wall_ns":2000000000}}}"#).unwrap();
         let l = line(&point, Some(&result));
         assert!(
             l.starts_with("target=t commit=abc kiln_pin=def units=10 verified=6 vbo=1 "),
@@ -2935,7 +2891,6 @@ state = \"planned\"
             "moved=75.0%",
             "moved_owned=75.0%(150/200)",
             "pins=4",
-            "wraps=5",
             "survey=2s",
             "plan=-",
             "wall=61s",

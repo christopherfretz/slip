@@ -163,17 +163,6 @@ fn wp526_forwarded_argument_moves() {
     moves("wp526-forward", &forwarded, BOTH, Some((1, 0)));
 }
 
-/// A lost move, not a wrong image: the front end gives no proof for a use
-/// inside a lambda, so the edit is refused and the program stays as it is.
-#[test]
-fn wp526_lost_move_lambda_in_a_pattern() {
-    let text = source("auto f = [] { return @; }; return f();", USE);
-    let files = [("a.h", HEADER), ("a.cpp", text.as_str())];
-    let (patch, _, summary) = migrated_as("wp526-lambda", &files, &["a.cpp"], "c++20", &[ORDINARY]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{patch}");
-    assert!(!patch.contains("acme::S"), "{patch}");
-}
-
 const GTEST: &str = include_str!("../gstr/gtest_llvm19.h");
 /// Bodies for the stand-in classes of the fixture. `Compare` prints both of
 /// its expressions.
