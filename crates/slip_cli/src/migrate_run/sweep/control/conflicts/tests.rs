@@ -1141,6 +1141,8 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
             }
             Applied::Refused(_, over, by_rule) => {
                 assert!(over.accepted.is_empty() && by_rule.is_empty());
+                // That list is of the digests that are equal.
+                assert!(over.refused.is_empty(), "{:?}", over.refused);
                 false
             }
             Applied::Wrong(_, why) => panic!("{why}"),
