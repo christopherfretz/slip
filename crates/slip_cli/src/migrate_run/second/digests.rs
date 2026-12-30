@@ -88,25 +88,54 @@ pub struct Digested {
     /// Its first live rows that are not equal, and the number of all.
     pub rows: Vec<OutcomeRow>,
     pub unequal: u64,
-    /// All of these, if a string made from a name is all that differs in each and
-    /// the unit has nothing else against it ([`name_text`]); else none.
-    pub name_text: NameText,
+    /// All of these, if the texts of strings are all that differs in each and the unit
+    /// has nothing else against it ([`texts`]); else none.
+    pub texts: TextRows,
 }
 
-/// The rows of a reader in which only a string made from a name differs. Many
-/// readers have the rows of one header, so a row is kept once.
-pub type NameText = Arc<[Arc<OutcomeRow>]>;
+/// The rows of a reader in which only the texts of strings differ. Many readers have
+/// the rows of one header, so a row is kept once.
+pub type TextRows = Arc<[Arc<OutcomeRow>]>;
 
-/// The rows of `said` if the line `waive-class name-text` can accept them
-/// (`spec/landed/migrate/WP-963.md` §2): the unit is equal in core, nothing is
-/// against it beside its rows, and each live row that is not equal is listed and
-/// differs in the component `name_text` alone.
-fn name_text(said: &OutcomeDigest) -> &[OutcomeRow] {
-    if said.reason.is_empty() && said.lists_all() { &said.rows } else { &[] }
+/// What it takes to accept a reader for its [`TextRows`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextClass {
+    /// The compiler made one of them from a name: the line `waive-class name-text`
+    /// (`spec/landed/migrate/WP-963.md`).
+    Name,
+    /// The preprocessor made each from written tokens, which only the edits of the run
+    /// can have changed: nothing (`spec/landed/migrate/WP-982.md`).
+    Spelled,
+}
+
+impl TextClass {
+    /// `None` if there are no rows. One text of a name asks for the line.
+    pub fn of(rows: &[Arc<OutcomeRow>]) -> Option<Self> {
+        let name = rows.iter().any(|row| Self::Name.is_in(row));
+        (!rows.is_empty()).then_some(if name { Self::Name } else { Self::Spelled })
+    }
+
+    /// Whether a text of the class differs in `row`.
+    pub fn is_in(self, row: &OutcomeRow) -> bool {
+        match self {
+            Self::Name => row.components.name_text,
+            Self::Spelled => row.components.spelled_text,
+        }
+    }
+}
+
+/// The rows of `said` if they can be accepted (`spec/landed/migrate/WP-963.md` §2,
+/// `spec/landed/migrate/WP-982.md` §1): the unit is equal in core, nothing is against it
+/// beside its rows, and each live row that is not equal is listed and differs in the
+/// texts of strings alone. `tells_places`: a `spelled_text` has no place in it.
+fn texts(said: &OutcomeDigest, tells_places: bool) -> &[OutcomeRow] {
+    let place = !tells_places && said.rows.iter().any(|row| TextClass::Spelled.is_in(row));
+    if said.reason.is_empty() && said.lists_all() && !place { &said.rows } else { &[] }
 }
 
 impl Digested {
-    pub fn of(said: &OutcomeDigest) -> Self {
+    /// `tells_places`: the shard has the counter [`LITERAL_TABLE_COUNTER`].
+    pub fn of(said: &OutcomeDigest, tells_places: bool) -> Self {
         // The message has the first row alone. In a unit that is not known it is one
         // with a reason; in another one a row that names a difference says more.
         let open = said.unit == UnitVerdict::Unknown;
@@ -118,7 +147,7 @@ impl Digested {
             reason: said.reason.clone(),
             rows: rows.into_iter().take(SHOWN).cloned().collect(),
             unequal: said.live.unequal().unwrap_or(u64::MAX),
-            name_text: name_text(said).iter().cloned().map(Arc::new).collect(),
+            texts: texts(said, tells_places).iter().cloned().map(Arc::new).collect(),
         }
     }
 
@@ -128,14 +157,14 @@ impl Digested {
             let same = pool.entry((row.key, row.offset)).or_insert_with(|| row.clone());
             if same == row { same.clone() } else { row.clone() }
         };
-        self.name_text = self.name_text.iter().map(one).collect();
+        self.texts = self.texts.iter().map(one).collect();
         self
     }
 
     pub fn unknown(why: impl Into<String>) -> Self {
         let (unit, reason) = (UnitVerdict::Unknown, why.into());
-        let (rows, name_text) = (Vec::new(), NameText::default());
-        Self { unit, kind: None, reason, rows, unequal: 0, name_text }
+        let (rows, texts) = (Vec::new(), TextRows::default());
+        Self { unit, kind: None, reason, rows, unequal: 0, texts }
     }
 
     /// What the digest has against the reader if no other judge is asked; `None`:
@@ -171,7 +200,7 @@ impl Digested {
     }
 }
 
-/// The rows of [`Digested::name_text`] by their key and offset, of all readers.
+/// The rows of [`Digested::texts`] by their key and offset, of all readers.
 type Pool = BTreeMap<(Option<u128>, u64), Arc<OutcomeRow>>;
 
 /// How the judge is to use the digests.
@@ -309,7 +338,8 @@ impl Table {
             }
         }
         if records == Records::Accepted && unit == UnitVerdict::Different && self.hole.is_none() {
-            let words = said.map_or_else(|_| String::new(), |said| Digested::of(said).words());
+            let words =
+                said.map_or_else(|_| String::new(), |said| Digested::of(said, false).words());
             self.hole = Some((main_of(observer), words));
         }
     }
@@ -466,9 +496,9 @@ pub struct Digests {
 }
 
 impl Digests {
-    /// What the front end says of `reader`.
-    pub fn add(&mut self, reader: Digest, said: Result<OutcomeDigest, &str>) {
-        let said = said.map_or_else(Digested::unknown, |said| Digested::of(&said));
+    /// What the front end says of `reader`, and whether it tells places from texts.
+    pub fn add(&mut self, reader: Digest, said: Result<OutcomeDigest, &str>, tells_places: bool) {
+        let said = said.map_or_else(Digested::unknown, |said| Digested::of(&said, tells_places));
         self.of.insert(reader, said.shared(&mut self.pool));
     }
 }

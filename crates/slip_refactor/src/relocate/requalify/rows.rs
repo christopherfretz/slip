@@ -288,6 +288,12 @@ pub struct Row {
     /// offers of a judged site read it. The claim stays the refusal, and no
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
+    /// Where the name of a written template-id stands, by Kiln's record (`spec/ast.md`
+    /// §18.18), if it is plain tier-0 text of an owned file, in a declaration that
+    /// moves. In class A it is the bare callee `name<...>` of a call whose function an
+    /// argument can find. That gets the path that the row proposes, for the judged
+    /// search alone (`spec/landed/migrate/WP-973.md`).
+    pub template_id: Option<Site>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -1009,6 +1015,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             bringers,
             head,
             definition_only,
+            template_id,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -1059,6 +1066,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     bringers: Vec::new(),
                     past_bringer: false,
                     definition_only: None,
+                    template_id: None,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -1082,6 +1090,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
                         definition_only,
+                        template_id: template_id.filter(|_| landing.is_none()),
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1146,13 +1155,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Ok(Named::member_scope(classes, last));
         }
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
-        let start = match wr.get(chain[0]).qualifier.link() {
-            QualLink::Global => Start::Global,
-            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => Start::Holder(
-                holder::lexical_writer_of(self.ast, chain[last], &mut self.holders.borrow_mut())
-                    .map(|h| self.holder_side(h, cx)),
-            ),
-        };
+        let start = self.start_of(chain[0], chain[last], cx);
         let mut components = Vec::with_capacity(last + 1);
         let mut anchor_read = Vec::new();
         for (i, &id) in chain[..=last].iter().enumerate() {
@@ -1201,6 +1204,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
+        // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
+        // signature of a declaration that stays, and no unit that moves leads back from it.
+        let moves = start == Start::Holder(Some(Side::M));
+        let named = self.ast.written_refs.template_id_recognition(terminal).is_some();
+        let template_id = classes[last].1.filter(|_| moves && named);
         Ok(Named {
             classes,
             last,
@@ -1214,7 +1222,24 @@ impl<'u, 'c> Classifier<'u, 'c> {
             bringers,
             head,
             definition_only,
+            template_id,
         })
+    }
+
+    /// Where the walk of a name starts that is written from `first` to the row `last`.
+    fn start_of(
+        &self,
+        first: WrittenRefId,
+        last: WrittenRefId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Start {
+        match self.ast.written_refs.get(first).qualifier.link() {
+            QualLink::Global => Start::Global,
+            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => Start::Holder(
+                holder::lexical_writer_of(self.ast, last, &mut self.holders.borrow_mut())
+                    .map(|h| self.holder_side(h, cx)),
+            ),
+        }
     }
 
     /// What P0 would propose for a name that Kiln gives no route because a
@@ -2745,6 +2770,8 @@ struct Named {
     head: Option<(Site, BodyKey, HeadAnchor)>,
     /// [`Row::definition_only`].
     definition_only: Option<Proposal>,
+    /// [`Row::template_id`].
+    template_id: Option<Site>,
 }
 
 impl Named {
@@ -2765,6 +2792,7 @@ impl Named {
             bringers: Vec::new(),
             head: None,
             definition_only: None,
+            template_id: None,
         }
     }
 }

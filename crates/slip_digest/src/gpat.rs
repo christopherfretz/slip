@@ -12,9 +12,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
 use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
-use slip_kiln::kiln::ast::ids::{DeclId, ExprId, StmtId};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId, NnsId, StmtId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
 use slip_kiln::kiln::ast::stmt::StmtKind;
+use slip_kiln::kiln::ast::types::NnsKind;
 use slip_kiln::kiln::ast::written_refs::{
     PatternNode, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, RefLookup, SPEC_BUILTIN, SpecRef,
     SpecRefId, TokenLessCause, TokenLessRole, TokenLessSelection, WrittenRefId,
@@ -121,17 +122,49 @@ impl SetJoin {
     }
 }
 
+/// How the callee of a dependent call is written, where the call takes its
+/// function from a set of declarations found at the definition (WP-973).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CalleeForm {
+    /// Without a qualifier: argument-dependent lookup adds to the set.
+    Bare,
+    /// With a qualifier that names a namespace: nothing does.
+    Path,
+}
+
+/// The form of the callee `e`; `None` for an expression that is no such callee,
+/// and for a form that is neither: a name in parentheses, a member of a class.
+pub(crate) fn callee_form(ast: &Ast, e: ExprId) -> Option<CalleeForm> {
+    let n = ast.exprs.get(e);
+    if n.kind() != ExprKind::UnresolvedLookupExpr {
+        return None;
+    }
+    match (n.aux() & 1 != 0, ast.templates.expr_nns.get(e).copied()) {
+        (true, None) => Some(CalleeForm::Bare),
+        (false, Some(q)) if names_a_namespace(ast, q) => Some(CalleeForm::Path),
+        _ => None,
+    }
+}
+
+/// Whether the qualifier `q` names a namespace; every prefix of it does then.
+fn names_a_namespace(ast: &Ast, q: NnsId) -> bool {
+    let kind = ast.types.nns_kind(ast.types.canonical_nns(q));
+    matches!(kind, NnsKind::Global | NnsKind::Namespace)
+}
+
 /// Stage 1: joins a set candidate (`UnresolvedLookup`, `OperLookup`,
 /// `FactFound`, `FactOper`) against Kiln's `PatternNode::Expr` /
 /// `PatternNode::Oper` table (`m4-trusted-base-gaps.md` §3.1; Kiln §18.12,
 /// §18.13.7; WP-189).
 ///
-/// Strictly read-only on `ast`.
+/// `callee`: `expr` is the callee of a call in the unit's own stream. Strictly
+/// read-only on `ast`.
 pub(crate) fn join_set_entries(
     ast: &Ast,
     kind: CandidateKind,
     expr: ExprId,
     walk_decls: &[DeclId],
+    callee: bool,
 ) -> SetJoin {
     let n = ast.exprs.get(expr);
     let wr = &ast.written_refs;
@@ -141,8 +174,10 @@ pub(crate) fn join_set_entries(
                 return SetJoin::NotSite;
             }
             // §3.1 (a): ADL bit set, no qualifier, not the template template
-            // parameter form. Closed sets are not G-pat candidates.
-            if n.aux() & 1 == 0 || ast.templates.expr_nns.get(expr).is_some() {
+            // parameter form. A closed set is a candidate only as the callee of
+            // a call, for the pair with a bare one (WP-973).
+            let closed = callee && callee_form(ast, expr) == Some(CalleeForm::Path);
+            if !closed && (n.aux() & 1 == 0 || ast.templates.expr_nns.get(expr).is_some()) {
                 return SetJoin::NotSite;
             }
             if walk_decls.iter().any(|&d| ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm)
@@ -195,7 +230,9 @@ pub(crate) fn join_set_entries(
         let Some(Ok(fs)) = wr.whole_definition_set(id) else {
             return SetJoin::NotAdmitted;
         };
-        if !fs.adl() {
+        // Closed if and only if the callee is written with a path.
+        let open = callee_form(ast, expr) != Some(CalleeForm::Path);
+        if fs.adl() != open {
             return SetJoin::NotAdmitted;
         }
         let entry_set: BTreeSet<DeclId> =
@@ -1714,6 +1751,7 @@ mod tests {
                     crate::relax::CandidateKind::UnresolvedLookup,
                     expr,
                     &[f_decl],
+                    false,
                 ),
                 super::SetJoin::Pattern { .. }
             ));
@@ -1724,6 +1762,7 @@ mod tests {
                     crate::relax::CandidateKind::UnresolvedLookup,
                     expr,
                     &[other_decl],
+                    false,
                 ),
                 super::SetJoin::NotAdmitted
             );
@@ -1752,7 +1791,7 @@ mod tests {
                         .expect("the call in `pat`");
                     let kind = crate::relax::CandidateKind::UnresolvedLookup;
                     let walk: Vec<DeclId> = ast.unresolved_decls(expr).into_iter().collect();
-                    let got = super::join_set_entries(ast, kind, expr, &walk);
+                    let got = super::join_set_entries(ast, kind, expr, &walk, false);
                     assert_eq!(
                         matches!(got, super::SetJoin::Pattern { .. }),
                         joined,

@@ -935,6 +935,99 @@ fn s6_2_call_set_grows_accepted() {
     assert!(res.accepted()[0].changed[0].rows >= 1);
 }
 
+/// One pair of `f`, whose body calls `pre` before and `post` after its namespace moved from
+/// `lib::old` to `lib::neu`. `more` is in the image after the move alone, `rest` in both.
+/// Whether the row of the template differs, and whether step 2r marks it (WP-973).
+fn callee_pair(pre: &str, post: &str, more: &str, rest: &str) -> (bool, bool) {
+    let lib = "namespace lib { struct A {}; struct B {};\n\
+               template <class X> constexpr long conv(long v) { return v; }\n\
+               struct S { template <class X> static constexpr long conv(long v) { return v; } }; }\n\
+               namespace other { struct Tag { constexpr operator long() const { return 1; } };\n\
+               template <class X> constexpr char conv(Tag) { return 7; } }\n";
+    let image = |ns: &str, call: &str, more: &str| {
+        format!(
+            "#include \"lib.h\"\n{more}namespace lib {{ namespace {ns} {{\n\
+             template <class T> constexpr auto f(T t) {{ return {call}; }}\n{rest}}} }}\n"
+        )
+    };
+    let (before, after) = (image("old", pre, ""), image("neu", post, more));
+    let res = run_pair(&PairSpec {
+        pre_files: &[("lib.h", lib), ("main.cpp", &before)],
+        post_files: &[("lib.h", lib), ("main.cpp", &after)],
+        read_only_files: &["lib.h"],
+        rules: vec![nested_ns_rule("lib", "neu", "old")],
+        ..PairSpec::base()
+    });
+    assert!(res.accepted().is_empty(), "{pre} -> {post}: {:?}", res.accepted());
+    let keys: BTreeSet<Digest> = res
+        .pre_out
+        .names
+        .iter()
+        .chain(&res.post_out.names)
+        .filter(|(_, n)| {
+            n.starts_with("template <class> auto lib::") && n.ends_with("::f(type-parameter-0-0)")
+        })
+        .map(|(k, _)| *k)
+        .collect();
+    assert_eq!(keys.len(), 1, "{:?}", res.post_out.names);
+    let changed = res
+        .findings()
+        .iter()
+        .any(|f| f.kind == FindingKind::Changed && f.key.is_some_and(|k| keys.contains(&k)));
+    let marked = res.cmp().sets_only.iter().any(|k| keys.contains(k));
+    (changed, marked)
+}
+
+/// WP-973 (§8.1): the callee of a dependent call that is bare in one image, and has the path of
+/// what it found in the other, is a marked row and no accepted one.
+#[test]
+fn wp973_a_callee_with_and_without_its_path_is_marked() {
+    let used = "long use() { return f(5L); }\n";
+    for rest in ["", used] {
+        for (bare, path) in [
+            ("conv<A>(t)", "::lib::conv<A>(t)"),
+            ("conv<A>(t)", "lib::conv<A>(t)"),
+            ("conv<A>(conv<B>(t))", "::lib::conv<A>(::lib::conv<B>(t))"),
+            ("conv<A>(conv<B>(t))", "conv<A>(::lib::conv<B>(t))"),
+        ] {
+            assert_eq!(callee_pair(bare, path, "", rest), (true, true), "{bare} -> {path}");
+            assert_eq!(callee_pair(path, bare, "", rest), (true, true), "{path} -> {bare}");
+            assert_eq!(callee_pair(path, path, "", rest), (false, false), "{path}");
+        }
+    }
+}
+
+/// WP-973 (§8.1): the mark covers the path alone. Another set, another call, a callee in
+/// parentheses or in a class, and an instantiation that selects another function are none.
+#[test]
+fn wp973_no_other_difference_of_a_callee_is_marked() {
+    let (bare, path) = ("conv<A>(t)", "::lib::conv<A>(t)");
+    let more =
+        "namespace lib { template <class X> constexpr long conv(const char *) { return 3; } }\n";
+    for (pre, post, more) in [
+        (bare, path, more),
+        (path, path, more),
+        (bare, "::lib::conv<B>(t)", ""),
+        (bare, "::lib::conv<A>(t + 1)", ""),
+        (bare, "(conv<A>)(t)", ""),
+        (path, "(conv<A>)(t)", ""),
+        (bare, "::lib::S::conv<A>(t)", ""),
+        (path, "::lib::S::conv<A>(t)", ""),
+    ] {
+        assert_eq!(callee_pair(pre, post, more, ""), (true, false), "{pre} -> {post}");
+        if more.is_empty() {
+            assert_eq!(callee_pair(post, pre, more, ""), (true, false), "{post} -> {pre}");
+        }
+    }
+    for place in ["sizeof(f(other::Tag{}))", "(decltype(f(other::Tag{})))1", "f(other::Tag{})"] {
+        let used = format!("inline long use() {{ return {place}; }}\n");
+        assert_eq!(callee_pair(bare, path, "", &used), (true, false), "{place}");
+        // The same with an instantiation that calls what the path names.
+        let used = format!("{used}long both() {{ return f(5L); }}\n");
+        assert_eq!(callee_pair(bare, path, "", &used), (true, false), "{place}");
+    }
+}
+
 /// §6.2 `stayer-loses-mover`: a dependency's template saw an owned operator
 /// declared before it in `legacy`; when the owned operator moves to `acme`,
 /// the stayer template loses that mover from its `oper_lookups` set. The

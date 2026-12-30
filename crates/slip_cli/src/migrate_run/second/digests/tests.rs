@@ -91,7 +91,7 @@ fn ask_of(
 ) -> Asked {
     let observer = observer("/s/a.cpp");
     let id = observer.id;
-    let mut digests = BTreeMap::from([(id, Digested::of(said))]);
+    let mut digests = BTreeMap::from([(id, Digested::of(said, true))]);
     let mut verdict = Verdict::default();
     if let Some(rows) = open {
         verdict.undecided.insert(id, rows);
@@ -245,12 +245,13 @@ fn wp953_a_cross_check_has_three_ends() {
 /// and an equal one is none.
 #[test]
 fn wp953_an_equal_digest_is_nothing_against_a_reader() {
-    let beside = |said: &OutcomeDigest| Digested::of(said).beside().map(|said| said.kind.unwrap());
+    let beside =
+        |said: &OutcomeDigest| Digested::of(said, true).beside().map(|said| said.kind.unwrap());
     assert_eq!(beside(&equal()), None);
     assert_eq!(beside(&OutcomeDigest::unknown(OPEN)), Some(Kind::Unknown));
     let core = made(UnitVerdict::EqualInCore, &[RowVerdict::EqualInCore]);
     assert_eq!(beside(&core), Some(Kind::Different));
-    let checked = Digested { kind: Some(Kind::CheckFailed), ..Digested::of(&equal()) };
+    let checked = Digested { kind: Some(Kind::CheckFailed), ..Digested::of(&equal(), true) };
     assert_eq!(checked.beside(), Some(checked));
 }
 
@@ -270,7 +271,7 @@ fn wp953_a_reader_without_a_changed_file_is_not_asked_about() {
 
 #[test]
 fn wp953_the_words_name_the_row_and_the_reason() {
-    let words = |said: &OutcomeDigest| Digested::of(said).words();
+    let words = |said: &OutcomeDigest| Digested::of(said, true).words();
     assert_eq!(
         words(&made(UnitVerdict::Different, &[RowVerdict::Different])),
         "the outcome digest is different: 1 live row(s) are not equal, first function \
@@ -436,7 +437,7 @@ fn wp978_an_added_row_counts_where_it_is_not_live_and_decides_where_it_is() {
 #[test]
 fn wp978_the_message_has_the_reason_of_an_unknown() {
     use RowVerdict::{Different, EqualInCore, Unknown};
-    let words = |unit, rows: &[RowVerdict]| Digested::of(&made(unit, rows)).words();
+    let words = |unit, rows: &[RowVerdict]| Digested::of(&made(unit, rows), true).words();
     for rows in [[Unknown, EqualInCore], [EqualInCore, Unknown]] {
         let open = words(UnitVerdict::Unknown, &rows);
         assert!(open.contains(OPEN), "{rows:?}: {open}");
@@ -456,49 +457,71 @@ fn core(rows: &[Components]) -> OutcomeDigest {
     said
 }
 
+const SPELLED: Components = Components::SPELLED_TEXT;
+const BOTH: Components = Components { spelled_text: true, ..Components::NAME_TEXT };
 const NAME: Components = Components::NAME_TEXT;
 
-/// `spec/landed/migrate/WP-963.md` §2: a string made from a name is the one thing that
-/// can differ, in every row, and the front end has nothing against the unit besides.
+/// `spec/landed/migrate/WP-963.md` §2, `spec/landed/migrate/WP-982.md` §1: the text of a
+/// string is the one thing that can differ, in every row, and the front end has nothing
+/// against the unit besides.
 #[test]
-fn wp963_only_rows_that_differ_by_a_name_alone_are_of_the_class() {
+fn wp963_only_rows_that_differ_by_a_text_alone_are_of_a_class() {
     use RowVerdict::{Added, Different, EqualInCore, Removed, Unknown};
-    let of = |said: &OutcomeDigest| Digested::of(said).name_text.len();
-    let mut rows = core(&[NAME, NAME]);
-    rows.live.add(RowVerdict::Equal);
-    rows.not_live.add(Different);
-    assert_eq!(of(&rows), 2);
+    let of = |said: &OutcomeDigest| Digested::of(said, true).texts.len();
+    for class in [NAME, SPELLED, BOTH] {
+        let mut rows = core(&[class, class]);
+        rows.live.add(RowVerdict::Equal);
+        rows.not_live.add(Different);
+        assert_eq!(of(&rows), 2);
 
-    let position = Components { position: true, ..Components::default() };
-    let spelled = Components { spelled_text: true, ..Components::default() };
-    for (what, other) in [
-        ("position", position),
-        ("spelled_text", spelled),
-        ("position and name_text", Components { position: true, ..NAME }),
-        ("spelled_text and name_text", Components { spelled_text: true, ..NAME }),
-        ("nothing that is named", Components::default()),
-    ] {
-        assert_eq!(of(&core(&[other])), 0, "{what} alone");
-        assert_eq!(of(&core(&[NAME, other])), 0, "{what} beside a name");
-    }
-    for other in [Different, Added, Removed, Unknown] {
-        // Whatever the unit says, the row decides.
-        for unit in [UnitVerdict::EqualInCore, UnitVerdict::Different, UnitVerdict::Unknown] {
-            let mut said = made(unit, &[EqualInCore, other]);
-            said.rows[0].components = NAME;
-            assert_eq!(of(&said), 0, "{other:?} in {unit:?}");
+        let position = Components { position: true, ..Components::default() };
+        for (what, other) in [
+            ("position", position),
+            ("position in the row", Components { position: true, ..class }),
+            ("nothing that is named", Components::default()),
+        ] {
+            assert_eq!(of(&core(&[other])), 0, "{what} alone");
+            assert_eq!(of(&core(&[class, other])), 0, "{what} beside {class:?}");
         }
+        for other in [Different, Added, Removed, Unknown] {
+            // Whatever the unit says, the row decides.
+            for unit in [UnitVerdict::EqualInCore, UnitVerdict::Different, UnitVerdict::Unknown] {
+                let mut said = made(unit, &[EqualInCore, other]);
+                said.rows[0].components = class;
+                assert_eq!(of(&said), 0, "{other:?} in {unit:?}");
+            }
+        }
+        for unit in [UnitVerdict::Equal, UnitVerdict::Different, UnitVerdict::Unknown] {
+            assert_eq!(of(&OutcomeDigest { unit, ..core(&[class]) }), 0, "{unit:?}");
+        }
+        let started = OutcomeDigest { reason: "in another order".into(), ..core(&[class]) };
+        assert_eq!(of(&started), 0);
+        let mut more = core(&[class]);
+        more.live.add(EqualInCore);
+        assert_eq!(of(&more), 0, "a row that is not listed");
     }
-    for unit in [UnitVerdict::Equal, UnitVerdict::Different, UnitVerdict::Unknown] {
-        assert_eq!(of(&OutcomeDigest { unit, ..core(&[NAME]) }), 0, "{unit:?}");
-    }
-    let started = OutcomeDigest { reason: "in another order".into(), ..core(&[NAME]) };
-    assert_eq!(of(&started), 0);
-    let mut more = core(&[NAME]);
-    more.live.add(EqualInCore);
-    assert_eq!(of(&more), 0, "a row that is not listed");
     assert_eq!(of(&core(&[])), 0);
     assert_eq!(of(&equal()), 0);
+}
+
+/// `spec/landed/migrate/WP-982.md` §1: without the table of the literals that builtin
+/// macros made a place can be in a `spelled_text`, so it says nothing. One text made from a
+/// name asks for the line.
+#[test]
+fn wp982_a_spelled_text_counts_only_if_places_are_told_from_it() {
+    use super::super::TextClass::{Name, Spelled};
+    let class = |rows: &[Components], told| TextClass::of(&Digested::of(&core(rows), told).texts);
+    for (rows, with, without) in [
+        (&[SPELLED][..], Some(Spelled), None),
+        (&[SPELLED, SPELLED], Some(Spelled), None),
+        (&[NAME], Some(Name), Some(Name)),
+        (&[SPELLED, NAME], Some(Name), None),
+        (&[BOTH], Some(Name), None),
+        (&[SPELLED, BOTH], Some(Name), None),
+        (&[], None, None),
+    ] {
+        assert_eq!((class(rows, true), class(rows, false)), (with, without), "{rows:?}");
+    }
 }
 
 /// §2: with `first` the command's own compiler has to find that only strings differ.
@@ -506,8 +529,8 @@ fn wp963_only_rows_that_differ_by_a_name_alone_are_of_the_class() {
 #[test]
 fn wp963_the_compiled_comparison_has_to_agree() {
     use super::super::tests::{said as answer, same};
-    use super::super::{Answer, Left, by_name_text};
-    let digest = Digested::of(&core(&[NAME]));
+    use super::super::{Answer, Left, Same, by_texts};
+    let digest = Digested::of(&core(&[NAME]), true);
     let strings = |to: bool| {
         let mut answer = answer("a string constant changed");
         let Answer::Refused { strings, .. } = &mut answer else { panic!() };
@@ -515,7 +538,7 @@ fn wp963_the_compiled_comparison_has_to_agree() {
         answer
     };
     let accepts = |uses, answer: Option<&Answer>| {
-        !by_name_text(&digest, (uses, true, false), None, answer).is_empty()
+        !by_texts(&digest, (uses, true, false), None, answer).is_empty()
     };
     for (what, answer, first, only) in [
         ("only strings differ", Some(strings(true)), true, true),
@@ -533,14 +556,48 @@ fn wp963_the_compiled_comparison_has_to_agree() {
     for uses in ALL {
         for (closed_world, hold, accepted) in [(true, false, true), (false, false, false)] {
             let how = (uses, closed_world, hold);
-            let rows = by_name_text(&digest, how, Some(Left::Rows(&open)), Some(&answer));
+            let rows = by_texts(&digest, how, Some(Left::Rows(&open)), Some(&answer));
             assert_eq!(!rows.is_empty(), accepted, "{uses:?}, closed world: {closed_world}");
-            // One that verify accepts is not barred.
-            assert_eq!(by_name_text(&digest, how, None, Some(&answer)).len(), 1);
+            // One that verify accepts has no rows to hold, and needs the closed world too.
+            let accepted = by_texts(&digest, how, None, Some(&answer)).len();
+            assert_eq!(accepted, usize::from(closed_world), "{uses:?}, {closed_world}");
         }
     }
-    let equal = Digested::of(&equal());
-    assert!(by_name_text(&equal, (DigestUse::Only, true, false), None, None).is_empty());
+    // Of a spelled text equal code says enough, if the command's own compiler says it.
+    let spelled = Digested::of(&core(&[SPELLED]), true);
+    let mixed = Digested::of(&core(&[SPELLED, NAME]), true);
+    let accepts = |digest: &Digested, uses, answer: Option<&Answer>| {
+        !by_texts(digest, (uses, true, false), Some(Left::Refused), answer).is_empty()
+    };
+    let another = |change: fn(&mut Same)| {
+        let Answer::Same(mut same) = same(1) else { panic!() };
+        change(&mut same);
+        Some(Answer::Same(same))
+    };
+    for (what, answer, first, only, line) in [
+        ("only strings differ", Some(strings(true)), true, true, true),
+        ("the code differs", Some(strings(false)), false, false, false),
+        ("equal", Some(same(1)), true, true, false),
+        ("equal by another", another(|s| s.instead = Some("c++".into())), false, true, false),
+        ("no changed file", another(|s| s.image_files = 0), false, true, false),
+        ("not compiled", Some(Answer::NotCompiled { compiler: "c++".into() }), false, true, false),
+        ("not asked", None, false, true, false),
+    ] {
+        let answer = answer.as_ref();
+        assert_eq!(accepts(&spelled, DigestUse::First, answer), first, "first: {what}");
+        assert_eq!(accepts(&spelled, DigestUse::Only, answer), only, "only: {what}");
+        assert_eq!(accepts(&mixed, DigestUse::First, answer), line, "beside a name: {what}");
+    }
+    for how in [(DigestUse::Only, false, false), (DigestUse::Only, true, true)] {
+        // An open world, and `--hold-unseen-rows`.
+        for rows in [Left::Refused, Left::Rows(&open)] {
+            let held = !matches!(rows, Left::Rows(_)) || !how.1;
+            let rows = by_texts(&spelled, how, Some(rows), None);
+            assert_eq!(rows.is_empty(), held, "{how:?}");
+        }
+    }
+    let equal = Digested::of(&equal(), true);
+    assert!(by_texts(&equal, (DigestUse::Only, true, false), None, None).is_empty());
 }
 
 /// WP-979: a reader that verify refuses is asked with what is asked of one that it
@@ -569,7 +626,7 @@ fn wp979_only_an_equal_digest_speaks_over_the_records() {
             let over = ask(said, (true, false), true).unwrap();
             assert!(over.speaks().is_none(), "{uses:?} {n}");
         }
-        assert!(ask(&order(), (true, false), true).unwrap().digest.name_text.is_empty());
+        assert!(ask(&order(), (true, false), true).unwrap().digest.texts.is_empty());
         let why = |over: Option<Over>| match over.unwrap().speaks() {
             Some(Err(why)) => why,
             other => panic!("{uses:?}: {other:?}"),
@@ -619,8 +676,8 @@ fn wp979_an_overruled_reader_is_a_part_of_its_own() {
 /// line `waive-class name-text`, also without `--hold-unseen-rows`.
 #[test]
 fn wp981_a_row_of_no_known_place_bars_the_line() {
-    use super::super::{Left, by_name_text};
-    let digest = Digested::of(&core(&[NAME]));
+    use super::super::{Left, by_texts};
+    let digest = Digested::of(&core(&[NAME]), true);
     for class in RowClass::ALL {
         let row = JudgedRow {
             key: Digest([3; 32]),
@@ -634,8 +691,8 @@ fn wp981_a_row_of_no_known_place_bars_the_line() {
             further: false,
         };
         let rows = OpenRows { equal: 0, differing: vec![row] };
-        let accepted =
-            by_name_text(&digest, (DigestUse::Only, true, false), Some(Left::Rows(&rows)), None);
+        let how = (DigestUse::Only, true, false);
+        let accepted = by_texts(&digest, how, Some(Left::Rows(&rows)), None);
         assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
     }
 }

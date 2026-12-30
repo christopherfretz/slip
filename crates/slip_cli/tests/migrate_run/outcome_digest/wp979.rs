@@ -269,8 +269,8 @@ fn wp979_a_name_in_a_string_needs_the_line() {
     }
 }
 
-/// The image that verify refuses is another program, or one whose strings differ, and the
-/// digest says so.
+/// The image that verify refuses is another program, or one with a place that differs, and
+/// the digest says so.
 #[test]
 fn wp979_what_differs_stays_refused() {
     let throws = |report: &str| {
@@ -286,6 +286,8 @@ void boom() { throw vend::Missing(); }
 int run() { CHECK_THROWS(boom(), vend::Missing); return 0; }
 }
 int main() { return legacy::run(); }\n";
+    // A place beside the text. The text alone is accepted (WP-982).
+    let places = checks.replace("return 0;", "return vend::Missing(), __builtin_COLUMN() * 0;");
     // The destination has a function that the moved caller finds, and its own stays.
     let another = "namespace legacy { inline int f(int) { return 1; } }
 namespace acme { inline int f(long) { return 2; } }
@@ -301,7 +303,7 @@ int main() { return legacy::run() - 1; }\n";
 namespace legacy { struct Ctx { METHOD(bool, blocked, (const vend::Handle &)) }; }
 int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) + legacy::Ctx::size - 22; }\n";
     let cases = [
-        ("text", throws("inline void report(const char *) {}\n"), checks, "equal_in_core"),
+        ("text", throws("inline void report(const char *) {}\n"), &*places, "equal_in_core"),
         ("length", throws("template <class T> void report(const T &) {}\n"), checks, "different"),
         ("another", another.to_owned(), calls, "different"),
         ("constant", format!("{TEXT}{size}{STAYS}"), sized, "different"),
@@ -343,11 +345,11 @@ fn wp979_an_open_world_and_a_held_row_keep_the_refusal() {
 /// which has no item.
 #[test]
 fn wp979_an_overruled_reader_beside_a_refused_one() {
-    let report = "inline void report(const char *) {}
-#define SAY(stmt, type) (report(#stmt \" throws \" #type), stmt)\n";
-    let dep = format!("{TEXT}{METHOD}{STAYS}{report}");
+    // The size of the text is code (WP-982).
+    let size = "#define SIZE(stmt) (static_cast<void>(stmt), sizeof(#stmt))\n";
+    let dep = format!("{TEXT}{METHOD}{STAYS}{size}");
     let other = "#include \"dep/dep.h\"
-namespace legacy { inline int say() { SAY(vend::Handle(), vend::Missing); return 0; } }
+namespace legacy { inline int say() { return SIZE(vend::Handle()); } }
 int other() { return legacy::say(); }\n";
     for mode in MODES {
         let run = Run::new("two", STANDARD, &dep, MESSAGE);
