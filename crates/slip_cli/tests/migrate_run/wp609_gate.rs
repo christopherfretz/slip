@@ -262,7 +262,8 @@ fn a_changed_row_beside_the_pair_rejects() {
 /// A reader that is not accepted, and whose only rows that say something
 /// changed are the pair, is published: Kiln clears the pair
 /// (`verify.findings.nominations_clear`, WP-255). The summary names it. With
-/// site ladders the gate lets it pass as well, and verify stops the run.
+/// site ladders the gate lets it pass as well; the comparison accepts the reader, and on the
+/// records alone verify stops the run.
 #[test]
 fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
     let array = "unsupported TypeView/VariableArray";
@@ -272,6 +273,11 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
             let end = migrate(&format!("cleared-{mode}"), standard, options, STAYS, &main);
             assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
             if !options.is_empty() {
+                // The compiler finds the code equal; the records alone hold it.
+                assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.out);
+                let records = [options, &["--records-only"]].concat();
+                let end =
+                    migrate(&format!("cleared-{mode}-records"), standard, &records, STAYS, &main);
                 assert_eq!(end.exits, (7, None), "{mode} {standard}");
                 end.is_held(&format!("{mode} {standard}: {}", end.out));
                 continue;
@@ -297,7 +303,7 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
 }
 
 /// The summary and the last lines name a reader only when its image is
-/// published, and site ladders publish none that verify does not accept. With
+/// published, and site ladders publish none that verify does not accept on the records alone. With
 /// a policy that keeps everything they check an image without an edit; the
 /// ordinary mode has then nothing to check.
 #[test]
@@ -310,6 +316,9 @@ fn a_reader_is_named_only_when_its_image_is_published() {
         for ((mode, options), policy, published) in
             [(ordinary, "", true), (ladders, "", false), (ladders, "stay legacy::s\n", false)]
         {
+            // The compiler finds the code equal, which is an answer; the records give none.
+            let records: &[&str] = if published { &[] } else { &["--records-only"] };
+            let options = &[options, records].concat();
             let tag = format!("named-{mode}-{}", if policy.is_empty() { "moves" } else { "stays" });
             let end = migrate_by_policy(&tag, standard, options, policy, "", main);
             let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
@@ -369,7 +378,7 @@ fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str
 /// One part of a function that is recorded in neither image does not hide the
 /// rest of it.
 /// Without the changed call the gate lets the same function pass: it is
-/// published and named; the engine and the site ladders publish it when the compiled code is
+/// published and named; the site ladders publish it when the compiled code is
 /// equal, and hold it on the records alone. Before WP-609 the ordinary
 /// mode published both, the first one as 50 for 7.
 #[test]
@@ -397,7 +406,8 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
                         assert_eq!(end.exits, (7, Some(7)), "{at}");
                         assert!(end.patch.contains("namespace acme"), "{at}");
                         let records = [options, &["--records-only"]].concat();
-                        let end = migrate(&format!("{tag}-records"), standard, &records, &dep, &main);
+                        let end =
+                            migrate(&format!("{tag}-records"), standard, &records, &dep, &main);
                         let at = format!("{at}\nrecords: {}\n{}", end.out, end.patch);
                         assert_eq!(end.exits, (7, None), "{at}");
                         end.is_held(&at);

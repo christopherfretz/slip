@@ -8,14 +8,14 @@
 //! Every run of this module goes through [`run_with`], which has the property of the
 //! package: a program that the build before it published is published ([`BEFORE`]).
 use super::conflict_list::{items, what};
+use super::one_pass::{ONE_PASS, by_compiler};
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-const ENGINE: &[&str] =
-    &["--placement-assumptions", "--judged-control", "--max-rounds", "12", "--unlisted-readonly"];
+const ENGINE: &[&str] = &["--placement-assumptions", "--max-rounds", "12", "--unlisted-readonly"];
 
 const BLOCK: &str = "extern \"C\" {\nint ext_count_(int);\n}\n";
 const USE: &str = "int use() { return ext_count_(3); }\n";
@@ -177,7 +177,7 @@ fn run_with(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str
     let version = standard.rsplit('+').next().unwrap();
     let root = test_root(&format!("c-linkage-unnamed-{name}-{version}"));
     let rounds = root.join("rounds");
-    let options = [ENGINE, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let options = [ONE_PASS, ENGINE, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
     let parse = (&options[..], standard);
     let (code, said, summary) = run_to_end(&root, "", main, policy, files, parse, |_| ());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -195,6 +195,8 @@ fn run_with(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str
 /// moves names it with its path, which has no component for the unnamed one.
 #[test]
 fn declared_function_stays_and_its_caller_moves() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let nested = program("", "", &[BLOCK, USE].concat(), DEFINITION)
         .replace("namespace legacy::proj {", "namespace legacy { namespace proj {")
         .replace("use(); }\n}", "use(); }\n} }");
@@ -218,6 +220,8 @@ fn declared_function_stays_and_its_caller_moves() {
 /// compiles, and it is the same image but for the definition.
 #[test]
 fn declared_function_without_a_definition_is_published() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     for standard in STANDARDS {
         let main = program("", "", &[BLOCK, USE].concat(), "");
         let ran = run("undefined", standard, &main, &[]);
@@ -235,6 +239,8 @@ fn declared_function_without_a_definition_is_published() {
 /// unit: the census has one row. The definition is in a third.
 #[test]
 fn two_sources_declare_one_unit() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let source = |name: &str| {
         format!(
             "namespace legacy::proj {{\nnamespace {{\n{BLOCK}{USE}}}\n\
@@ -256,6 +262,8 @@ fn two_sources_declare_one_unit() {
 /// sources read. Both readers judge the one new name.
 #[test]
 fn call_in_a_header_that_two_sources_read() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let files = header("", BLOCK, VIA, "");
     for standard in STANDARDS {
         let ran = run_header("header", standard, "", &files, DEFINITION, &[]);
@@ -272,6 +280,8 @@ fn call_in_a_header_that_two_sources_read() {
 /// path, and the caller moves (§3).
 #[test]
 fn global_declaration_that_one_reader_of_the_header_has_first() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let c_header = "#include \"c_api.h\"\n";
     let read_only = "#include \"dep/c_api.h\"\n";
     let flag = "extern \"C\" {\nextern int ext_flag_;\n}\n";
@@ -343,6 +353,8 @@ const SHARED: &str = r#"--- b.cpp
 /// Before, the source had the names as written, and the header was left as it was.
 #[test]
 fn every_kind_of_use_after_a_global_declaration_gets_the_path() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let uses = "inline int call(int (*f)(int)) { return f(3); }\n\
         struct Has { int v; Has() : v(ext_count_(3)) {} int g() const { return ext_count_(v); } };\n\
         template <int (*F)(int)> struct Of { static int g() { return F(3); } };\n\
@@ -408,6 +420,8 @@ fn uses_without_a_path_keep_their_name_after_a_global_declaration() {
 /// moves with the line that is given here.
 #[test]
 fn inline_caller_moves_whatever_one_reader_declares_first() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let call = "inline int via() { return legacy::proj::ext_count_(3); }\n";
     let given = BLOCK.replace("(int)", "(int = 3)");
     let nested = format!("namespace d {{\n{BLOCK}}}\n");
@@ -472,6 +486,8 @@ fn inline_caller_moves_whatever_one_reader_declares_first() {
 /// both. One in the unnamed namespace is enough: the path reaches the function.
 #[test]
 fn use_that_found_a_second_declaration_beside_the_block_gets_the_path() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let twice = format!("{BLOCK}}}\n{GLOBAL}namespace {{\n");
     for standard in STANDARDS {
         let files = header("", &twice, VIA, GLOBAL);
@@ -487,6 +503,8 @@ fn use_that_found_a_second_declaration_beside_the_block_gets_the_path() {
 /// declaration of the entity in `acme`. Now each block stays, as the census says.
 #[test]
 fn own_blocks_after_a_c_header_stay_in_both_sources() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let source = |first: &str, name: &str| {
         format!(
             "{first}namespace legacy::proj {{\nnamespace {{\n{BLOCK}{USE}}}\n\
@@ -542,6 +560,8 @@ fn steps(item: &Value) -> Vec<(&str, &str)> {
 /// has the step, and with that line the program is published.
 #[test]
 fn uses_in_a_header_that_get_no_path_need_a_declared_step() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let stay_via = "stay legacy::proj::via()";
     let by_stay: &[_] = &[("stay", stay_via)];
     let kept = "stay legacy::proj::ext_count_(char)\n";
@@ -660,6 +680,8 @@ fn outside_name_through_an_unnamed_namespace_gets_no_path() {
 /// A variable is declared this way too.
 #[test]
 fn declared_variable_stays_and_its_reader_moves() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let unnamed = "extern \"C\" {\nextern int ext_flag_;\n}\nint use() { return ext_flag_; }\n";
     let name = "legacy::proj::(anonymous namespace)::ext_flag_";
     for standard in STANDARDS {
@@ -675,6 +697,8 @@ fn declared_variable_stays_and_its_reader_moves() {
 /// leads. The call still reaches the C function.
 #[test]
 fn call_reaches_the_same_function_past_its_namesakes() {
+    // digest refuses: see WP-1020.
+    let _judge = by_compiler();
     let there = "namespace acme::proj { inline int ext_count_(int) { return 7; } }\n";
     let there_long = there.replace("(int)", "(long)");
     let beside = "int ext_count_(long);\n";

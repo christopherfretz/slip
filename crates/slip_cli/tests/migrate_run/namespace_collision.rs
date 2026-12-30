@@ -2,19 +2,13 @@
 //! of its name is one conflict that names both declarations.
 use super::conflict_list::{at, entities, id, items, readers, strings, what};
 use super::conflict_resolutions::{file, shell, steps};
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::*;
 
-const ENGINE: &[&str] = &[
-    "--placement-assumptions",
-    "--judged-control",
-    "--unlisted-readonly",
-    "--from",
-    "old",
-    "--to",
-    "neu",
-];
+const ENGINE: &[&str] =
+    &["--placement-assumptions", "--unlisted-readonly", "--from", "old", "--to", "neu"];
 const FORMAT: &str = "namespace old {\nnamespace format { inline int width() { return 3; } }\n}\n";
 const B: &str = "#include \"f.h\"\nint b() { return old::format::width(); }\n";
 const TEMPLATE: &str = "namespace neu {\ntemplate <class T> int format(T) { return 1; }\n}\n";
@@ -60,7 +54,7 @@ fn run_with(
 ) -> Ran {
     let [rounds, declared] = ["rounds", "declared"].map(|f| root.join(f).display().to_string());
     let own = ["--rounds-dir", &rounds, "--declared", &declared];
-    let options: Vec<_> = engine.iter().chain(&own).copied().collect();
+    let options = [ONE_PASS, engine, &own].concat();
     let [(_, main), rest @ ..] = files else { panic!("no file") };
     let (code, said, summary) =
         run_to_end(&root, "40", main, policy, rest, (&options, "c++23"), |_| ());

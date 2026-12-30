@@ -1,6 +1,7 @@
 //! WP-950, `spec/landed/migrate/WP-950.md`: a redefinition is a conflict by equal
 //! keys, and a run that stops on one plans again to list what it hides.
 use super::conflict_list::{STANDARDS, at, entities, id, items, strings};
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::*;
@@ -27,9 +28,8 @@ pub(super) fn run_with(
     more: &[&str],
 ) -> (i32, Value, Option<Value>, String) {
     let rounds = root.join("rounds");
-    let mut options = vec!["--judged-control", "--from", "old", "--to", "neu"];
-    options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
-    options.extend(more);
+    let own = ["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
+    let mut options = [ONE_PASS, &own, more].concat();
     if !more.contains(&"-j") {
         options.extend(["-j", "1"]);
     }
@@ -347,15 +347,8 @@ fn wp950_entities_of_two_kinds_have_two_keys() {
 fn wp950_no_plan_is_made_that_no_judgment_is_left_for() {
     let root = test_root("wp950-budget");
     let rounds = root.join("rounds");
-    let options = [
-        "--judged-control",
-        "--from",
-        "old",
-        "--to",
-        "neu",
-        "--rounds-dir",
-        rounds.to_str().unwrap(),
-    ];
+    let own = ["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
+    let options = [ONE_PASS, &own].concat();
     let files = [("dep/neu.h", HIDES)];
     let (code, out, _) = run_to_end(&root, "1", HIDDEN, "", &files, (&options, "c++17"), |_| {});
     let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
