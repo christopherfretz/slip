@@ -100,3 +100,51 @@ builder definition **before** the default argument and parsed cleanly:
 `InterpreterExtensionsTest.cpp` and `InterpreterTest.cpp`.
 `CXExtractAPI.cpp` included the parent map header and parsed cleanly.
 The two unrelated fuzzer failures in the wide report are outside this count.
+
+## Unused default arguments
+
+**Unreviewed Kiln `c1ba51a6f2f1cd4d31bd8f95e3d06eb4722ec15e`.** I rebuilt the same
+Slip release source in a detached checkout with only the Kiln revision
+changed locally. Each single-unit `slip parse` used the same database
+entry as its baseline, a fresh store and a 3G memory budget. The
+baseline here is Kiln `60cbf58e9be4cb9ad4a82b07219b06ce325ab222`.
+
+**All seven LLJITBuilder units now parse.** This includes all four
+units with no definition and three of the twelve with a later definition.
+All seven share the default argument at `Interpreter.h:115`. The eight
+`CXDiagnosticImpl` refusals and the one `ParentMap` refusal remain.
+An unchanged
+diagnostic means the entire standard error stream matched byte for
+byte, including the type and source location.
+
+| Unit | Definition later | Parses | Diagnostic vs baseline |
+|---|:---:|:---:|---|
+| `clang/lib/Interpreter/CodeCompletion.cpp` | n | y | cleared |
+| `clang/lib/Interpreter/IncrementalParser.cpp` | n | y | cleared |
+| `clang/lib/Interpreter/Value.cpp` | n | y | cleared |
+| `clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp` | n | y | cleared |
+| `clang/lib/Interpreter/Interpreter.cpp` | y | y | cleared |
+| `clang/tools/clang-repl/ClangRepl.cpp` | y | y | cleared |
+| `clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp` | y | y | cleared |
+| `clang/tools/libclang/CIndex.cpp` | y | n | unchanged |
+| `clang/tools/libclang/CIndexCodeCompletion.cpp` | y | n | unchanged |
+| `clang/tools/libclang/CIndexDiagnostic.cpp` | y | n | unchanged |
+| `clang/tools/libclang/CXIndexDataConsumer.cpp` | y | n | unchanged |
+| `clang/tools/libclang/CXLoadedDiagnostic.cpp` | y | n | unchanged |
+| `clang/tools/libclang/CXSourceLocation.cpp` | y | n | unchanged |
+| `clang/tools/libclang/CXStoredDiagnostic.cpp` | y | n | unchanged |
+| `clang/tools/libclang/Indexing.cpp` | y | n | unchanged |
+| `clang/lib/AST/ParentMapContext.cpp` | y | n | unchanged |
+
+### Previously accepted controls
+
+| Unit | Baseline exit | Baseline diagnostics | New exit | New diagnostics |
+|---|---:|---:|---:|---:|
+| `clang/lib/AST/ASTContext.cpp` | 0 | 0 | 0 | 0 |
+| `clang/lib/Basic/SourceManager.cpp` | 0 | 0 | 0 | 0 |
+| `clang/lib/Basic/Diagnostic.cpp` | 0 | 0 | 0 | 0 |
+
+All three controls again produced one successful shard, no exclusions
+and empty standard error. The observer, selection, shard and job counts
+matched. Only the plan identifiers, timing, peak RSS and run paths
+differed in the parse summaries. This comparison covers parsing only.
