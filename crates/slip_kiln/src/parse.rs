@@ -163,7 +163,7 @@ pub struct PlacementDiscovery {
     pub hazards: crate::placement_checks::Hazards,
     /// `hazards` while the unit collects them.
     hazard_lines: crate::placement_checks::HazardLines,
-    /// The A8 answers a checked plan admitted at direct cuts.
+    /// What a checked plan was told about direct cuts.
     answers: Answers,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
@@ -171,41 +171,25 @@ pub struct PlacementDiscovery {
 
 #[cfg(test)]
 thread_local! {
-    /// The A8 questions this thread asked Kiln about direct cuts.
-    pub(crate) static OBSERVED_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The questions this thread asked Kiln about direct cuts: under the
+    /// options as they are, and on the observed-unit claim (A8).
+    pub(crate) static ASKED: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// Kiln's admitted A8 answers at direct cuts, by the options and the cut that
-/// were asked. A command's options are one or two sets.
-#[derive(Debug, Default)]
-struct Answers(Vec<(PlacementOptions, AnswersByCut)>);
-
-type AnswersByCut = FxHashMap<(FileId, u32), kiln_driver::PlacementEvidence>;
-
-impl Answers {
-    fn of(
-        &self,
-        options: &PlacementOptions,
-        file: FileId,
-        offset: u32,
-    ) -> Option<&kiln_driver::PlacementEvidence> {
-        self.0.iter().find(|(asked, _)| asked == options)?.1.get(&(file, offset))
-    }
-
-    fn keep(
-        &mut self,
-        options: &PlacementOptions,
-        file: FileId,
-        offset: u32,
-        answer: &kiln_driver::PlacementEvidence,
-    ) {
-        let at = self.0.iter().position(|(asked, _)| asked == options).unwrap_or_else(|| {
-            self.0.push((options.clone(), AnswersByCut::default()));
-            self.0.len() - 1
-        });
-        self.0[at].1.entry((file, offset)).or_insert_with(|| answer.clone());
-    }
+/// Which of a unit's two placement policies a question is asked under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Asker {
+    /// [`Unit::placement_options`] and the checks beside them.
+    Edits,
+    /// The survey's own policy ([`ParseOptions::fact_placement`]).
+    Facts,
 }
+
+/// The answers of a checked plan at direct cuts, refusals too, by the policy
+/// and the cut that were asked. Both policies are fixed for a unit, so an
+/// answer holds as long as the unit does.
+type Answers =
+    FxHashMap<(Asker, FileId, u32), Result<kiln_driver::PlacementEvidence, PlacementRefusal>>;
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
 #[derive(Default)]
@@ -566,6 +550,8 @@ pub struct Unit<'r> {
     placement: Option<&'r PlacementOptions>,
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
+    /// [`Unit::one_policy`].
+    one_policy: std::sync::OnceLock<bool>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
     /// The files by name, for the lines of the waived findings.
     file_names: std::sync::Mutex<crate::placement_checks::FileNames>,
@@ -625,6 +611,7 @@ impl<'r> Unit<'r> {
             placement: None,
             placement_checks: None,
             fact_placement: None,
+            one_policy: std::sync::OnceLock::new(),
             placement_discovery: std::sync::Mutex::default(),
             file_names: std::sync::Mutex::default(),
             outcome: None,
@@ -920,7 +907,13 @@ impl<'r> Unit<'r> {
         file: FileId,
         offset: u32,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
-        self.placement_at(file, offset, self.placement_options(), self.placement_checks)
+        self.placement_at(
+            Asker::Edits,
+            file,
+            offset,
+            self.placement_options(),
+            self.placement_checks,
+        )
     }
 
     /// Survey witnesses must use identical placement policy in the fold and its recheck.
@@ -929,13 +922,24 @@ impl<'r> Unit<'r> {
         file: FileId,
         offset: u32,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
-        let (options, checks) = self
-            .fact_placement
-            .as_ref()
-            .map_or((self.placement_options(), self.placement_checks), |policy| {
-                (policy.options, policy.checks.as_ref())
-            });
-        self.placement_at(file, offset, options, checks)
+        match &self.fact_placement {
+            Some(facts) if !self.one_policy() => {
+                self.placement_at(Asker::Facts, file, offset, facts.options, facts.checks.as_ref())
+            }
+            _ => self.placement_admissible_with_evidence(file, offset),
+        }
+    }
+
+    /// Whether the survey's policy is that of the edits, so that an answer
+    /// under one is the answer under the other. Compared once: a policy can
+    /// hold the closed cuts of a whole database.
+    fn one_policy(&self) -> bool {
+        *self.one_policy.get_or_init(|| {
+            self.fact_placement.as_ref().is_none_or(|facts| {
+                facts.options == self.placement_options()
+                    && facts.checks.as_ref() == self.placement_checks
+            })
+        })
     }
 
     /// A session supplies one combined proof for its cuts. A cut in an
@@ -946,7 +950,33 @@ impl<'r> Unit<'r> {
                 .is_none_or(|p|closed.withheld_files.contains(p)))
     }
 
+    /// The answer of `asker`'s policy, `options` and `checks`, at a direct
+    /// cut. A checked plan is told once: the same question asked again gets
+    /// the answer the unit kept, and Kiln is not asked. Discovery is not
+    /// answered so, because it counts what each answer relied on.
     fn placement_at(
+        &self,
+        asker: Asker,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+        checks: Option<&crate::placement_checks::Policy<'_>>,
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
+        if !matches!(checks, Some(crate::placement_checks::Policy::Checked(_))) {
+            return self.ask_placement(file, offset, options, checks);
+        }
+        let kept =
+            || self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let question = (asker, file, offset);
+        if let Some(answer) = kept().answers.get(&question) {
+            return answer.clone();
+        }
+        let answer = self.ask_placement(file, offset, options, checks);
+        kept().answers.insert(question, answer.clone());
+        answer
+    }
+
+    fn ask_placement(
         &self,
         file: FileId,
         offset: u32,
@@ -963,6 +993,8 @@ impl<'r> Unit<'r> {
         } else {
             (options, checks)
         };
+        #[cfg(test)]
+        ASKED.set((ASKED.get().0 + 1, ASKED.get().1));
         let fleet = kiln_driver::placement_admissible_with_options(
             self.ast, self.sm, pp, file, offset, options,
         )
@@ -1006,8 +1038,7 @@ impl<'r> Unit<'r> {
     ///
     /// A checked plan asks Kiln one question for both, the cut of the unit's
     /// hazard table: its verdict is the answer, exactly that of
-    /// `placement_admissible_with_options` (Kiln WP-5294). An answer given
-    /// before with the same options is not asked for again.
+    /// `placement_admissible_with_options` (Kiln WP-5294).
     fn observed_at(
         &self,
         pp: &PpRecord,
@@ -1021,7 +1052,7 @@ impl<'r> Unit<'r> {
         let options = options.clone().with_observed_unit_scope();
         let admissible = || {
             #[cfg(test)]
-            OBSERVED_ASKED.set(OBSERVED_ASKED.get() + 1);
+            ASKED.set((ASKED.get().0, ASKED.get().1 + 1));
             kiln_driver::placement_admissible_with_options(
                 self.ast, self.sm, pp, file, offset, &options,
             )
@@ -1047,13 +1078,11 @@ impl<'r> Unit<'r> {
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut found = None;
-        let answer = if let Some(answer) = evidence.answers.of(&options, file, offset) {
-            answer.clone()
-        } else if evidence.hazard_keys.contains(&key) {
+        let answer = if evidence.hazard_keys.contains(&key) {
             admissible()?
         } else {
             #[cfg(test)]
-            OBSERVED_ASKED.set(OBSERVED_ASKED.get() + 1);
+            ASKED.set((ASKED.get().0, ASKED.get().1 + 1));
             let cut =
                 kiln_driver::placement_hazard_cut(self.ast, self.sm, pp, file, offset, &options);
             found.insert(cut).verdict.clone().ok()?
@@ -1062,13 +1091,12 @@ impl<'r> Unit<'r> {
             return None;
         }
         if let Some(cut) = found {
-            // Not checked: the next query of the key asks again.
+            // Not checked, so not an answer on this claim.
             if !evidence.hazard_lines.record(self, &cut, key) {
                 return None;
             }
             evidence.hazard_keys.insert(key);
         }
-        evidence.answers.keep(&options, file, offset, &answer);
         Some(answer)
     }
 
@@ -1588,6 +1616,7 @@ fn parse_observer_hooked<R: Send>(
             placement: options.placement,
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
+            one_policy: std::sync::OnceLock::new(),
             placement_discovery: std::sync::Mutex::default(),
             file_names: std::sync::Mutex::default(),
             outcome: Some(&outcome),
