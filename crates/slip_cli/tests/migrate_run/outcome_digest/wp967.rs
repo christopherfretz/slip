@@ -41,6 +41,6 @@ fn wp967_a_name_that_the_destination_reaches_elsewhere_has_no_digest() {
 namespace acme { using namespace third; }
 namespace legacy { inline int g() { return 3; } }
 int main() { return legacy::g() - 3; }\n",
-        "DestinationAmbiguous",
+        "DestinationAmbiguous: `legacy::g()` and `third::g()`",
     );
 }

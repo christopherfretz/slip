@@ -195,6 +195,39 @@ fn holds(program: &Program, engine: &[&str], ladders: &[&str]) {
     }
 }
 
+/// Only `legacy::Late` stays, in both modes. The list of what stays can miss a
+/// using-declaration, so the text of the image is read too: only `two.cpp`, which uses
+/// `Late`, has the old name still.
+fn all_but_late_moves(program: &Program) {
+    for std in STANDARDS {
+        for mode in MODES {
+            let (root, summary, published) = judge(program, mode, std);
+            let tag = format!("{} {} {std}", program.name, mode.0);
+            assert!(published, "{tag}");
+            verified(&root, &summary, false, &tag);
+            assert_eq!(stays(&summary), BTreeSet::from(["legacy::Late".to_owned()]), "{tag}");
+            let old = |path: &str| {
+                fs::read_to_string(root.join("image").join(path)).unwrap().contains("legacy")
+            };
+            let paths = program.files.iter().map(|(path, _)| *path);
+            let left: Vec<_> = paths.filter(|path| old(path)).collect();
+            assert_eq!(left, ["two.cpp"], "{tag}");
+        }
+    }
+}
+
+/// The names that `slip verify` reports as old ones that had to change.
+fn stale(report: &Value) -> Vec<&str> {
+    let stale = get_field(report, "agreement").and_then(|a| get_field(a, "stale"));
+    stale
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .flat_map(|row| get_field(row, "entities").and_then(Value::as_array).unwrap())
+        .map(|entity| get_str(entity, "name").unwrap())
+        .collect()
+}
+
 #[test]
 fn wp793_an_unused_using_declaration_does_not_end_the_pass() {
     for (name, using) in [("without", ""), ("unused", "using acme::isa;\n")] {
@@ -257,15 +290,7 @@ fn wp793_known_limit_verify_refuses_what_the_ladders_publish_beside_another_look
             assert_eq!((published, stays(&summary)), (true, kept.into()), "{tag}");
             let (code, report) = verify(&root, &summary, false, &tag);
             assert_eq!((code, get_str(&report, "verdict")), (1, Some("not_verified")), "{tag}");
-            let stale = get_field(&report, "agreement").and_then(|a| get_field(a, "stale"));
-            let names: Vec<_> = stale
-                .and_then(Value::as_array)
-                .unwrap()
-                .iter()
-                .flat_map(|row| get_field(row, "entities").and_then(Value::as_array).unwrap())
-                .map(|entity| get_str(entity, "name").unwrap())
-                .collect();
-            assert_eq!(names, ["legacy::look"], "{tag}");
+            assert_eq!(stale(&report), ["legacy::look"], "{tag}");
         }
     }
 }
@@ -500,9 +525,10 @@ fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
     ends(&own_stays, ladders, false, &[opt, go, long], rest(REJECTED, &names));
 }
 
-/// Both namespaces import `target`. That is legal, and the front end refuses the
-/// movement of the second import. `m.cpp` is the only reader of the call in `go`,
-/// so after `legacy::Late` stays no reader has a key for that place.
+/// Both namespaces import `target`. A namespace can hold the same using-declaration
+/// twice, and since WP-978 the front end takes the movement of the second one: both name
+/// one entity. Before, it refused that, and the import stayed. `m.cpp` is the only reader
+/// of the call in `go`, so after `legacy::Late` stays no reader has a key for that place.
 fn both_import(name: &str, target: &str, more: &str) -> Program {
     let using = format!("using {target};\n");
     let mut program = stays_in_the_image(name, &using, &format!("{using}{}", go(more)));
@@ -511,39 +537,37 @@ fn both_import(name: &str, target: &str, more: &str) -> Program {
     program
 }
 
-/// The import is held as it is written. Everything else moves, `four.cpp` too,
-/// which has nothing to do with it.
+/// The import moves with the rest, unused and used. An unqualified call in `go` finds
+/// the function of the third namespace, as before.
 #[test]
-fn wp793_an_import_that_both_namespaces_hold_is_held_alone() {
+fn wp793_an_import_that_both_namespaces_hold_moves() {
     let _back_out = back_out::back_out();
     let swapped = " + [] { int a = 1, b = 5; swap(a, b); return a; }()";
-    for (name, target, more, import) in [
-        ("swap", "std::swap", "", "legacy::swap"),
-        ("swap-used", "std::swap", swapped, "legacy::swap"),
-        ("import", "third::look", "", "legacy::look"),
-        ("import-used", "third::look", " + look(1)", "legacy::look"),
+    for (name, target, more) in [
+        ("swap", "std::swap", ""),
+        ("swap-used", "std::swap", swapped),
+        ("import", "third::look", ""),
+        ("import-used", "third::look", " + look(1)"),
     ] {
-        let stays = ["legacy::Late", import];
-        holds(&both_import(name, target, more), &stays, &stays);
+        all_but_late_moves(&both_import(name, target, more));
     }
 }
 
-/// The destination has an overload of its own beside the import. Both are found
-/// before and after.
+/// The destination has an overload of its own beside the import, which gives another
+/// value. `look(1)` finds the import alone before and both after, and calls the import: its
+/// parameter is an `int`.
 #[test]
-fn wp793_an_import_beside_another_import_and_an_overload_is_held_alone() {
+fn wp793_an_import_beside_another_import_and_an_overload_moves() {
     let _back_out = back_out::back_out();
     let members = "using third::look;\ninline int look(long v) { return int(v) + 40; }";
     let body = format!("using third::look;\n{}", go(" + look(1)"));
-    let stays = ["legacy::Late", "legacy::look"];
-    holds(&stays_in_the_image("import-overload", members, &body), &stays, &stays);
+    all_but_late_moves(&stays_in_the_image("import-overload", members, &body));
 }
 
-/// `go` is in a header that two units read. Only `m.cpp` has the import, so it
-/// alone has no key there, and what the other reader finds does not decide the
-/// place without it.
+/// `go` is in a header that two units read, and only `m.cpp` has the import. It moves
+/// with the rest.
 #[test]
-fn wp793_an_import_is_held_alone_where_another_reader_has_a_key() {
+fn wp793_an_import_moves_where_another_reader_has_none() {
     let _back_out = back_out::back_out();
     let using = "using third::look;\n";
     let mut program = stays_in_the_image("import-shared", using, using);
@@ -552,8 +576,7 @@ fn wp793_an_import_is_held_alone_where_another_reader_has_a_key() {
     main.1 = main.1.replace("#include \"opt.h\"\n", "#include \"opt.h\"\n#include \"go.h\"\n");
     let four = program.files.iter_mut().find(|(path, _)| *path == "four.cpp").unwrap();
     four.1 = format!("#include \"go.h\"\n{}", four.1.replace("far(1)", "go(1)"));
-    let stays = ["legacy::Late", "legacy::look"];
-    holds(&program, &stays, &stays);
+    all_but_late_moves(&program);
 }
 
 /// The function is a member of the destination through an inline namespace.
@@ -565,8 +588,8 @@ fn wp793_a_member_of_an_inline_namespace_is_a_member_of_the_destination() {
     holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
 }
 
-/// `using std::swap;` is in both namespaces. `four.cpp` has nothing to do with it,
-/// or with what stays, and its class is published.
+/// `using std::swap;` is in both namespaces, and moves with the rest. `four.cpp` has
+/// nothing to do with it, or with what stays, and its class is published.
 #[test]
 fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
     let _back_out = back_out::back_out();
@@ -582,6 +605,7 @@ fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
             let tag = format!("{} {std}", mode.0);
             assert!(patch.contains("+++ four.cpp"), "{tag}\n{patch}");
             assert!(patch.contains("+namespace acme { struct Far"), "{tag}\n{patch}");
+            assert_eq!(stays(&summary), BTreeSet::from(["legacy::Late".to_owned()]), "{tag}");
             verified(&root, &summary, false, &tag);
         }
     }
@@ -599,37 +623,31 @@ fn imports(name: &str, using: &str, more: &str) -> Program {
 }
 
 #[test]
-fn wp793_an_import_of_any_kind_is_held_alone() {
+fn wp793_an_import_of_any_kind_moves() {
     let _back_out = back_out::back_out();
-    for (name, using, more, import) in [
-        ("class", "using third::Cls;\n", " + Cls{1}.n", "legacy::Cls"),
-        ("variable", "using third::var;\n", " + var", "legacy::var"),
-        ("template", "using third::tpl;\n", " + tpl(v)", "legacy::tpl"),
-        ("nested", "namespace d { using third::look; }\n", " + d::look(1)", "legacy::d::look"),
+    for (name, using, more) in [
+        ("class", "using third::Cls;\n", " + Cls{1}.n"),
+        ("variable", "using third::var;\n", " + var"),
+        ("template", "using third::tpl;\n", " + tpl(v)"),
+        ("nested", "namespace d { using third::look; }\n", " + d::look(1)"),
     ] {
-        let stays = ["legacy::Late", import];
-        holds(&imports(&format!("both-{name}"), using, more), &stays, &stays);
+        all_but_late_moves(&imports(&format!("both-{name}"), using, more));
     }
 }
 
-/// The front end names one collision at a time. After `look` stays, the plan has
-/// still no movement for `m.cpp`, because of `other`, and does not write the call of
-/// `zip`. `go`, `zip` and `look` stay in both modes, and only the ladders keep the
-/// other import too. `Token` and `four.cpp` move.
+/// Two imports of different names are no collisions either. Before WP-978 the front end
+/// named one after the other, and `go` and `zip` stayed with them.
 #[test]
-fn wp793_known_loss_two_imports_keep_their_file() {
+fn wp793_two_imports_that_both_namespaces_hold_move() {
     let _back_out = back_out::back_out();
     let using = "using third::look;\nusing third::other;\n";
-    let program = imports("two-imports", using, " + look(1) + other(1)");
-    let ladders = ["legacy::Late", "legacy::go", "legacy::look", "legacy::other", "legacy::zip"];
-    let engine: Vec<_> = ladders.into_iter().filter(|name| *name != "legacy::other").collect();
-    holds(&program, &engine, &ladders);
+    all_but_late_moves(&imports("two-imports", using, " + look(1) + other(1)"));
 }
 
-/// The two imports are in a header that every unit reads. Both modes publish three
-/// files, and one import stays with `go` and `zip`.
+/// The two imports are in a header that every unit reads. They move there, and every
+/// reader is written.
 #[test]
-fn wp793_known_loss_two_imports_in_a_shared_header() {
+fn wp793_two_imports_in_a_shared_header_move() {
     let _back_out = back_out::back_out();
     let opt = format!(
         "#include \"dep/dep.h\"\nnamespace legacy {{\nusing std::swap;\nusing std::move;\n{}\
@@ -654,50 +672,45 @@ fn wp793_known_loss_two_imports_in_a_shared_header() {
             _ => text.replace("return o.n;", "return o.n + legacy::go(1);"),
         };
     }
-    let (files, names) = (["four.cpp", "m.cpp", "opt.h"], ["Late", "go", "swap", "zip"]);
-    for std in STANDARDS {
-        for mode in MODES {
-            let (root, summary, published) = judge(&program, mode, std);
-            let tag = format!("{} {std}", mode.0);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
-            assert_eq!(changed, files, "{tag}\n{patch}");
-            let names = names.iter().map(|name| format!("legacy::{name}")).collect();
-            assert_eq!(stays(&summary), names, "{tag}");
-            if published {
-                verified(&root, &summary, false, &tag);
-            }
-        }
-    }
+    all_but_late_moves(&program);
 }
 
-/// Both namespaces import through one macro. `go`, `zip` and `Token` of the same file
-/// stay with the import, in both modes.
+/// Both namespaces import through one macro. The line keeps its text, and the block around
+/// it is renamed.
 #[test]
-fn wp793_known_loss_an_import_written_by_a_macro_in_both_namespaces() {
-    const FILE: &str = "-:stay_not_honoured";
+fn wp793_an_import_written_by_a_macro_in_both_namespaces_moves() {
     let _back_out = back_out::back_out();
     let members = "#define IMPORT(x) using third::x;\nIMPORT(look)";
     let body = format!("IMPORT(look)\n{}", go(" + look(1)"));
-    let program = stays_in_the_image("macro-import", members, &body);
-    let rows = [
-        ("legacy::Late", "-:include_split"),
-        ("legacy::Token", FILE),
-        ("legacy::go", FILE),
-        ("legacy::look", "S6:pin"),
-        ("legacy::zip", FILE),
-    ];
-    for mode in MODES {
-        loses(&program, mode, true, &rows);
-    }
+    all_but_late_moves(&stays_in_the_image("macro-import", members, &body));
 }
 
 /// `legacy::tpl(v)` in a template is a call by the old name through the import. The
-/// engine keeps its file (see the known loss above), the ladders hold the import.
+/// engine keeps its file (see the known loss above) and publishes the rest, which `slip
+/// verify` accepts.
+///
+/// The ladders held the import alone before WP-978. Now they keep its file and `opt.h`,
+/// and publish `four.cpp`. That image is right, but `slip verify` does not accept it: the
+/// import in the file that stays is not in the run's list, as in
+/// [`wp793_known_limit_verify_refuses_what_the_ladders_publish_beside_another_look`].
 #[test]
-fn wp793_known_loss_a_call_by_the_old_name_through_an_import_that_is_held() {
+fn wp793_known_loss_a_call_by_the_old_name_through_an_import_of_both_namespaces() {
     let _back_out = back_out::back_out();
     let program = imports("both-old-name", "using third::tpl;\n", " + legacy::tpl(v)");
-    let file = ["legacy::Late", "legacy::Token", "legacy::go", "legacy::tpl", "legacy::zip"];
-    holds(&program, &file, &["legacy::Late", "legacy::tpl"]);
+    let names = |names: &[&str]| -> BTreeSet<_> {
+        names.iter().map(|name| format!("legacy::{name}")).collect()
+    };
+    let [engine, ladders] = MODES;
+    for std in STANDARDS {
+        let kept = names(&["Late", "Token", "go", "tpl", "zip"]);
+        assert_eq!(run(&program, engine, std), kept, "{std}");
+
+        // Old search only; not cured.
+        let (root, summary, published) = judge(&program, ladders, std);
+        let kept = names(&["Late", "Own", "Token", "go", "tpl", "zip"]);
+        assert_eq!((published, stays(&summary)), (true, kept), "{std}");
+        let (code, report) = verify(&root, &summary, false, std);
+        assert_eq!((code, get_str(&report, "verdict")), (1, Some("not_verified")), "{std}");
+        assert_eq!(stale(&report), ["legacy::tpl"], "{std}");
+    }
 }
