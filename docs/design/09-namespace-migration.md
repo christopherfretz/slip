@@ -168,7 +168,7 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
 
 | Round | Map job per observer | Reduce | Result |
 |---|---|---|---|
-| 0 **survey** | parse; write the **facts** section; no claims | fold the facts to basis B₀; write the survey report (§11.1) | `basis.0`, the pre-checks of §13.2 |
+| 0 **survey** | parse; write the **facts** section; no claims | fold the facts to basis B₀ and write it to the store, with the reason of each stayer (`stay-explain.0`); no report (§11.1) | `basis.0`, the pre-checks of §13.2 |
 | 1 **plan** | parse; write facts again and **claims under B₀** | fold the facts and compare with B₀ (`basis_stale` if different); reduce the claims (`spec/edits.md` §5) | the edit set, the derived edits, the refusals with their pin sets |
 | r > 1 **pin round** | as round 1 under B₍r−1₎, only for observers whose shard **consulted** a changed basis entry; a lookup that found *no* entry ("this key is not in the stay set") is recorded as consulted too, since a pin turns exactly those | as round 1 | the same; ends when a round adds no pin |
 

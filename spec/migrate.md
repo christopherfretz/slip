@@ -2260,8 +2260,9 @@ WP-252, design 195-Ka §2.3, 195r §2.2):
 
 **D-skip.** A skipped group at member level that no reading parsed (an
 `#if 0`, the other alternative of an `#if`/`#else`) decides no disposition:
-it goes where the bytes around it go, and the survey reports it `uncovered`
-(kind 25, §10) with the block. Nothing in an `AllStayers` block changes, so
+it goes where the bytes around it go. Round 0 records its range as an
+`uncovered` fact (kind 25, cause `skipped_group`), which no later step of a run
+reads. Nothing in an `AllStayers` block changes, so
 no observer of the plan can be broken by keeping the group with it; the
 usual shape is `#if A` / one definition / `#else` / the other definition of
 the same entity, where moving the unread alternative away from a staying one
@@ -3911,8 +3912,8 @@ the command, and `slip migrate run --judged-control` is what is run in its place
    declaration as well as any unlisted expansion file, unless `--unlisted-readonly`
    is given [WP-254, OWN-G2 / N3; which file *binds* a declaration to `--from` is
    the binding rule of §2.2 bit 5 and §4.3 S1g, not this list]. It fails with
-   `slip: policy: <directive> <target> names no entity` if any policy entry matches
-   nothing. It records `m4.fold.generated_held` (count of `S1g` units) and
+   `slip: migrate run: policy: <directive> <target> names no entity` if any policy
+   entry matches nothing. It records `m4.fold.generated_held` (count of `S1g` units) and
    `m4.fold.unlisted_root_files` (count of unlisted declaring files).
 4. Content-key collisions (§2.2 kind 3, review 243 SF-2). When the round has no
    block refusal, a collision fails the fold (`content_key_split: …`). When it has
