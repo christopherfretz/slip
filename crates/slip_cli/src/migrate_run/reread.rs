@@ -645,7 +645,7 @@ template<class T> int f(T t) { return legacy::pick(t); }
         assert_eq!(want.as_ref().unwrap().1.as_ref().unwrap().len(), 1);
 
         for case in ["request", "sites", "store", "answers", "torn", "none"] {
-            let mut answers = step.begin(case, &store, &[]);
+            let mut answers = step.begin(&format!("lost-{case}"), &store, &[]);
             let dir = answers.dir.clone();
             let kept = dir.join("kept");
             // What the worker is given, or its answer, is spoiled after the run wrote it.
