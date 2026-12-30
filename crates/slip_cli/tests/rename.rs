@@ -3050,8 +3050,8 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
         "#include \"set.h\"\nunsigned use_direct() { return ns::compute_ceil(3u); }\n",
     );
     u.db(&["src/direct.cpp"]);
+    u.leave_out();
     let uplan = u.plan("store");
-    t.leave_out();
     let run = |extra: &[&str]| {
         let mut args = vec![
             "rename",
