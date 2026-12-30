@@ -7,16 +7,16 @@ read by a unit or not.
 
 | Section | From | To | Destination | Units | Owned paths | Owned files |
 |---|---|---|---|---|---|---|
-| `clang-ast-sema` | `clang` | `llvm` | full | 309 | 32 | 717 |
-| `clang-analysis` | `clang` | `llvm` | full | 305 | 26 | 469 |
-| `clang-codegen-driver` | `clang` | `llvm` | full | 311 | 67 | 535 |
-| `clang-tooling` | `clang` | `llvm` | full | 318 | 64 | 532 |
-| `llvm-support` | `llvm` | `mason` | empty | 459 | 98 | 902 |
-| `llvm-ir-analysis` | `llvm` | `mason` | empty | 384 | 92 | 780 |
-| `llvm-transforms` | `llvm` | `mason` | empty | 418 | 40 | 772 |
-| `llvm-codegen` | `llvm` | `mason` | empty | 372 | 33 | 670 |
-| `llvm-target-mc` | `llvm` | `mason` | empty | 360 | 29 | 2225 |
-| `llvm-debuginfo` | `llvm` | `mason` | empty | 318 | 42 | 678 |
-| `llvm-object-jit` | `llvm` | `mason` | empty | 391 | 78 | 747 |
+| `clang-ast-sema` | `clang` | `llvm` | full | 309 | 32 | 791 |
+| `clang-analysis` | `clang` | `llvm` | full | 305 | 26 | 471 |
+| `clang-codegen-driver` | `clang` | `llvm` | full | 311 | 67 | 543 |
+| `clang-tooling` | `clang` | `llvm` | full | 318 | 64 | 535 |
+| `llvm-support` | `llvm` | `mason` | empty | 459 | 98 | 911 |
+| `llvm-ir-analysis` | `llvm` | `mason` | empty | 384 | 92 | 802 |
+| `llvm-transforms` | `llvm` | `mason` | empty | 418 | 40 | 776 |
+| `llvm-codegen` | `llvm` | `mason` | empty | 372 | 33 | 671 |
+| `llvm-target-mc` | `llvm` | `mason` | empty | 360 | 29 | 2262 |
+| `llvm-debuginfo` | `llvm` | `mason` | empty | 318 | 42 | 685 |
+| `llvm-object-jit` | `llvm` | `mason` | empty | 391 | 78 | 767 |
 
 Under 300 units: none. Over 600: none.

@@ -92,6 +92,7 @@ GENERATORS=(
   AutomataTestTableGen OptsTestTableGen
   # clang: every table of its libraries, then those outside that list
   clang-tablegen-targets ClangDriverOptions StmtDataCollectors Opcodes
+  ClangAttrDocTable ClangOpenCLBuiltinsImpl
   clangAnalysisFlowSensitiveResources
   InstallAPIDriverOptions LinkerWrapperOpts NVLinkWrapperOpts ScanDepsOptsTableGen
 )
