@@ -928,6 +928,233 @@ mod tests {
         ran.unwrap();
     }
 
+    /// The [`Hazards`] of `reports`, each finding of each written again: what
+    /// the table's rows must give (`spec/landed/migrate/WP-1001.md`, "The
+    /// table").
+    fn written_again(
+        unit: &Unit<'_>,
+        reports: &[(Digest, kiln_driver::PlacementHazardReport)],
+    ) -> Hazards {
+        let mut names = FileNames::default();
+        names.update(unit.sm());
+        let mut out = Hazards::new();
+        for (key, report) in reports {
+            for hazard in report.waived_hazards() {
+                let text = hazard_record(unit, &mut names, hazard);
+                let entry = out.entry(text.record).or_default();
+                entry.0.insert(*key);
+                entry.1.insert(text.instance);
+            }
+        }
+        out
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, "The table": what a checked plan
+    /// keeps from the ranges of its cuts is what the whole report of every
+    /// cut gives, for cuts inside and outside a conditional chain, after a
+    /// header that is entered twice, and beside a cut that Kiln refuses. A
+    /// cut asked again gets the same answer, and Kiln is not asked.
+    #[test]
+    fn the_rows_of_the_table_are_the_findings_of_every_cut() {
+        use crate::openings::PlacementOptions;
+        let hidden = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\n";
+        let chain = format!(
+            "{hidden}namespace legacy {{\nint a;\n#ifndef MISSING\nint b;\n#ifdef MORE\n\
+             namespace more {{\n#endif\nint c;\n#endif\nint d;\n}}\n"
+        );
+        let twice = format!(
+            "#include \"t.h\"\nnamespace legacy {{\nint a;\n}}\n#include \"t.h\"\n\
+             namespace legacy {{\nint b;\nint c;\n}}\n"
+        );
+        let refused = format!("{hidden}namespace legacy {{\nint a;\nint b;\n}}\n");
+        // The program, its cuts that Kiln admits, and those that it refuses.
+        let programs = [
+            ("chain", &chain, &["int a;", "int b;", "int c;", "int d;"][..], &[][..]),
+            ("twice", &twice, &["int a;", "int b;", "int c;"][..], &[][..]),
+            ("refused", &refused, &["int a;", "int b;"][..], &["a;", "b;"][..]),
+        ];
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-hazard-table").unwrap();
+        for (name, source, admitted, not) in programs {
+            let files = [("m.cpp", source.as_bytes()), ("t.h", hidden.as_bytes())];
+            let tree = Tree::new(&parent, name, &files).unwrap();
+            let observer = tree.observer("m.cpp", "c++17", &[]);
+            let at = |text: &str| u32::try_from(source.find(text).unwrap()).unwrap();
+            let under = |policy: &Policy<'_>, check: &mut (dyn FnMut(&Unit<'_>, FileId) + Send)| {
+                let options = ParseOptions {
+                    pp_record: true,
+                    written: true,
+                    placement_checks: Some(policy),
+                    ..Default::default()
+                };
+                parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                    assert_eq!(unit.errors(), 0, "{name}");
+                    check(unit, unit.main_file().unwrap());
+                })
+                .unwrap()
+                .1
+                .unwrap();
+            };
+            // What the database would close: every cut's witness. A refused
+            // cut has none, so it gets that of another cut.
+            let mut closed = Closed::default();
+            under(&Policy::Discover, &mut |unit, file| {
+                for text in admitted {
+                    unit.placement_admissible_with_evidence(file, at(text)).ok();
+                }
+                for (key, check) in unit.take_placement_discovery().checks {
+                    if let Some(witness) = check.witnesses.into_iter().next() {
+                        closed.observed.insert(key, witness);
+                    }
+                }
+                assert_eq!(closed.observed.len(), admitted.len(), "{name}");
+                let any = closed.observed.values().next().unwrap().clone();
+                for text in not {
+                    closed.observed.insert(direct(unit, file, at(text)).unwrap(), any.clone());
+                }
+            });
+            under(&Policy::Checked(&closed), &mut |unit, file| {
+                let a8 = PlacementOptions::off().with_observed_unit_scope();
+                let (ast, sm, pp) = (unit.ast(), unit.sm(), unit.pp_record().unwrap());
+                let mut reports = Vec::new();
+                for text in admitted {
+                    let cut = kiln_driver::placement_hazard_cut(ast, sm, pp, file, at(text), &a8);
+                    assert!(!cut.ranges.is_empty(), "{name}: {text} has findings");
+                    let report = cut.materialize();
+                    assert_eq!(
+                        report,
+                        kiln_driver::placement_hazards(ast, sm, pp, file, at(text), &a8)
+                    );
+                    reports.push((direct(unit, file, at(text)).unwrap(), report));
+                }
+                let asked = || crate::parse::OBSERVED_ASKED.get();
+                let before = asked();
+                for text in not {
+                    assert!(unit.placement_admissible_with_evidence(file, at(text)).is_err());
+                }
+                assert_eq!(asked() - before, not.len());
+                for round in 0..2 {
+                    for (text, (_, report)) in admitted.iter().zip(&reports) {
+                        let answer = unit.placement_admissible_with_evidence(file, at(text));
+                        assert_eq!(answer.as_ref().ok(), report.verdict.as_ref().ok(), "{text}");
+                        let direct = kiln_driver::placement_admissible_with_options(
+                            ast,
+                            sm,
+                            pp,
+                            file,
+                            at(text),
+                            &a8,
+                        );
+                        assert_eq!(answer.ok(), direct.ok(), "{name}: {text}");
+                    }
+                    assert_eq!(asked() - before, not.len() + admitted.len(), "round {round}");
+                }
+                let hazards = unit.take_placement_discovery().hazards;
+                assert_eq!(hazards, written_again(unit, &reports), "{name}");
+                assert!(hazards.values().any(|(keys, _)| keys.len() > 1), "{name}: {hazards:?}");
+                if name == "twice" {
+                    // The two entries of one text are two findings.
+                    let instances: BTreeSet<_> =
+                        hazards.values().flat_map(|(_, instances)| instances).collect();
+                    assert_eq!((hazards.len(), instances.len()), (2, 2), "{hazards:#?}");
+                }
+            });
+        }
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, "The table": a session's cut is kept
+    /// from the same rows, and gives what its whole report gives.
+    #[test]
+    fn a_session_keeps_the_findings_of_its_cuts() {
+        use crate::kiln::ast::{NsCounterfactual, NsRef};
+        let source = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\n\
+                      namespace origin { int one(); }\nnamespace dest {\nint x;\n}\n";
+        let at = u32::try_from(source.find("int x;").unwrap()).unwrap();
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-session-rows").unwrap();
+        let tree = Tree::new(&parent, "session-rows", &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let certify = |policy: &Policy<'_>| {
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(policy),
+                ..Default::default()
+            };
+            let (_, answer) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                let (ast, sm) = (unit.ast(), unit.sm());
+                let file = unit.main_file().unwrap();
+                let mut openings = ast.namespace_defs();
+                let (from, to) = (openings.next().unwrap().decl, openings.next().unwrap().decl);
+                let one = ast.decls.members(from).next().unwrap();
+                let add = [(NsRef::Real(to), one)];
+                let remove = [(NsRef::Real(from), one)];
+                let cf = NsCounterfactual { add: &add, remove: &remove, ..NsCounterfactual::NONE };
+                let (options, _) = unit.observed_session_options().expect("an A8 policy");
+                let binding = [(one, sm.loc(file, at))];
+                let session = kiln_driver::RequalSession::with_placements_options(
+                    ast,
+                    sm,
+                    unit.pp_record().unwrap(),
+                    &cf,
+                    &binding,
+                    &options,
+                )
+                .expect("an A8 session");
+                let key = direct(unit, file, at).unwrap();
+                let witness = Witness::of(&session.observed_placements()[0]);
+                assert!(unit.certify_observed_session(&session));
+                let again = written_again(unit, &[(key, session.placement_hazards(file, at))]);
+                let kept = unit.take_placement_discovery();
+                (key, witness, kept.groups, kept.hazards, again)
+            })
+            .unwrap();
+            answer.unwrap()
+        };
+        let (key, witness, groups, ..) = certify(&Policy::Discover);
+        let closed =
+            Closed { observed: BTreeMap::from([(key, witness)]), groups, ..Closed::default() };
+        let (.., hazards, again) = certify(&Policy::Checked(&closed));
+        assert!(!hazards.is_empty());
+        assert_eq!(hazards, again);
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, "The table": each row is written
+    /// once, and gets the keys of all ranges that hold it, however the ranges
+    /// meet, nest, repeat or leave a gap.
+    #[test]
+    fn a_row_has_the_keys_of_the_ranges_that_hold_it() {
+        let ranges: [&[Range<usize>]; 7] =
+            [&[4..9], &[0..3], &[2..6, 12..13], &[4..9], &[3..4, 3..5], &[9..12], &[0..14]];
+        // Rows 5 and 10 are one record with two instances.
+        let record_of = |row: usize| format!("record {}", if row == 10 { 5 } else { row });
+        let mut rows = HazardRows::default();
+        let (mut written, mut naive) = (Vec::new(), Hazards::new());
+        for (n, cut) in (0_u8..).zip(ranges) {
+            let key = Digest([n; 32]);
+            for range in cut {
+                for row in rows.unknown(range.clone()).into_iter().flatten() {
+                    written.push(row);
+                    let (record, instance) = (record_of(row), row.to_string());
+                    rows.lines.insert(row, HazardRecord { record, instance });
+                }
+                rows.learn(range.clone());
+                rows.cuts.entry((range.start, range.end)).or_default().insert(key);
+                for row in range.clone() {
+                    let entry = naive.entry(record_of(row)).or_default();
+                    entry.0.insert(key);
+                    entry.1.insert(row.to_string());
+                }
+            }
+        }
+        written.sort_unstable();
+        assert_eq!(written, (0..14).collect::<Vec<_>>(), "each row once");
+        assert_eq!(rows.known, BTreeMap::from([(0, 14)]));
+        let mut folded = Hazards::new();
+        rows.fold(&mut folded);
+        assert_eq!(folded, naive);
+    }
+
     /// C2: a command that does not read the cut's file, but whose record has
     /// a gap (here a named module imported from its image), may have read the
     /// file through that gap: it gives no liveness (`record_gap`), never

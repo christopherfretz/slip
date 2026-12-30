@@ -168,6 +168,12 @@ pub struct PlacementDiscovery {
     pub hazard_keys: BTreeSet<Digest>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The A8 questions this thread asked Kiln about direct cuts.
+    pub(crate) static OBSERVED_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Kiln's admitted A8 answers at direct cuts, by the options and the cut that
 /// were asked. A command's options are one or two sets.
 #[derive(Debug, Default)]
@@ -997,6 +1003,8 @@ impl<'r> Unit<'r> {
 
         let options = options.clone().with_observed_unit_scope();
         let admissible = || {
+            #[cfg(test)]
+            OBSERVED_ASKED.set(OBSERVED_ASKED.get() + 1);
             kiln_driver::placement_admissible_with_options(
                 self.ast, self.sm, pp, file, offset, &options,
             )
@@ -1027,6 +1035,8 @@ impl<'r> Unit<'r> {
         } else if evidence.hazard_keys.contains(&key) {
             admissible()?
         } else {
+            #[cfg(test)]
+            OBSERVED_ASKED.set(OBSERVED_ASKED.get() + 1);
             let cut =
                 kiln_driver::placement_hazard_cut(self.ast, self.sm, pp, file, offset, &options);
             found.insert(cut).verdict.clone().ok()?
