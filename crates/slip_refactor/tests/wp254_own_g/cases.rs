@@ -457,24 +457,34 @@ fn friend_shapes() -> Vec<(String, String, String, &'static str, String)> {
         .collect()
 }
 
+/// The shapes of [`friend_shapes`] whose friend declares a function: a declaration of it.
+const FRIEND_FUNCTIONS: [&str; 3] = ["tu_class", "tu_class_template", "other_ns_class"];
+
 /// MF-1 (review 254c, class A/E) and its variants: a qualified friend written in a
-/// generated, read-only file names an owned entity through `legacy::`, so the entity
-/// stays (a move leaves `legacy::fr` undeclared in the untouched text). Every shape: no
-/// refusal, the generated file byte-identical, the post verified.
+/// generated, read-only file names an owned entity through `legacy::`. A friend function is
+/// declared by it, and stays (`S1`). The fold does not hold a befriended class, member or
+/// template, and the engine writes the set: the read-only text then names what moved. Only
+/// `slip verify` refuses that image.
 #[test]
-fn own_g_generated_qualified_friend_is_s1() {
+fn own_g_generated_qualified_friend() {
     for (tag, api, g, held, a) in friend_shapes() {
         let files = [("api.h", api.as_str()), ("gen/f.h", g.as_str()), ("a.cpp", a.as_str())];
         let r = converge(&format!("own_g_fr3_friend_{tag}"), &files, &one("a.cpp"), "");
-        eprintln!("ANS {tag} {:?} mv={} rounds={} acc={}", r.reasons(held), r.stays("legacy::mv()"), r.rounds.len(), engine(&r).accepted); if true {continue;}
+        assert_no_refusal(&r);
+        if FRIEND_FUNCTIONS.contains(&tag.as_str()) {
+            assert_s1(&r, held);
+        } else {
+            assert!(!r.stays(held), "{tag}: {}", r.summary());
+        }
         assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
     }
 }
 
 /// The same friend shapes, each written by a macro of a generated file (`gen/m.h`)
-/// expanded in an owned class: the name is spelled in the read-only macro body.
+/// expanded in an owned class: the name is spelled in the read-only macro body. A friend
+/// function stays (`S1`); for the others the engine refuses the set.
 #[test]
-fn own_g_generated_qualified_friend_by_generated_macro_is_s1() {
+fn own_g_generated_qualified_friend_by_generated_macro() {
     for (tag, api, g, held, a) in friend_shapes() {
         let class = g.lines().nth(1).unwrap();
         // `struct G { friend …; };` -> `#define FRIEND friend …;` and `struct G { FRIEND };`
@@ -494,7 +504,14 @@ fn own_g_generated_qualified_friend_by_generated_macro_is_s1() {
             ("a.cpp", a.as_str()),
         ];
         let r = converge(&format!("own_g_fr3_friend_mac_{tag}"), &files, &one("a.cpp"), "");
-        eprintln!("ANS {tag} {:?} mv={} rounds={} acc={}", r.reasons(held), r.stays("legacy::mv()"), r.rounds.len(), engine(&r).accepted); if true {continue;}
+        assert_no_refusal(&r);
+        if FRIEND_FUNCTIONS.contains(&tag.as_str()) {
+            assert_s1(&r, held);
+            assert!(engine(&r).accepted, "{tag}: {:?}", engine(&r).refusals);
+        } else {
+            assert!(!r.stays(held), "{tag}: {}", r.summary());
+            assert!(!engine(&r).accepted, "{tag}: {}", r.summary());
+        }
         assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
     }
 }
@@ -524,7 +541,8 @@ fn own_g_generated_explicit_instantiation_is_not_held() {
         assert!(!r.stays(held), "{tag}: {}", r.summary());
         assert!(!r.stays("legacy::mv()"), "{tag}: {}", r.summary());
         let p = plain(&files);
-        let d = pipeline(&format!("own_g_fr3_inst_{tag}"), &as_refs(&p), "readonly: gen\n", &["a.cpp"]);
+        let d =
+            pipeline(&format!("own_g_fr3_inst_{tag}"), &as_refs(&p), "readonly: gen\n", &["a.cpp"]);
         assert!(d.closed(), "{tag}: {}", d.why());
         assert_eq!(d.post("gen/inst.inc"), inc, "{tag}: the generated file is never edited");
     }
@@ -666,7 +684,11 @@ fn own_g_arg_through_two_generated_macros_spelled_at_spelling() {
             assert_eq!(post(&r, "gen/m.h"), m_h, "{tag}");
         } else {
             let r = converge(&t, &files, &one("a.cpp"), "");
-            assert!(!r.reasons("legacy::q()").contains(&StayReason::S1Dependency), "{tag}: {}", r.summary());
+            assert!(
+                !r.reasons("legacy::q()").contains(&StayReason::S1Dependency),
+                "{tag}: {}",
+                r.summary()
+            );
             let p = plain(&files);
             let d = pipeline(&t, &as_refs(&p), "readonly: gen\n", &["a.cpp"]);
             assert!(!engine(&r).accepted, "{tag}: {}", r.summary());
@@ -732,7 +754,11 @@ fn own_g_two_component_from_mixed_binding() {
 fn own_g_two_component_from_mixed_qualifier() {
     let rule = MigrateRule::parse("a::legacy", "a::acme").unwrap();
     let shapes = [
-        ("inner_generated", "#pragma once\n#define LEG legacy\n", "int a::LEG::g() { return 1; }\n"),
+        (
+            "inner_generated",
+            "#pragma once\n#define LEG legacy\n",
+            "int a::LEG::g() { return 1; }\n",
+        ),
         (
             "outer_generated",
             "#pragma once\n#define OUTA a\n",
@@ -858,7 +884,11 @@ fn own_g_generated_file_opening_named_by_owned_macro_is_s1() {
 
 #[test]
 fn own_g_generated_file_opening_named_by_readonly_macro_is_s1() {
-    generated_file_opening_named_by("own_g_fr3_d04_ro", "dep/n.h", "readonly: gen\nreadonly: dep\n");
+    generated_file_opening_named_by(
+        "own_g_fr3_d04_ro",
+        "dep/n.h",
+        "readonly: gen\nreadonly: dep\n",
+    );
 }
 
 const OPEN_LEGACY: &str = "#pragma once\n#define OPEN_LEGACY namespace legacy {\n";
@@ -1088,8 +1118,11 @@ fn own_g_keyword_only_opening_variants_are_owned_binding() {
         assert!(!r.stays(k2), "{tag}: {}", r.summary());
         assert_eq!(post(&r, mf), mac, "{tag}");
 
-        let lists =
-            if mf.starts_with("dep/") { "readonly: gen\nreadonly: dep\n" } else { "readonly: gen\n" };
+        let lists = if mf.starts_with("dep/") {
+            "readonly: gen\nreadonly: dep\n"
+        } else {
+            "readonly: gen\n"
+        };
         let owned_files = plain(&files);
         for (sub, pol) in [("movers", None), ("split", Some(stay))] {
             let d = pipeline_with(

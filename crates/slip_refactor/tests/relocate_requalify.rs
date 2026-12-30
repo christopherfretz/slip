@@ -6446,11 +6446,12 @@ fn rq_x_two_expansions_disagree() {
 }
 
 /// WP-254 review SF2: `gen/req.inc` (read-only) names the owned mover `target`
-/// (`legacy::target()`) at TU scope. The row is class X and refused `not_owned`, with
-/// pins (clang 19 rejects the unrefused post image: `use of undeclared identifier
-/// 'legacy'`).
+/// (`legacy::target()`) at TU scope. The row is class X, and the requalifier makes no
+/// claim there: `target` moves and nothing refuses the unit (clang 19 rejects that image:
+/// `use of undeclared identifier 'legacy'`). The survey lists such a name in its section
+/// `closure`, and `slip verify` refuses the image.
 #[test]
-fn rq_x_generated_reference_refuses_not_owned() {
+fn rq_x_generated_reference_gets_no_claim() {
     let files = [
         ("api.h", "#pragma once\nnamespace legacy { inline int target() { return 1; } }\n"),
         ("gen/req.inc", "inline int call_target() { return legacy::target(); }\n"),
@@ -6477,12 +6478,8 @@ fn rq_x_generated_reference_refuses_not_owned() {
     let d = dump(&s);
     let rows: Vec<&RowView> = s.rows.iter().filter(|r| r.file == "req.inc").collect();
     assert!(rows.iter().any(|r| r.class == RowClass::X), "{d}");
-    let c: Vec<&ClaimView> = s.claims().iter().filter(|c| c.stance == Stance::Refuse).collect();
-    assert!(
-        c.iter()
-            .any(|c| c.reason == Reason::NotOwned && c.pins.iter().any(|p| p.contains("target"))),
-        "{c:#?}\n{d}"
-    );
+    assert!(s.claims().iter().all(|c| c.file != "req.inc"), "{:#?}\n{d}", s.claims());
+    assert!(s.claims().iter().all(|c| c.stance != Stance::Refuse), "{:#?}\n{d}", s.claims());
 }
 
 /// WP-248 re-check c: Kiln records no row at a root opening's own name token
@@ -7756,6 +7753,7 @@ fn wp379_generated_name_through_a_pair() {
             .collect();
         assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
         let counters = s.claim_counters();
+        assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
         assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
         let uses: Vec<&str> = s
             .claims()
@@ -7799,6 +7797,7 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
     );
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
 }
 
 // ---------------------------------------------------------------------------

@@ -2113,56 +2113,6 @@ fn wp219_c_linkage_binding_holders_are_two_entities() {
     assert!(errs.is_empty(), "{errs:#?}");
 }
 
-// WP-219 fix round 2 (MF-1 of re-check b, the reviewer's Q2): the
-// ownership facts (`owned.rs`) take a structured-binding holder in
-// `extern "C"`, keyed under its namespace (`Walk::keyed_c_linkage`), as
-// they take the struct `Mine` and the plain `extern "C"` variable `cv`
-// beside it: a dependency entity when its file is read-only, not one when
-// its file is owned.
-#[test]
-fn wp219_a_c_block_holder_is_what_its_file_is() {
-    use slip_digest::ReadOnlyFiles;
-    use slip_model::transform::Ownership;
-    let files = [
-        ("main.cpp", "#include \"h.h\"\nint use() { return A::p + A::cv; }\n"),
-        (
-            "h.h",
-            "struct Pair { int p, q; };\n\
-             extern \"C\" { namespace A { auto [p, q] = Pair{1, 2}; int cv = 3; \
-             struct Mine { int v; }; } }\n",
-        ),
-    ];
-    let of = |readonly: Vec<Vec<u8>>| {
-        let (r, errors) = with_input(&files, "c++20", &[], &[], None, |input| {
-            let o = Ownership { owned: vec![b"/case".to_vec()], readonly: readonly.clone() };
-            let subject = |f| {
-                let p = (input.subject_path)(f);
-                if p.is_empty() { p } else { [b"/case/".as_slice(), &p].concat() }
-            };
-            let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
-            let facts = slip_digest::records::facts(input, ReadOnly::files(&ro));
-            let ast = input.ast;
-            let mut k = Keys::new(input);
-            let holders: Vec<DeclId> = of_kind(ast, DeclKind::Var)
-                .into_iter()
-                .filter(|&d| ast.decls.is_decomposition(d))
-                .collect();
-            assert_eq!(holders.len(), 1, "{holders:?}");
-            let hk = k.key_id(holders[0]).expect("holder key");
-            let ck = k.key_id(decls(ast, "cv", DeclKind::Var)[0]).expect("cv key");
-            let mk = k.key_id(decls(ast, "Mine", DeclKind::CXXRecord)[0]).expect("Mine key");
-            let at = |key| facts.dependency.contains(&key);
-            [("holder", at(hk)), ("cv", at(ck)), ("Mine", at(mk))]
-        })
-        .expect("parses");
-        assert_eq!(errors, 0);
-        r
-    };
-    let all = |b| [("holder", b), ("cv", b), ("Mine", b)];
-    assert_eq!(of(vec![b"/case/h.h".to_vec()]), all(true), "h.h read-only");
-    assert_eq!(of(vec![]), all(false), "h.h owned");
-}
-
 // WP-219 T6: which explicit instantiation governs a member is Kiln's
 // `Ast::governing_explicit_inst_kind`, which leaves out a member declared
 // `exclude_from_explicit_instantiation` (libc++'s `_LIBCPP_HIDE_FROM_ABI`):

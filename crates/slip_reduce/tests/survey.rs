@@ -15,18 +15,18 @@ use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, DefinedFact, FACT_KIND_MEMBERS, FACT_KIND_READING,
-    FactBlob, FactRow, Facts, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
-    MacroNamesFact, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
-    OwnershipEntry, OwnershipFact, Policy, ReadInstance, ReadOnlyRefEntry, ReadOnlyRefsFact,
-    ReadingFact, RootEntitiesFact, RootEntityEntry, StringsRttiEntry, StringsRttiFact,
-    StringsRttiKind, UncoveredCause, UncoveredFact, UncoveredRange,
+    FactBlob, FactRow, Facts, MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact,
+    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry,
+    OwnershipFact, Policy, ReadInstance, ReadOnlyRefEntry, ReadOnlyRefsFact, ReadingFact,
+    RootEntitiesFact, RootEntityEntry, StringsRttiEntry, StringsRttiFact, StringsRttiKind,
+    UncoveredCause, UncoveredFact, UncoveredRange,
 };
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{FoldError, FoldOptions, NoFiles, Wraps, fold};
 use slip_reduce::survey::{
-    CENSUS_JSON_FORMAT, MacroVoteStatus, SURVEY_JSON_FORMAT, SurveyCollector,
-    SurveyHandle, build_report, collect_census,
+    CENSUS_JSON_FORMAT, MacroVoteStatus, SURVEY_JSON_FORMAT, SurveyCollector, SurveyHandle,
+    build_report, collect_census,
 };
 
 fn d(n: u8) -> Digest {
@@ -941,7 +941,7 @@ fn full_12_section_report_text_and_json() {
         "declared_never_defined",
         "collisions",
         "macro_audit",
-        "generated",
+        "unlisted_root_files",
         "uncovered",
         "strings_rtti_symbols",
         "operator_bridges",

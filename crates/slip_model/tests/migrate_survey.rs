@@ -462,8 +462,9 @@ fn fact_blob_rejects_unknown_macro_opening_fate() {
 }
 
 #[test]
-fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_29() {
-    for kind in FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS {
+fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_27_and_29() {
+    // Kind 28 is retired: a row of it is one of an unknown kind.
+    for kind in (FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS).filter(|k| *k != 28) {
         let mut enc = Encoder::new();
         enc.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(1).uv(kind).bytes(&[0xff, 0xff]);
         let err = FactBlob::from_bytes(&enc.into_bytes()).unwrap_err();

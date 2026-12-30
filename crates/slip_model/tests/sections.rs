@@ -2458,11 +2458,11 @@ fn section_33_is_retired() {
     let bytes = sample_verify_shard(verified()).to_bytes();
     let version = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
     let mut w = Writer::new(*b"SHRD", version);
-    for (id, p) in raw_sections(&sample_verify_shard(verified())) {
+    let mut sections = raw_sections(&sample_verify_shard(verified()));
+    let at = sections.iter().position(|(id, _)| *id > 33).unwrap_or(sections.len());
+    sections.insert(at, (33, vec![0, 0, 0, 0]));
+    for (id, p) in sections {
         w.section(id, &p);
-        if id == 32 {
-            w.section(33, &[0, 0, 0, 0]);
-        }
     }
     let e = Shard::from_bytes(&w.finish()).unwrap_err();
     assert_eq!(e.kind, ErrorKind::UnknownSection, "{e}");

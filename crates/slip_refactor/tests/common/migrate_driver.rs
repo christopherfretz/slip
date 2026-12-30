@@ -475,8 +475,7 @@ pub fn run_inline_case_wraps(
     // reached through the link may be recorded at their real path (a module
     // image's source, WP-298 N-1).
     let mut readonly: Vec<String> = if has_dep {
-        let link =
-            pre_map.get("dep/@@dirlink").map(|t| String::from_utf8_lossy(t).into_owned());
+        let link = pre_map.get("dep/@@dirlink").map(|t| String::from_utf8_lossy(t).into_owned());
         std::iter::once("dep".to_owned()).chain(link.filter(|t| t.starts_with('/'))).collect()
     } else {
         Vec::new()

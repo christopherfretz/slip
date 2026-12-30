@@ -705,6 +705,7 @@ fn post_side(
                 imports: Vec::new(),
                 made: Vec::new(),
                 fixed: Vec::new(),
+                read_only_cuts: Vec::new(),
                 namespace_surplus: Vec::new(),
                 existing_use: slip_model::ExistingUse::default(),
                 token_homes: Vec::new(),
@@ -716,6 +717,7 @@ fn post_side(
                 || !off.kept.is_empty()
                 || !off.made.is_empty()
                 || !off.fixed.is_empty()
+                || !off.read_only_cuts.is_empty()
                 || !off.namespace_surplus.is_empty()
                 || !off.existing_use.is_empty()
                 || !off.nomination_witnesses.is_empty()
@@ -7885,7 +7887,7 @@ const ITEM9_FIXTURE_CODES: &[(&str, &str)] = &[
     ("collision-observer-moved", "mock-other-observer"),
     ("dep-opened-nested-existing-left", "hand-lists-unmoved-space"),
     ("file-entry-does-not-cover-external", "file-entry-does-not-cover-external"),
-    ("generated-existing-left", "produced-space-member-stays"),
+    ("generated-existing-left", "hand-lists-non-candidate"),
     ("guard-explicit-specialisation-friend-unlisted", "deliberately-wrong"),
     ("guard-friend-redeclared-in-moved-opening-unlisted", "deliberately-wrong"),
     ("guard-moved-template-listed-from-other-observer", "mock-other-observer"),

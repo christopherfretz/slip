@@ -7142,10 +7142,7 @@ impl Fixture {
             v.dedup();
             v
         };
-        let ownership = Ownership {
-            owned: resolve(owned_dirs),
-            readonly: resolve(readonly_dirs),
-        };
+        let ownership = Ownership { owned: resolve(owned_dirs), readonly: resolve(readonly_dirs) };
         let mut files_map = BTreeMap::new();
         for &(rel, src) in files {
             files_map.insert(format!("{root_str}/{rel}").into_bytes(), src.as_bytes().to_vec());
@@ -7290,7 +7287,7 @@ fn own_g_listed_readonly_is_s1() {
 }
 
 /// Design 195-Ka §11 A3: the `abi-breaking.h` shape, the generated header read-only: its root
-/// opening's units stay (`S1`) and are in `kept`, `ABIBreak.cpp`'s root opening is
+/// opening's units stay (`S1`, not in `kept`: `09` §4), `ABIBreak.cpp`'s root opening is
 /// `AllStayers` (unchanged), and `plan_unit` emits zero edits.
 #[test]
 fn own_g_generated_opening_units_are_s1() {
@@ -7323,8 +7320,8 @@ fn own_g_generated_opening_units_are_s1() {
     let k_verify = fx.key_named("legacy::VerifyDisableABIBreakingChecks");
     assert_eq!(own_g_reasons(&out, &k_disable), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(own_g_reasons(&out, &k_verify), Some(&[StayReason::S1Dependency][..]));
-    assert!(out.stay_set.kept.contains(&k_disable), "a stayer is exported in kept");
-    assert!(out.stay_set.kept.contains(&k_verify), "a stayer is exported in kept");
+    // `kept` leaves out what every observer sees as a unit of a read-only file.
+    assert!(!out.stay_set.kept.contains(&k_disable) && !out.stay_set.kept.contains(&k_verify));
 
     // `src/ABIBreak.cpp`'s opening is `AllStayers` (kept unchanged: only `Keep` claims, no edits).
     let plan = fx
@@ -7339,7 +7336,7 @@ fn own_g_generated_opening_units_are_s1() {
 }
 
 /// Design 195-Ka §11 A3: a generated, read-only fragment included inside an owned `--from`
-/// opening.
+/// opening: its unit stays (`S1`), so the opening holds only stayers and is not edited.
 #[test]
 fn own_g_generated_fragment_in_owned_block() {
     let fx = Fixture::build_with_ownership(
@@ -7360,14 +7357,17 @@ fn own_g_generated_fragment_in_owned_block() {
     let k = fx.key_named("legacy::frag_val");
     assert_eq!(
         own_g_reasons(&out, &k),
-        None,
-        "generated fragment inside owned block must move"
+        Some(&[StayReason::S1Dependency][..]),
+        "a unit of a read-only fragment inside an owned block must stay as S1"
     );
-    // `plan_unit` renames `namespace legacy` in `src/a.cpp` to `acme`.
     let plan = fx
         .plan_observer("src/a.cpp", &[], &out.basis, &out.parts_bytes)
         .expect("plan_unit succeeds");
-    assert_eq!(plan.edits.claims.len(), 1, "owned opening must be renamed: {:?}", plan.edits);
+    assert!(
+        plan.edits.claims.iter().all(|c| c.stance == slip_model::edits::Stance::Keep),
+        "the owned opening is not edited: {:?}",
+        plan.edits
+    );
     assert!(plan.pins.as_deref().unwrap_or(&[]).is_empty());
 }
 
@@ -7515,13 +7515,13 @@ fn own_g_probe_dual_declared_generated_and_owned_both_orders_is_s1() {
             Some(&[StayReason::S1Dependency][..]),
             "order {tag}: dual-declared entity must stay as S1"
         );
-        assert!(out.stay_set.kept.contains(&k), "order {tag}: must be exported in kept");
+        assert!(!out.stay_set.kept.contains(&k), "order {tag}: a read-only unit is not in kept");
     }
 }
 
 /// Variant probe (bug class): nested `namespace inner` inside a generated, read-only fragment
-/// included in an owned root opening; a TU-local `static` function in a read-only root
-/// opening stays (`S1`) and is exported in `local_kept`.
+/// included in an owned root opening, and a TU-local `static` function in a read-only root
+/// opening, stay (`S1`); `local_kept` leaves the latter out (`09` §4).
 #[test]
 fn own_g_probe_nested_generated_fragment_and_tu_local_generated_root() {
     let fx = Fixture::build_with_ownership(
@@ -7545,8 +7545,8 @@ fn own_g_probe_nested_generated_fragment_and_tu_local_generated_root() {
     let k_local = fx.key_named("legacy::gen_local");
     assert_eq!(
         own_g_reasons(&out, &k_nested),
-        None,
-        "nested namespace in generated fragment inside owned block must move"
+        Some(&[StayReason::S1Dependency][..]),
+        "nested namespace in a read-only fragment inside an owned block must stay as S1"
     );
     assert_eq!(
         own_g_reasons(&out, &k_local),
@@ -7554,10 +7554,10 @@ fn own_g_probe_nested_generated_fragment_and_tu_local_generated_root() {
         "TU-local entity in a read-only root opening must stay as S1"
     );
     assert!(
-        out.stay_set.local_kept.iter().any(|l| {
+        !out.stay_set.local_kept.iter().any(|l| {
             local_unit_key(&l.key, &l.file) == k_local && l.file == fx.path("gen/local_root.h")
         }),
-        "a TU-local stayer must be exported in local_kept"
+        "a TU-local unit of a read-only file is not in local_kept"
     );
 }
 
@@ -7611,8 +7611,8 @@ fn own_g_probe_sites_classifies_read_only_reference_file() {
 }
 
 /// WP-254 FR1 (MF2 / kills M9): the entity of a qualified TU-scope definition written directly
-/// in a generated, read-only file (no enclosing `--from` opening) stays (`S1`) and is in
-/// `kept`, while unrelated owned entities still move.
+/// in a generated, read-only file (no enclosing `--from` opening) stays (`S1`, and
+/// `S2`: no owned file defines it), while unrelated owned entities still move.
 #[test]
 fn own_g_generated_qualified_definition_at_tu_scope_is_s1() {
     let fx = Fixture::build_with_ownership(
@@ -7636,10 +7636,10 @@ fn own_g_generated_qualified_definition_at_tu_scope_is_s1() {
     let k_other = fx.key_named("legacy::other");
     assert_eq!(
         own_g_reasons(&out, &k_q),
-        Some(&[StayReason::S1Dependency][..]),
+        Some(&[StayReason::S1Dependency, StayReason::S2DeclaredOnly][..]),
         "qualified TU-scope def in a read-only file must stay as S1"
     );
-    assert!(out.stay_set.kept.contains(&k_q), "legacy::q must be exported in kept");
+    assert!(!out.stay_set.kept.contains(&k_q), "a read-only unit is not in kept");
     assert_eq!(own_g_reasons(&out, &k_other), None, "legacy::other must still move");
 }
 
@@ -7684,7 +7684,7 @@ fn own_g_non_unit_member_of_a_pinned_unit_is_exported() {
 
 /// Design 254r §7.1 (class A; round 2 WA-A, `254r-cxx/c01`): the whole qualified definition
 /// `int legacy::q() {…}` is spelled in the macro body of a generated, read-only file and
-/// expanded in owned code. `q` is `S1` and in `kept`; `mv` moves; the plan wraps `q` in
+/// expanded in owned code. `q` is `S1`; `mv` moves; the plan wraps `q` in
 /// `api.h`. The render and the verify verdict are `relocate_render`'s
 /// `own_g_readonly_macro_spelled_qualified_definition_is_s1`.
 #[test]
@@ -7709,7 +7709,7 @@ fn own_g_generated_macro_spelled_qualified_definition_is_s1() {
     let k_q = fx.key_named("legacy::q()");
     let k_mv = fx.key_named("legacy::mv()");
     assert_eq!(own_g_reasons(&out, &k_q), Some(&[StayReason::S1Dependency][..]));
-    assert!(out.stay_set.kept.contains(&k_q), "legacy::q() must be exported in kept");
+    assert!(!out.stay_set.kept.contains(&k_q), "a read-only unit is not in kept");
     assert_eq!(own_g_reasons(&out, &k_mv), None, "legacy::mv() must move");
     // `api.h`'s opening is `Mixed`: `q` stays, `mv` moves. Until WP-300 the map
     // renamed it whole, moving `q`'s declaration against its stay, and the

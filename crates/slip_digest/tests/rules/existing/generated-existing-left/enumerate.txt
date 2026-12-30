@@ -1,2 +1,2 @@
-differs: produced-space-member-stays acme is moved (m(acme) = legacy) and produced by relocate acme => :: modern, so enumerate lists none of its members (a package limit: it cannot know which stay); hand-written existing.txt lists acme::y() of generated gen.h, deliberately left behind in acme
--wide acme::y()
+differs: hand-lists-non-candidate hand-written existing.txt lists acme::y() of read-only gen.h: a dependency entity, which enumerate never lists
+-extra-key acme::y()

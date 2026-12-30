@@ -1,5 +1,5 @@
 spec: migrate §10
 spec: namespace-migration §11.1
-run: migrate survey --from legacy --to acme
+run: migrate survey --from legacy --to acme --unlisted-readonly
 state: survey
 owned: src

@@ -2623,7 +2623,8 @@ fn transform_version_1_is_refused() {
     }
     let mut w = Writer::new(*b"TRFM", 4);
     w.section(1, payload);
-    assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
+    // A version 2 payload ends where version 4 has `free_in`.
+    assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Truncated);
     let mut j = rename_request().to_json();
     set(&mut j, &["version"], Value::Int(1));
     assert_eq!(Transform::from_json(&j).unwrap_err().path, "version");
