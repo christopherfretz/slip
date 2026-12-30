@@ -293,7 +293,7 @@ fn wp973_a_callee_in_the_signature_of_a_template_that_stays_is_published() {
         let case = Case::with_policy(&format!("wp973-stays-{tag}"), policy, &files);
         let (code, out, ran) = case.run_beside(&compiler, "gnu++23", &options, "\"-c\"", &[]);
         assert_eq!(code, 0, "{}: {out}", ran.at);
-        let old: String = stays.lines().map(|line| format!("-{line}\n")).collect();
+        let old = stays.replace('\n', "\n-");
         let new = stays.replace('\n', "\n+");
         let call = format!("int main() {{ return {returned}; }}\n");
         let call = match call.replace("legacy::Tag", "acme::Tag") {
@@ -306,7 +306,7 @@ fn wp973_a_callee_in_the_signature_of_a_template_that_stays_is_published() {
              -namespace legacy {{\n+namespace acme {{\n \
              struct Tag {{ constexpr operator long() const {{ return 5; }} }};\n \
              template <class A> constexpr long conv(long v) {{ return v; }}\n\
-             {old}+}} namespace legacy {{ {new} }} namespace acme {{\n }}\n{call}"
+             -{old}\n+}} namespace legacy {{ {new} }} namespace acme {{\n }}\n{call}"
         );
         assert_eq!(ran.patch, patch, "{}", ran.at);
         moved(&ran, &compiler, "gnu++23", [result; 2]);
