@@ -292,3 +292,39 @@ five. The reason was `early name` in `FormatTokenLexer.cpp` and
 `UnwrappedLineParser.cpp`, and `use outside a function` in the other
 three. The sequence changes therefore remain unresolved by the
 effects model. This survey did not compare generated code.
+
+## Final revision
+
+The final unreviewed Kiln revision is `68fb505c34143edb477a5af31621955116597cc5`.
+The base is Slip's original pin `60cbf58e9be4cb9ad4a82b07219b06ce325ab222`,
+four commits earlier. Slip source stayed at
+`97592faf4dd4770f1376b76501fbe1a0dba4e119`. All runs used fresh stores
+and the same GNU C++23 commands on AArch64.
+
+### Single-unit parses
+
+All 16 previously refused units and all three controls parsed cleanly.
+The uninstrumented release binary produced one successful shard per
+command. Every standard error stream was empty.
+
+| Unit | Original group | Final exit | Final diagnostics |
+|---|---|---:|---:|
+| `clang/lib/AST/ParentMapContext.cpp` | Defined later | 0 | 0 |
+| `clang/lib/Interpreter/CodeCompletion.cpp` | Never defined | 0 | 0 |
+| `clang/lib/Interpreter/IncrementalParser.cpp` | Never defined | 0 | 0 |
+| `clang/lib/Interpreter/Interpreter.cpp` | Defined later | 0 | 0 |
+| `clang/lib/Interpreter/Value.cpp` | Never defined | 0 | 0 |
+| `clang/tools/clang-repl/ClangRepl.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CIndex.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CIndexCodeCompletion.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CIndexDiagnostic.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CXIndexDataConsumer.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CXLoadedDiagnostic.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CXSourceLocation.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/CXStoredDiagnostic.cpp` | Defined later | 0 | 0 |
+| `clang/tools/libclang/Indexing.cpp` | Defined later | 0 | 0 |
+| `clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp` | Defined later | 0 | 0 |
+| `clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp` | Never defined | 0 | 0 |
+| `clang/lib/AST/ASTContext.cpp` | Control | 0 | 0 |
+| `clang/lib/Basic/Diagnostic.cpp` | Control | 0 | 0 |
+| `clang/lib/Basic/SourceManager.cpp` | Control | 0 | 0 |
