@@ -2045,7 +2045,7 @@ Refusal         := word: RefusalWord, disproofs: list<(Text, Disproof)>
     `Unnameable/TemplateParameter`, `Unnameable/Unnamed`, `DeclaredLater`, `HiddenInOwnScope`,
     `Ambiguous`, `NoCandidate`, `Undecided/ReplayDisagrees`, `Undecided/View`,
     `Later/ClassMember`, `Later/UsingDecl`, `Later/Declarator`, `Later/Friend`, `Later/MemInit`,
-    `Later/ClosedDependentCall`.
+    `Later/ClosedDependentCall`, `Later/ScopedEnumerator`.
   - `SiteRole`: `Expr`, `Member`, `Type`, `Template`, `Nns`, `Base`, `MemInit`, `UsingDecl`,
     `UsingDirective`, `NamespaceAlias`, `Elaborated`, `SpecTarget`, `Concept`, `Designator`,
     `Redecl`, `Operator`, `UdSuffix`, `Label`.
@@ -2058,7 +2058,7 @@ Refusal         := word: RefusalWord, disproofs: list<(Text, Disproof)>
   - `AdlChange`: `Same`, `Ends`, `Starts`.
   - `SeveralScopes`: `NotComputed`.
   - `Glue`: `No`, `Yes`, `NotChecked`.
-  - `Disproof`: `FoundAnotherEntity`, `FoundNothing`, `Ambiguous`.
+  - `Disproof`: `FoundAnotherEntity`, `FoundNothing`, `Ambiguous`, `WrongKind`.
 - **A text** replaces the `replaced` innermost of the components written in front of the
   name, and writes `::` if it is `rooted` and then its components, each with `::` behind it.
 - **What is not stored.** An id of a declaration or of a name is local to one parse. So

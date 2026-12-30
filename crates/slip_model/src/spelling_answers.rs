@@ -68,6 +68,7 @@ words! {
         LaterFriend = "Later/Friend",
         LaterMemInit = "Later/MemInit",
         LaterClosedDependentCall = "Later/ClosedDependentCall",
+        LaterScopedEnumerator = "Later/ScopedEnumerator",
     }
     /// The syntactic role of the name.
     SiteRole {
@@ -138,6 +139,7 @@ words! {
         FoundAnotherEntity = "FoundAnotherEntity",
         FoundNothing = "FoundNothing",
         Ambiguous = "Ambiguous",
+        WrongKind = "WrongKind",
     }
 }
 
