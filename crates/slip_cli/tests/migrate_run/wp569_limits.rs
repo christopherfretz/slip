@@ -1,6 +1,7 @@
-//! The limits `spec/landed/migrate/WP-569.md` states, and what the site ladders
-//! make of the same programs. Each test pins what the run does today.
+//! The limits `spec/landed/migrate/WP-569.md` states: what the one pass and the site
+//! ladders make of the programs. Each test pins what the run does today.
 use super::equal_undecided::NOT_CLOSED;
+use super::wp567_member_qualifier::refused_whole;
 use super::*;
 
 pub(super) const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -8,51 +9,23 @@ pub(super) const DEP: &str = "#pragma once\nnamespace legacy {\n\
     #define DEPK() B::k()\n";
 pub(super) const LAMBDA: &str = "[] { return DEPK(); }()";
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
-const UNRELATED: &str = "namespace acme { int unrelated() { return 0; } }";
 const ELSEWHERE: &str = "namespace acme { int elsewhere() { return 0; } }";
 const THIRD: &str = "namespace acme { int third() { return 0; } }";
 
-/// What a run gives: the stop reason, the verdict and the changed lines.
+/// What a run with site ladders gives: the stop reason, the verdict and the changed lines.
 type Given = (String, String, Vec<String>);
 
 /// Why no comparison decides a reader that no edit reaches.
 pub(super) const NOT_REACHED: &str = "it reads no file that the image changes";
 
-fn run(tag: &str, files: &[(&str, &str)], options: &[&str]) -> Given {
-    run_and_pins(tag, files, options).0
-}
-
-/// What the run gives, and the pins of its first round.
-fn run_and_pins(tag: &str, files: &[(&str, &str)], options: &[&str]) -> (Given, Option<u64>) {
-    run_and_pins_at("c++20", tag, files, options)
-}
-
-/// [`run_and_pins`] at the C++ standard `standard`.
-fn run_and_pins_at(
-    standard: &str,
-    tag: &str,
-    files: &[(&str, &str)],
-    options: &[&str],
-) -> (Given, Option<u64>) {
-    let (given, summary) = run_and_summary_at(standard, tag, files, options);
-    (given, get_u64(&rounds_of(&summary)[0], "pins_added"))
-}
-
-/// What the run gives at the C++ standard `standard`, and its summary.
-fn run_and_summary_at(
-    standard: &str,
-    tag: &str,
-    files: &[(&str, &str)],
-    options: &[&str],
-) -> (Given, Value) {
+fn run(tag: &str, files: &[(&str, &str)]) -> (Given, Value) {
     let mut all = vec![("dep/dep.h", DEP)];
     all.extend(files);
     let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
     let tag = format!("wp569-limits-{tag}");
-    let root = test_root(&format!("wp343-{tag}"));
     let (patch, report, summary) =
-        wp343_run_in(&root, &tag, &all, &tus, false, None, options, standard, &|_, _| ());
+        wp343_run_image(&tag, &all, &tus, false, None, &LADDERS, &|_, _| ());
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
@@ -105,10 +78,15 @@ fn texts<'a>(files: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
     files.iter().map(|(path, text)| (*path, text.as_str())).collect()
 }
 
-/// Runs [`source`] beside another translation unit.
-fn beside(tag: &str, setup: &str, body: &str, options: &[&str]) -> Given {
-    run(tag, &[("a.cpp", &source(setup, body)), OTHER], options)
+/// The causes for which the one pass refuses [`source`] beside another translation unit,
+/// at the C++ standard `standard`. It writes nothing.
+fn refused(standard: &str, tag: &str, setup: &str, body: &str) -> Vec<String> {
+    let files = [("a.cpp", &*source(setup, body)), OTHER, ("dep/dep.h", DEP)];
+    refused_whole(&format!("wp569-limits-{tag}"), standard, &files, &[], None)
 }
+
+/// The cause at the name in the body of [`DEP`]'s macro `DEPK`, which no edit can write.
+const NAME: &str = "sema_undeclared_var_use dep/dep.h:5";
 
 fn gives(stop: &str, verdict: &str, lines: &[&str]) -> Given {
     (stop.to_owned(), verdict.to_owned(), lines.iter().map(|l| (*l).to_owned()).collect())
@@ -119,7 +97,7 @@ fn gives(stop: &str, verdict: &str, lines: &[&str]) -> Given {
 /// images speak against each, and `detail` says why no comparison decides them
 /// (WP-794).
 fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]) {
-    let (given, summary) = run_and_summary_at("c++20", tag, files, &LADDERS);
+    let (given, summary) = run(tag, files);
     assert_eq!(given, gives("reader_not_accepted", "no image", &[]), "{tag}");
     let listed = get_field(&summary, "not_accepted").unwrap();
     let Some(Value::Array(readers)) = get_field(listed, "readers") else {
@@ -137,15 +115,13 @@ fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]
     assert_eq!(names, unaccepted, "{tag}");
 }
 
-/// Without the site ladders a name in a class head keeps the class and all else
-/// moves. In them the rest of its file stays too.
+/// In the site ladders a name in a class head keeps the class, and the rest of its
+/// file stays too.
 #[test]
 fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
     let body = "struct alignas(DEPK()) A { int v; };";
-    let ordinary = beside("head-ordinary", "", body, &[]);
-    assert_eq!(ordinary, gives("refusal_free", "verified", &[UNRELATED, ELSEWHERE]));
-    let ladders = beside("head-ladders", "", body, &LADDERS);
-    assert_eq!(ladders, gives("refusal_free", "verified", &[ELSEWHERE]));
+    let (given, _) = run("head-ladders", &[("a.cpp", &source("", body)), OTHER]);
+    assert_eq!(given, gives("refusal_free", "verified", &[ELSEWHERE]));
 }
 
 /// In the site ladders an explicit instantiation of a function whose argument
@@ -177,145 +153,107 @@ fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
         if value == LAMBDA {
             withheld(tag, &files, NOT_REACHED, &["a.cpp", "b.cpp"]);
         } else {
-            let (stop, _, lines) = run(tag, &files, &LADDERS);
+            let ((stop, _, lines), _) = run(tag, &files);
             assert_eq!((stop.as_str(), lines), ("refusal_free", vec![THIRD.to_owned()]), "{tag}");
         }
     }
 }
 
-/// A lambda in the default of a template parameter or in a concept is
-/// `not_verified` once something uses the default or the concept, and verifies
-/// while nothing does. A generic lambda gives the same.
+/// A name that no edit can write, in a lambda in the default of a template parameter or in
+/// a concept: the one pass ends `conflicts` at the name, whether the default or the concept
+/// is used or not and whatever the kind of the lambda. With a use of the default the call
+/// is a cause too.
 #[test]
-fn wp569_a_use_not_the_kind_of_lambda_decides_the_verdict_of_a_default() {
+fn wp569_a_name_in_a_default_or_a_concept_is_refused_used_or_not() {
     let generic = "[](auto) { return DEPK(); }(0)";
     for (kind, lambda) in [("plain", LAMBDA), ("generic", generic)] {
         let default = format!("template <int N = {lambda}> int df() {{ return N; }}");
         let concept = format!("template <class T> concept C = {lambda} == 4;");
-        for (place, declaration, used) in [
-            ("default", &default, "int u() { return df<>(); }"),
-            ("concept", &concept, "int u() { return C<int> ? 1 : 0; }"),
+        let call = "sema_ovl_no_viable_function_in_call a.cpp:5";
+        for (place, declaration, used, causes) in [
+            ("default", &default, "int u() { return df<>(); }", &[call, NAME][..]),
+            ("concept", &concept, "int u() { return C<int> ? 1 : 0; }", &[NAME]),
         ] {
             let tag = format!("{place}-{kind}");
-            let unused = beside(&format!("{tag}-unused"), "", declaration, &[]);
-            assert_eq!(unused.1, "verified", "{tag}");
-            let used = beside(&format!("{tag}-used"), "", &format!("{declaration} {used}"), &[]);
-            assert_eq!(used.1, "not_verified", "{tag}");
+            let unused = refused("c++20", &format!("{tag}-unused"), "", declaration);
+            assert_eq!(unused, [NAME], "{tag}");
+            let body = format!("{declaration} {used}");
+            assert_eq!(refused("c++20", &format!("{tag}-used"), "", &body), causes, "{tag}");
         }
     }
 }
 
 const ENUMERATION: &str = "template <int N> struct Q { enum class E { ea = 4 }; };";
 
-/// A refused name inside a `using enum` declaration in a class or a block pins
-/// its holder, and all else moves. At namespace scope it does not
-/// ([`wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide`]).
+/// A name that no edit can write, inside a `using enum` declaration in a class or a block:
+/// the one pass ends `conflicts`, as at namespace scope
+/// ([`wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide_are_refused`]).
 #[test]
-fn wp569_a_name_in_a_using_enum_in_a_class_or_a_block_pins_its_holder() {
-    for (tag, body) in [
-        ("using-enum-class", "struct K { using enum Q<DEPK()>::E; };"),
-        ("using-enum-block", "int f() { using enum Q<DEPK()>::E; return static_cast<int>(ea); }"),
-    ] {
-        let kept = beside(tag, ENUMERATION, body, &[]);
-        assert_eq!(kept, gives("refusal_free", "verified", &[UNRELATED, ELSEWHERE]), "{tag}");
-    }
+fn wp569_a_name_in_a_using_enum_in_a_class_or_a_block_is_refused() {
+    let class = "struct K { using enum Q<DEPK()>::E; };";
+    assert_eq!(refused("c++20", "using-enum-class", ENUMERATION, class), [NAME]);
+    let block = "int f() { using enum Q<DEPK()>::E; return static_cast<int>(ea); }";
+    let causes = ["sema_undeclared_var_use a.cpp:5", NAME];
+    assert_eq!(refused("c++20", "using-enum-block", ENUMERATION, block), causes);
 }
 
-/// `migrate run` over [`source`] ends with exit 1, no patch and an error that has
-/// `error` in it.
-fn stops(tag: &str, setup: &str, body: &str, error: &str) {
-    let root = test_root(&format!("wp569-limits-{tag}"));
-    let (src, patch) = (root.join("src"), root.join("final.patch"));
-    let dep = src.join("dep");
-    fs::create_dir_all(&dep).unwrap();
-    fs::write(dep.join("dep.h"), DEP).unwrap();
-    fs::write(src.join("a.cpp"), source(setup, body)).unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    let store = root.join("store");
-    for (flag, path) in [
-        ("--db", &cdb),
-        ("--owned", &src),
-        ("--readonly", &dep),
-        ("--store", &store),
-        ("--patch", &patch),
-        ("--relative-to", &src),
-    ] {
-        args.extend([flag.into(), path.into()]);
-    }
-    let (code, _, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 1, "{tag}: {err}");
-    assert!(err.contains("unit_unknown") && err.contains(error), "{tag}: {err}");
-    let text = fs::read_to_string(&patch).unwrap_or_default();
-    assert_eq!(text, "", "{tag}");
-}
-
-/// Without the site ladders:
-/// - a refused name inside a `using enum` declaration at namespace scope gives no
-///   pin, and the run ends without an image, in a lambda or not;
-/// - a lambda with a refused name in a parameter's type of a deduction guide
-///   that is no template keeps the guide, and the run is `not_verified` where the
-///   name alone verifies;
-/// - a lambda there in a guide template stops the run, with a refused name or
-///   without one.
+/// - A name that no edit can write inside a `using enum` declaration at namespace scope,
+///   or in a parameter's type of a deduction guide that is no template: the one pass ends
+///   `conflicts` at the name, in a lambda or not. Where the lambda is, its value is no
+///   constant either.
+/// - A lambda there in a guide template: the unit cannot be planned (`unit_unknown`), with
+///   such a name or without one, and the one pass ends `conflicts` for that.
 #[test]
-fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide() {
-    for (tag, name) in [("using-enum-plain", "DEPK()"), ("using-enum-lambda", LAMBDA)] {
-        let a = source(ENUMERATION, &format!("using enum Q<{name}>::E;"));
-        let (run, pins) = run_and_pins(tag, &[("a.cpp", &a), OTHER], &[]);
-        assert_eq!(run, gives("verify_rejected", "no image", &[]), "{tag}");
-        assert_eq!(pins, Some(0), "{tag}");
+fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide_are_refused() {
+    let causes = ["sema_cce_not_implicitly_convertible a.cpp:5", NAME];
+    for (tag, name, causes) in
+        [("using-enum-plain", "DEPK()", &causes[1..]), ("using-enum-lambda", LAMBDA, &causes)]
+    {
+        let body = format!("using enum Q<{name}>::E;");
+        assert_eq!(refused("c++20", tag, ENUMERATION, &body), causes, "{tag}");
     }
     let argument = "template <int> struct Arg {};";
     let class = "template <class T> struct Dg { Dg(T *, int) {} };";
-    for (tag, name, verdict) in
-        [("guide-plain", "DEPK()", "verified"), ("guide-lambda", LAMBDA, "not_verified")]
+    for (tag, name, causes) in
+        [("guide-plain", "DEPK()", &causes[1..]), ("guide-lambda", LAMBDA, &causes)]
     {
         let guide = format!("{class} Dg(Arg<{name}>) -> Dg<int>;");
-        let run = beside(tag, argument, &guide, &[]);
-        assert_eq!(run, gives("refusal_free", verdict, &[UNRELATED, ELSEWHERE]), "{tag}");
+        assert_eq!(refused("c++20", tag, argument, &guide), causes, "{tag}");
     }
     for (tag, lambda) in
         [("guide-template", LAMBDA), ("guide-template-no-name", "[] { return 4; }()")]
     {
         let guide = format!("{class} template <class T> Dg(T *, Arg<{lambda}>) -> Dg<T>;");
-        stops(
-            tag,
-            argument,
-            &guide,
-            "ownership_unkeyed: made entity legacy::<deduction guide for Dg>",
-        );
+        let root = test_root(&format!("wp569-limits-{tag}"));
+        let files = [("a.cpp", &*source(argument, &guide)), OTHER, ("dep/dep.h", DEP)];
+        let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "b.cpp"], None, &[]);
+        assert_eq!(code, 1, "{tag}: {said}");
+        let error = "unit_unknown: ownership_unkeyed: made entity legacy::<deduction guide for Dg>";
+        assert!(said.contains(error), "{tag}: {said}");
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("conflicts"), "{tag}: {said}");
+        assert!(!root.join("final.patch").exists(), "{tag}: {said}");
     }
 }
 
-/// A use through a namespace-scope `using enum E;` stopped the ordinary run with
-/// `unit_unknown` until WP-580, which no longer pins the name the `using enum`
-/// introduces. A use from inside, in the same opening or in another, moves with
-/// the enumeration. So does one from outside (`legacy::a`), which is respelled. Until
-/// Kiln's WP-5578 gave the owner of that name it was held, and the enumeration and
-/// the `using enum` stayed with it.
+/// A KNOWN LIMIT, not a wanted result: a move lost. A use through a namespace-scope
+/// `using enum E;`, from inside `legacy`, in the same opening or in another, or from outside
+/// (`legacy::a`), has a right image in which everything moves. The outcome digest of the
+/// unit is unknown ("no key says whether `legacy::E` moves"), so the one pass ends
+/// `conflicts` at no place.
 #[test]
-fn wp569_a_use_through_a_using_enum_at_namespace_scope_does_not_stop_the_run() {
+fn wp569_known_limit_a_use_through_a_using_enum_at_namespace_scope_is_refused() {
     let scoped = "enum class E { a = 4 }; using enum E;";
     let inside = "int g() { return static_cast<int>(a); }";
     let outside = "}\nint g() { return static_cast<int>(legacy::a); }\nnamespace legacy {";
-    let same = format!("namespace acme {{ {scoped} {inside} }}");
-    let first = format!("namespace acme {{ {scoped} }}");
-    let used = "int g() { return static_cast<int>(acme::a); }";
-    let second = format!("namespace acme {{ {inside} }}");
     let reopened = format!("}}\n// apart\n// apart\nnamespace legacy {{ {inside}");
-    for (tag, user, moved) in [
-        ("use-outside", outside, vec![first.as_str(), used, "namespace acme { }"]),
-        ("use-inside", inside, vec![same.as_str()]),
-        ("use-inside-reopened", &reopened, vec![&first, &second]),
-    ] {
-        let a = source("", &format!("{scoped} {user}"));
-        let lines = [&moved[..], &[UNRELATED, ELSEWHERE]].concat();
+    for (tag, user) in
+        [("use-outside", outside), ("use-inside", inside), ("use-inside-reopened", &reopened)]
+    {
         for standard in ["c++20", "c++23"] {
             let tag = format!("{tag}-{standard}");
-            let (run, pins) = run_and_pins_at(standard, &tag, &[("a.cpp", &a), OTHER], &[]);
-            assert_eq!(run, gives("refusal_free", "verified", &lines), "{tag}");
-            assert_eq!(pins, Some(0), "{tag}");
+            let causes = refused(standard, &tag, "", &format!("{scoped} {user}"));
+            assert_eq!(causes, ["digest_unknown"], "{tag}");
         }
     }
 }

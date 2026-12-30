@@ -48,6 +48,9 @@ entry in the compilation database leaves the target's plan open-world.
 The premise changes verify's comparison and its outcome tier, and one rule of
 the fold: S2 for class allocation functions (§4.3 step 3). Raw facts, every
 other rule of the fold and the edits are the same in both worlds.
+A `slip migrate run` with `--outcome-digest only` differs in more: it publishes what the
+units of the database agree on, also where that image does not link against a provider
+outside it ([WP-1018](landed/migrate/WP-1018.md) §1).
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -4374,10 +4377,11 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   extension 34) instead of freezing the observer. In a bringer holder the
   next round walks every name as WP-398 did: a route dead at a bringer
   kills the anchor. So, in order: (a) the call is spelled as before WP-264
-  and the bringer moves (`wp264_resident_candidate_spelled_after_verify`);
+  and the bringer moves (`wp264_resident_candidate_is_spelled`);
   (b) only if that spelling is refused (a pasted call, `crossing`) does
-  the refusal pin the bringer (WP-398's pin), and the bringer stays
-  (`wp264_resident_pasted_call_pins_its_bringer`). The set only grows, and
+  the refusal pin the bringer (WP-398's pin), and the bringer stays; a run
+  of one pass pins nothing and writes nothing there
+  (`wp264_resident_pasted_call_is_refused`). The set only grows, and
   the input is verify's finding plus Kiln's recorded routes: Slip decides
   no lookup.
   A mover the bringer's new namespace holds was a candidate before too, and

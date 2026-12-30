@@ -10,7 +10,7 @@ use super::*;
 /// with out-of-line `detail::...` function and operator definitions whose
 /// declarations stay while `legacy::detail` has movers only in another TU
 /// (`PairGuarded`). Post-image compiles cleanly under `clang++` and passes
-/// strict `slip verify` with zero pins.
+/// strict `slip verify`.
 #[test]
 fn pair_presence_slow_dynamic_apint_declarators_compile_and_verify() {
     let dep = "\
@@ -56,7 +56,6 @@ int other_mover() { return 42; }
     );
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(patch.contains("using namespace legacy; using namespace ::acme;"), "{patch}");
     assert!(
         patch.contains("namespace acme { namespace detail { } } using namespace ::acme::detail;"),
@@ -105,12 +104,11 @@ int other_mover() { return 2; }
 }
 }
 ";
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report) = wp343_run(
         "pair-presence-non-declarator",
         &[("dep/slow.h", dep), ("m.cpp", m_cpp), ("other.cpp", other_cpp)],
         &["m.cpp", "other.cpp"],
     );
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(patch.contains("using namespace legacy; using namespace ::acme;"), "{patch}");
     assert!(
         patch.contains("namespace acme { namespace detail { } } using namespace ::acme::detail;"),
@@ -156,12 +154,11 @@ namespace b { int moved_in_b() { return 3; } }
 }
 }
 ";
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report) = wp343_run(
         "pair-presence-nested",
         &[("dep/nested.h", dep), ("m.cpp", m_cpp), ("other.cpp", other_cpp)],
         &["m.cpp", "other.cpp"],
     );
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(
         patch.contains(
             "+  return mover_root() + ::legacy::a::in_a() + ::legacy::a::b::in_b() + ::legacy::a::c::in_c() + ::legacy::a::b::in_b();"
@@ -197,12 +194,11 @@ using namespace detail;
 int use_written() { return mover() + detail::v1::stays() + v1::stays(); }
 ";
     let other_below = "namespace legacy { namespace detail { int other_mover() { return 2; } } }\n";
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report) = wp343_run(
         "pair-presence-inline-below-written",
         &[("dep/inline.h", dep_below), ("m.cpp", m_written), ("other.cpp", other_below)],
         &["m.cpp", "other.cpp"],
     );
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(patch.contains("::legacy::detail::v1::stays()"), "{patch}");
     wp343_verified("pair-presence-inline-below-written", &report, &patch);
 
@@ -216,23 +212,12 @@ using namespace legacy;
 using namespace detail;
 int use_omitted() { return mover() + detail::stays(); }
 ";
-    let (patch, report, summary) = wp343_run_edited(
+    let causes = wp343_refused(
         "pair-presence-inline-below-omitted",
         &[("dep/inline.h", dep_below), ("m.cpp", m_omitted), ("other.cpp", other_below)],
         &["m.cpp", "other.cpp"],
-        false,
     );
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let m_unit = unit(&summary, "/m.cpp");
-    assert_eq!(get_field(m_unit, "frozen"), Some(&Value::Bool(true)), "{m_unit:?}");
-    assert_eq!(get_field(m_unit, "edited"), Some(&Value::Bool(false)), "{m_unit:?}");
-    let other_unit = unit(&summary, "/other.cpp");
-    assert_eq!(get_field(other_unit, "frozen"), Some(&Value::Bool(false)), "{other_unit:?}");
-    assert_eq!(get_field(other_unit, "edited"), Some(&Value::Bool(true)), "{other_unit:?}");
-    assert!(!patch.contains("m.cpp"), "frozen m.cpp must not be edited:\n{patch}");
-    assert!(patch.contains("other.cpp"), "unrelated other.cpp should still move:\n{patch}");
-    wp343_verified("pair-presence-inline-below-omitted", &report, &patch);
+    assert_eq!(causes, ["map_failed"]);
 
     // (3) Inline above nominee (`legacy::inline v1::sub`) with unguarded `Pair`.
     let dep_above = "\
@@ -259,12 +244,11 @@ using namespace legacy;
 using namespace v1::sub;
 int use_above() { return mover() + moved_sub() + v1::sub::stays(); }
 ";
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report) = wp343_run(
         "pair-presence-inline-above",
         &[("dep/inline_above.h", dep_above), ("m.cpp", m_above)],
         &["m.cpp"],
     );
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(patch.contains("::legacy::v1::sub::stays()"), "{patch}");
     wp343_verified("pair-presence-inline-above", &report, &patch);
 }
@@ -296,7 +280,6 @@ int use_macro() { return CALL_DETAIL() + mover(); }
         &["m.cpp", "other.cpp"],
     );
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(patch.contains("#define CALL_DETAIL() ::legacy::detail::stays()"), "{patch}");
     wp343_verified("pair-presence-macro-body", &report, &patch);
 }
@@ -324,12 +307,11 @@ using namespace legacy;
 using namespace detail;
 int use_unguarded() { return mover() + moved_here() + detail::stays(); }
 ";
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report) = wp343_run(
         "pair-presence-unguarded",
         &[("dep/unguarded.h", dep), ("m.cpp", m_unguarded)],
         &["m.cpp"],
     );
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(
         patch.contains("using namespace ::legacy::detail; using namespace ::acme::detail;"),
         "{patch}"
@@ -354,12 +336,11 @@ using namespace legacy::alias;
 int use_aliased() { return mover() + detail::stays(); }
 ";
     let other_alias = "namespace legacy { namespace detail { int other_mover() { return 3; } } }\n";
-    let (patch, report, summary) = wp343_run_summary(
+    let (patch, report) = wp343_run(
         "pair-presence-aliased",
         &[("dep/alias.h", dep_alias), ("m.cpp", m_alias), ("other.cpp", other_alias)],
         &["m.cpp", "other.cpp"],
     );
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     assert!(
         patch.contains("namespace acme { namespace detail { } } using namespace ::acme::detail;"),
         "{patch}"

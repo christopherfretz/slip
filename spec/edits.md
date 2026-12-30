@@ -687,6 +687,9 @@ post-image continues to link against the unseen provider. How they are found is
 These pins are a real limit, not a gap (WP-264): a type that enters the mangled name of a
 declaration whose provider is outside the observed world stays; the remedy is to observe the
 provider's translation units or to make the declaring header read-only, not a Slip change.
+A `slip migrate run` with `--outcome-digest only` does not refuse here. It publishes the image,
+whose units may then not link against a provider outside the database
+([WP-1018](landed/migrate/WP-1018.md) §1).
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 

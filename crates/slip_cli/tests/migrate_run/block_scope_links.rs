@@ -15,8 +15,8 @@ int k() { return legacy::h(); }
 ";
 const DEFINITION: &str = "namespace legacy { int g() { return 1; } }\n";
 
-/// The ordinary run, the site ladders and the engine.
-const MODES: [&[&str]; 3] = [&[], &["--site-ladders"], &["--judged-control"]];
+/// The site ladders and the engine.
+const MODES: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
 
 #[test]
 fn a_body_that_declares_a_function_that_stays_does_not_move() {
@@ -89,7 +89,7 @@ int main() { return legacy::f(); }
             let tag = format!("block-scope-unheld-{mode}-{standard}");
             let summary = run_that_stops(&test_root(&tag), main, "", &[], options, standard);
             // The judged run goes on without the file, and lists it (WP-992).
-            let end = if mode == 2 { ("conflicts", Some(1)) } else { ("fold_error", None) };
+            let end = if mode == 1 { ("conflicts", Some(1)) } else { ("fold_error", None) };
             assert_eq!(get_str(&summary, "stop_reason"), Some(end.0), "{tag}");
             assert_eq!(get_u64(&summary, "plan_gaps"), end.1, "{tag}");
         }

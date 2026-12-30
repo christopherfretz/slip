@@ -4,14 +4,9 @@
 //! generated `IntrinsicImpl.inc`, whose definitions are written at file scope
 //! through that directive (`Intrinsic::ID Intrinsic::getIntrinsicForClangBuiltin(...)`,
 //! `AttributeList Intrinsic::getAttributes(...)`). The per-target intrinsic
-//! enumerations are declared in generated headers, so they stay (S1g), and the
-//! run pins the definitions the generated bodies name them from. Once those
-//! stay, the pair `using namespace ::acme;` would make `Intrinsic` at file scope
-//! find `legacy::Intrinsic` and `acme::Intrinsic` (the movers' side the block
-//! plan writes), so P0 respelled the definitions' names from the root: refused
-//! `rebuilt`, with no pin that could cure it, and the run stopped `pin_none`.
-//! The pair is not written instead, as WP-351 does for a declarator Kiln does
-//! not certify through a pair.
+//! enumerations are declared in generated headers, so they stay (S1g), while the
+//! owned ones move: the generated text, which no edit may touch, names both through
+//! `Intrinsic::`.
 use super::*;
 
 /// The owned part of `legacy::Intrinsic`: the `ID` type, the target-independent
@@ -38,57 +33,27 @@ const A: &str = "#include \"own.h\"\nusing namespace legacy;\n\
     #define GET_FOR_BUILTIN\n#include \"gen/IntrinsicImpl.inc\"\n#undef GET_FOR_BUILTIN\n\
     int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
 
-/// A round's `sites_by_reason` (or `pin_none_by_reason`) count.
-fn round_count(summary: &Value, round: usize, field: &str, reason: &str) -> u64 {
-    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
-    get_field(&rounds[round - 1], field).and_then(|s| get_u64(s, reason)).unwrap_or(0)
-}
-
-/// Rounds 1 and 2 pin what the generated text names and cannot respell (the
-/// definition and `ID`, then the enumeration its body names), each refusal with a
-/// pin. Round 2's file-scope names through the pair are not refused: the pair is
-/// not written, so `Intrinsic` finds `legacy::Intrinsic` alone and the generated
-/// text stays as the build writes it. Round 3 is refusal-free; Clang accepts the
-/// image and verify reports only the unpaired directive's nomination.
+/// The generated definition writes `Intrinsic::ID` and `Intrinsic::abs`, which move, and
+/// `Intrinsic::t_add`, which stays: no directive of the includer makes `Intrinsic` find
+/// all three, so nothing is written, and the run names both generated lines.
 #[test]
-fn wp379_rebuilt_definition_through_a_pair_unpairs_it() {
-    let (patch, report, summary) = wp343_run_rebuilt(
-        "wp379-impl",
-        &[
-            ("own.h", OWN),
-            ("gen/IntrinsicsT.h", TARGET),
-            ("gen/IntrinsicImpl.inc", IMPL),
-            ("a.cpp", A),
-        ],
-        &["a.cpp"],
-        true,
-        Some("gen"),
+fn wp379_rebuilt_definition_that_names_both_sides_is_refused() {
+    let root = test_root("wp379-impl");
+    let files = [
+        ("own.h", OWN),
+        ("gen/IntrinsicsT.h", TARGET),
+        ("gen/IntrinsicImpl.inc", IMPL),
+        ("a.cpp", A),
+    ];
+    let rounds = root.join("rounds");
+    let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let ended = wp343_migrate(&root, "c++20", &files, &["a.cpp"], Some("gen"), &options);
+    let causes = causes_of(&root, &ended);
+    assert_eq!(
+        causes,
+        [
+            "sema_no_member gen/IntrinsicImpl.inc:3",
+            "sema_typename_nested_not_found gen/IntrinsicImpl.inc:2",
+        ]
     );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(3), "{summary:?}");
-    // Round 1: the definition's three names, each pinning a mover it names.
-    assert_eq!(round_count(&summary, 1, "sites_by_reason", "rebuilt"), 3, "{summary:?}");
-    // Round 2: only `Intrinsic::abs` in the body (its enumeration moves); the
-    // definition's file-scope names are no longer refused with no pin.
-    assert_eq!(round_count(&summary, 2, "sites_by_reason", "rebuilt"), 1, "{summary:?}");
-    for round in 1..=3 {
-        assert_eq!(
-            round_count(&summary, round, "pin_none_by_reason", "rebuilt"),
-            0,
-            "round {round}: {summary:?}"
-        );
-    }
-    // The generated files are not edited; the directive is kept, not paired, and
-    // the mover the includer names through it is written from the root.
-    assert!(!patch.contains("--- gen/"), "{patch}");
-    assert!(!patch.contains("using namespace ::acme;"), "{patch}");
-    assert!(patch.contains("\n using namespace legacy;\n"), "{patch}");
-    assert!(patch.contains("\n+int user() { return ::acme::owned_fn() + "), "{patch}");
-    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
-    else {
-        panic!("{report:?}")
-    };
-    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
-    assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
 }

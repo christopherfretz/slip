@@ -12,7 +12,13 @@ struct RunOutcome {
     patch: String,
 }
 
-fn run_s2_case(tag: &str, files: &[(&str, &str)], cdb_units: &[&str]) -> RunOutcome {
+/// The one pass, unless `options` has [`ORDINARY`].
+fn run_s2_case(
+    tag: &str,
+    files: &[(&str, &str)],
+    cdb_units: &[&str],
+    options: &[&str],
+) -> RunOutcome {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -40,6 +46,7 @@ fn run_s2_case(tag: &str, files: &[(&str, &str)], cdb_units: &[&str]) -> RunOutc
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    args.extend(one_pass(options));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
@@ -48,6 +55,7 @@ fn run_s2_case(tag: &str, files: &[(&str, &str)], cdb_units: &[&str]) -> RunOutc
         panic!("{tag}: rounds: {summary:?}");
     };
     let pins = (1..=rounds.len())
+        .filter(|_| options.contains(&ORDINARY))
         .map(|n| fs::read_to_string(root.join(format!("store/pins-explain.{n}"))).unwrap())
         .collect();
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -288,6 +296,7 @@ fn s2_linkage_bitmask_unseen_provider_pins_enum_and_links() {
         tag,
         &[("bm.h", BITMASK_HEADER), ("fp.h", FP_HEADER), ("m.cpp", FP_CLIENT)],
         &["m.cpp"],
+        &[ORDINARY],
     );
     assert!(has_linkage_pin(&out.pins, "legacy::FPClassTest"), "{tag}: {:?}", out.pins);
     assert!(
@@ -314,8 +323,8 @@ fn s2_linkage_defined_provider_in_closed_world_moves_both_and_links() {
             ("provider.cpp", FP_PROVIDER),
         ],
         &["m.cpp", "provider.cpp"],
+        &[],
     );
-    assert!(!has_linkage_pin(&out.pins, ""), "{tag}: unexpected pin: {:?}", out.pins);
     assert!(out.patch.contains("acme::fneg"), "{tag}: fneg should move:\n{}", out.patch);
     assert!(
         out.patch.contains("using ::acme::BitmaskEnumDetail::operator|;"),
@@ -350,7 +359,7 @@ namespace legacy {
 int handle(ModeAlias m) { return m == Mode::A ? 7 : 0; }
 }
 ";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
+    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[ORDINARY]);
     assert!(has_linkage_pin(&out.pins, "legacy::Mode"), "{tag}: {:?}", out.pins);
     assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
@@ -383,7 +392,7 @@ namespace legacy {
 int Box::put(Tag t) const { return t.v; }
 }
 ";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
+    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[ORDINARY]);
     assert!(has_linkage_pin(&out.pins, "legacy::Tag"), "{tag}: {:?}", out.pins);
     assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
@@ -414,7 +423,7 @@ namespace legacy {
 template <> int score<Key>(Key k) { return k.v; }
 }
 ";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
+    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[ORDINARY]);
     assert!(has_linkage_pin(&out.pins, "legacy::Key"), "{tag}: {:?}", out.pins);
     assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
@@ -440,8 +449,7 @@ int main() { return legacy::check_code(legacy::Code::Ok); }
 #include \"h.h\"
 extern \"C\" int check_code(legacy::Code c) { return static_cast<int>(c); }
 ";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(!has_linkage_pin(&out.pins, ""), "{tag}: unexpected pin: {:?}", out.pins);
+    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[]);
     assert!(out.patch.contains("acme::Code::Ok"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     let report = run_verify_report(tag, &out);
@@ -473,8 +481,7 @@ namespace legacy {
 int unseen_plain(int x) { return x; }
 }
 ";
-    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(!has_linkage_pin(&out.pins, ""), "{tag}: unexpected pin: {:?}", out.pins);
+    let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"], &[]);
     assert!(out.patch.contains("acme::Movable"), "{tag}:\n{}", out.patch);
     assert!(out.patch.contains("acme::use_m"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
