@@ -228,7 +228,8 @@ fn wp982_beside_a_text_of_a_name_the_line_is_needed() {
         "struct T {};\nint name() { report(who<T>()); return 0; }\nint run()",
     );
     let one = CHECKS.replace("return 0;", "report(__PRETTY_FUNCTION__); return 0;");
-    for (tag, main, named) in [("two-rows", two, None), ("one-row", one, Some(ROW))] {
+    let who = "who<legacy::proj::T>()";
+    for (tag, main, named) in [("two-rows", two, who), ("one-row", one, ROW)] {
         for standard in STANDARDS {
             for mode in MODES {
                 let mut run = Run { tag, dep: &dep, main: &main, policy: "", more: &[] };
@@ -245,7 +246,7 @@ fn wp982_beside_a_text_of_a_name_the_line_is_needed() {
                 assert_eq!(spelled(&ended), ([1, 1], vec![["m.cpp", ROW, "m.cpp"]]));
                 let (counts, rows) = told(&ended, "waived_name_text");
                 assert_eq!((counts, rows.len()), ([1, 1], 1));
-                assert_eq!(rows[0][1], named.unwrap_or(rows[0][1]));
+                assert_eq!(rows[0][1], named);
             }
         }
     }
@@ -309,10 +310,119 @@ fn wp982_known_limit_a_program_that_reads_its_stringized_text() {
         let ended = compared.run(standard, &FIRST);
         assert_eq!(items(&ended), [["proof", "compiled"]], "{}", ended.out);
         // Verify accepts this one, and the compiler finds that a string differs alone. So
-        // it is published without the rule, and the list of that comparison tells the text.
+        // it is published without the rule, and is in the list all the same (§2).
         let ended = called.run(standard, &FIRST);
         published(&ended, &clang(), standard, [0, 1]);
-        assert_eq!(spelled(&ended).0, [0, 0], "{}", ended.out);
+        assert_eq!(spelled(&ended), ([1, 1], row.clone()), "{}", ended.out);
         assert!(ended.out.contains("accepted 1 changed text(s) "), "{}", ended.out);
     }
+}
+
+/// §2: the list has every reader in which such a text changed, whatever accepted it, and
+/// the first line counts the same.
+#[test]
+fn wp982_every_accepted_reader_with_a_changed_text_is_told() {
+    let unit = |ty: &str, run: &str| {
+        format!(
+            "#include \"dep/dep.h\"\nnamespace legacy {{ struct {ty} {{ int n; }};\n\
+             int {run}() {{ report(STR(legacy::{ty})); return 0; }} }}\n"
+        )
+    };
+    let dep = "#pragma once\n#define STR(x) (sizeof(x) ? #x : \"\")\n\
+               inline void report(const char *) {}\n";
+    let main = format!("{}int main() {{ return legacy::one(); }}\n", unit("T1", "one"));
+    let more = [("n.cpp", &*unit("T2", "two"))];
+    let program = Run { tag: "two-units", dep, main: &main, policy: "", more: &more };
+    for standard in STANDARDS {
+        for mode in MODES {
+            let ended = program.run(standard, mode);
+            assert_eq!(ended.code, 0, "{}", ended.out);
+            let rows =
+                vec![["m.cpp", "legacy::one()", "m.cpp"], ["n.cpp", "legacy::two()", "n.cpp"]];
+            // The readers come in the order of their ids, which hold paths.
+            let (counts, mut of) = spelled(&ended);
+            of.sort_unstable();
+            assert_eq!((counts, of), ([2, 2], rows), "{}", ended.out);
+            let first = first_line(&ended);
+            assert!(first.contains(", spelled_text 2 readers / 2 rows"), "{first}");
+        }
+    }
+}
+
+const WHO: &str = "#pragma once
+#define STR(x) (sizeof(x) ? #x : \"\")
+inline int is_new(const char *s) { return s[0] == 'a'; }
+inline void report(const char *) {}
+template <class T> const char *who() { return __PRETTY_FUNCTION__; }\n";
+
+/// §1: an open world bars a reader that verify accepts too, from the rule and from the
+/// line. With `first` the compiler accepts the spelled text of such a one without either,
+/// as it did before this rule.
+#[test]
+fn wp982_an_open_world_bars_a_reader_that_verify_accepts() {
+    let text = reads("is_new(STR(legacy::T))");
+    let text = Run { tag: "open-text", dep: WHO, main: &text, policy: "", more: &[] };
+    let name = reads("(report(who<legacy::T>()), 0)");
+    let name = Run { tag: "open-name", main: &name, policy: LINE, ..text };
+    let different = ["proof", "digest_different"];
+    for standard in STANDARDS {
+        for mode in MODES {
+            // The closed world is what each of them lacks.
+            published(&text.run(standard, mode), &clang(), standard, [0, 1]);
+            published(&name.run(standard, mode), &clang(), standard, [0, 0]);
+
+            let open = [mode, &[OPEN_WORLD]].concat();
+            let ended = text.run(standard, &open);
+            assert!(get_field(&ended.ran.summary, "accepted_spelled_text").is_none());
+            assert!(!first_line(&ended).contains("spelled_text"), "{}", ended.out);
+            if mode == FIRST {
+                published(&ended, &clang(), standard, [0, 1]);
+                assert!(ended.out.contains("accepted 1 changed text(s) "), "{}", ended.out);
+            } else {
+                assert_eq!(items(&ended), [different], "{}", ended.out);
+            }
+            let ended = name.run(standard, &open);
+            let wanted = if mode == FIRST { ["proof", "compiled"] } else { different };
+            assert_eq!(items(&ended), [wanted], "{}", ended.out);
+            assert!(get_field(&ended.ran.summary, "waived_name_text").is_none(), "{}", ended.out);
+        }
+    }
+}
+
+/// One reader is accepted by the rule and another by the line: the image is published, and
+/// each is counted where it belongs.
+#[test]
+fn wp982_the_rule_and_the_line_accept_one_reader_each() {
+    let types = "#pragma once\nnamespace legacy { struct T { int n; }; }\n";
+    let main = "#include \"dep/dep.h\"\n#include \"t.h\"
+namespace legacy { int names(); int texts() { report(STR(legacy::T)); return 0; } }
+int main() { return legacy::texts() + legacy::names(); }\n";
+    let names = "#include \"dep/dep.h\"\n#include \"t.h\"
+namespace legacy { int names() { report(who<T>()); return 0; } }\n";
+    let more = [("t.h", types), ("n.cpp", names)];
+    let program = Run { tag: "one-each", dep: WHO, main, policy: LINE, more: &more };
+    for standard in STANDARDS {
+        for mode in MODES {
+            let ended = program.run(standard, mode);
+            assert_eq!(ended.code, 0, "{}", ended.out);
+            let text = vec![["m.cpp", "legacy::texts()", "m.cpp"]];
+            assert_eq!(spelled(&ended), ([1, 1], text), "{}", ended.out);
+            let name = vec![["n.cpp", "who<legacy::T>()", "dep.h"]];
+            assert_eq!(told(&ended, "waived_name_text"), ([1, 1], name), "{}", ended.out);
+        }
+    }
+}
+
+/// §1: with the cross-check the rule accepts nobody whom the check does not confirm, as
+/// where the command was not compiled. With `only` alone nobody is asked.
+#[test]
+fn wp982_the_rule_accepts_nobody_whom_the_cross_check_does_not_confirm() {
+    let case = Case::new("wp982-unconfirmed", &[("m.cpp", CHECKS), ("dep/dep.h", THROWS)]);
+    for mode in [FIRST, ONLY] {
+        let ended = not_compiled("spelled", &case, &[&mode[..], &[CROSS]].concat());
+        assert_eq!(items(&ended), [["proof", "Changed"]], "{}", ended.out);
+        assert_eq!(spelled(&ended).0, [0, 0], "{}", ended.out);
+    }
+    let alone = not_compiled("spelled-alone", &case, &ONLY);
+    assert_eq!((alone.code, spelled(&alone).0), (0, [1, 1]), "{}", alone.out);
 }

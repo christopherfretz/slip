@@ -374,22 +374,24 @@ impl Accepted {
 
 /// The accepted readers of an image in which a text of one class differs, for the report:
 /// those of the line `waive-class name-text`, of a run that has it, or all with a spelled
-/// text, by the rule or by the line. Nobody too.
+/// text, by whatever they are accepted. Nobody too.
 #[derive(Clone, Copy)]
 pub(super) struct ByTexts<'a> {
     class: TextClass,
     /// Of the line.
     reason: Option<&'a str>,
     accepted: Option<&'a Accepted>,
+    /// The readers that are accepted for something else, with their names.
+    others: &'a [(String, TextRows)],
 }
 
 impl<'a> ByTexts<'a> {
     pub fn name(line: &'a ClassWaiver, accepted: Option<&'a Accepted>) -> Self {
-        Self { class: TextClass::Name, reason: Some(&line.reason), accepted }
+        Self { class: TextClass::Name, reason: Some(&line.reason), accepted, others: &[] }
     }
 
-    pub fn spelled(accepted: Option<&'a Accepted>) -> Self {
-        Self { class: TextClass::Spelled, reason: None, accepted }
+    pub fn spelled(accepted: Option<&'a Accepted>, others: &'a [(String, TextRows)]) -> Self {
+        Self { class: TextClass::Spelled, reason: None, accepted, others }
     }
 
     /// The field of the summary.
@@ -400,17 +402,21 @@ impl<'a> ByTexts<'a> {
         }
     }
 
+    fn each(self) -> impl Iterator<Item = (&'a str, &'a TextRows)> {
+        let own = self.accepted.into_iter().flat_map(Accepted::of_texts);
+        let own = own.map(|(_, name, rows)| (&**name, rows));
+        own.chain(self.others.iter().map(|(name, rows)| (&**name, rows)))
+    }
+
     fn rows(self) -> impl Iterator<Item = (&'a str, &'a OutcomeRow)> {
-        let of = move |(_, name, rows): &'a OfTexts| {
+        self.each().flat_map(move |(name, rows)| {
             let rows = rows.iter().filter(move |row| self.class.is_in(row));
-            rows.map(move |row| (&**name, &**row))
-        };
-        self.accepted.into_iter().flat_map(Accepted::of_texts).flat_map(of)
+            rows.map(move |row| (name, &**row))
+        })
     }
 
     fn readers(self) -> usize {
-        let of = |(_, _, rows): &&OfTexts| rows.iter().any(|row| self.class.is_in(row));
-        self.accepted.map_or(0, |accepted| accepted.of_texts().filter(of).count())
+        self.each().filter(|(_, rows)| rows.iter().any(|row| self.class.is_in(row))).count()
     }
 
     /// The counts, as the first line of the output has them. Only a run with the line for
@@ -699,7 +705,7 @@ mod tests {
         let accepted = run(of_rows([SPELLED; 3]), true);
         assert_eq!((accepted.readers(), accepted.by_item()), (BTreeSet::from([d(1)]), 0));
         assert!(accepted.lines().is_empty() && accepted.json().is_none());
-        let said = ByTexts::spelled(Some(&accepted));
+        let said = ByTexts::spelled(Some(&accepted), &[]);
         let want = [
             "spelled_text 1 readers / 3 rows",
             "spelled text of a::f() at a.h:7, read by m.cpp",
@@ -720,7 +726,7 @@ mod tests {
         ] {
             assert!(run(said, alone).is_empty(), "{what}");
         }
-        let nobody = ByTexts::spelled(None);
+        let nobody = ByTexts::spelled(None, &[]);
         assert_eq!((nobody.count(), nobody.lines().count()), (None, 0));
     }
 
@@ -744,6 +750,9 @@ mod tests {
         let count = |of: ByTexts<'_>| of.count().unwrap();
         let name = count(ByTexts::name(&line, Some(&accepted)));
         assert_eq!(name, "waived_name_text 1 readers / 2 rows");
-        assert_eq!(count(ByTexts::spelled(Some(&accepted))), "spelled_text 2 readers / 5 rows");
+        assert_eq!(
+            count(ByTexts::spelled(Some(&accepted), &[])),
+            "spelled_text 2 readers / 5 rows"
+        );
     }
 }

@@ -2571,7 +2571,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let overruled = judge_driver.images.overruled(judged);
     // An image that is not published can have such readers beside a refused one.
     let asks_texts = judge_driver.images.asks_texts(judged);
-    let spelled = asks_texts.map(|image| waive::ByTexts::spelled(judge_driver.waived(Some(image))));
+    let of_rule = judge_driver.waived(asks_texts);
+    let others = asks_texts
+        .map_or_else(Vec::new, |image| judge_driver.images.told_texts(image, &selected, of_rule));
+    let spelled = asks_texts.map(|_| waive::ByTexts::spelled(of_rule, &others));
     let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
     let name_text = judge_driver.name_text.as_ref().filter(|_| overlay_id.is_some());
     let name_text = name_text.map(|line| waive::ByTexts::name(line, waived));

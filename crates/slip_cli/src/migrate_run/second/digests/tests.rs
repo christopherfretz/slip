@@ -539,8 +539,9 @@ fn wp963_the_compiled_comparison_has_to_agree() {
             let how = (uses, closed_world, hold);
             let rows = by_texts(&digest, how, Some(Left::Rows(&open)), Some(&answer));
             assert_eq!(!rows.is_empty(), accepted, "{uses:?}, closed world: {closed_world}");
-            // One that verify accepts is not barred.
-            assert_eq!(by_texts(&digest, how, None, Some(&answer)).len(), 1);
+            // One that verify accepts has no rows to hold, and needs the closed world too.
+            let accepted = by_texts(&digest, how, None, Some(&answer)).len();
+            assert_eq!(accepted, usize::from(closed_world), "{uses:?}, {closed_world}");
         }
     }
     // Of a spelled text equal code says enough, if the command's own compiler says it.
