@@ -348,20 +348,32 @@ fn wp997_an_opening_that_an_edit_wrote_is_one_of_its_namespace() {
     }
 }
 
-/// One macro opens a namespace of that name in two places. The item is of the one that
-/// the error is of.
+/// One macro opens namespaces of that name in several places, and two of them collide.
+/// Each item is of the two declarations of its own error.
 #[test]
 fn wp997_a_macro_that_opens_two_namespaces_does_not_mix_them() {
+    let there = "namespace neu {\ntemplate <class T> int format(T) { return 1; }\n\
+                 namespace sub { struct format { int v; }; }\n}\n";
     let main = main_of("neu::format(0)");
-    let here = "#define NS namespace format {\n\
-                namespace aaa { NS inline int width() { return 3; } } }\n\
-                namespace old { NS inline int width() { return 3; } } }\n\
-                namespace zzz { NS inline int width() { return 3; } } }\n";
-    let files = [("m.cpp", &main[..]), ("dep/d.h", TEMPLATE), ("f.h", here)];
-    let list = run("macro-two", "", &files).list();
-    let item = one(&list);
-    assert_eq!(entities(item)[0], ["old::format", "subject", "moves"]);
-    assert_eq!((opened(item), at(item).1), ([Some(1); 2], 3));
+    for (name, macro_) in [("object", "NS"), ("function", "NS()")] {
+        let here = "#define NS namespace format {\n\
+                    namespace aaa { NS inline int width() { return 3; } } }\n\
+                    namespace old { NS inline int width() { return 3; } } }\n\
+                    namespace old { namespace sub { NS inline int o() { return 3; } } } }\n";
+        let here = here.replace("NS ", &format!("{macro_} "));
+        let files = [("m.cpp", &main[..]), ("dep/d.h", there), ("f.h", &here)];
+        let list = run(&format!("macro-{name}"), "", &files).list();
+        let conflicts = items(&list).iter().filter(|item| what(item)[2] == "conflict");
+        let found: Vec<_> =
+            conflicts.map(|item| (at(item).1, declaration(item).1, entities(item))).collect();
+        let pair = |old, neu| vec![[old, "subject", "moves"], [neu, "other", "read_only"]];
+        let expected = [
+            (3, 2, pair("old::format", "neu::format")),
+            (4, 3, pair("old::sub::format", "neu::sub::format")),
+        ];
+        assert_eq!(found.len(), 2, "{name}: {list:?}");
+        assert!(expected.iter().all(|item| found.contains(item)), "{name}: {found:?}");
+    }
 }
 
 /// No line binds a namespace that has no unit.
@@ -396,5 +408,24 @@ fn limit_wp997_an_alias_or_a_using_declaration_after_the_namespace_stays_a_gap()
         let [item] = items(&list) else { panic!("{list:?}") };
         assert_eq!(what(item), ["spelling", kind, "gap", "not_parsed"], "{name}");
         assert_eq!((at(item).0, at(item).1), ("d.h", 3), "{name}");
+    }
+}
+
+/// Known loss: the survey has no opening for a namespace that a macro writes whole, and
+/// the front end names the enumerator of a scoped enumeration, which is of another scope.
+#[test]
+fn limit_wp997_a_namespace_that_a_macro_writes_whole_and_a_using_enum_stay_a_gap() {
+    let whole = "#define NS(body) namespace format { body }\n\
+                 namespace old { NS(inline int width() { return 3; }) }\n";
+    let scoped = "namespace neu {\nenum class E { format = 1 }; using enum E;\n}\n";
+    for (name, there, here, value) in [
+        ("whole", TEMPLATE, whole, "neu::format(0)"),
+        ("using-enum", scoped, FORMAT, "int(neu::format)"),
+    ] {
+        let main = main_of(value);
+        let files = [("m.cpp", &main[..]), ("dep/d.h", there), ("f.h", here)];
+        let list = run(name, "", &files).list();
+        assert!(items(&list).iter().all(|item| what(item)[2] == "gap"), "{name}: {list:?}");
+        assert_eq!(what(&items(&list)[0])[..2], ["spelling", DIFFERENT], "{name}");
     }
 }

@@ -29,14 +29,13 @@ fn scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
         .then(|| ast.primary_context(at))
 }
 
-/// The same for the scope that has the name of `d`: an enumerator of an unscoped
-/// enumeration has its name in the scope around that too.
+/// The same for the scope that has the name of `d`: an enumerator has its name in the
+/// scope around its enumeration too. That of a scoped one has another qualified name.
 fn scope_of_name(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if ast.decls.get(d).kind() != DeclKind::EnumConstant {
         return scope(ast, d);
     }
-    let of = ast.decls.get(d).ctx()?;
-    if ast.is_scoped_enum(of) { None } else { scope(ast, of) }
+    scope(ast, ast.decls.get(d).ctx()?)
 }
 
 /// Where the name of `d` is written, and where the expansion that wrote it is.

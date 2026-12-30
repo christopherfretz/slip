@@ -78,11 +78,22 @@ impl Judged<'_> {
         if !about.twice.iter().any(|row| row.written == *own) {
             return None;
         }
-        let is = |row: &&Declared| row.kind == KeyKind::Namespace;
         // A using-declaration is one declaration, whatever it brings in.
-        let rows = about.twice.iter().filter(|row| row.kind != KeyKind::UsingShadow);
-        let (openings, others): (Vec<_>, Vec<_>) = rows.partition(is);
-        let (opening, other) = (*openings.first()?, *others.first()?);
+        let rows = || about.twice.iter().filter(|row| row.kind != KeyKind::UsingShadow);
+        // A macro that opens namespaces of one name writes all of them at one place. The
+        // two of the error are of one scope.
+        let of = |opening: &Declared| {
+            let others = rows().filter(|row| {
+                let rest = row.name.strip_prefix(&opening.name);
+                row.kind != KeyKind::Namespace
+                    && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('('))
+            });
+            others.collect::<Vec<_>>()
+        };
+        let openings = rows().filter(|row| row.kind == KeyKind::Namespace);
+        let mut pairs = openings.map(|opening| (opening, of(opening)));
+        let (opening, others) = pairs.find(|(_, others)| !others.is_empty())?;
+        let other = *others.first()?;
         let ruled = |row: &Declared| row.source.filter(|source| source.key == row.key);
         let (space, unit) = (ruled(opening)?, ruled(other)?);
         let before = |row: &Declared| {

@@ -23,6 +23,7 @@ use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
 use slip_reduce::fold::PlanGapKind;
 use slip_reduce::ladder::Piece;
+use slip_refactor::declared_twice::beside_namespace;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
 use std::cell::OnceCell;
@@ -137,12 +138,10 @@ impl About {
             let of = |row: &&Declared| {
                 own.file.path == row.expanded.0 && u64::from(own.lo) == row.expanded.1
             };
-            let space = |row: &Declared| row.kind == KeyKind::Namespace;
-            let owns = twice.iter().filter(of);
-            let owns: BTreeMap<_, _> = owns.map(|row| (row.key, space(row))).collect();
+            let keys: BTreeSet<_> = twice.iter().filter(of).map(|row| row.key).collect();
             // A namespace and what it lands beside have two keys (WP-997).
-            let beside = |row: &Declared| owns.values().any(|own| *own != space(row));
-            twice.retain(|row| owns.is_empty() || owns.contains_key(&row.key) || beside(row));
+            let spaces = beside_namespace(&twice);
+            twice.retain(|row| spaces || keys.is_empty() || keys.contains(&row.key));
         }
         // The same choice as `Place::of_error`, in the body of a macro too.
         let first = |kind| d.sites.iter().find(|s| s.kind == kind);
