@@ -46,6 +46,41 @@ pub fn one_new_name(rules: &RuleTable, rename_request: bool) -> Option<OneName<'
     Some(OneName { was, now, namespace })
 }
 
+/// The rules of one rename of a batch, told by its new name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewName<'a> {
+    pub was: &'a str,
+    pub now: &'a str,
+    /// Whether they are what [`one_new_name`] takes.
+    pub one_scope: bool,
+    /// Their indices in the table.
+    pub rules: Vec<usize>,
+}
+
+/// The rules of a batch of renames, by the new name and in its order: no two
+/// renames of a batch have one new name. `None` when a rule gives or takes
+/// something other than an identifier.
+pub fn new_names(rules: &RuleTable) -> Option<Vec<NewName<'_>>> {
+    let all = rules.rules();
+    let mut groups = std::collections::BTreeMap::<&str, NewName<'_>>::new();
+    for (i, r) in all.iter().enumerate() {
+        let (Name::Identifier(now), Name::Identifier(was)) = (&r.name, &r.to_name) else {
+            return None;
+        };
+        let (was, now) = (std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?);
+        let new = || NewName { was, now, one_scope: true, rules: Vec::new() };
+        let group = groups.entry(now).or_insert_with(new);
+        let first = group.rules.first().map_or(r, |&k| &all[k]);
+        group.one_scope &= r.kind != KeyKind::Namespace
+            && r.parent == first.parent
+            && r.to_parent == first.parent
+            && was == group.was
+            && was != now;
+        group.rules.push(i);
+    }
+    Some(groups.into_values().collect())
+}
+
 /// What one condition came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FreshState {
