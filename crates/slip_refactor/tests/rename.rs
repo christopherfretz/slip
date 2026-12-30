@@ -192,6 +192,7 @@ fn transform(case: &Case, root: &str) -> Transform {
             free_in: Vec::new(),
         }),
         script: None,
+        batch: Vec::new(),
     }
 }
 

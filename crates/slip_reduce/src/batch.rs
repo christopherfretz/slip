@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::edits::{KeyId, Place, Reason, Severity, Subject};
-use slip_model::editset::{Cause, EditSet, PinSite, Refusal, SetState, share_byte};
+use slip_model::editset::{
+    Cause, EditSet, PinSite, Refusal, SetState, UnresolvedReason, share_byte,
+};
 use slip_model::{Counter, FileRef};
 
 use crate::declared::{conflicts, table_of, union_of};
@@ -95,16 +97,7 @@ pub fn merge(sets: &[EditSet]) -> Result<EditSet, String> {
     };
     out.kept = left(&|s| s.kept.clone());
     out.unresolved = left(&|s| s.unresolved.clone());
-    out.unresolved_reasons = parts
-        .iter()
-        .flat_map(|p| p.unresolved_reasons.clone())
-        .filter(|r| out.unresolved.binary_search(&r.place).is_ok())
-        .collect();
-    out.unresolved_reasons
-        .sort_by(|a, b| (&a.place, a.reason, &a.text).cmp(&(&b.place, b.reason, &b.text)));
-    out.unresolved_reasons
-        .dedup_by(|a, b| (&a.place, a.reason, &a.text) == (&b.place, b.reason, &b.text));
-
+    out.unresolved_reasons = reasons(&parts, &out.unresolved);
     out.subjects = subjects(&parts);
     // An entry that no edit of its own rename meets exempts nothing, and
     // another rename's edit gives it no force.
@@ -137,6 +130,18 @@ pub fn merge(sets: &[EditSet]) -> Result<EditSet, String> {
     out.counters = counters(&parts, &out);
     out.validate().map_err(|why| format!("the edit set of the batch: {why}"))?;
     Ok(out)
+}
+
+/// The reasons at the places that are still `unresolved` (sorted).
+fn reasons(parts: &[EditSet], unresolved: &[Place]) -> Vec<UnresolvedReason> {
+    let mut out: Vec<_> = parts
+        .iter()
+        .flat_map(|p| p.unresolved_reasons.clone())
+        .filter(|r| unresolved.binary_search(&r.place).is_ok())
+        .collect();
+    out.sort_by(|a, b| (&a.place, a.reason, &a.text).cmp(&(&b.place, b.reason, &b.text)));
+    out.dedup_by(|a, b| (&a.place, a.reason, &a.text) == (&b.place, b.reason, &b.text));
+    out
 }
 
 fn alone(cause: Cause) -> Refusal {

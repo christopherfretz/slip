@@ -267,20 +267,18 @@ fn a_shard_without_the_section_has_none_of_it() {
 }
 
 /// A reader that does not know a critical section refuses the shard: this one
-/// for the ids after the last known one (60, WP-943), one from before 56 for 56.
+/// for the id after the last known one (62, WP-1005), one from before 56 for 56.
 #[test]
 fn an_unknown_section_beside_it_is_refused() {
     let bytes = with(every_form()).to_bytes();
     let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    for id in [62, 63] {
-        let mut w = Writer::new(Shard::KIND, Shard::VERSION);
-        for id in reader.ids() {
-            w.section(id, reader.section(id).unwrap());
-        }
-        w.section(id, &[0]);
-        let said = Shard::from_bytes(&w.finish()).expect_err("an unknown section");
-        assert_eq!(said.kind, ErrorKind::UnknownSection, "{id}: {said:?}");
+    let mut w = Writer::new(Shard::KIND, Shard::VERSION);
+    for id in reader.ids() {
+        w.section(id, reader.section(id).unwrap());
     }
+    w.section(63, &[0]);
+    let said = Shard::from_bytes(&w.finish()).expect_err("an unknown section");
+    assert_eq!(said.kind, ErrorKind::UnknownSection, "{said:?}");
 }
 
 #[test]

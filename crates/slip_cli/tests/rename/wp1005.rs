@@ -230,6 +230,33 @@ const FIVE_FILES: [(&str, &str); 5] = [
     ("src/c.cpp", "int other() { return 20; }\n"),
 ];
 
+// The same with undecided keys: the rule for fresh names asks that every
+// place that writes the old name is the renamed entity's, which holds for
+// neither rename, alone or in one run.
+#[test]
+fn wp1005_one_old_last_name_with_undecided_keys() {
+    let text = format!(
+        "{COMPARE}namespace a {{ inline int size(int x) {{ return x; }} }}\n\
+         namespace b {{ inline int size(int x) {{ return 2 * x; }} }}\n\
+         int main() {{ return a::size(1) + b::size(2); }}\n"
+    );
+    let case = Case {
+        name: "last-name-undecided",
+        files: &[("src/a.cpp", &text)],
+        units: ONE,
+        lines: &[("a::size", "length", "function"), ("b::size", "extent", "function")],
+        ..Case::default()
+    };
+    for (what, line) in [("first", case.lines[0]), ("second", case.lines[1])] {
+        let alone = case.one(&case.tree(what), line);
+        assert_eq!(alone.code(), Some(1), "{line:?}: {alone:?}");
+    }
+    let out = case.refused(1);
+    for line in ends(&out) {
+        assert!(line.ends_with("refused in 1: mismatch"), "{out:?}");
+    }
+}
+
 // T5.
 #[test]
 fn wp1005_five_renames_over_three_sources_and_two_headers() {
@@ -499,7 +526,7 @@ fn wp1005_a_class_and_its_member_function() {
 }
 
 /// The value of `src/a.cpp` of `t` by the second compiler, if there is one.
-fn value_by_gcc(t: &Tree) -> Option<Option<i32>> {
+fn value_by_gcc(t: &Tree) -> Option<i32> {
     let gcc = oracle::find_subject(&["g++-13"])?;
     let mut c = gcc.command();
     // The driver looks for its linker there.
@@ -507,7 +534,9 @@ fn value_by_gcc(t: &Tree) -> Option<Option<i32>> {
     c.current_dir(t.path("")).args(["-std=gnu++23", "-w", "-o", "g", "src/a.cpp"]);
     let out = run_bounded(c);
     assert_eq!(out.code(), Some(0), "{out:?}");
-    Some(run_bounded(proc::built(&t.path("g"))).code())
+    let value = run_bounded(proc::built(&t.path("g"))).code();
+    assert!(value.is_some(), "ended by a signal");
+    value
 }
 
 /// What one rename changes the other restores: every order of the two alone

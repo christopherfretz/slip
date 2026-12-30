@@ -722,7 +722,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         attempt_blame_sec,
         uncovered_sec,
         fresh_name_sec,
-        fresh_names_sec,
+        fresh_batch_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -1061,7 +1061,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
-    let (fresh_names, fresh_names_at) = match fresh_names_sec {
+    let (fresh_names, fresh_batch_at) = match fresh_batch_sec {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = fresh_name::decode_batch(&mut d)?;
@@ -1172,9 +1172,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         blame,
         one_sided_derived,
         uncovered,
-        line_edits,
         fresh_name,
         fresh_names,
+        line_edits,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {
@@ -1307,7 +1307,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             ),
             Loc::FreshName => fresh_name_at
                 .unwrap_or_else(|| unreachable!("a fresh_name violation without fresh_name")),
-            Loc::FreshNames => fresh_names_at
+            Loc::FreshNames => fresh_batch_at
                 .unwrap_or_else(|| unreachable!("a fresh_names violation without fresh_names")),
             Loc::LineEdits(l) => line_edits_at.as_ref().map_or_else(
                 || unreachable!("a line_edits violation without line_edits"),
@@ -1609,7 +1609,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         attempt_blame_sec,
         uncovered_sec,
         fresh_name_sec,
-        fresh_names_sec,
+        fresh_batch_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1735,7 +1735,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let fresh_name =
         fresh_name_sec.map(|v| fresh_name::read(v, &sections.key("fresh_name"))).transpose()?;
-    let fresh_names = fresh_names_sec
+    let fresh_names = fresh_batch_sec
         .map(|v| read_list(v, &sections.key("fresh_names"), fresh_name::read))
         .transpose()?;
     let line_edits =
@@ -1802,9 +1802,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         blame,
         one_sided_derived,
         uncovered,
-        line_edits,
         fresh_name,
         fresh_names,
+        line_edits,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {

@@ -960,14 +960,14 @@ pub(crate) fn main(
 /// The premise of the fresh-name rule (`spec/landed/verify/WP-948.md`): the
 /// run is one rename request, of an entity or an overload set, and exempts no
 /// key and no token.
+///
 /// Of a batch of renames (WP-1005) only that no key is exempted: the worker
-/// says the rest of each rename in each reader.
+/// says the rest of each rename in each reader. It does so where the rules
+/// have several new names; with one, the premise is that of one rename.
 fn is_fresh_name_run(transform: &Transform, declared: &Declared) -> bool {
-    if transform.batch.is_empty() {
-        one_rename(transform.kind, declared)
-    } else {
-        declared.changed().is_empty()
-    }
+    let several = !transform.batch.is_empty()
+        && slip_model::fresh_name::one_new_name(declared.rules()).is_none();
+    if several { declared.changed().is_empty() } else { one_rename(transform.kind, declared) }
 }
 
 /// [`is_fresh_name_run`] of one rename.

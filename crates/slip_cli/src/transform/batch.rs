@@ -76,7 +76,7 @@ struct Line {
 /// What the run says of the lines, made before anything is written.
 #[derive(Debug)]
 pub(crate) struct Lines {
-    lines: Vec<Line>,
+    renames: Vec<Line>,
     /// Each refused reader: its main file, why, and the numbers of the lines
     /// that it holds.
     readers: Vec<(Vec<u8>, &'static str, Vec<usize>)>,
@@ -163,14 +163,14 @@ impl Lines {
                 }
             }
         }
-        Ok(Lines { lines, readers, judged, scanned: r.scanned })
+        Ok(Lines { renames: lines, readers, judged, scanned: r.scanned })
     }
 
     /// The last lines of the log: the places of each rename, each refused
     /// reader with its lines, and one line for each rename.
     pub(crate) fn write(&self, relative_to: Option<&[u8]>, out: &mut dyn Write) {
         if self.scanned {
-            for l in &self.lines {
+            for l in &self.renames {
                 let _ = writeln!(
                     out,
                     "line {}: renamed {} places; {} written unjudged; {} left",
@@ -192,7 +192,7 @@ impl Lines {
                  edits of the rename alone"
             );
         }
-        for l in &self.lines {
+        for l in &self.renames {
             let target: Vec<String> = l.rename.target.iter().map(|p| printable(p)).collect();
             let causes: Vec<&str> = l.causes.iter().copied().collect();
             let why =

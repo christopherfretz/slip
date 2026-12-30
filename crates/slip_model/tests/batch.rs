@@ -62,7 +62,7 @@ fn wp1005_a_request_of_two_renames_round_trips() {
             assert_eq!(line.ownership, t.ownership);
             line.validate().unwrap();
             assert!(version(&line.to_bytes()) < 5);
-            assert_eq!(line.lines(), [line.clone()]);
+            assert_eq!(line.lines(), std::slice::from_ref(line));
         }
     }
 }

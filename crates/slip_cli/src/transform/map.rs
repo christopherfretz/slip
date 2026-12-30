@@ -375,7 +375,7 @@ pub(crate) fn request_of_input(
     let usage = |line: usize, why: &str| Failure::Usage(format!("{shown}: line {line}: {why}"));
     let text = std::fs::read(file).map_err(|e| Failure::Input(format!("{shown}: {e}")))?;
     let text = std::str::from_utf8(&text).map_err(|e| {
-        let line = text[..e.valid_up_to()].iter().filter(|b| **b == b'\n').count() + 1;
+        let line = text[..e.valid_up_to()].split(|&b| b == b'\n').count();
         usage(line, "not UTF-8")
     })?;
     let steps = slip_model::migrate::rename_lines(text).map_err(|(line, why)| usage(line, &why))?;
