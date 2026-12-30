@@ -955,6 +955,23 @@ fn declared_v3_is_retired() {
     assert!(undump(&json).is_err());
 }
 
+// Versions 4 and up keep the count of the retired third list, always 0; a
+// container that has an entry there is refused at the count.
+#[test]
+fn a_later_version_keeps_the_count_of_the_retired_list() {
+    let o = files();
+    let (mut payload, at) =
+        raw_payload_v4(&[ns_rule_acme()], [&[], &[], &[]], &[], Some(&o), &[d(1)], &[]);
+    let bytes = file(*b"DECL", 4, &[(1, &payload)]);
+    assert_eq!(Declared::from_bytes(&bytes).unwrap().to_bytes(), bytes);
+    let count = at.existing - 1;
+    assert_eq!(payload[count], 0);
+    payload.splice(count..=count, [1, 2, b'/', b'g']);
+    let e = Declared::from_bytes(&file(*b"DECL", 4, &[(1, &payload)])).unwrap_err();
+    let what = "the retired third list of files has an entry";
+    assert_eq!((e.kind, e.what), (ErrorKind::Malformed, what), "{e}");
+}
+
 // `rules_id` (`spec/verify.md` §2): two values that differ only in the
 // class of one path have two ids.
 #[test]
@@ -1016,6 +1033,7 @@ fn raw_payload_v4(
                     e.bytes(p);
                 }
             }
+            e.count(0); // the retired third list
         }
     }
     let mut at = At4 { existing: e.as_bytes().len(), ..At4::default() };
@@ -1238,7 +1256,7 @@ fn rules_id_v4() {
     for r in x.rules().rules() {
         r.encode(&mut e);
     }
-    e.count(1).bytes(b"/src").count(1).bytes(b"/src/dep");
+    e.count(1).bytes(b"/src").count(1).bytes(b"/src/dep").count(0);
     e.count(1).digest(&d(10));
     e.count(1).digest(&d(11)).bytes(b"/src/a.cpp");
     assert_eq!(x.rules_id(), tagged_digest(RULES_V4_TAG, e.as_bytes()));
@@ -1597,6 +1615,7 @@ fn declared_v6_roundtrip_v5_compat_and_rules_id_v5() {
             e.bytes(p);
         }
     }
+    e.count(0); // the retired third list
     e.count(0); // existing
     e.count(0); // existing_local
     e.count(openings.len());

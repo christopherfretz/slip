@@ -132,8 +132,7 @@ fn run_full(
 fn assert_to_parent(tag: &str, from: &str, to: &str, files: &[(&str, &str)]) {
     let r = MigrateRule::parse(from, to).unwrap();
     let fx = Fixture::build_rule(tag, &r, files, &one("m.cpp"));
-    let mut opts =
-        FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
+    let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
     let err = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts).unwrap_err();
     assert!(matches!(err, FoldError::ToParent { .. }), "{tag}: {err}");
 }

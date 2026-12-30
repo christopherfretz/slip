@@ -1378,8 +1378,7 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts =
-            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -11148,8 +11147,7 @@ fn fold_rounds_std(
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        let mut opts =
-            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {

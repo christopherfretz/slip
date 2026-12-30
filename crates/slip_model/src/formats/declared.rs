@@ -22,7 +22,7 @@ use super::common::{
     json_uv, malformed, object, read_bytes, read_digest, read_enum, read_list, read_opt,
     read_record, read_uv,
 };
-use super::transform::RETIRED_VERSION;
+use super::transform::{RETIRED_VERSION, dec_retired_list};
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, open, read_container, render_container,
     seal,
@@ -420,6 +420,9 @@ pub(super) fn encode_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Vec
                         e.bytes(path);
                     }
                 }
+                if version > RETIRED {
+                    e.count(0);
+                }
             }
         }
     }
@@ -485,6 +488,9 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
             o.owned = d.offset();
             let owned = dec_list(d, Some(&mut o.owned_at), |d| Ok(d.bytes()?.to_vec()))?;
             let readonly = dec_list(d, Some(&mut o.readonly_at), |d| Ok(d.bytes()?.to_vec()))?;
+            if opened.version > RETIRED {
+                dec_retired_list(d)?;
+            }
             Ok(Ownership { owned, readonly })
         })?;
         (kept, files)

@@ -150,8 +150,10 @@ the form of `spec/model.md` §10 for bytes), in version 4 `"existing"` and `"exi
 `owned: list<bytes>, readonly: list<bytes>`. Version 3 is retired
 (WP-1021): it had a third list there. A reader refuses it (`container
 version 3 is retired`, `UnsupportedVersion`; in JSON at `version`).
-Versions 4 to 7 had that list too and dropped it under their own numbers:
-such a container of an earlier build is not to be read.
+Versions 4 to 7 had that list too. Its count is still there after `readonly`,
+always 0, so their bytes and ids are what they were; a reader refuses another
+count (`the retired third list of files has an entry`). The JSON rendering
+has no member for it.
 Version 7 uses the version 6 layout. Its version tag binds every
 `changed` key to the edit set's places (§2.2, WP-470). The tag is
 covered by the container id and survives dump and undump. A writer
@@ -166,14 +168,15 @@ the rule table's identity. `rules_id` is:
 - `H("slip.rules.v1", rules)` when `files` is absent;
 - `H("slip.rules.v2", rules, owned, readonly)` when `files` is present and
   all three `existing` lists are empty;
-- `H("slip.rules.v4", rules, owned, readonly, existing,
+- `H("slip.rules.v4", rules, owned, readonly, 0, existing,
   existing_local)` when `existing` or `existing_local` is not empty and
   `existing_openings` is empty;
-- `H("slip.rules.v5", rules, owned, readonly, existing,
+- `H("slip.rules.v5", rules, owned, readonly, 0, existing,
   existing_local, existing_openings)` when `existing_openings` is not
   empty
 
-(rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
+(rules as `list<Rule>`, each list of paths as `list<bytes>`, `0` the count of
+the retired third list, `existing`
 as `list<digest>`, `existing_local` as `list<ExistingLocal>`,
 `existing_openings` as `list<ExistingOpening>`). `tokens`
 is not part of `rules_id` (it is not a rule); a verify shard names the

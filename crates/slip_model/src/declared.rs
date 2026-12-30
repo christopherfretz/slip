@@ -24,12 +24,12 @@ pub const RULES_V2_TAG: &str = "slip.rules.v2";
 
 /// The tag of `rules_id` when `existing` or `existing_local` is not empty
 /// and `existing_openings` is empty (`spec/verify.md` §2, WP-144):
-/// `H("slip.rules.v4", rules, owned, readonly, existing, existing_local)`.
+/// `H("slip.rules.v4", rules, owned, readonly, 0, existing, existing_local)`.
 pub const RULES_V4_TAG: &str = "slip.rules.v4";
 
 /// The tag of `rules_id` when `existing_openings` is not empty
 /// (`spec/verify.md` §2, WP-223): `H("slip.rules.v5", rules, owned,
-/// readonly, existing, existing_local, existing_openings)`.
+/// readonly, 0, existing, existing_local, existing_openings)`.
 pub const RULES_V5_TAG: &str = "slip.rules.v5";
 
 /// One entry of [`Declared::existing_local`] (`spec/verify.md` §2, WP-144):
@@ -296,10 +296,10 @@ impl Declared {
     /// The run's `rules_id` (`spec/verify.md` §2): `H("slip.rules.v1",
     /// rules)` without `files` (and no existing entry), `H("slip.rules.v2",
     /// rules, files)` with them and empty existing lists,
-    /// `H("slip.rules.v4", rules, owned, readonly, existing,
+    /// `H("slip.rules.v4", rules, owned, readonly, 0, existing,
     /// existing_local)` when `existing` or `existing_local` is not empty
     /// and `existing_openings` is empty (WP-144), and
-    /// `H("slip.rules.v5", rules, owned, readonly, existing,
+    /// `H("slip.rules.v5", rules, owned, readonly, 0, existing,
     /// existing_local, existing_openings)` when `existing_openings` is not
     /// empty (WP-223).
     pub fn rules_id(&self) -> Digest {
@@ -322,6 +322,8 @@ impl Declared {
                     e.bytes(path);
                 }
             }
+            // The count of the retired third list (WP-1021), so that no id changes.
+            e.count(0);
             e.count(self.existing.len());
             for key in &self.existing {
                 e.digest(key);

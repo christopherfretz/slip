@@ -29,11 +29,11 @@ use slip_model::migrate::{
     AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveWitnessRecord, DirectivesFact,
     FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
-    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
-    FACT_KIND_UNCOVERED, MacroNamesFact, MigrateRule, NamesFact, Policy,
-    ReadOnlyRefsFact, RootEntitiesFact, ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact,
-    StayReason, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
+    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
+    MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact, RootEntitiesFact,
+    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason, StringsRttiFact,
+    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
@@ -125,11 +125,7 @@ struct SurveyFixture {
 }
 
 impl SurveyFixture {
-    fn build(
-        name: &str,
-        files: &[(&str, &str)],
-        observers: &[(&str, &[&str])],
-    ) -> SurveyFixture {
+    fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> SurveyFixture {
         Self::build_with_readonly(name, files, observers, &["dep", "gen"])
     }
 
@@ -501,16 +497,10 @@ fn rows_by_rel(fx: &SurveyFixture) -> ObserverRowsByRel {
     reason = "end-to-end raw-fact invariance across all 12 survey kinds"
 )]
 fn raw_fact_invariance_all_12_survey_kinds() {
-    let f1 = SurveyFixture::build(
-        "wp192-invariance-1",
-        ALL_12_FIXTURE_FILES,
-        &[("all_facts.cpp", &[])],
-    );
-    let f2 = SurveyFixture::build(
-        "wp192-invariance-2",
-        ALL_12_FIXTURE_FILES,
-        &[("all_facts.cpp", &[])],
-    );
+    let f1 =
+        SurveyFixture::build("wp192-invariance-1", ALL_12_FIXTURE_FILES, &[("all_facts.cpp", &[])]);
+    let f2 =
+        SurveyFixture::build("wp192-invariance-2", ALL_12_FIXTURE_FILES, &[("all_facts.cpp", &[])]);
 
     // Collect every distinct fact kind emitted across all blobs.
     let mut emitted_kinds: BTreeSet<u64> = BTreeSet::new();
@@ -1267,8 +1257,7 @@ fn survey_kind_17_one_row_per_instantiation() {
              int use() {{ legacy::W2 p, q; legacy::W x, y; return {call}; }}\n"
         );
         let files: &[(&str, &str)] = &[("w8.cpp", &src)];
-        let fx =
-            SurveyFixture::build(&format!("wp192-fr2-{tag}"), files, &[("w8.cpp", &[])]);
+        let fx = SurveyFixture::build(&format!("wp192-fr2-{tag}"), files, &[("w8.cpp", &[])]);
         let w = key_of_entity(&fx, 0, "w8.cpp", "legacy::W");
         let w2 = key_of_entity(&fx, 0, "w8.cpp", "legacy::W2");
         assert_eq!(
@@ -1288,8 +1277,7 @@ fn survey_kind_17_one_row_per_instantiation() {
              int use() {{ legacy::D1 x, y; other::D2 p, q; return {call}; }}\n"
         );
         let files: &[(&str, &str)] = &[("w5.cpp", &src)];
-        let fx =
-            SurveyFixture::build(&format!("wp192-fr2-{tag}"), files, &[("w5.cpp", &[])]);
+        let fx = SurveyFixture::build(&format!("wp192-fr2-{tag}"), files, &[("w5.cpp", &[])]);
         let d1 = key_of_entity(&fx, 0, "w5.cpp", "legacy::D1");
         let lb = key_of_entity(&fx, 0, "w5.cpp", "legacy::LB");
         let rows = op_rows(&fx, 0, "w5.cpp", "operator==");
@@ -1411,8 +1399,7 @@ int use() { legacy::B b; legacy::C c; return eq(b, b) + eq(c, c); }
         "{WB1_CONV_TYPES}template<class... T> bool alleq(const T&... a) {{ return ((a == a) && ...); }}\n\
          int use() {{ legacy::W x; legacy::W2 p; return alleq(x, p) + alleq(p); }}\n"
     );
-    let fx =
-        SurveyFixture::build("wp192-fr2-fold2", &[("f.cpp", &fold2)], &[("f.cpp", &[])]);
+    let fx = SurveyFixture::build("wp192-fr2-fold2", &[("f.cpp", &fold2)], &[("f.cpp", &[])]);
     let w = key_of_entity(&fx, 0, "f.cpp", "legacy::W");
     let w2 = key_of_entity(&fx, 0, "f.cpp", "legacy::W2");
     assert_eq!(
@@ -1595,8 +1582,7 @@ inline int h(int outer) { return outer + legacy::f(); }
 ",
     )];
     let nested = MigrateRule::parse("outer::legacy", "outer::acme").unwrap();
-    let fx =
-        SurveyFixture::build_with_rule("wp394-k20", files, &[("a.cpp", &[])], &[], &nested);
+    let fx = SurveyFixture::build_with_rule("wp394-k20", files, &[("a.cpp", &[])], &[], &nested);
     let shadows = fx.shadows(0, "a.cpp");
     for (ident, scope_kind) in [
         (&b"acme"[..], ShadowScopeKind::Class),
@@ -1807,11 +1793,8 @@ fn survey_directives_reach_chain_of_three() {
 }
 ";
     let files_f = format!("{chain}using namespace legacy::c;\nint u() {{ return f(); }}\n");
-    let fx = SurveyFixture::build(
-        "wp245-chain3",
-        &[("a.cpp", files_f.as_str())],
-        &[("a.cpp", &[])],
-    );
+    let fx =
+        SurveyFixture::build("wp245-chain3", &[("a.cpp", files_f.as_str())], &[("a.cpp", &[])]);
     let dirs = fx.directives(0, "a.cpp");
     assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
     let key_f = key_of_entity(&fx, 0, "a.cpp", "legacy::a::f()");
@@ -1820,11 +1803,8 @@ fn survey_directives_reach_chain_of_three() {
     }
 
     let files_ns = format!("{chain}using namespace legacy::c;\nint w() {{ return deep::g(); }}\n");
-    let fx = SurveyFixture::build(
-        "wp245-chain3-ns",
-        &[("a.cpp", files_ns.as_str())],
-        &[("a.cpp", &[])],
-    );
+    let fx =
+        SurveyFixture::build("wp245-chain3-ns", &[("a.cpp", files_ns.as_str())], &[("a.cpp", &[])]);
     let dirs = fx.directives(0, "a.cpp");
     assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
     let key_g = key_of_entity(&fx, 0, "a.cpp", "legacy::a::deep::g()");
@@ -1866,8 +1846,7 @@ using namespace legacy;
 template <class T> static constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
 template <class T> bool blk(T n) { using namespace legacy; return n == static_cast<unsigned>(n); }
 ";
-    let fx =
-        SurveyFixture::build("wp406-paired-reach", &[("a.cpp", src)], &[("a.cpp", &[])]);
+    let fx = SurveyFixture::build("wp406-paired-reach", &[("a.cpp", src)], &[("a.cpp", &[])]);
     let dirs = fx.directives(0, "a.cpp");
     assert_eq!(dirs.entries.len(), 2, "{dirs:#?}");
     let key = key_of_entity(&fx, 0, "a.cpp", "legacy::operator==(legacy::V, unsigned int)");
@@ -2098,11 +2077,8 @@ int u3() { namespace BL = legacy::in; return BL::P{}.v; }
         ("a.cpp", "#include \"h1.h\"\n#include \"h2.h\"\nint u() { return GL::P{}.v; }\n"),
         ("b.cpp", "#include \"h1.h\"\nint w() { return GL::h(); }\n"),
     ];
-    let fx = SurveyFixture::build(
-        "wp192-fr2-two-headers",
-        files,
-        &[("a.cpp", &[]), ("b.cpp", &[])],
-    );
+    let fx =
+        SurveyFixture::build("wp192-fr2-two-headers", files, &[("a.cpp", &[]), ("b.cpp", &[])]);
     let h = key_of_entity(&fx, 0, "p.h", "legacy::in::h()");
     assert_eq!(alias_rows(&fx, 0, "h1.h", b"GL"), vec![(global.clone(), vec![p])], "h1 (WB2)");
     assert_eq!(alias_rows(&fx, 0, "h2.h", b"GL"), vec![(global.clone(), vec![p])], "h2 (WB2)");
@@ -2171,11 +2147,7 @@ export { using namespace legacy::in; }
 int after() { return b(); }
 ",
     )];
-    let fx = SurveyFixture::build(
-        "wp192-fr2-part",
-        files,
-        &[("part.cppm", &["-x", "c++-module"])],
-    );
+    let fx = SurveyFixture::build("wp192-fr2-part", files, &[("part.cppm", &["-x", "c++-module"])]);
     let b = key_of_entity(&fx, 0, "part.cppm", "legacy::in::b()");
     let dirs = fx.directives(0, "part.cppm");
     let scopes: Vec<&DirectiveScope> = dirs.entries.iter().map(|d| &d.scope).collect();
@@ -2250,11 +2222,8 @@ fn survey_kind_24_unrelated_aliases_in_two_tus_stay_distinct() {
         ("a.cpp", "#include \"pa.h\"\nnamespace GL = legacy::in;\nint u() { return GL::P{}.v; }\n"),
         ("b.cpp", "#include \"pg.h\"\nnamespace GL = legacy::in;\nint w() { return GL::g(); }\n"),
     ];
-    let fx = SurveyFixture::build(
-        "wp192-fr3-two-tu-aliases",
-        files,
-        &[("a.cpp", &[]), ("b.cpp", &[])],
-    );
+    let fx =
+        SurveyFixture::build("wp192-fr3-two-tu-aliases", files, &[("a.cpp", &[]), ("b.cpp", &[])]);
     let p = key_of_entity(&fx, 0, "pa.h", "legacy::in::P");
     let g = key_of_entity(&fx, 1, "pg.h", "legacy::in::g()");
     let global = Some(Vec::<Vec<u8>>::new());
@@ -2299,8 +2268,7 @@ fn survey_section_9_lists_unknown_operator_rows() {
             "#include \"dep/ops.h\"\nnamespace legacy {{ enum class E1 {{ a }}; enum class E2 {{ b }}; enum class E3 {{ c }}; }}\nusing legacy::E1; using legacy::E2; using legacy::E3;\ntemplate<class... T> bool all(T... a) {{ return ((E1::a < a) && ...); }}\nbool one2(E2 a) {{ return E1::a < a; }}\nbool one3(E3 a) {{ return E1::a < a; }}\nint use() {{ return {call}; }}\n"
         );
         let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", &a_cpp)];
-        let fx =
-            SurveyFixture::build(&format!("wp192-fr3-s9-{tag}"), files, &[("a.cpp", &[])]);
+        let fx = SurveyFixture::build(&format!("wp192-fr3-s9-{tag}"), files, &[("a.cpp", &[])]);
         let uses = fx.adl_uses(0, "a.cpp").uses;
         let lt_rows: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator<").collect();
         assert!(!lt_rows.is_empty(), "{tag}: kind 17 has the operator< rows: {uses:#?}");
@@ -2549,8 +2517,7 @@ int use() {
   return same ? 1 : 0;
 }
 ";
-    let fx =
-        SurveyFixture::build("wp192-fr3-new-delete", &[("nd.cpp", src)], &[("nd.cpp", &[])]);
+    let fx = SurveyFixture::build("wp192-fr3-new-delete", &[("nd.cpp", src)], &[("nd.cpp", &[])]);
     let uses = fx.adl_uses(0, "nd.cpp").uses;
     for u in &uses {
         assert!(
@@ -2583,11 +2550,8 @@ template<class T, class U> using eq_t = decltype(dv<const T&>() == dv<const U&>(
 template<class T> eq_t<T, T> cmp(const T& a, const T& b) { return a == b; }
 int use() { legacy::M m{1}; return cmp(m, m) ? 1 : 0; }
 ";
-    let fx = SurveyFixture::build(
-        "wp192-fr3-alias-decltype",
-        &[("ad.cpp", src)],
-        &[("ad.cpp", &[])],
-    );
+    let fx =
+        SurveyFixture::build("wp192-fr3-alias-decltype", &[("ad.cpp", src)], &[("ad.cpp", &[])]);
     let uses = fx.adl_uses(0, "ad.cpp").uses;
     let eq: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator==").collect();
     assert!(eq.iter().any(|u| u.assoc_unknown), "the alias template's row is unknown: {uses:#?}");
@@ -2954,8 +2918,7 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
              int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
     for (tag, xh) in [("collision", x), ("control", x_ctl)] {
         let files: &[(&str, &str)] = &[("x.h", xh), ("m.cpp", m)];
-        let fx =
-            SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])]);
+        let fx = SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])]);
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
         let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
@@ -3076,8 +3039,7 @@ bool operator!=(It left, It right) { return left.position != right.position; }
 using namespace legacy::impl;
 template<class C> void visit(const C &range) { for (const auto &x : range) (void)x; }
 ";
-    let fx =
-        SurveyFixture::build("wp406-kind7-credit", &[("a.cpp", src)], &[("a.cpp", &[])]);
+    let fx = SurveyFixture::build("wp406-kind7-credit", &[("a.cpp", src)], &[("a.cpp", &[])]);
     let directives = fx.directives(0, "a.cpp");
     let [directive] = directives.entries.as_slice() else { panic!("{directives:#?}") };
     let comparison = key_of_entity(

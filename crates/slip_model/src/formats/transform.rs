@@ -89,6 +89,17 @@ const RETIRED: u32 = 3;
 /// The message of [`RETIRED`].
 pub(super) const RETIRED_VERSION: &str = "container version 3 is retired";
 
+/// The third list of files is gone, and its count is still there in the
+/// versions after [`RETIRED`], always 0 (WP-1021): their bytes and ids are
+/// what they were, and a container that has an entry is refused.
+pub(super) fn dec_retired_list(d: &mut Decoder<'_>) -> Result<()> {
+    let at = d.offset();
+    if d.uv()? == 0 { Ok(()) } else { Err(malformed(at, RETIRED_LIST)) }
+}
+
+/// The message of [`dec_retired_list`].
+const RETIRED_LIST: &str = "the retired third list of files has an entry";
+
 /// The version a request is written in (`spec/edits.md` §3): 4 exactly when
 /// the rename's `free_in` is not empty (WP-943), so that every other request
 /// has the bytes and the id it had. And 5 exactly when `batch` is not empty
@@ -411,6 +422,9 @@ pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
     enc_list(&mut e, &t.ownership.owned);
     enc_list(&mut e, &t.ownership.readonly);
     let version = version_of(t);
+    if version > RETIRED {
+        e.count(0);
+    }
     e.bool(t.indivisible);
     match &t.rename {
         None => {
@@ -497,6 +511,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
     o.owned = d.offset();
     let owned = dec_bytes_list(&mut d, &mut o.owned_at)?;
     let readonly = dec_bytes_list(&mut d, &mut o.readonly_at)?;
+    if opened.version > RETIRED {
+        dec_retired_list(&mut d)?;
+    }
     o.indivisible = d.offset();
     let indivisible = d.bool()?;
     o.rename = d.offset();

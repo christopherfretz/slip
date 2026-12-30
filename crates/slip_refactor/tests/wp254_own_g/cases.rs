@@ -586,7 +586,8 @@ fn own_g_generated_fragment_qualified_through_from_in_owned_opening_stays() {
 
 /// `cxx/d07`: a definition in a generated, read-only file qualified through a namespace
 /// alias (`int L::q() {}`, `namespace L = legacy;`): `q` is defined there (`S1`), and the
-/// alias keeps its target, so the generated line still defines `legacy::q`.
+/// alias keeps its target, so the generated line still defines `legacy::q`. Verify lists
+/// `changed 1 L` and accepts the observer by outcome (pinned in `relocate_render.p1`).
 #[test]
 fn own_g_alias_qualified_definition_is_s1() {
     let files = [

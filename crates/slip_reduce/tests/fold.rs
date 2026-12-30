@@ -8830,11 +8830,7 @@ fn own_g_fold_longest_match_precedence_all_permutations() {
     use slip_model::transform::{FileClass, Ownership};
     let o = Ownership {
         owned: vec![b"/a".to_vec(), b"/a/gen/hand".to_vec(), b"/out".to_vec()],
-        readonly: vec![
-            b"/a/gen".to_vec(),
-            b"/out/_deps".to_vec(),
-            b"/out/one.h".to_vec(),
-        ],
+        readonly: vec![b"/a/gen".to_vec(), b"/out/_deps".to_vec(), b"/out/one.h".to_vec()],
     };
     assert_eq!(o.class(b"/a/src.cpp"), FileClass::Owned);
     assert!(o.is_listed(b"/a/src.cpp"));

@@ -391,8 +391,10 @@ Script := id:      digest           the `TransformId` of api.md §2.2
 Version 3 is retired (WP-1021): it had a third list of paths after
 `ownership.readonly`. No request is written as version 3, and a reader
 refuses one (`container version 3 is retired`, `UnsupportedVersion`; in
-JSON at `version`). Version 4 had that list too, and dropped it under its
-own number: a version 4 request of an earlier build is not to be read.
+JSON at `version`). Versions 4 and 5 had that list too. Its count is still
+there after `readonly`, always 0, so their bytes and ids are what they were;
+a reader refuses another count (`the retired third list of files has an
+entry`). The JSON rendering has no member for it.
 
 Version 4 (WP-943) is version 2 with
 `free_in` after the rename's `dependent`: qualified names, outermost

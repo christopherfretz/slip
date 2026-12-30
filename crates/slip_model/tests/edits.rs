@@ -2297,6 +2297,9 @@ fn raw_transform(t: &Transform) -> (Vec<u8>, Vec<(String, usize)>) {
     // not empty.
     let free_in = t.rename.as_ref().is_some_and(|n| !n.free_in.is_empty());
     let version = if free_in { 4 } else { 2 };
+    if version == 4 {
+        r.e.count(0); // the retired third list
+    }
     r.mark(format!("{S}.indivisible"));
     r.e.bool(t.indivisible);
     r.mark(format!("{S}.rename"));
@@ -2621,27 +2624,16 @@ fn transform_structural() {
 fn transform_version_1_is_refused() {
     let bytes = rename_bytes();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-<<<<<<< HEAD
-    for v in [1u32, 3, 5] {
-=======
-    for v in [1u32, 6] {
->>>>>>> a97dc02d9
+    for v in [1u32, 3, 6] {
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())), (ErrorKind::UnsupportedVersion, 12));
     }
-<<<<<<< HEAD
-    let mut w = Writer::new(*b"TRFM", 4);
-    w.section(1, payload);
-    // A version 2 payload ends where version 4 has `free_in`.
-    assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Truncated);
-=======
-    for v in [3, 4, 5] {
+    for v in [4, 5] {
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
     }
->>>>>>> a97dc02d9
     let mut j = rename_request().to_json();
     set(&mut j, &["version"], Value::Int(1));
     assert_eq!(Transform::from_json(&j).unwrap_err().path, "version");
@@ -2742,6 +2734,30 @@ fn transform_v3_is_retired() {
     assert!(Transform::from_json(&j).is_err());
 }
 
+// Versions 4 and up keep the count of the retired third list, always 0: the
+// bytes are what they were, and a request that has an entry there is refused.
+#[test]
+fn a_later_version_keeps_the_count_of_the_retired_list() {
+    let mut t = rename_request();
+    t.rename.as_mut().unwrap().free_in = vec![vec![b"n".to_vec()]];
+    let bytes = t.to_bytes();
+    let at = payload_at(&bytes, 1);
+    let lists: usize = [&t.ownership.owned, &t.ownership.readonly]
+        .iter()
+        .map(|l| 1 + l.iter().map(|p| 1 + p.len()).sum::<usize>())
+        .sum();
+    let count = 1 + lists;
+    assert_eq!(bytes[at + count], 0);
+    assert_eq!(Transform::from_bytes(&bytes).unwrap(), t);
+    let mut payload = bytes[at..bytes.len() - 33].to_vec();
+    payload.splice(count..=count, [1, 2, b'/', b'g']);
+    let mut w = Writer::new(*b"TRFM", 4);
+    w.section(1, &payload);
+    let e = Transform::from_bytes(&w.finish()).unwrap_err();
+    let what = "the retired third list of files has an entry";
+    assert_eq!((e.kind, e.what), (ErrorKind::Malformed, what), "{e}");
+}
+
 // spec/edits.md §3 (WP-943): a request without `free_in` has the bytes and
 // the id it had before the member was added. The ids below were computed by
 // this test at the parent of the commit that added it.
@@ -2780,10 +2796,11 @@ fn transform_v4_bytes_and_round_trip() {
     let t = free_in_request(&["a", "a::b"]);
     let bytes = reseal(hex(&[
         "53 4c 49 50 1a 0a 00 00  54 52 46 4d  04 00 00 00", // magic, TRFM, version 4
-        "01 22",                                             // transform, 34 bytes:
+        "01 23",                                             // transform, 35 bytes:
         "01",                                                //   rename
         "01  02 2f 73",                                      //   owned ["/s"]
         "01  06 2f 73 2f 67 65 6e",                          //   readonly ["/s/gen"]
+        "00",                                                //   the retired third list
         "01",                                                //   indivisible
         "01",                                                //   rename:
         "02  01 6e  01 66",                                  //     target ["n", "f"]

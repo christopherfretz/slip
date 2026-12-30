@@ -472,7 +472,8 @@ fn observe_case(
         Observation::TerminalRefusal(refusal) => Some(refusal),
         Observation::Converged => None,
     };
-    let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, terminal, read_only);
+    let (rounds, policy) =
+        cure_until(rule, v.name, v.policy, v.files, v.views, terminal, read_only);
     let result = rounds.last().unwrap();
     if let Some(refusal) = &result.input_refusal {
         assert_pre_clang(v);

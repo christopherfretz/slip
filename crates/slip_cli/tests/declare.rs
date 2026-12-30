@@ -2037,10 +2037,8 @@ fn existing_fixture() -> ExistingFixture {
         fallback,
     ];
     let post = vec![rec(&acme, "acme"), rec(&sub, "acme::sub"), rec(&modern, "modern")];
-    let facts = Facts {
-        dependency: [dep_fn.id(), dep_ns.id()].into_iter().collect(),
-        ..Facts::default()
-    };
+    let facts =
+        Facts { dependency: [dep_fn.id(), dep_ns.id()].into_iter().collect(), ..Facts::default() };
     ExistingFixture { pre, post, facts, x, newlib, helper }
 }
 
