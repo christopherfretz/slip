@@ -48,7 +48,7 @@ fn run(root: &Path, lose: &str) -> (Ended, Vec<String>) {
     let mut command = proc::program(env::current_exe().unwrap());
     command.env_remove("MAKEFLAGS").env("SLIP_HARNESS", "1").env("WP1015_LOSE", lose);
     command.args(["migrate", "run", "--from", "legacy", "--to", "acme", "--judged-control"]);
-    command.args(["--closed-world", "--outcome-digest", "only", "-j", "8"]);
+    command.args(["--outcome-digest", "only", "-j", "8"]);
     // Room for every reader of the program, and none for one that holds 1 GiB.
     command.args(["--memory", "3G", "--observer-memory", "768M", "--observer-timeout", "15"]);
     for (option, path) in [

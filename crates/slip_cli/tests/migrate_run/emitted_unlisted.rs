@@ -410,7 +410,9 @@ fn published_on_the_front_ends_reading(program: &Program<'_>, compiler: &Compile
     let first = ran.said.lines().next().unwrap();
     let label = "; 2 reader(s) accepted on the front end's reading alone; the command's compiler \
                  was not asked";
-    assert!(first.ends_with(label), "{}: {first}", ran.at);
+    let digest = "; decided by the outcome digest: ";
+    let before = first.split(digest).next().unwrap();
+    assert!(before.ends_with(label), "{}: {first}", ran.at);
 }
 
 /// KNOWN WRONG without the cross-check: the front end's reading of a program is not

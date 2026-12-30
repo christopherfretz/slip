@@ -33,7 +33,7 @@ impl Case<'_> {
     }
 
     fn run(&self, t: &Tree, names: &[&str]) -> Out {
-        let plan = t.slip(&["plan", "--db", "cdb.json", "--store", "store", "--closed-world"]);
+        let plan = t.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
         assert_eq!(plan.code(), Some(0), "{plan:?}");
         let id = plan.id("plan");
         let mut args = vec!["rename", "--plan", &id];
