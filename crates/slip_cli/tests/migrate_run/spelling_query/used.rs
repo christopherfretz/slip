@@ -200,15 +200,13 @@ namespace legacy { int one() { return helper(1L); } int two() { return helper(1)
 /// names all twelve, so they go on at once, and a search for them takes no judgment.
 #[test]
 fn wp987_the_uses_of_a_name_take_the_judgments_of_one() {
-    let mut header = String::from(
-        "#pragma once
+    let uses =
+        (0..12).map(|i| format!("namespace legacy {{ inline int u{i}() {{ return ext::a; }} }}\n"));
+    let opened = "#pragma once
 namespace outer { namespace ext { enum E { a = 4 }; } }
 using namespace outer;
-",
-    );
-    for i in 0..12 {
-        header += &format!("namespace legacy {{ inline int u{i}() {{ return ext::a; }} }}\n");
-    }
+";
+    let header = std::iter::once(opened.to_owned()).chain(uses).collect::<String>();
     let dep = "namespace acme { namespace ext { inline int z() { return 9; } } }\n";
     let other = "namespace acme { namespace outer { struct P {}; } }\n";
     let files = [
@@ -232,6 +230,12 @@ using namespace outer;
     ];
     is(&ran, &counts);
     assert_eq!(ran.images.len(), 3 * 2);
+    // With two judgments the texts are not tried, and the run publishes what it does with
+    // `ask`: what uses the name stays.
+    let [asked, few] = [ASK, USE].map(|query| run_within("2", &root, &files, &query));
+    assert_eq!((few.code, &few.patch), (0, &asked.patch), "{}", few.out);
+    assert_ne!(few.patch, "");
+    is(&few, &[("sites", 12), ("fell_back.judgments", 12)]);
 }
 
 /// Three refuted names step at once, each with a text of its own.

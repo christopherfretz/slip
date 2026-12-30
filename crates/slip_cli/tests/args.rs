@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
     DEFAULT_WORKER_STACK, Db, DeclareArgs, DigestUse, ImageArgs, Invocation, ParseArgs, PlanArgs,
-    PlanSource, RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
+    PlanSource, RunArgs, SpellingQuery, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
 };
 
 fn os(words: &[&str]) -> Vec<OsString> {

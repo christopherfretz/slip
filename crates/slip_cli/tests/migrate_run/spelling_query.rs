@@ -44,15 +44,21 @@ struct Ran {
 /// The files under `src`, the first of which is `m.cpp`. A second run in one
 /// directory begins without what the first one stored.
 fn run_in(root: &Path, files: &[(&str, &str)], options: &[&str]) -> Ran {
+    run_within("40", root, files, options)
+}
+
+/// The same with so many judgments.
+fn run_within(rounds: &str, root: &Path, files: &[(&str, &str)], options: &[&str]) -> Ran {
     let store = root.join("store");
     if store.exists() {
         fs::remove_dir_all(&store).unwrap();
     }
     let options = [&JUDGED[..], options].concat();
     let [("m.cpp", main), more @ ..] = files else { panic!("no m.cpp") };
-    let (code, out, summary) = run_to_end(root, "40", main, "", more, (&options, "c++20"), |db| {
-        compiled_by(db, clang().path.to_str().unwrap());
-    });
+    let (code, out, summary) =
+        run_to_end(root, rounds, main, "", more, (&options, "c++20"), |db| {
+            compiled_by(db, clang().path.to_str().unwrap());
+        });
     let store = Store::open(&store, Access::Shared).unwrap();
     let id = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
     let plan = Plan::from_bytes(&store.read_plan(&id).unwrap().unwrap()).unwrap();
