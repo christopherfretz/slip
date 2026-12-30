@@ -3887,5 +3887,7 @@ mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
 
+#[path = "migrate_run/wp989_literal_then_macro.rs"]
+mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;
