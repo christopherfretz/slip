@@ -462,12 +462,13 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
-                    unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
+                    unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key, scope)
                     macro_placements:  list<MemberPlacement> iff flags bit 4: non-empty; strictly ascending by (lo, hi)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
-                                                          bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
+                                                          bit 0 `using_directive`; bit 1 `tu_local`; bit 2 `scoped`, only with bit 1; bits 3..7 zero (malformed otherwise)
+                 scope: bytes                             iff flags bit 2: a canonical file path, the file that scopes the unit id, written only where it is not this blob's file
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberPlacement := lo: uv, hi: uv, flags: u8          body_lo <= lo < hi <= body_hi
                                                       bit 0 `paste_before`; bit 1 `paste_after`; bits 2..7 zero
@@ -507,16 +508,20 @@ file-scope `asm`, consteval block, and the unnamed object of an anonymous union.
 `key` is the unit's `KeyId` (`Keys::content_key_id` for the first four, the
 canonical record's object `Keys::key_id` for the last). `tu_local` is
 `query::is_tu_local` of the unit; its unit id is then `local_unit_key(key,
-file)` with `file` this blob's file (`model.md` §3.1), and the extract fails
-closed (`unit_unknown`) when `unit_id_of` scopes it by another file.
+file)` with the `file` that `unit_id_of` scopes it by (`model.md` §3.1): `scope`
+if there is one, else this blob's file. They differ where a header writes the
+unit and another file includes it inside the opening (WP-988,
+`spec/landed/migrate/WP-988.md`). A blob written before `scope` has bit 2 clear,
+and a reader from before it rejects a row that has the bit.
 `using_directive` is Kiln's declaration kind. The units are recorded apart from
 `members`: they change no disposition. One `(lo, hi, key)` carries one `flags`
-(the extract fails closed, `unit_unknown`, when two readings disagree).
+(the extract fails closed, `unit_unknown`, when two readings of one unit
+disagree). Two entries that differ in `scope` alone are two units.
 
 A unit **stays** iff its text stays: its root is `AllStayers`, or its span lies
 in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
 exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
-`tu_local`.
+`tu_local`, with the file that scopes its id.
 
 **Collision (design 232r §5.5).** Two units of one unit id, one staying and
 one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
@@ -2718,7 +2723,7 @@ In addition to owned named stayers, WP-232 exports every keyed unnamed unit
 (`NamespaceOpening.unnamed`) whose text stays in place (`AllStayers` root block,
 including nested openings in its subtree, or inside a `StayerRun` of a `Mixed`
 block), recorded in `entries` with `S7Primary` when absent; a `tu_local` unit
-goes to `local_kept` with its file. Keyless units are
+goes to `local_kept` with the file that scopes its id. Keyless units are
 never exported.
 
 ### 5.3 `ResidentsPart` (blob, format 1)

@@ -1,0 +1,266 @@
+//! WP-988: a header writes an unnamed unit (a using-directive, a
+//! `static_assert`, the object of an anonymous union) of an unnamed namespace,
+//! and another file includes it inside a namespace opening
+//! (`spec/landed/migrate/WP-988.md`). The unit is recorded in that opening and
+//! its id is made with the header's file. The extract took this for an error,
+//! and one such translation unit ended the whole run with `fold_error`.
+use super::unplanned_reader::{apply, value_of};
+use super::wp438_judge::run_to_end;
+use super::*;
+
+const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+const ENGINE: &[&str] = &[
+    "--closed-world",
+    "--placement-assumptions",
+    "--judged-control",
+    "--max-rounds",
+    "12",
+    "--unlisted-readonly",
+];
+
+const REG: &str = "namespace reg { int registered = 0; \
+                   int add(int code) { registered += code; return code; } }";
+const PART: &str = "namespace {\nusing namespace reg;\nint alpha_entry = add(1);\n}\n";
+const LIST: &str = "ENTRY(alpha, 1)\nENTRY(beta, 2)\n";
+
+/// `body` inside `legacy::proj`, after `reg`. The program's value is 0 when the
+/// objects of `body` have added `sum` before `main` starts.
+fn program(body: &str, sum: i32) -> String {
+    format!(
+        "namespace legacy {{ namespace proj {{ {REG}\n{body}}} }}\n\
+         int main() {{ return legacy::proj::reg::registered == {sum} ? 0 : 1; }}\n"
+    )
+}
+
+/// The list inside an unnamed namespace, or directly in `legacy::proj`, each
+/// entry in an unnamed namespace that the macro writes around `entry`.
+fn listed(entry: &str, around: bool) -> String {
+    let (open, close) = if around { ("namespace {\n", "}\n") } else { ("", "") };
+    let define = format!("#define ENTRY(NAME, CODE) namespace {{ {entry} }}\n");
+    program(&format!("{open}{define}#include \"list.h\"\n#undef ENTRY\n{close}"), 3)
+}
+
+struct Ran {
+    root: case_scratch::Scratch,
+    code: i32,
+    said: String,
+    summary: Value,
+    patch: String,
+}
+
+impl Ran {
+    fn stop(&self) -> &str {
+        get_str(&self.summary, "stop_reason").unwrap()
+    }
+
+    /// The rules that keep a unit, each with how many it keeps.
+    fn kept(&self) -> Vec<(String, u64)> {
+        let census = get_field(&self.summary, "stayer_census").unwrap();
+        let Some(Value::Object(rules)) = get_field(census, "by_rule") else { panic!("{census:?}") };
+        rules.iter().map(|(rule, n)| (rule.clone(), n.as_u64().unwrap())).collect()
+    }
+
+    /// The run publishes, and the program has the value 0 before and after.
+    fn is_published(&self, at: &str, units: &[&str], standard: &str) {
+        assert_eq!((self.code, self.stop()), (0, "refusal_free"), "{at}: {}", self.said);
+        assert_eq!(value_of(&self.root, "src", units, standard), 0, "{at}");
+        apply(&self.root);
+        assert_eq!(value_of(&self.root, "src", units, standard), 0, "{at}: {}", self.patch);
+    }
+}
+
+fn run(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str, &str)]) -> Ran {
+    let root = test_root(&format!("included-unnamed-{name}-{}", &standard[3..]));
+    let parse = (ENGINE, standard);
+    let (code, said, summary) = run_to_end(&root, "", main, policy, files, parse, |_| ());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    Ran { root, code, said, summary, patch }
+}
+
+#[test]
+fn header_that_writes_an_unnamed_namespace_is_published() {
+    let assertion = "namespace {\nstatic_assert(sizeof(int) >= 2, \"int has at least 16 bits\");\n\
+                     int alpha_entry = reg::add(1);\n}\n";
+    let inside = "using namespace reg;\nstatic_assert(sizeof(int) >= 2, \"16 bits\");\n";
+    let around = program("namespace {\n#include \"part.h\"\nint alpha_entry = add(1);\n}\n", 1);
+    let direct = program("#include \"part.h\"\n", 1);
+    let twice = "namespace {\nusing namespace reg;\n}\n";
+    let again = "#include \"part.h\"\n#include \"part.h\"\nint alpha_entry = add(1);\n";
+    for standard in STANDARDS {
+        for (name, main, part) in [
+            ("directive", &direct, PART),
+            ("assertion", &direct, assertion),
+            ("inside", &around, inside),
+            ("twice", &program(again, 1), twice),
+        ] {
+            let at = format!("{name} {standard}");
+            let ran = run(name, standard, "", main, &[("part.h", part)]);
+            // The header has no old name: its text moves with the opening around it.
+            assert!(!ran.patch.contains("part.h\n"), "{at}: {}", ran.patch);
+            assert!(ran.patch.contains("+namespace acme { namespace proj {"), "{at}");
+            assert_eq!(ran.kept(), [], "{at}");
+            ran.is_published(&at, &["m.cpp"], standard);
+        }
+    }
+}
+
+/// One `#include` brings in two headers with one directive each. The two have one
+/// key at one span and two files, so they are two units.
+#[test]
+fn two_headers_of_one_include_write_two_units() {
+    let other = "namespace {\nusing namespace reg;\nint beta_entry = add(2);\n}\n";
+    let files = [
+        ("all.h", "#include \"part.h\"\n#include \"other.h\"\n"),
+        ("part.h", PART),
+        ("other.h", other),
+    ];
+    for standard in STANDARDS {
+        let ran = run("two", standard, "", &program("#include \"all.h\"\n", 3), &files);
+        assert_eq!(ran.kept(), [], "{standard}");
+        ran.is_published(standard, &["m.cpp"], standard);
+    }
+}
+
+/// Two sources include one header inside openings of one namespace. Its unnamed
+/// unit has one id, as each named entity of its unnamed namespace has: both are
+/// made with the header's file.
+#[test]
+fn two_sources_of_one_header_have_one_unit() {
+    let reg = "#pragma once\nnamespace legacy { namespace proj { namespace reg {\n\
+               inline int registered = 0;\n\
+               inline int add(int code) { registered += code; return code; }\n} } }\n";
+    let source = |name: &str| {
+        format!(
+            "#include \"reg.h\"\nnamespace legacy {{ namespace proj {{\n#include \"part.h\"\n\
+             int {name}() {{ return alpha_entry; }}\n}} }}\n"
+        )
+    };
+    let main = source("of_m")
+        + "namespace legacy { namespace proj { int of_b(); } }\n\
+           int main() { return legacy::proj::of_m() + legacy::proj::of_b() == 2\n\
+           \x20   && legacy::proj::reg::registered == 2 ? 0 : 1; }\n";
+    let files = [("reg.h", reg), ("part.h", PART), ("b.cpp", &source("of_b"))];
+    for standard in STANDARDS {
+        let ran = run("sources", standard, "", &main, &files);
+        assert_eq!(ran.kept(), [], "{standard}");
+        ran.is_published(standard, &["m.cpp", "b.cpp"], standard);
+    }
+}
+
+/// One unit whose copies would end on two sides is still an error of the fold,
+/// and it is the same one if the header's unit is not local to a translation unit.
+#[test]
+fn copies_of_one_unit_on_two_sides_are_a_split() {
+    let assertion = "static_assert(sizeof(int) >= 2, \"16 bits\");\n";
+    let local = format!("namespace {{\n{assertion}}}\n");
+    let source = |name: &str, value: i32| {
+        format!(
+            "namespace legacy {{ namespace proj {{\n#include \"part.h\"\n\
+             int {name}() {{ return {value}; }}\n}} }}\n"
+        )
+    };
+    let main = source("of_m", 1) + "int main() { return legacy::proj::of_m() - 1; }\n";
+    for (name, part) in [("split-shared", assertion), ("split-local", &local)] {
+        let files = [("part.h", part), ("b.cpp", &source("of_b", 2))];
+        let ran = run(name, "c++17", "stay legacy::proj::of_b()\n", &main, &files);
+        assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{name}: {}", ran.said);
+        assert!(ran.said.contains("content_key_split"), "{name}: {}", ran.said);
+        assert_eq!(ran.patch, "", "{name}");
+    }
+}
+
+/// The header's namespace has a name, so its units are not local to the translation
+/// unit and their ids have no file. The run ends as it did, with the one reader split.
+#[test]
+fn unit_that_is_not_local_ends_as_before() {
+    let part = "namespace named {\nusing namespace reg;\nstatic_assert(sizeof(int) >= 2, \"x\");\n\
+                int alpha_entry = add(1);\n}\n";
+    for standard in STANDARDS {
+        let main = program("#include \"part.h\"\n", 1);
+        let ran = run("not-local", standard, "", &main, &[("part.h", part)]);
+        assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{standard}: {}", ran.said);
+        let split = "/src/m.cpp:10\nblocked by split kept_via\n";
+        assert!(ran.said.contains(split), "{standard}: {}", ran.said);
+        assert_eq!(ran.patch, "", "{standard}");
+    }
+}
+
+/// A list of macro calls in a header. The braces that a macro writes in a header
+/// are not edited (`macro_body`), so the text of each entry stays. A directive in
+/// it holds what it names, and an assertion gets no wrap. All of it stays, and
+/// the run ends without a refusal. The same text with no unit that is local to
+/// the translation unit ended so before.
+#[test]
+fn macro_list_with_an_unnamed_unit_stays_whole() {
+    let named = "#define ENTRY(NAME, CODE) namespace in { static_assert(CODE > 0, \"positive\"); \
+                 int NAME##_entry = reg::add(CODE); }\n#include \"list.h\"\n#undef ENTRY\n";
+    let directive = "using namespace reg; int NAME##_entry = add(CODE);";
+    let assertion = "static_assert(CODE > 0, \"positive\"); int NAME##_entry = reg::add(CODE);";
+    let pinned: &[(&str, u64)] = &[("-:unkeyed_unit", 4)];
+    let no_wrap: &[(&str, u64)] = &[("-:stay_not_honoured", 2), ("S6:pin", 2)];
+    for standard in STANDARDS {
+        for (name, main, kept) in [
+            ("list-in-unnamed", listed(directive, true), pinned),
+            ("list", listed(directive, false), pinned),
+            ("list-assertion", listed(assertion, true), no_wrap),
+            ("list-named", program(named, 3), no_wrap),
+        ] {
+            let at = format!("{name} {standard}");
+            let ran = run(name, standard, "", &main, &[("list.h", LIST)]);
+            assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{at}: {}", ran.said);
+            assert_eq!(ran.patch, "", "{at}");
+            let kept: Vec<_> = kept.iter().map(|&(rule, n)| (rule.to_owned(), n)).collect();
+            assert_eq!(ran.kept(), kept, "{at}");
+            assert_eq!(value_of(&ran.root, "src", &["m.cpp"], standard), 0, "{at}");
+        }
+    }
+}
+
+/// The patches of two programs with no such unit, byte for byte as they were.
+#[test]
+fn program_with_no_included_unnamed_unit_keeps_its_patch() {
+    let moved = "--- m.cpp\n+++ m.cpp\n";
+    for standard in STANDARDS {
+        let main = listed("int NAME##_entry = reg::add(CODE);", true);
+        let ran = run("same-list", standard, "", &main, &[("list.h", LIST)]);
+        assert_eq!(ran.patch, format!("{moved}{SAME_LIST}"), "{standard}");
+        ran.is_published(standard, &["m.cpp"], standard);
+        let ran = run("same-source", standard, "", &program(PART, 1), &[]);
+        assert_eq!(ran.patch, format!("{moved}{SAME_SOURCE}"), "{standard}");
+        ran.is_published(standard, &["m.cpp"], standard);
+    }
+}
+
+const SAME_LIST: &str = r#"@@ -1,8 +1,16 @@
+-namespace legacy { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
++namespace acme { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
+ namespace {
+-#define ENTRY(NAME, CODE) namespace { int NAME##_entry = reg::add(CODE); }
++#define ENTRY(NAME, CODE) namespace { int NAME##_entry = ::acme::proj::reg::add(CODE); }
++
++}}} namespace legacy { namespace proj { namespace {
++
++#line 4
+ #include "list.h"
++
++}}} namespace acme { namespace proj { namespace {
++
++#line 5
+ #undef ENTRY
+ }
+ } }
+-int main() { return legacy::proj::reg::registered == 3 ? 0 : 1; }
++int main() { return acme::proj::reg::registered == 3 ? 0 : 1; }
+"#;
+
+const SAME_SOURCE: &str = r#"@@ -1,7 +1,7 @@
+-namespace legacy { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
++namespace acme { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
+ namespace {
+ using namespace reg;
+ int alpha_entry = add(1);
+ }
+ } }
+-int main() { return legacy::proj::reg::registered == 1 ? 0 : 1; }
++int main() { return acme::proj::reg::registered == 1 ? 0 : 1; }
+"#;
