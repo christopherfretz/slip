@@ -784,9 +784,19 @@ impl Offers {
                 }
             }
         }
+        let sites: usize = requests.values().map(BTreeSet::len).sum();
+        let of = "definition sets, re-read";
+        slip_exec::progress::next(of);
+        slip_exec::progress::begin(&format!("{of} #"), requests.len(), "readers");
+        slip_exec::progress::note(|| {
+            let affected = affected.len();
+            format!("for units that stay: {affected} readers affected, {sites} sites to look up")
+        });
+        let jobs = slip_exec::progress::jobs();
         let mut rechecked = Rechecked { keys: Vec::new() };
         for observer in selected {
             let Some(sites) = requests.remove(&observer.id) else { continue };
+            let job = jobs.begin("re-read", &observer.main.path);
             let at = |s: &Site| (s.file.path.clone(), s.lo, s.hi);
             let (files, keys) = read(observer, &sites.iter().map(at).collect())?;
             let known = |s: &Site| files.iter().any(|f| f.path == s.file.path);
@@ -801,6 +811,7 @@ impl Offers {
             };
             let rows = sites.into_iter().zip(keys);
             rechecked.keys.extend(rows.map(|(site, key)| (site, observer.id, key)));
+            job.end(true, || "ok".to_owned());
         }
         Ok(rechecked)
     }

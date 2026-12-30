@@ -55,7 +55,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--report <file>]
                   [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed]
                   [--allow-partial] [--allow-errors] [--residue-ext <list>] [--findings <n>]
-                  [--locate <n>]
+                  [--locate <n>] [--quiet]
                   [the store, selection, memory, timeout and worker options of parse]
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
@@ -404,6 +404,8 @@ pub struct RenameArgs {
     /// `--owned` (at least one), `--readonly`, the `--allow-*` options,
     /// `--relative-to`, `--residue-ext`.
     pub options: TransformOptions,
+    /// `--quiet`: nothing on standard error of how far the command is (WP-1009).
+    pub quiet: bool,
     pub run: RunArgs,
 }
 
@@ -632,6 +634,10 @@ pub struct MigrateRunArgs {
     pub rounds_dir: Option<PathBuf>,
     pub summary: Option<PathBuf>,
     pub relative_to: Option<PathBuf>,
+    /// `--quiet` and `-v`: nothing, or also the details, of what the run says of
+    /// itself on standard error (WP-1009).
+    pub quiet: bool,
+    pub verbose: bool,
     pub run: RunArgs,
 }
 
@@ -788,6 +794,8 @@ const FLAGS: &[&str] = &[
     "--members-only",
     "--json",
     "--unlisted-readonly",
+    "--quiet",
+    "-v",
 ];
 
 /// The options of the commands of a transform that take no value (§8):
@@ -802,6 +810,7 @@ const TRANSFORM_FLAGS: &[&str] = &[
     "--allow-partial",
     "--allow-errors",
     "--indivisible",
+    "--quiet",
 ];
 
 /// One element of the command line after the command.
@@ -861,9 +870,7 @@ fn scan_with<'a>(
             }
             _ => (bytes, None),
         };
-        let Some(&name) =
-            options.iter().find(|o| o.as_bytes() == name_bytes && o.starts_with("--"))
-        else {
+        let Some(&name) = options.iter().find(|o| o.as_bytes() == name_bytes && **o != "-j") else {
             return usage(format!("unknown option `{}`", arg.to_string_lossy()));
         };
         if flags.contains(&name) {
@@ -1543,6 +1550,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--residue-ext",
         "--findings",
         "--locate",
+        "--quiet",
     ];
     let values = options_only_with(
         args,
@@ -1581,6 +1589,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         options,
+        quiet: values.flag("--quiet"),
         run: values.run()?,
     }))
 }
@@ -1731,7 +1740,9 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     for (i, arg) in args.iter().enumerate() {
         expanded.push(arg.clone());
         if arg == "--passes"
-            && args.get(i + 1).is_none_or(|v| v == "-j" || v.as_encoded_bytes().starts_with(b"--"))
+            && args
+                .get(i + 1)
+                .is_none_or(|v| v == "-j" || v == "-v" || v.as_encoded_bytes().starts_with(b"--"))
         {
             expanded.push("2".into());
         }
@@ -1782,6 +1793,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--rounds-dir",
         "--summary",
         "--relative-to",
+        "--quiet",
+        "-v",
     ];
     // Never accepts `--write` (`docs/wp/WP-272.md` Scope 1).
     let values = options_only(
@@ -1892,6 +1905,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
     let summary = values.one("--summary").map(PathBuf::from);
     let relative_to = values.one("--relative-to").map(PathBuf::from);
+    let (quiet, verbose) = (values.flag("--quiet"), values.flag("-v"));
+    if quiet && verbose {
+        return usage("`--quiet` and `-v` exclude each other");
+    }
     let mut run = values.run()?;
     // The second judge pairs symbols by the front end's names of them. With
     // `--records-only` there is none, and nothing says whose names they are.
@@ -1937,6 +1954,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rounds_dir,
         summary,
         relative_to,
+        quiet,
+        verbose,
         run: RunArgs { trial_friend_lines: judged_control, ..run },
     }))
 }

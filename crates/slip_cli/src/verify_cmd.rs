@@ -15,9 +15,9 @@ use std::process::ExitCode;
 
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
-use slip_exec::signals;
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Post, PostImage};
+use slip_exec::{progress, signals};
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::owned_lists::ExistingRecord;
@@ -379,7 +379,10 @@ pub(crate) fn verify_pass(
     let last = last_shards(&summary.run);
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
     let mut ownership_fold = OwnershipFolder::new(store);
+    progress::begin("judgment #, read", selected.len(), "readers");
+    let read = progress::counter();
     for o in selected {
+        read.add();
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         if let Some(evidence) = &mut evidence {
             let overlay = image.overlay_id();

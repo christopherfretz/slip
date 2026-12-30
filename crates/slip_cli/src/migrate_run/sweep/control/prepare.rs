@@ -1,5 +1,6 @@
 //! Build the actual image before the search looks into its judgments.
 use super::*;
+use slip_exec::progress;
 
 pub(super) struct Prepared {
     pub id: protocol::ImageId,
@@ -53,6 +54,10 @@ impl Engine<'_, '_> {
         initial: Option<Digest>,
     ) -> Result<std::result::Result<Prepared, Refused>> {
         let basis = self.basis;
+        if initial.is_none() {
+            progress::next("reduce");
+            progress::begin("reduce #", basis.selected.len(), "readers");
+        }
         let (set_id, set, unchanged) = match self.p.edits(basis, initial)? {
             Ok(edits) => edits,
             Err(why) => return Ok(Err(why)),

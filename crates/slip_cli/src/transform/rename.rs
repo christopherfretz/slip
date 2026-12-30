@@ -7,6 +7,7 @@
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 
+use slip_exec::progress;
 use slip_exec::store::{Access, Object};
 use slip_model::editset::SetState;
 use slip_model::transform_run::StepName;
@@ -24,16 +25,24 @@ use super::{CommandError, failure};
 use crate::args::{ApplyAction, RenameArgs};
 use crate::commands::{self, Failure, open_store};
 
-/// `slip rename` (§10.1, §10.5).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one sequence of steps over a dozen locals: map, reduce, check, write, the lines"
-)]
+/// `slip rename` (§10.1, §10.5). It says on standard error which step it is in
+/// (`spec/landed/migrate/WP-1009.md` §6).
 pub(crate) fn main(
     a: &RenameArgs,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> commands::Result<u8> {
+    let run = progress::Run::start(progress::To { quiet: a.quiet, ..Default::default() });
+    let result = run_steps(a, out, err);
+    run.finish(result.as_ref().ok().copied());
+    result
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sequence of steps over a dozen locals: map, reduce, check, write, the lines"
+)]
+fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> commands::Result<u8> {
     let request = request_of(&a.target, &a.options)?;
     let relative_to = match &a.options.relative_to {
         None => None,
@@ -60,7 +69,9 @@ pub(crate) fn main(
             );
         }
     }
+    progress::begin_uncounted("database", "entries");
     let s = start(&store, &a.source, &a.run, &request, &mut record, out, err)?;
+    progress::count(s.plan.observers.len() + s.plan.excluded.len());
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let worker = commands::worker_command(&a.run)?;
@@ -90,6 +101,7 @@ pub(crate) fn main(
         if interrupted() {
             return Err(CommandError::Interrupted);
         }
+        progress::begin("reduce", s.selected.len(), "readers");
         let clock = Clock::start(StepName::Reduce);
         let mut held = Vec::new();
         while held.len() < tokens.jobs() {
@@ -161,6 +173,7 @@ pub(crate) fn main(
         let listed = every_build && unjudged::only_uncompiled(&checked.result, &set);
         let applied = match &a.output {
             Some(action) if begin_write() => {
+                progress::begin("write", set.edits.len(), "edits");
                 let clock = Clock::start(StepName::Write);
                 let allow = Allow {
                     residue: a.options.allow_residue || listed,

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use slip_apply::{Blobs as _, LineCounts};
 use slip_exec::pool::{self, JobExtra};
 use slip_exec::process::ProcSampler;
+use slip_exec::progress;
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
@@ -755,6 +756,12 @@ impl Basis<'_> {
             harness_selection: None,
             run: self.args.run.clone(),
         };
+        progress::next("judgment");
+        progress::begin("judgment #", self.selected.len(), "readers");
+        progress::note(|| {
+            let files = image.overlay_of().map_or(0, |(_, overlay)| overlay.files.len());
+            format!("{files} files in the image, {} movers, {} sites", movers.len(), sites.len())
+        });
         let (verification, report) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
@@ -855,6 +862,7 @@ impl Basis<'_> {
             let mut options = commands::pool_options(run, tokens.jobs(), err);
             options.image_identity = crate::survey_key::cached_coordinator_image_identity();
             let worker = commands::worker_command(run)?;
+            progress::begin("plain map", self.selected.len(), "units");
             let summary = pool::run_with(
                 self.store,
                 &self.plan_id,
@@ -883,7 +891,12 @@ impl Basis<'_> {
         }
         let unpublished = driver.pre_unpublished.clone().unwrap_or_default();
         let mut gaps = unpublished.clone();
-        for observer in self.selected.iter().filter(|o| !unpublished.contains(&o.id)) {
+        let planned = self.selected.iter().filter(|o| !unpublished.contains(&o.id));
+        progress::next("plain map, read");
+        progress::begin("plain map, read #", planned.clone().count(), "readers");
+        let counted = progress::counter();
+        for observer in planned {
+            counted.add();
             let read = |round| -> Result<Option<Shard>> {
                 self.store
                     .read_shard(&self.plan_id, Phase::Map, round, &observer.id)

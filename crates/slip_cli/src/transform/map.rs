@@ -77,6 +77,7 @@ pub fn map(
     let _ = writeln!(out, "round {}", input.round);
     let _ = out.flush();
     let observers = observers_at(input.plan, input.selected);
+    slip_exec::progress::begin("map", observers.len(), "units");
     let clock = Clock::start(StepName::Map);
     let extra =
         JobExtra { transform: Some(input.transform_id), post: None, files: None, base_image: None };
