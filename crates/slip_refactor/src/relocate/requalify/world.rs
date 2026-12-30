@@ -29,7 +29,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::templates::{SpecKind, is_template_parm_kind};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::definition_lookup::{
     DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
@@ -47,8 +47,16 @@ use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
 /// Namespace members that Kiln can select independently under a partial move.
+/// The parameters of a template or a declarator can have the namespace as their
+/// parent and are no members of it. Kiln refuses a selection that has one, and the
+/// reader would be without a movement (WP-986).
 pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
-    placed_declarations(ast).filter(|&decl| !ast.in_anonymous_namespace(decl))
+    placed_declarations(ast).filter(|&decl| {
+        let kind = ast.decls.get(decl).kind();
+        !(ast.in_anonymous_namespace(decl)
+            || is_template_parm_kind(kind)
+            || matches!(kind, DeclKind::ParmVar | DeclKind::ImplicitParam))
+    })
 }
 
 /// The same with the members of unnamed namespaces, which have a place and
@@ -1040,6 +1048,58 @@ mod tests {
             })
             .unwrap();
         ran.unwrap();
+    }
+
+    /// A parameter is no member of the namespace that its template is in. Kiln takes the
+    /// selection of all members, also where the destination exists, and it has none.
+    #[test]
+    fn wp986_no_parameter_is_selected() {
+        let programs = [
+            ("type", "template <class T> int f(T v) { return v; }"),
+            ("value", "template <int N> int f() { return N; }"),
+            ("template", "template <template <class> class C> int f(C<int> *) { return 1; }"),
+            ("class", "template <class T, int N> struct S { T a[N]; };"),
+            ("alias", "template <class T> using P = T *;"),
+            ("variable", "template <class T> constexpr int v = sizeof(T);"),
+            ("concept", "template <class T> concept K = sizeof(T) == 4;"),
+            ("abbreviated", "int f(auto v) { return v; }"),
+            (
+                "requires",
+                "template <class T> int f(T t) requires requires { t + 1; } { return 1; }",
+            ),
+            ("pointer", "extern int (*p)(int first, int second); typedef int F(int third);"),
+        ];
+        let scratch = Scratch::in_test_root_or_temp("wp986-parameters").unwrap();
+        let files = programs.map(|(name, own)| {
+            let text =
+                format!("namespace acme {{ struct Other; }}\nnamespace legacy {{ {own} }}\n");
+            (format!("{name}.cpp"), text)
+        });
+        let files: Vec<_> = files.iter().map(|(name, text)| (&**name, text.as_bytes())).collect();
+        let tree = Tree::new(&scratch, "parameters", &files).unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut options = ParseOptions::default();
+        options.written = true;
+        for &(file, _) in &files {
+            let observer = tree.observer(file, "c++20", &[]);
+            let (_, ran) = tree
+                .parse(&observer, &options, |unit| {
+                    let ast = unit.ast();
+                    let mut ns = NsCache::new(&rule);
+                    let mut moved: Vec<_> = identity_declarations(ast)
+                        .filter(|&d| ns.under_from(ast, d))
+                        .map(|d| ast.entity_key(ast.described_template(d).unwrap_or(d)))
+                        .collect();
+                    moved.sort_unstable();
+                    moved.dedup();
+                    assert!(!moved.is_empty(), "{file}");
+                    let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+                    let movement = select(ast, unit.sm(), rename, &mut moved, &[]);
+                    assert!(movement.is_ok(), "{file}: {:?}", movement.err());
+                })
+                .unwrap();
+            ran.unwrap();
+        }
     }
 
     /// WP-793, "Which declarations a movement has": a using-declaration is left

@@ -96,6 +96,11 @@ pub struct ParseOptions<'a> {
     /// parse whose digest is stored or compared
     /// (`spec/landed/exec/WP-651.md`).
     pub start_up: bool,
+    /// Keep Kiln's table of the literals that a builtin macro made (Kiln
+    /// `FrontEndOptions::builtin_literals`, Kiln `spec/ast.md` §22). With it the
+    /// outcome digest tells `__LINE__` and `__FILE__` from the result of `#` and
+    /// `##` ([`Unit::literal_table`]). It changes nothing else.
+    pub builtin_literals: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -514,6 +519,8 @@ pub struct Unit<'r> {
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
+    /// [`ParseOptions::builtin_literals`], in a unit that imports nothing.
+    literal_table: bool,
 }
 
 type OutcomeOf<'r> = dyn Fn(OutcomeMap<'_>) -> UnitOutcome + 'r;
@@ -559,6 +566,7 @@ impl<'r> Unit<'r> {
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
             outcome: None,
+            literal_table: false,
         }
     }
 
@@ -609,6 +617,14 @@ impl<'r> Unit<'r> {
     /// parse that was kept.
     pub fn outcome(&self, map: OutcomeMap<'_>) -> Option<UnitOutcome> {
         self.outcome.map(|of| of(map))
+    }
+
+    /// Whether [`Self::outcome`] tells a place that a builtin macro wrote from the
+    /// text that `#` or `##` made. Without the table of these literals both are its
+    /// `spelled_text`, and so are those of an imported unit, which has no table (Kiln
+    /// `spec/ast.md` §22.4).
+    pub fn literal_table(&self) -> bool {
+        self.literal_table
     }
 
     /// The constant evaluator's state.
@@ -1474,6 +1490,7 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
             outcome: Some(&outcome),
+            literal_table: options.builtin_literals && fe.ast.modules.units.len() <= 1,
         };
         let value = Some(f(&unit));
         let diagnostic_inputs =
@@ -1757,6 +1774,7 @@ fn fe_options(
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
     fe.static_init_facts = options.start_up;
+    fe.builtin_literals = options.builtin_literals;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;
