@@ -3574,7 +3574,7 @@ const GROWTH_ABBA_ROUNDS: usize = 4;
 ///   WP-232 unnamed unit, in turn a `static union { … };`, an unnamed namespace holding a
 ///   struct and an anonymous union, a `static_assert` and a using-directive (`n / 32`
 ///   of each), so `build_anon_union_objects`, `anon_union_object_keys`,
-///   `unnamed_content_key`, `add_unnamed`, `unnamed_list` and `unnamed_scopes_check` in
+///   `unnamed_content_key`, `add_unnamed` and `unnamed_list` in
 ///   `relocate/members.rs` run at both sizes.
 fn growth_openings_source(n: usize) -> String {
     let mut src = String::new();
@@ -3973,8 +3973,8 @@ fn fold_mf2_openings_linear_growth_1600_vs_25600() {
 /// [`fold_mf2_openings_linear_growth_1600_vs_25600`], whose floor applies here too.
 ///
 /// Every unit here goes through WP-232's per-unit work in `relocate/members.rs`
-/// (`anon_union_object_keys`, `unnamed_content_key`, `add_unnamed`, `unnamed_list`,
-/// `unnamed_scopes_check`), and `build_anon_union_objects` indexes `n / 2 + n / 8`
+/// (`anon_union_object_keys`, `unnamed_content_key`, `add_unnamed`, `unnamed_list`),
+/// and `build_anon_union_objects` indexes `n / 2 + n / 8`
 /// anonymous-union objects. A per-opening quadratic (a `Vec::contains` dedup in
 /// `add_unnamed` or `unnamed_list`) or one over the anonymous-union objects (a dedup
 /// scanning every object indexed so far) is the dominant cost of the large call here,

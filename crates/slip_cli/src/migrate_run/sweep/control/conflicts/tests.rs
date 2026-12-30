@@ -12,6 +12,7 @@ use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
 use slip_model::outcome_digest::{Components, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
 use slip_model::verdict::{Site as Mark, Where};
+use slip_reduce::fold::PinNames;
 use slip_verify::run::migration::Undecided as OpenRows;
 
 fn reader(n: u8) -> Digest {
@@ -208,6 +209,7 @@ fn with<R>(
             basis,
             root: Root::default(),
             accepted: false,
+            for_texts: &[],
             equal_by: &|_| None,
             tried: &Tried::new(),
         })
@@ -217,7 +219,7 @@ fn with<R>(
 fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
     of(m, table, |judged| {
         let index = Index::new(judged.m, &judged.p.ladders, &[]);
-        judged.rows(reader(1), &index, None)
+        judged.rows(reader(1), &index, None).unwrap()
     })
 }
 
@@ -485,7 +487,13 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
             let mut texts =
                 Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
             let names = Names::default();
-            let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+            let rules = Rules {
+                args: judged.basis.args,
+                kept: BTreeMap::new(),
+                names: &names,
+                root: "old",
+                cxx20: false,
+            };
             judged
                 .item(
                     (item, false, &LeftOut::default()),
@@ -541,7 +549,13 @@ fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
     let fields = of(&nothing(), &Physical::default(), |judged| {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
-        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        let rules = Rules {
+            args: judged.basis.args,
+            kept: BTreeMap::new(),
+            names: &names,
+            root: "old",
+            cxx20: false,
+        };
         judged
             .item((&item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
             .0
@@ -624,7 +638,13 @@ fn wp945_a_bucket_names_its_witness() {
     let list = of(&nothing(), &Physical::default(), |judged| {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
-        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        let rules = Rules {
+            args: judged.basis.args,
+            kept: BTreeMap::new(),
+            names: &names,
+            root: "old",
+            cxx20: false,
+        };
         judged
             .item((item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
             .0
@@ -766,7 +786,13 @@ fn wp974_an_item_has_the_equal_rows_of_its_witness() {
         let value = of(&nothing(), &Physical::default(), |judged| {
             let mut texts = judged.texts();
             let names = Names::default();
-            let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+            let rules = Rules {
+                args: judged.basis.args,
+                kept: BTreeMap::new(),
+                names: &names,
+                root: "old",
+                cxx20: false,
+            };
             judged.item((item, false, &left_out), &name, &BTreeMap::new(), &mut texts, &rules).0
         });
         value.get("equal_uncertified_rows").and_then(Value::as_u64)
@@ -831,6 +857,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 root: Root::default(),
                 tried: &Tried::new(),
                 accepted: false,
+                for_texts: &[],
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
             let for_waivers = judged.for_waivers(&causes);
@@ -875,6 +902,8 @@ struct Refused {
     over: Option<Over>,
     /// What else is measured.
     more_of: fn(&mut Measured),
+    table: Physical,
+    movers: BTreeSet<Digest>,
 }
 
 const JUDGE: &str = "a judge";
@@ -910,6 +939,8 @@ fn with_refused<R>(
         stop: protocol::Stop::Rejected,
         over: None,
         more_of: |_| (),
+        table: Physical::default(),
+        movers: BTreeSet::new(),
     };
     change(&mut of);
     let rows = judged_rows(&of.findings);
@@ -943,18 +974,20 @@ fn with_refused<R>(
         let judged = Judged {
             m: &m,
             refused: BTreeSet::from([READER]),
-            image: (&overlay, &none),
+            image: (&overlay, &of.movers),
             proposed: &none,
             plan: &fold_with_movers(&[]),
             owned: &none,
-            decided: Decided::default(),
+            // Nobody accepts the one reader.
+            decided: second::Images::default().decided(None, 1),
             equal_by: &|id| of.equal_by.filter(|_| id == READER),
-            table: &Physical::default(),
+            table: &of.table,
             p: &p,
             basis,
             root: Root::default(),
             tried: &Tried::new(),
             accepted: false,
+            for_texts: &[],
         };
         test(&judged, of.stop)
     })
@@ -1018,6 +1051,33 @@ fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
     for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
     {
         refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
+    }
+}
+
+/// WP-980 §1. An opening for which nothing stays that a line can name is an item without
+/// a subject, and its message says so. With one name the item is about that mover alone.
+#[test]
+fn wp980_an_opening_without_a_line_says_so() {
+    let mut p = Projection::default();
+    let gap = p.trace.gaps.entry((b"/src/t.h".to_vec(), 7)).or_default();
+    gap.movers.extend([MOVER, OTHER]);
+    let none = "; no `stay` line can name what stays for it";
+    let by_id = |key| (key, PinNames { by_name: None, by_id: true });
+    for (names, subjects) in [
+        (BTreeMap::new(), BTreeSet::new()),
+        (BTreeMap::from([(MOVER, PinNames::default())]), BTreeSet::new()),
+        (BTreeMap::from([by_id(MOVER)]), BTreeSet::from([MOVER])),
+        (BTreeMap::from([by_id(MOVER), by_id(OTHER)]), BTreeSet::from([MOVER, OTHER])),
+    ] {
+        let mut plan = fold_with_movers(&[]);
+        plan.pin_names = names;
+        let rows = with(&nothing(), &Physical::default(), &p, |judged| {
+            let root = Root(judged.root.0.clone());
+            Judged { plan: &plan, refused: BTreeSet::new(), root, ..*judged }.openings()
+        });
+        let [row] = &rows[..] else { panic!("{rows:?}") };
+        assert_eq!((&*row.kind, &row.subjects), (NOT_WRITTEN, &subjects));
+        assert_eq!(row.message.ends_with(none), subjects.is_empty(), "{}", row.message);
     }
 }
 
@@ -1129,12 +1189,16 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         };
         with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
             Applied::Accepted(waived, over) => {
-                assert!(over.accepted.is_empty() && waived.by_item() == 0);
+                // And its row is told (WP-990).
+                let told: Vec<_> = over.accepted.iter().map(|(id, of)| (*id, of.1.len())).collect();
+                assert_eq!((told, waived.by_item()), (vec![(READER, 1)], 0));
                 assert_eq!(waived.readers(), BTreeSet::from([READER]));
                 true
             }
             Applied::Refused(_, over, by_rule) => {
                 assert!(over.accepted.is_empty() && by_rule.is_empty());
+                // That list is of the digests that are equal.
+                assert!(over.refused.is_empty(), "{:?}", over.refused);
                 false
             }
             Applied::Wrong(_, why) => panic!("{why}"),
@@ -1263,9 +1327,21 @@ fn wp984_an_accepted_class_in_each_row_of_the_table() {
                 with_refused(made, |judged, stop| {
                     let at = format!("{row}, {class:?}, the image is not wrong: {image}");
                     let wanted = Vec::from_iter(accepted.then_some((READER, class)));
-                    assert_eq!(judged.in_core(Some(&line)), wanted, "{at}");
+                    let by_line = judged.in_core(Some(&line)).unwrap().into_iter();
+                    let by_line: Vec<_> = by_line.map(|(id, class, _)| (id, class)).collect();
+                    assert_eq!(by_line, wanted, "{at}");
+                    // Told with its rows, whatever holds the image back (WP-990).
+                    let for_texts = judged.in_core(Some(&line)).unwrap();
+                    let refusing = for_texts.iter().any(|(.., rows)| !rows.is_empty());
+                    assert_eq!(refusing, row == "proof rows", "{at}");
+                    let (refused, root) = (judged.refused.clone(), Root::default());
+                    let judged = &Judged { refused, root, for_texts: &for_texts, ..*judged };
+                    if let Applied::Refused(_, over, _) = judged.apply((&[], None), stop).unwrap() {
+                        let told = BTreeSet::from_iter(refusing.then_some(READER));
+                        assert_eq!(over.for_texts, told, "{at}");
+                    }
                     let by_rule = usize::from(accepted && !NAME);
-                    assert_eq!(judged.in_core(None).len(), by_rule, "{at}");
+                    assert_eq!(judged.in_core(None).unwrap().len(), by_rule, "{at}");
                     // The item that the line is about needs a reader of the plan, and the made
                     // plan has none: runs show what the line accepts.
                     if NAME {
@@ -1282,6 +1358,59 @@ fn wp984_an_accepted_class_in_each_row_of_the_table() {
     check::<true>(TextClass::Name);
 }
 
+/// `spec/landed/migrate/WP-990.md` §1, §2: a reader that verify cannot decide is accepted for
+/// its texts beside a row that is a finding, and each such row is told. So is one of whose
+/// rows verify did not write each, but not where verify refuses it.
+#[test]
+fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
+    let told = |findings: Vec<Finding>, more: u64, more_of: fn(&mut Measured)| {
+        let change = |of: &mut Refused| {
+            (of.findings, of.more, of.more_of) = (findings, more, more_of);
+        };
+        with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
+            Applied::Accepted(waived, over) => {
+                assert_eq!(waived.readers(), BTreeSet::from([READER]));
+                let texts: Vec<_> = over.accepted.keys().copied().collect();
+                assert_eq!(over.for_texts, texts.into_iter().collect());
+                let rows = over.accepted.into_values().flat_map(|(_, rows)| rows);
+                Some(rows.map(|row| row.kind).collect::<Vec<_>>())
+            }
+            Applied::Refused(_, over, by_rule) => {
+                assert!(over.accepted.is_empty() && over.for_texts.is_empty());
+                assert!(by_rule.is_empty());
+                None
+            }
+            Applied::Wrong(_, why) => panic!("{why}"),
+        })
+    };
+    let finding = |m: &mut Measured| {
+        emitted(m);
+        let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+        m.rows.add(READER, OTHER, "finding", Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind: ("finding", None), place });
+    };
+    let open = || open_finding(FindingKind::Indeterminate, 3, 4);
+    let changed = || open_finding(FindingKind::Changed, 2, 3);
+    let kinds = |kinds: &[&str]| Some(kinds.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>());
+    assert_eq!(told(vec![open()], 0, emitted), kinds(&[]), "nothing refuses it");
+    assert_eq!(told(vec![changed(), open()], 0, finding), kinds(&["Changed"]));
+    assert_eq!(told(vec![changed()], 5, finding), kinds(&["Changed", "More"]));
+    // What is left undecided comes last, so no other row is missing here.
+    assert_eq!(told(vec![changed(), open()], 5, finding), kinds(&["Changed"]));
+    let binding = |m: &mut Measured| {
+        emitted(m);
+        m.rows.add(READER, OTHER, "binding", Value::Null);
+    };
+    assert_eq!(told(vec![changed()], 0, binding), None, "a name that the image binds anew");
+    let refused = |m: &mut Measured| {
+        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+        let texts = [text_row(Components::SPELLED_TEXT)].into();
+        m.verdict.over.insert(READER, Over { texts, ..over });
+    };
+    assert_eq!(told(vec![changed()], 0, refused), kinds(&["Changed"]));
+    assert_eq!(told(vec![changed()], 5, refused), None, "a row that nobody wrote");
+}
+
 /// WP-979: a reader in which a name finds another entity is not offered to the line
 /// `waive-class name-text`, though only a name's text differs in its digest.
 #[test]
@@ -1294,22 +1423,23 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
             Designator { scope: vec![], name: of, spelling: name, how: DesignatorHow::Declared },
         )
     };
-    let mut table = Physical::default();
-    table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
     let row = text_row(Components::NAME_TEXT);
-    let offered = |found: Vec<Found>| {
-        let rows = judged_rows(&[open_finding(FindingKind::Changed, 2, 3)]);
-        let mut m = Measured { rows, found, ..nothing() };
-        m.by_rows.insert(READER);
-        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
-        m.verdict.over.insert(READER, Over { texts: [row.clone()].into(), ..over });
-        of(&m, &table, |judged| {
+    let offered = |more_of: fn(&mut Measured)| {
+        let change = |of: &mut Refused| {
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
+            of.movers.insert(MOVER);
+            of.more_of = more_of;
+            let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+            of.over = Some(Over { texts: [row.clone()].into(), ..over });
+        };
+        with_refused(change, |judged, _| {
             let index = Index::new(judged.m, &judged.p.ladders, &[]);
             let rows = judged.own_rows(READER, &index, None);
             let collides = rows.iter().any(|row| row.class == Class::Binding);
-            (collides, judged.changed_texts(READER, &index).is_some())
+            (collides, judged.changed_texts(READER, &index).unwrap().is_some())
         })
     };
-    assert_eq!(offered(vec![]), (false, true));
-    assert_eq!(offered(vec![found(FOUND)]), (true, false));
+    assert_eq!(offered(|_| ()), (false, true));
+    assert_eq!(offered(|m| m.found.push(found(FOUND))), (true, false));
 }

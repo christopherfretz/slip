@@ -328,9 +328,7 @@ impl Table {
         if let Some(reason) = whole.and_then(|why| {
             why.strip_prefix("source: the front end refuses the move of the plan: ")
         }) {
-            let kind = reason.strip_prefix("DestinationCollision ").unwrap_or(reason);
-            *self.refusals.entry(kind.split(':').next().unwrap_or(kind).to_owned()).or_default() +=
-                1;
+            *self.refusals.entry(refusal_kind(reason).to_owned()).or_default() += 1;
         }
         if let Ok(said) = said {
             self.not_live.count(said.not_live);
@@ -434,6 +432,13 @@ impl Table {
             format!("accepted by records, digest different: {} reader(s){first}", self.holes()),
         ]
     }
+}
+
+/// The word of a refused move under which the summary counts it: the kind of a
+/// collision without what it carries, or the name of another error.
+fn refusal_kind(reason: &str) -> &str {
+    let kind = reason.strip_prefix("DestinationCollision ").unwrap_or(reason);
+    kind.split([':', '(']).next().unwrap_or(kind)
 }
 
 fn kind_name(kind: RowKind) -> &'static str {

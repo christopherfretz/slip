@@ -7,7 +7,7 @@ use super::*;
 
 /// The column of a call is another one after the move. The records accept the reader, and
 /// the digest is equal in core but for `position`. The program returns another number.
-const COLUMN: &str = "namespace legacy { inline int g() { return 7; } }
+pub(super) const COLUMN: &str = "namespace legacy { inline int g() { return 7; } }
 int main() { return legacy::g() - 7 + __builtin_COLUMN(); }\n";
 /// Its digest is equal, and the records refuse it (WP-979).
 const DIRECTIVE: &str = "#include \"dep/dep.h\"
@@ -412,6 +412,59 @@ int fa() { return legacy::g() - 7; }\n";
             assert_eq!(who_spelled(&ended), wanted, "{tag}, released: {}", ended.out);
             let held = tag == "no-line" && n == 0;
             assert_eq!(ended.ran.patch.is_empty(), held, "{tag}: {}", ended.out);
+        }
+    }
+}
+
+/// §3: a reader that is accepted for its texts over rows of the records (WP-990) is counted
+/// for its class and not as equal, and its rows are told, by the line or by the rule, also
+/// where another reader holds the image back.
+#[test]
+fn wp984_a_reader_accepted_for_texts_over_the_records_is_told_with_its_rows() {
+    let name = "report(who<legacy::U>());";
+    let spelled = "report(STR(legacy::U));";
+    let text = |says: &str| {
+        let more = "#define STR(x) (sizeof(x) ? #x : \"\")
+inline void report(const char *) {}
+template <class T> const char *who() { return __PRETTY_FUNCTION__; }
+namespace legacy { struct U { int n; }; }\n";
+        let own = DIRECTIVE.replace("int own() { return", &format!("int own() {{ {says} return"));
+        own.replacen('\n', &format!("\n{more}"), 1)
+    };
+    for (tag, policy, says, core) in
+        [("name", LINE, name, [1, 0]), ("spelled", "", spelled, [0, 1])]
+    {
+        let text = text(says);
+        for beside in [false, true] {
+            let mut files = vec![("m.cpp", &*text), DEP];
+            files.extend(beside.then_some(("n.cpp", COLUMN)));
+            let tag = format!("over-{tag}-{beside}");
+            let case = Case::with_policy(&format!("wp984-{tag}"), policy, &files);
+            let ended = without_a_compiler(&tag, &case, &ONLY);
+            assert_eq!((ended.code, ended.ran.patch.is_empty()), (i32::from(beside), beside));
+            let wanted = [0, core[0], core[1], u64::from(beside), 0];
+            assert_eq!(who_spelled(&ended), wanted, "{tag}: {}", ended.out);
+            let over = "decided_by_digest_over_records";
+            assert_eq!(ended.count(over), Some(1), "{tag}: {}", ended.out);
+            let list = ended.conflicts.as_ref().filter(|_| beside);
+            assert_eq!(list.map(|list| get_u64(list, over)), beside.then_some(Some(1)), "{tag}");
+            let [of] = rows(&ended.ran.summary, "overruled_records") else {
+                panic!("{tag}: {}", ended.out)
+            };
+            assert!(get_str(of, "reader").unwrap().ends_with("m.cpp"), "{of:?}");
+            assert!(!rows(of, "rows").is_empty(), "{of:?}");
+            // No compiler said more of it, also where it is not published.
+            assert_eq!(ended.count("front_end_reading_only"), Some(1), "{tag}: {}", ended.out);
+            // The item of the line stands in the list, so the reader is with those that hold
+            // the image back. One of the rule has none.
+            let control = wp463_ladders::report(&ended.ran.summary).get("judged_control");
+            let held = control.and_then(|c| c.get("unpublished")).map(|of| rows(of, "readers"));
+            assert_eq!(held.map(<[_]>::len), beside.then_some(1 + usize::from(!policy.is_empty())));
+            let line = "records overruled by an outcome digest equal but for texts: ";
+            assert!(ended.out.lines().any(|l| l.starts_with(line)), "{tag}: {}", ended.out);
+            let first = ended.out.lines().next().unwrap();
+            // A run that publishes nothing says no such count there.
+            assert_eq!(first.contains(", records_overruled 1"), !beside, "{first}");
         }
     }
 }

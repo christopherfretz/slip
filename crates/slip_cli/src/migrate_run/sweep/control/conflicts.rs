@@ -6,9 +6,10 @@ use super::holds::{Place, RowId, original};
 use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
-use crate::migrate_run::one_pass::Share;
+use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
 use crate::migrate_run::second::{
-    Decided, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass, digest_row_json,
+    Decided, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass, TextRows,
+    digest_row_json,
 };
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -894,6 +895,9 @@ pub(super) struct Judged<'a> {
     /// Every reader accepts the image. Only the image of a plan that looks past
     /// a collision is listed then.
     pub accepted: bool,
+    /// Where the digest judges, the readers that are accepted for their texts
+    /// ([`Self::in_core`]).
+    pub for_texts: &'a [overrule::InCore],
 }
 
 fn text(bytes: &[u8]) -> Value {
@@ -1074,9 +1078,9 @@ impl Judged<'_> {
 
     /// The reasons that the judge recorded against one reader.
     /// `all` has every finding of the reader if a waiver is about it.
-    fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Vec<Row> {
-        self.name_text(reader, index)
-            .map_or_else(|| self.own_rows(reader, index, all), |row| vec![row])
+    fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Result<Vec<Row>> {
+        let row = self.name_text(reader, index)?;
+        Ok(row.map_or_else(|| self.own_rows(reader, index, all), |row| vec![row]))
     }
 
     /// The same without a look at the names' texts.
@@ -1164,10 +1168,14 @@ impl Judged<'_> {
 
     /// The one row of a reader against which nothing speaks but that strings which the
     /// compiler makes from names differ (WP-963), alone or beside spelled texts (WP-982).
-    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Option<Row> {
-        let texts = self.changed_texts(reader, index);
-        let (rows, said) =
-            texts.filter(|(rows, _)| TextClass::of(rows) == Some(TextClass::Name))?;
+    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Result<Option<Row>> {
+        let texts = self.changed_texts(reader, index)?;
+        let texts = texts.filter(|(rows, ..)| TextClass::of(rows) == Some(TextClass::Name));
+        Ok(texts.and_then(|(rows, said, _)| self.of_name_text(reader, rows, said)))
+    }
+
+    /// The row that says so, of a reader with the texts `rows` and the digest `said`.
+    fn of_name_text(&self, reader: Digest, rows: &TextRows, said: &Digested) -> Option<Row> {
         let refusal = self.m.verdict.emitted.get(&reader);
         // Beside a name's text a spelled one can differ, in the same row or in another.
         let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
@@ -1517,6 +1525,36 @@ impl Judged<'_> {
         out
     }
 
+    /// WP-980. The `stay` line of each mover that stays for an opening and that a line
+    /// can name.
+    fn kept(&self) -> BTreeMap<Digest, String> {
+        let movers = self.p.trace.gaps.values().flat_map(|gap| &gap.movers).copied();
+        resolutions::stay_lines(&movers.collect(), &self.plan.pin_names)
+    }
+
+    /// WP-980. The openings that are not written, each with the movers that stay for
+    /// it and what the planner says of it. A mover that no line can name is no entity of
+    /// the item.
+    fn openings(&self) -> Vec<Row> {
+        let lines = self.kept();
+        let gaps = self.p.trace.gaps.iter().map(|((path, lo), gap)| {
+            let mut row = Row::new(None, Class::Spelling, NOT_WRITTEN);
+            row.at = Some(self.at(path, *lo));
+            row.message = self.root.without(&gap.message());
+            row.subjects.extend(gap.movers.iter().filter(|key| lines.contains_key(key)));
+            if row.subjects.is_empty() {
+                row.message.push_str("; no `stay` line can name what stays for it");
+            }
+            let mut said = Encoder::new();
+            for reason in gap.reasons() {
+                said.str(reason);
+            }
+            row.evidence = said.into_bytes();
+            row
+        });
+        gaps.collect()
+    }
+
     fn kind(&self, key: &Digest) -> Option<KeyKind> {
         self.table.kind(key).or_else(|| self.table.resident(key).map(|(kind, _)| kind))
     }
@@ -1525,7 +1563,9 @@ impl Judged<'_> {
     /// what they collide with, and where none of them moves, the movers around the
     /// place too.
     fn sides(&self, item: &Item, names: &Names, told: &BTreeMap<Digest, Told>) -> Vec<Side> {
-        let moves = |key: &&Digest| self.image.1.contains(key);
+        // What stays for an opening is to move, though not in this image.
+        let kept = item.row.kind == NOT_WRITTEN;
+        let moves = |key: &&Digest| kept || self.image.1.contains(key);
         let around = item.enclosing.iter().filter(moves);
         let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
         let side = |key: &Digest| {
@@ -1841,9 +1881,11 @@ impl Judged<'_> {
         let accepted = self.accepted || refused.is_empty() && by_digest;
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
         let closed_world = self.basis.plan.closed_world;
-        let group_all = |all: &BTreeMap<Digest, All>| {
-            let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
-            let mut rows: Vec<_> = rows.collect();
+        let group_all = |all: &BTreeMap<Digest, All>| -> Result<Causes> {
+            let mut rows = Vec::new();
+            for id in &refused {
+                rows.extend(self.rows(*id, &index, all.get(id))?);
+            }
             rows.extend(self.digest_rows(&refused, &rows));
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
@@ -1854,6 +1896,8 @@ impl Judged<'_> {
             let with_others = |seen: &[&Item]| {
                 let unparsed = seen.iter().any(|item| item.not_parsed);
                 let mut others = self.others(seen, unparsed, accepted);
+                // None of these is about the image, so they change no other item.
+                others.extend(self.openings());
                 locals(&mut others);
                 if others.is_empty() {
                     return None;
@@ -1869,7 +1913,7 @@ impl Judged<'_> {
                 with_others(&seen)
             });
             let all = with_others(&items.iter().collect::<Vec<_>>());
-            Causes {
+            Ok(Causes {
                 refused: refused.clone(),
                 items: all.unwrap_or(items),
                 listed: listed.flatten(),
@@ -1878,10 +1922,10 @@ impl Judged<'_> {
                 all: BTreeMap::new(),
                 over: Overruled::default(),
                 by_rule: waive::Accepted::default(),
-            }
+            })
         };
         let mut all = BTreeMap::new();
-        let mut causes = group_all(&all);
+        let mut causes = group_all(&all)?;
         // A waiver accepts readers, so all that speaks against these has to be there.
         let named = causes.items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
         let named: BTreeSet<_> = named.flat_map(|item| &item.readers).copied().collect();
@@ -1889,7 +1933,7 @@ impl Judged<'_> {
             for id in named {
                 all.insert(id, self.all(id)?);
             }
-            causes = group_all(&all);
+            causes = group_all(&all)?;
         }
         Ok(Causes { all, over, by_rule, ..causes })
     }
@@ -1973,6 +2017,7 @@ impl Judged<'_> {
             |o: &slip_model::Observer| slip_kiln::cxx20_or_later(&o.command).unwrap_or(false);
         let rules = Rules {
             args,
+            kept: self.kept(),
             names: &names,
             root: from.rsplit("::").next().unwrap_or_default().trim(),
             cxx20: self.basis.selected.iter().any(cxx20),
@@ -1997,7 +2042,10 @@ impl Judged<'_> {
     }
 
     /// The end with a refused reader left, and the items `waived`.
-    fn left(&self, causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+    fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+        // Where the digest judges, each reader is told by itself (WP-984).
+        let of = self.for_texts.iter().map(|(id, _, rows)| (*id, rows.clone()));
+        self.list_overruled(&mut causes.over, of);
         let list = self.list(&causes, waived)?;
         Ok(Applied::Refused(list, causes.over, causes.by_rule))
     }
@@ -2015,12 +2063,13 @@ impl Judged<'_> {
             stop,
             protocol::Stop::ReaderRetryDisagreed | protocol::Stop::RegressionWithoutDifference
         );
-        let causes = self.causes(waivers, self.overruled(agree)?)?;
+        let mut causes = self.causes(waivers, self.overruled(agree)?)?;
         let by_digest = !causes.over.accepted.is_empty() || !causes.by_rule.is_empty();
         // Nobody else refuses it. A line about it would have no item.
         if causes.refused.is_empty() && by_digest && waivers.is_empty() {
-            // No plan that looks past a collision is published.
-            if self.p.trace.past.plans > 0 {
+            // No plan that looks past a collision is published, and no image with stays
+            // that nobody declared (WP-980).
+            if self.p.trace.past.plans > 0 || !self.p.trace.gaps.is_empty() {
                 return self.left(causes, &BTreeSet::new());
             }
             return Ok(Applied::Accepted(causes.by_rule, causes.over));
@@ -2044,6 +2093,7 @@ impl Judged<'_> {
                 &name,
             ) {
                 Ok(waive::Decision::All(accepted)) => {
+                    self.overruled_by_line(&mut causes.over, &accepted)?;
                     Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
                 }
                 Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
@@ -2132,8 +2182,14 @@ impl Steps {
     fn proposed(&self, list: &Value, given: &str) -> String {
         let items = list.get("items").and_then(Value::as_array).unwrap_or_default();
         let roots = items.iter().filter(|item| item.get("after").is_none());
-        let of = roots.filter_map(|item| self.of.get(own_text(item, "id")));
-        let mut lines = resolutions::proposed(of.map(|steps| &steps[..]), given);
+        // The stays for an opening are one step together. Of other steps each is a
+        // way of its own to end the item.
+        let of = roots.flat_map(|item| {
+            let steps = self.of.get(own_text(item, "id")).map_or(&[][..], Vec::as_slice);
+            let together = own_text(item, "kind") == NOT_WRITTEN;
+            steps.chunks(if together { 1 } else { steps.len().max(1) })
+        });
+        let mut lines = resolutions::proposed(of, given);
         for line in &mut lines {
             line.push('\n');
         }

@@ -8,6 +8,7 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
+use crate::migrate_run::one_pass::NOT_WRITTEN;
 use crate::migrate_run::{protocol, reach, waive};
 use protocol::{Delta, Unit};
 use std::rc::Rc;
@@ -328,7 +329,13 @@ pub(super) fn run(
             }
             let mut stop = result.stop.as_str();
             let accepted = result.stop == protocol::Stop::Published;
-            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| accepted && !looks_past) {
+            // Such an image has stays that nobody declared (WP-980).
+            let publishes = accepted && !looks_past && p.trace.gaps.is_empty();
+            if accepted && !publishes && !looks_past {
+                stop = NOT_WRITTEN;
+                set_stop(&mut trace, stop);
+            }
+            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| publishes) {
                 return Err(Failure::Input(why));
             }
             if let Some(c) = result.control.take() {
@@ -344,8 +351,8 @@ pub(super) fn run(
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
                 let mut unpublished = None;
-                if !accepted || looks_past {
-                    let judged = conflicts::Judged {
+                if !publishes {
+                    let mut judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
@@ -360,6 +367,7 @@ pub(super) fn run(
                         basis,
                         root: conflicts::Root::of(basis.args),
                         accepted,
+                        for_texts: &[],
                     };
                     // No plan that looks past a collision is published, so no line is of it.
                     let lines = if looks_past {
@@ -370,9 +378,12 @@ pub(super) fn run(
                     // The report counts each reader by itself, also where no line is asked.
                     let image = Digest(c.id.overlay);
                     let line = driver.name_text.as_ref();
-                    let in_core = driver.images.digest_judges(image).then(|| judged.in_core(line));
+                    let by_digest = driver.images.digest_judges(image);
+                    let in_core = if by_digest { judged.in_core(line)? } else { Vec::new() };
+                    judged.for_texts = &in_core;
                     let applied = judged.apply(lines, result.stop)?;
-                    driver.images.note_in_core(image, in_core.into_iter().flatten());
+                    let in_core = in_core.iter().map(|(id, class, _)| (*id, *class));
+                    driver.images.note_in_core(image, in_core);
                     match applied {
                         conflicts::Applied::Accepted(waived, over) => {
                             for reader in waived.each() {
@@ -380,17 +391,21 @@ pub(super) fn run(
                             }
                             m.verdict.overrule(&over);
                             driver.accept_over(image, over, &mut m.verdict.over);
-                            driver.waive(image, waived, &mut m.verdict.over);
+                            driver.waive(image, waived);
                         }
                         conflicts::Applied::Refused(list, over, by_rule) => {
                             // They hold nothing back.
                             let mut held = rejected.clone();
                             let texts = by_rule.readers();
-                            let accepted = |id| over.is(id) || texts.contains(&id);
+                            // One of the line is told, and its item still stands in the list.
+                            let equal = |id| over.is(id) && !over.for_texts.contains(&id);
+                            let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let why = m.unpublished(&held, basis.tracks, &p);
+                            let told = over.for_texts.clone();
                             driver.images.overrule(image, over, &mut m.verdict.over);
-                            driver.note_waived(image, by_rule, &mut m.verdict.over);
+                            driver.images.note_texts(image, told.into_iter());
+                            driver.note_waived(image, by_rule);
                             unpublished = Some((why, list));
                         }
                         conflicts::Applied::Wrong(list, why) => {
@@ -410,7 +425,9 @@ pub(super) fn run(
                             p.trace.past.searched.push(trace);
                             return Ok(p.plan_again(at, counts, judges, pins));
                         }
-                        let trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        let mut trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        // The list has them already.
+                        trace.gaps.clear();
                         let survey = std::mem::take(&mut p.survey);
                         next = Some(Replan { survey, pins, trace, end: None });
                     }
@@ -442,6 +459,9 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut trace {
         fields.extend(p.trace.past.written().map(|at| (conflicts::FIELD.into(), at)));
         fields.extend(p.stayed());
+        if !p.trace.gaps.is_empty() {
+            fields.push((unwritten::GAPS.into(), p.trace.gaps(context.table)));
+        }
     }
     let gate = (gate, refutations);
     let mut pass =
@@ -454,6 +474,14 @@ pub(super) fn run(
         Some(next) => Outcome::Replan(Box::new(Replan { end: Some(pass), ..next })),
         None => Outcome::Done(pass),
     })
+}
+
+/// The end of the search is not that of the run.
+fn set_stop(trace: &mut Value, stop: &str) {
+    let Value::Object(fields) = trace else { return };
+    if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == "stop") {
+        *old = Value::Str(stop.into());
+    }
 }
 
 /// The report of a search that had no first image.

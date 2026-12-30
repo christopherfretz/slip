@@ -144,7 +144,7 @@ mod tests {
     use super::*;
     use crate::case_scratch::Scratch;
     use slip_kiln::kiln::definition_lookup::{
-        DeclIdentityMoveError as Error, DestinationCollisionKind,
+        DeclIdentityMoveError as Error, DestinationCollisionKind, MergedEntity,
     };
     use slip_kiln::{ParseOptions, tree::Tree};
 
@@ -169,13 +169,13 @@ mod tests {
             Error::DestinationCollision {
                 incoming: d,
                 existing: other,
-                kind: DestinationCollisionKind::Redundant,
+                kind: DestinationCollisionKind::OneEntity(MergedEntity::Function),
             },
             Error::DestinationInlineMismatch { incoming: d, existing: other },
             Error::DestinationCollision {
                 incoming: d,
                 existing: other,
-                kind: DestinationCollisionKind::DifferentTargets,
+                kind: DestinationCollisionKind::SpecializationMayRebind { primary: other },
             },
             Error::DestinationAmbiguous { incoming: d, scope: other, existing: other },
         ] {
@@ -223,9 +223,10 @@ mod tests {
     /// without that line (WP-793).
     /// A reader without a movement still knows the sets that no movement
     /// changes. For any other set the answer is the reason for the collision.
-    /// `acme::look` finds two functions through using-directives, and `using
-    /// third::look;` names one of them. In `acme` it would answer that call
-    /// alone, so the call has no key, although the set is the same.
+    /// `acme::look` is the template of `fourth`, and `using third::look;` brings
+    /// another one of the same signature to `acme`. The front end refuses that move.
+    /// What `acme` only sees through using-directives refuses no move (WP-986): the
+    /// reader `directive` has a movement and a key for each set.
     #[test]
     fn wp798_without_a_movement_only_an_unmoved_set_has_a_key() {
         let body = "namespace lib { template<class T> T mv(T &); }
@@ -235,22 +236,27 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
         let beside = format!(
             "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
         );
-        let directive = format!(
-            "namespace third {{ template<class T> T look(T); }}\n\
-             namespace fourth {{ template<class T> T look(T *); }}\n\
-             namespace acme {{ using namespace third; using namespace fourth; }}\n\
-             namespace legacy {{ using third::look; }}\n{body}\
-             namespace legacy {{ template<class T> void g(T y) {{ acme::look(y); }} }}\n"
-        );
+        let reaches = |parameter: &str, there: &str| {
+            format!(
+                "namespace third {{ template<class T> T look(T); }}\n\
+                 namespace fourth {{ template<class T> T look({parameter}); }}\n\
+                 namespace acme {{ {there} }}\n\
+                 namespace legacy {{ using third::look; }}\n{body}\
+                 namespace legacy {{ template<class T> void g(T y) {{ acme::look(y); }} }}\n"
+            )
+        };
+        let directive = reaches("T *", "using namespace third; using namespace fourth;");
+        let clash = reaches("T", "using fourth::look;");
         for standard in ["c++17", "c++23"] {
             let scratch = Scratch::in_test_root_or_temp("wp798-recheck").unwrap();
             let files = [
                 ("moves.cpp", body.as_bytes()),
                 ("beside.cpp", beside.as_bytes()),
                 ("directive.cpp", directive.as_bytes()),
+                ("clash.cpp", clash.as_bytes()),
             ];
             let tree = Tree::new(&scratch, "recheck", &files).unwrap();
-            let [with, beside, directive] = files.map(|(main, _)| {
+            let [with, beside, directive, clash] = files.map(|(main, _)| {
                 let observer = tree.observer(main, standard, &[]);
                 let mut options = ParseOptions::default();
                 options.written = true;
@@ -267,12 +273,15 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             // Without one the key of an unmoved set is the same.
             assert_eq!(with.2, Ok(with.1.len()), "{standard}");
             assert_eq!(beside, with, "{standard}");
-            let why = directive.0.unwrap_err();
+            assert!(directive.0.is_ok(), "{standard}: {directive:?}");
+            assert_eq!(directive.2, Ok(4), "{standard}");
+            assert!(directive.1.iter().all(|(_, key)| key.is_ok()), "{standard}: {directive:?}");
+            let why = clash.0.unwrap_err();
             assert!(matches!(why, Failure::Unit(_)), "{standard}: {why:?}");
             // One set without a key takes the others with it.
-            assert_eq!(directive.2, Err(why), "{standard}");
-            assert_eq!(directive.1.len(), 4, "{standard}");
-            for (name, answer) in directive.1 {
+            assert_eq!(clash.2, Err(why), "{standard}");
+            assert_eq!(clash.1.len(), 4, "{standard}");
+            for (name, answer) in clash.1 {
                 let expected = if name == "lib::mv" { Ok(mv) } else { Err(why) };
                 assert_eq!(answer, expected, "{standard} {name}");
             }

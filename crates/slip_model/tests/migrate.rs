@@ -2551,8 +2551,20 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {
             unnamed: vec![
-                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: UnnamedUnit::USING_DIRECTIVE },
-                UnnamedUnit { lo: 20, hi: 35, key: d(78), flags: UnnamedUnit::TU_LOCAL },
+                UnnamedUnit {
+                    lo: 20,
+                    hi: 35,
+                    key: d(77),
+                    flags: UnnamedUnit::USING_DIRECTIVE,
+                    scope: None,
+                },
+                UnnamedUnit {
+                    lo: 20,
+                    hi: 35,
+                    key: d(78),
+                    flags: UnnamedUnit::TU_LOCAL,
+                    scope: None,
+                },
             ],
             ..op(Some((10, 16)))
         }],
@@ -2578,7 +2590,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let bad_unit = |flags: u8| MembersFact {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {
-            unnamed: vec![UnnamedUnit { lo: 20, hi: 35, key: d(77), flags }],
+            unnamed: vec![UnnamedUnit { lo: 20, hi: 35, key: d(77), flags, scope: None }],
             ..op(Some((10, 16)))
         }],
     };
@@ -2588,8 +2600,14 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {
             unnamed: vec![
-                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: 0 },
-                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: UnnamedUnit::TU_LOCAL },
+                UnnamedUnit { lo: 20, hi: 35, key: d(77), flags: 0, scope: None },
+                UnnamedUnit {
+                    lo: 20,
+                    hi: 35,
+                    key: d(77),
+                    flags: UnnamedUnit::TU_LOCAL,
+                    scope: None,
+                },
             ],
             ..op(Some((10, 16)))
         }],
@@ -2604,6 +2622,86 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let mut same = u_bytes.clone();
     same[at..at + k77.as_bytes().len()].copy_from_slice(k77.as_bytes());
     assert_eq!(MembersFact::from_bytes(&same).unwrap_err().kind, ErrorKind::Malformed);
+}
+
+/// WP-988 (`spec/landed/migrate/WP-988.md`): a TU-local unnamed unit that an included
+/// header writes stores that header's path after a flags byte with bit 2 set, and its
+/// unit id is made with it. A unit without one has the bytes it had.
+#[test]
+fn an_unnamed_unit_stores_the_file_that_scopes_its_id() {
+    let unit = |key: u8, flags: u8, scope: Option<&str>| UnnamedUnit {
+        lo: 20,
+        hi: 35,
+        key: d(key),
+        flags,
+        scope: scope.map(|file| file.as_bytes().to_vec()),
+    };
+    let opening = NamespaceOpening {
+        macro_placements: Vec::new(),
+        namespace_path: vec![b"legacy".to_vec()],
+        is_inline: false,
+        owned_macro: false,
+        open_offset: 0,
+        body_lo: 18,
+        body_hi: 60,
+        close_offset: 61,
+        name: None,
+        members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
+        barriers: Vec::new(),
+        has_skipped_group: false,
+        in_included_root: false,
+        unkeyed: Vec::new(),
+        unnamed: Vec::new(),
+    };
+    let fact = |unnamed: Vec<UnnamedUnit>| MembersFact {
+        outside: Vec::new(),
+        openings: vec![NamespaceOpening { unnamed, ..opening.clone() }],
+    };
+    let local = UnnamedUnit::TU_LOCAL;
+    let plain = fact(vec![unit(77, local, None)]);
+    let scoped = fact(vec![unit(77, local, Some("/t/p.h"))]);
+    // One key at one span with several files: several units.
+    let several = [None, Some("/t/p.h"), Some("/t/q.h")];
+    let several = fact(several.map(|scope| unit(77, local, scope)).to_vec());
+    for fact in [&plain, &scoped, &several] {
+        fact.validate().unwrap();
+        assert_eq!(MembersFact::from_bytes(&fact.clone().into_row().payload).as_ref(), Ok(fact));
+    }
+
+    let bytes = scoped.into_row().payload;
+    let at = bytes.windows(6).position(|w| w == b"/t/p.h").unwrap() - 2;
+    assert_eq!(bytes[at..at + 2], [local | 4, 6]);
+    let plain = plain.into_row().payload;
+    assert_eq!(plain[at], local);
+    assert_eq!(
+        [&bytes[..at], &bytes[at + 8..]].concat(),
+        [&plain[..at], &plain[at + 1..]].concat()
+    );
+
+    let malformed = |bytes: &[u8], at: &str| {
+        assert_eq!(MembersFact::from_bytes(bytes).unwrap_err().kind, ErrorKind::Malformed, "{at}");
+    };
+    let mut raw = bytes.clone();
+    raw[at] = 4;
+    malformed(&raw, "a file on a unit that is not TU-local");
+    let mut raw = bytes;
+    raw[at + 2] = b'x';
+    malformed(&raw, "no canonical path");
+    for (bad, at) in [
+        (vec![unit(77, 0, Some("/t/p.h"))], "a file on a unit that is not TU-local"),
+        (vec![unit(77, local, Some("p.h"))], "no canonical path"),
+        (vec![unit(77, local, Some("/t/q.h")), unit(77, local, Some("/t/p.h"))], "order"),
+        (vec![unit(77, local, None), unit(77, local | 1, Some("/t/p.h"))], "two sets of flags"),
+    ] {
+        assert!(fact(bad).validate().is_err(), "{at}");
+    }
+
+    let own = b"/t/a.cpp";
+    assert_eq!(unit(77, 0, None).unit_id(own), d(77));
+    assert_eq!(unit(77, 0, None).scope_file(own), None);
+    assert_eq!(unit(77, local, None).unit_id(own), local_unit_key(&d(77), own));
+    assert_eq!(unit(77, local, Some("/t/p.h")).unit_id(own), local_unit_key(&d(77), b"/t/p.h"));
+    assert_eq!(unit(77, local, Some("/t/p.h")).scope_file(own), Some(&b"/t/p.h"[..]));
 }
 
 #[test]
