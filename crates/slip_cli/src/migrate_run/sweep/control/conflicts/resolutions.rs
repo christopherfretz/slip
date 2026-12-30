@@ -64,6 +64,8 @@ pub(super) struct Resolution {
     pub line: Option<String>,
     pub command: Option<String>,
     pub effect: String,
+    /// When to take it, if it is not simply one of several ways.
+    pub when: Option<&'static str>,
     /// It leaves the cause where it is.
     pub workaround: bool,
     pub needs: Option<&'static str>,
@@ -86,6 +88,7 @@ impl Resolution {
             ("command", or_null(self.command.as_deref())),
             ("effect", Value::Str(self.effect.clone())),
         ];
+        fields.extend(self.when.map(|when| ("when", Value::Str(when.into()))));
         if self.workaround {
             fields.push(("workaround", Value::Bool(true)));
         }
@@ -249,6 +252,23 @@ pub(super) struct Rules<'a> {
 }
 
 impl Rules<'_> {
+    /// WP-997. A moving namespace stays if all that is in it does: it has no label if
+    /// nothing is. The migration is then not complete, so this is the last step.
+    fn namespace_stays(side: &Side) -> Option<Resolution> {
+        let name = side.label.as_ref()?;
+        let line = format!("stay {name}::*");
+        let read = Policy::parse(&line).ok()?;
+        let same = matches!(&read.entries[..], [entry] if entry.to_string() == line);
+        same.then(|| Resolution {
+            step: "stay",
+            line: Some(line),
+            effect: format!("{name} does not move"),
+            when: Some("only if the namespace has to keep its old root"),
+            of: Some(name.clone()),
+            ..Resolution::default()
+        })
+    }
+
     fn stay(&self, side: &Side) -> Resolution {
         // The label if the policy reads it back as it is, else the key.
         let label = || {
@@ -303,8 +323,18 @@ impl Rules<'_> {
         }
         let movers = || cause.sides.iter().filter(|side| side.moves);
         let others = cause.sides.iter().filter(|side| !side.moves);
-        let stays: Vec<_> = movers().map(|side| self.stay(side)).collect();
         let renames: Vec<_> = movers().chain(others).filter_map(|side| self.rename(side)).collect();
+        if let Some(space) = movers().find(|side| side.kind == Some(KeyKind::Namespace)) {
+            // No command renames a namespace. The first step has no line, so none is proposed.
+            let by_hand = Resolution {
+                step: "rename",
+                effect: "rename the namespace in the source by hand, then run again".into(),
+                ..Resolution::default()
+            };
+            let stay = Self::namespace_stays(space);
+            return [by_hand].into_iter().chain(renames).chain(stay).collect();
+        }
+        let stays: Vec<_> = movers().map(|side| self.stay(side)).collect();
         if cause.class.starts_with("collision/") {
             // A rename that the tool cannot do yet comes after what it can.
             let (last, first): (Vec<_>, _) = renames.into_iter().partition(|r| r.needs.is_some());

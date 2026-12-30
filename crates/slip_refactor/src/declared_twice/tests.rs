@@ -133,10 +133,14 @@ fn moved(name: &str, taken: &str, source: &str, stays: Stays) -> Moved {
             let ast = unit.ast();
             let ids = ast.decls.ids();
             let of_t: Vec<_> = ids
-                .filter(|&d| slip_digest::display_name(ast, d).ends_with("::T"))
-                .filter(|&d| ast.decls.get(d).loc().is_valid() && scope(ast, d).is_some())
+                .filter(|&d| {
+                    let name = slip_digest::display_name(ast, d);
+                    name.split('(').next().is_some_and(|name| name.ends_with("::T"))
+                })
+                .filter(|&d| ast.decls.get(d).loc().is_valid() && scope_of_name(ast, d).is_some())
                 .collect();
             let wanted: BTreeSet<_> = of_t.iter().filter_map(|&d| places(unit, d)).collect();
+            let wanted = Wanted { places: wanted, namespaces: BTreeSet::new() };
             let all = |stays: &[Digest]| {
                 let of = Move { rules: &rules, files: Some(&files), stays };
                 let found = ruled(unit, &<[u8]>::to_vec, &wanted, &of);
@@ -177,4 +181,76 @@ fn wp950_the_rule_gives_a_mover_the_key_of_what_is_there() {
     // What stays keeps its key.
     let (rows, _) = moved("stays", taken, source, |rows| vec![rows[1].unit]);
     assert_eq!(rows, [there, Ruled { unit: mover.unit, key: mover.unit }]);
+}
+
+/// Each thing that a namespace `T` of the source can land beside
+/// (`spec/landed/migrate/WP-997.md` §2).
+const BESIDE: [(&str, &str, KeyKind); 9] = [
+    ("function", "inline int T(int) { return 1; }", KeyKind::Function),
+    ("function-template", "template <class A> int T(A) { return 1; }", KeyKind::FunctionTemplate),
+    ("class", "struct T { int v; };", KeyKind::Class),
+    ("class-template", "template <class A> struct T { A v; };", KeyKind::ClassTemplate),
+    ("variable", "inline int T = 1;", KeyKind::Variable),
+    ("alias", "using T = int;", KeyKind::Alias),
+    ("enumerator", "enum E { T = 1 };", KeyKind::Enumerator),
+    ("namespace-alias", "namespace T = ::other;", KeyKind::NamespaceAlias),
+    ("using", "using ::other::T;", KeyKind::UsingDeclaration),
+];
+
+/// The front end marks no namespace that it refuses, and names both declarations. Known
+/// loss: it keeps no declaration of an alias of a namespace that it refuses, and of a
+/// using-declaration it names the target instead.
+#[test]
+fn wp997_a_namespace_beside_another_entity_has_a_row_and_so_has_the_other() {
+    for (name, there, kind) in BESIDE {
+        let other = "namespace other { inline int T(int) { return 1; } }\n";
+        let space = "namespace n { namespace T { int w(); } }\n";
+        for (order, lines) in [("after", [there, space]), ("before", [space, there])] {
+            let lines = lines.map(|line| match line {
+                line if line == there => format!("namespace n {{ {there} }}\n"),
+                line => line.to_owned(),
+            });
+            let (_, rows) =
+                parse(&format!("space-{name}-{order}"), &format!("{other}{}", lines.concat()));
+            if order == "before" && ["namespace-alias", "using"].contains(&name) {
+                assert!(!beside_namespace(&rows), "{name}: {rows:?}");
+                continue;
+            }
+            assert!(beside_namespace(&rows) && !collide(&rows), "{name} {order}: {rows:?}");
+            assert!(rows.iter().any(|row| row.kind == kind), "{name} {order}: {rows:?}");
+            assert!(rows.iter().all(|row| row.name.starts_with("n::T")), "{name}: {rows:?}");
+        }
+    }
+}
+
+/// A scoped enumeration keeps its enumerators to itself, and two openings are one
+/// namespace.
+#[test]
+fn wp997_what_shares_no_scope_with_a_namespace_is_not_beside_it() {
+    for (name, there) in
+        [("scoped", "enum class E { T };"), ("opening", "namespace T { int v(); }")]
+    {
+        let source = format!(
+            "namespace n {{ {there} }}\nnamespace n {{ namespace T {{ int w(); }} int x = y; }}\n"
+        );
+        let (evidence, rows) = parse(&format!("no-space-{name}"), &source);
+        assert_eq!((evidence.diagnostics.len(), rows), (1, vec![]), "{name}");
+    }
+}
+
+/// Before the edits the front end names the same two declarations.
+#[test]
+fn wp997_the_rule_and_the_move_of_a_namespace_name_the_same_two() {
+    let source = "namespace old { namespace T { inline int w() { return 3; } } }\n";
+    for (name, there, kind) in BESIDE {
+        let taken = format!(
+            "namespace other {{ inline int T(int) {{ return 1; }} }}\nnamespace neu {{ {there} }}\n"
+        );
+        let (rows, collision) = moved(&format!("space-{name}"), &taken, source, |_| Vec::new());
+        let movers: Vec<_> = rows.iter().filter(|row| row.unit != row.key).collect();
+        let [mover] = movers[..] else { panic!("{name} {kind:?}: {rows:?}") };
+        let [incoming, existing] = collision.unwrap_or_else(|| panic!("{name}: {rows:?}"));
+        assert_eq!(incoming, mover.unit, "{name}");
+        assert!(rows.iter().any(|row| row.unit == existing && row != mover), "{name}: {rows:?}");
+    }
 }

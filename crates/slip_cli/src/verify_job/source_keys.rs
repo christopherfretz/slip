@@ -4,15 +4,15 @@ use super::{Image, Loaded, Params, Phase, Pre, Side, first_difference};
 use crate::migrate_run::before;
 use slip_kiln::ParseOptions;
 use slip_kiln::diagnostics::Declared;
-use slip_model::keys::{Rule, RuleTable};
+use slip_model::keys::{KeyKind, Rule, RuleTable};
 use slip_model::{Observer, Status};
-use slip_refactor::declared_twice::{Move, collide, ruled};
-use std::collections::BTreeSet;
+use slip_refactor::declared_twice::{Move, Wanted, beside_namespace, collide, ruled};
 use std::sync::Arc;
 
 /// Parse the source of the reader once more, with its own command, and say of
 /// each row what the rule makes of its declaration there. Only two rows of one
-/// key ask for it. A row that has no answer shows no collision.
+/// key ask for it, or a namespace beside another entity (WP-997). A row that has no
+/// answer shows no collision.
 pub(super) fn add(
     rows: &mut [Declared],
     pre: Option<&Pre>,
@@ -20,7 +20,8 @@ pub(super) fn add(
     params: &Params,
     image: &Loaded<'_>,
 ) {
-    let Some(pre) = pre.filter(|_| collide(rows)) else { return };
+    let beside = beside_namespace(rows);
+    let Some(pre) = pre.filter(|_| beside || collide(rows)) else { return };
     // Verify has the rule from the image to the source.
     let forward = |rule: &Rule| Rule {
         parent: rule.to_parent,
@@ -34,7 +35,11 @@ pub(super) fn add(
     let of = Move { rules: &rules, files: params.declared.files(), stays: params.declared.kept() };
     let place = |(path, at): &(Vec<u8>, u64)| (path.clone(), before(image.overlay(), path, *at));
     let places = |row: &Declared| (place(&row.written), place(&row.expanded));
-    let wanted: BTreeSet<_> = rows.iter().map(places).collect();
+    let spaces = rows.iter().filter(|row| beside && row.kind == KeyKind::Namespace);
+    let wanted = Wanted {
+        places: rows.iter().map(places).collect(),
+        namespaces: spaces.map(|row| row.key).collect(),
+    };
     let buffers = pre.buffers.iter().map(|(path, text)| (path.as_slice(), Arc::clone(text)));
     let buffers: Vec<_> = buffers.collect();
     let mut options = ParseOptions::default();
@@ -61,6 +66,13 @@ pub(super) fn add(
         let mut here: Vec<_> = here.map(|(.., ruled)| *ruled).collect();
         // One expansion can write two declarations with one token.
         here.sort_by_key(|ruled| (ruled.key != row.key, *ruled));
-        row.source = here.first().copied();
+        // An edit can write an opening, which then is at no place of the source.
+        let by_key = || {
+            let mut of_key = found.iter().filter(|(_, kind, ruled)| {
+                *kind == KeyKind::Namespace && row.kind == *kind && ruled.key == row.key
+            });
+            of_key.next().map(|(.., ruled)| *ruled)
+        };
+        row.source = here.first().copied().or_else(by_key);
     }
 }

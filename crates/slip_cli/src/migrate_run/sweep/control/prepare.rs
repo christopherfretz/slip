@@ -23,7 +23,7 @@ pub(super) struct Prepared {
 impl Engine<'_, '_> {
     // A recheck changes the expected keys of the offers. Confine it to a
     // copy, so that a projection which fails leaves the control intact.
-    fn rechecked(&self, applied: &BTreeSet<Digest>) -> Result<Offers> {
+    fn rechecked(&mut self, applied: &BTreeSet<Digest>) -> Result<Offers> {
         let affected =
             self.basis
                 .tracks
@@ -41,8 +41,13 @@ impl Engine<'_, '_> {
         let mut offers = self.offers.clone();
         // A reader that cannot say what it would find is not asked. The image
         // shows whether that matters: a real collision is an error there.
-        let rechecked =
-            offers.recheck_definitions(self.basis, self.context.rule, &live, &affected)?;
+        let rechecked = offers.recheck_definitions(
+            self.basis,
+            self.context.rule,
+            &live,
+            &affected,
+            self.err,
+        )?;
         offers.adopt(rechecked);
         Ok(offers)
     }

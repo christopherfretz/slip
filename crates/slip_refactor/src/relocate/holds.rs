@@ -29,6 +29,7 @@ use slip_model::migrate::{
     FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
     RouteKind as ModelRouteKind, UnitRef,
 };
+use slip_model::refused_unit;
 use slip_model::transform::FileClass;
 
 use super::holder::{
@@ -77,13 +78,14 @@ impl<'a> RawRow<'a> {
         id: WrittenRefId,
         e: &WrittenRef,
     ) -> RawRow<'a> {
+        let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         RawRow {
             source: RowSource::Entry,
             role: Some(e.role),
             qualified: e.qualifier != RefQualifier::NONE,
-            entity: if e.flags & REF_BUILTIN != 0 { None } else { e.entity },
+            entity,
             how: if e.how == RefLookup::None { e.default_how() } else { e.how },
-            adl: refs.adl_set_id(id).map(|set| moved.whole_for_move(refs, set)),
+            adl: refs.adl_set_id(id).map(|set| moved.whole_for_move(refs, set, entity)),
             route_state: refs.route_state(id),
             routes: refs.routes(id),
             holders: RowHolders::for_entry(id),
@@ -95,13 +97,14 @@ impl<'a> RawRow<'a> {
     /// A per-specialisation row (`SpecRef`, §18.13.6).
     fn spec(refs: &'a WrittenRefs, moved: &MovedPlaces<'_, '_>, row: &'a SpecRef) -> RawRow<'a> {
         let e = refs.get(row.entry);
+        let entity = if row.flags & SPEC_BUILTIN != 0 { None } else { row.entity };
         RawRow {
             source: RowSource::Spec,
             role: Some(e.role),
             qualified: e.qualifier != RefQualifier::NONE,
-            entity: if row.flags & SPEC_BUILTIN != 0 { None } else { row.entity },
+            entity,
             how: if row.how == RefLookup::None { row.default_how(e) } else { row.how },
-            adl: row.adl.map(|set| moved.whole_for_move(refs, set)),
+            adl: row.adl.map(|set| moved.whole_for_move(refs, set, entity)),
             route_state: refs.spec_route_state(row),
             routes: refs.spec_routes(row),
             holders: RowHolders::for_entry(row.entry),
@@ -113,13 +116,14 @@ impl<'a> RawRow<'a> {
     /// A substitution row (`SubstRef`, §18.14).
     fn subst(refs: &'a WrittenRefs, moved: &MovedPlaces<'_, '_>, row: &'a SubstRef) -> RawRow<'a> {
         let e = refs.get(row.entry);
+        let entity = if row.flags & SPEC_BUILTIN != 0 { None } else { row.entity };
         RawRow {
             source: RowSource::Subst,
             role: Some(e.role),
             qualified: e.qualifier != RefQualifier::NONE,
-            entity: if row.flags & SPEC_BUILTIN != 0 { None } else { row.entity },
+            entity,
             how: if row.how == RefLookup::None { row.default_how(e) } else { row.how },
-            adl: row.adl.map(|set| moved.whole_for_move(refs, set)),
+            adl: row.adl.map(|set| moved.whole_for_move(refs, set, entity)),
             route_state: refs.subst_route_state(row),
             routes: refs.subst_routes(row),
             holders: RowHolders::for_entry(row.entry),
@@ -140,7 +144,7 @@ impl<'a> RawRow<'a> {
             qualified: false,
             entity: row.entity,
             how: row.how,
-            adl: row.adl.map(|set| moved.whole_for_move(refs, set)),
+            adl: row.adl.map(|set| moved.whole_for_move(refs, set, row.entity)),
             route_state: refs.token_less_route_state(row),
             routes: refs.token_less_routes(row),
             holders: RowHolders::for_token_less(row),
@@ -183,12 +187,16 @@ impl<'a> RawRow<'a> {
 /// # Errors
 ///
 /// The text [`collect`] refuses such a program with; the image records no references.
-pub fn image_lookups_are_whole(ast: &Ast, rule: &MigrateRule) -> Result<(), String> {
+pub fn image_lookups_are_whole(
+    ast: &Ast,
+    rule: &MigrateRule,
+    closed_world: bool,
+) -> Result<(), String> {
     let refs = &ast.written_refs;
     if !refs.is_on() {
         return Err("lookup_unknown: the image was parsed without its written references".into());
     }
-    let moved = MovedPlaces::new(ast, rule);
+    let moved = MovedPlaces::new(ast, rule, closed_world);
     let check = |row: RawRow<'_>| {
         if row.held_by_routes(ast) { row.whole_lookup(ast) } else { Ok(()) }
     };
@@ -242,6 +250,7 @@ impl LookupFacts {
 pub(super) fn collect(
     unit: &Unit<'_>,
     rule: &MigrateRule,
+    closed_world: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -256,6 +265,7 @@ pub(super) fn collect(
         &ast.written_refs,
         main_file.as_deref(),
         rule,
+        closed_world,
         keys,
         ns_cache,
         file_cache,
@@ -274,12 +284,13 @@ fn collect_from_refs(
     refs: &WrittenRefs,
     main_file: Option<&[u8]>,
     rule: &MigrateRule,
+    closed_world: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
 ) -> Result<LookupFacts, String> {
-    let moved = MovedPlaces::new(ast, rule);
+    let moved = MovedPlaces::new(ast, rule, closed_world);
     let mut params = HolderCache::default();
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
@@ -306,7 +317,8 @@ fn collect_from_refs(
             &mut ordinary,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, e.range.lo))?;
         let row = RawRow::entry(refs, &moved, id, e);
         process_row(
             ast,
@@ -322,7 +334,8 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
     }
 
     // 2. Per-specialisation rows (`SpecRef`, §18.13.6).
@@ -342,7 +355,8 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
     }
 
     // 3. Substitution rows (`SubstRef`, §18.14).
@@ -363,7 +377,8 @@ fn collect_from_refs(
                 &row,
                 &mut per_file,
                 &mut paired_reach,
-            )?;
+            )
+            .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
         }
     }
 
@@ -384,7 +399,8 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
-        )?;
+        )
+        .map_err(|why| refused_at(&why, sm, file_cache, row.site_loc))?;
     }
 
     // 5. Non-member functions and the classes that bring them (WP-346).
@@ -1777,6 +1793,20 @@ fn resolve_site(
         .to_owned())
 }
 
+/// The refusal `why`, with the place `loc` of the name whose lookup it is about, if a file
+/// has it (`spec/landed/migrate/WP-1007.md` §1).
+pub(super) fn refused_at(
+    why: &str,
+    sm: &SourceManager,
+    file_cache: &mut FileCache<'_>,
+    loc: Loc,
+) -> String {
+    match resolve_site(sm, None, file_cache, loc) {
+        Ok((path, offset)) => refused_unit::message(why, Some((&path, offset))),
+        Err(_) => why.to_owned(),
+    }
+}
+
 fn row_label(ast: &Ast, row: &RawRow<'_>) -> String {
     match row.entity {
         Some(ent) => slip_digest::display_name(ast, ent),
@@ -1897,6 +1927,7 @@ mod tests {
             &refs,
             Some(b"/src/main.cpp"),
             &migrate_rule,
+            false,
             &mut keys,
             &mut ns_cache,
             &mut file_cache,
@@ -2056,6 +2087,7 @@ mod tests {
                 &refs,
                 Some(&path_bytes),
                 &migrate_rule,
+                false,
                 &mut keys,
                 &mut ns_cache,
                 &mut file_cache,
@@ -2129,6 +2161,7 @@ mod tests {
                     refs,
                     Some(path),
                     &rule,
+                    false,
                     &mut keys,
                     &mut NsCache::new(&rule),
                     &mut FileCache::new(&ownership, &subject_path),
@@ -2438,6 +2471,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
             &refs,
             Some(&path_bytes),
             &migrate_rule,
+            false,
             &mut keys,
             &mut ns_cache,
             &mut file_cache,
