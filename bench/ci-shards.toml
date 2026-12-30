@@ -32,6 +32,7 @@ kiln = 295.0
 [split]
 "slip_cli::test::migrate_run" = true
 "slip_cli::test::relocate_render_verify" = true
+"slip_cli::test::round0_key" = true
 "slip_digest::lib::slip_digest" = true
 "slip_kiln::test::ranges" = true
 
@@ -154,7 +155,7 @@ kiln = 295.0
 "slip_cli::test::relocate_wraps_raw" = 36.0
 "slip_cli::test::relocate_wraps_w1" = 6.0
 "slip_cli::test::rename" = 12.7
-"slip_cli::test::round0_key" = 60.0
+"slip_cli::test::round0_key" = 58.0
 "slip_cli::test::stages" = 1.8
 "slip_cli::test::tasks" = 1.0
 "slip_cli::test::transform_map" = 150.9

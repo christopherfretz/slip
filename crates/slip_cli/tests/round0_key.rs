@@ -197,8 +197,8 @@ fn edit_shard(
 }
 
 /// Replaces the shard's ownership facts with those of an extractor that takes every
-/// declaration for a dependency's: a run that reads them moves nothing, one that maps
-/// again moves all. "Another binary's output."
+/// declaration for a dependency's: a run that reads them moves nothing, or ends without a
+/// patch if only some shards have them. One that maps again moves all.
 fn poison_facts(shard: &mut Shard, store: &Store) {
     let facts = shard.facts.as_mut().expect("shard facts");
     let mut blobs = Vec::with_capacity(facts.blobs.len());
