@@ -127,6 +127,8 @@ enum Mode {
     /// 1 MiB until the worker's log has a complete record of the scratch
     /// entries it created, this resident size from then on.
     AfterScratch { log: PathBuf, rss: u64 },
+    /// This resident size until `gate` exists, 1 MiB from then on.
+    Until { gate: PathBuf, rss: u64 },
     /// Deterministic pressure-overlap barrier (WP-229): reports `rss` once
     /// `<tmp>/<pid>.d` exists, holds workers on `gate` until at least two
     /// distinct workers overlap with scratch directories AND one is killed (or
@@ -220,6 +222,10 @@ impl Sampler for FakeSampler {
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
+            Mode::Until { gate, rss } => {
+                let v = if gate.exists() { MIB } else { *rss };
+                Sample { rss: v, hwm: v }
+            }
             Mode::AfterScratch { log, rss } => {
                 let v = if scratch_logged(log) { *rss } else { MIB };
                 Sample { rss: v, hwm: v }
@@ -1169,7 +1175,7 @@ fn s6_budget_zero_never_kills() {
 }
 
 /// §6 "Estimate" rule 1 through the store: the second run's estimates are
-/// the first run's peaks × 1.25; with no previous record, rule 2.
+/// the first run's peaks × 1.25; with no previous record, rule 3.
 #[test]
 fn s6_estimate_from_previous_run_record() {
     let dir = scratch("estimate");
@@ -1178,7 +1184,7 @@ fn s6_estimate_from_previous_run_record() {
     let opts = options(1, config(0, None));
     let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
     let first = r.result.unwrap();
-    assert!(first.run.jobs.iter().all(|j| j.estimate == MIB), "rule 2: base + 0 × size");
+    assert!(first.run.jobs.iter().all(|j| j.estimate == MIB), "rule 3: base + 0 × size");
     let r = run_bounded(r.store, &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
     let second = r.result.unwrap();
     for o in &obs {
@@ -1281,6 +1287,39 @@ fn s6_estimate_not_from_another_plan() {
     publish_peaks(&store, other, Phase::Map, 1, &[(&obs[0], 800 * MIB)]);
     publish_peaks(&store, other, Phase::Verify, 2, &[(&obs[0], 800 * MIB)]);
     assert_eq!(verify_estimates(store, &obs), [MIB]);
+}
+
+/// §5.6 "Samples": what is read of a worker before its `Ready` is not its size, so
+/// it neither kills the worker, for pressure or at its cap, nor is recorded. The
+/// sampler shows a process of 8 GiB until the workers may send `Ready`, which is
+/// ten sampling intervals after the first can have started.
+#[test]
+fn s5_6_no_sample_counts_before_ready() {
+    for (tag, observer_memory) in [("cap", None), ("pressure", Some(16 * GIB))] {
+        let dir = scratch(&format!("before-ready-{tag}"));
+        let gate = dir.join("gate");
+        let mut worker = fake_worker(1);
+        worker.args.extend(["--ready-when".into(), gate.clone().into()]);
+        let obs = observers(&["ok", "ok"]);
+        let sampler = FakeSampler::new(Mode::Until { gate: gate.clone(), rss: 8 * GIB });
+        let opts = options(2, config(4 * GIB, observer_memory));
+        let release = std::thread::spawn({
+            let interval = opts.sample_interval;
+            move || {
+                std::thread::sleep(10 * interval);
+                fs::write(gate, b"go").unwrap();
+            }
+        });
+        let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
+        release.join().unwrap();
+        let run = r.result.unwrap().run;
+        assert_eq!(run.jobs.len(), 2, "{tag}: nothing is started again: {:?}", run.jobs);
+        for j in &run.jobs {
+            assert_eq!((j.end, j.estimate), (End::Completed, MIB), "{tag}");
+            assert!(j.peak_rss < GIB, "{tag}: a peak of {}", j.peak_rss);
+        }
+        assert!(run.run.peak_rss_sum < GIB, "{tag}: a sum of {}", run.run.peak_rss_sum);
+    }
 }
 
 /// `spec/model.md` §9, `spec/exec.md` §2: the run record names the round

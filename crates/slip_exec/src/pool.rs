@@ -45,7 +45,7 @@ use slip_model::{
 
 use crate::admission::{self, Admission, Decision, JobKey, Pick};
 use crate::jobserver::{self, Token};
-use crate::process::{self, Child, Io, Killed, Limits, Sampler};
+use crate::process::{self, Child, Io, Killed, Limits, Sample, Sampler};
 use crate::store::{Store, StoreError};
 use crate::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
@@ -1039,7 +1039,8 @@ impl Coordinator<'_> {
             if a.ending.is_some() {
                 continue;
             }
-            let s = w.child.sample(self.sampler);
+            // Until its `exec` a new process shows this one's size (§5.6 "Samples").
+            let s = if w.ready { w.child.sample(self.sampler) } else { Sample::default() };
             a.peak = a.peak.max(s.rss).max(if a.first { s.hwm } else { 0 });
             sum = sum.saturating_add(s.rss);
             if let Some(limit) = self.options.observer_timeout
