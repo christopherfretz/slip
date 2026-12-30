@@ -122,6 +122,8 @@ fn wp963_the_line_needs_the_digest() {
     let needs = "`waive-class` in line 1 of the steps file needs the outcome digest";
     for options in [&[DIGEST, "off"][..], &[]] {
         program.options = options.to_vec();
+        // Without the option there is no digest, which is the compiler's run.
+        let _judge = options.is_empty().then(by_compiler);
         program.fails(LINE, needs);
     }
     program.options = vec![DIGEST, FIRST, "--passes", "2"];
