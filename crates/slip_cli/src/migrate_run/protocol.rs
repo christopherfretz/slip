@@ -159,6 +159,11 @@ pub trait Driver {
     fn goes_back(&self, _control: &Control<Self::Image, Self::Evidence>, _batch: &[Unit]) -> bool {
         false
     }
+    /// Units of a failed trial that its image refutes by themselves. They are refuted
+    /// at once and the rest is tried again. With none, the trial is split to find them.
+    fn refutes(&self, _trial: &Judgment<Self::Evidence>, _batch: &[Unit]) -> BTreeSet<UnitId> {
+        BTreeSet::new()
+    }
     /// Ask only the current control and ledger for next steps and soft repairs.
     fn propose(
         &mut self,

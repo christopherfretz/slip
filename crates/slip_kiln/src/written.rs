@@ -1403,13 +1403,25 @@ pub fn expression_name_span(unit: &Unit<'_>, id: WrittenRefId) -> Option<Span> {
     if row.role != Role::Expr {
         return None;
     }
+    Some(Span::new(lead_start(refs, id, row)?, row.range.hi))
+}
+
+fn lead_start(refs: &WrittenRefs, id: WrittenRefId, row: &Entry) -> Option<Loc> {
     let (first, lead) = first_of(refs, id, row);
-    let lo = match lead {
-        Lead::First => first,
-        Lead::Global(lo) | Lead::Specifier(lo) => lo?,
-        Lead::Unknown => return None,
-    };
-    Some(Span::new(lo, row.range.hi))
+    match lead {
+        Lead::First => Some(first),
+        Lead::Global(lo) | Lead::Specifier(lo) => lo,
+        Lead::Unknown => None,
+    }
+}
+
+/// [`WrittenRef::written_start`] of an entry that need not have a referent: the
+/// first token of its whole written name, for an unqualified `~T` the `~`.
+pub fn written_start_of(unit: &Unit<'_>, id: WrittenRefId) -> Option<Loc> {
+    let refs = &unit.ast().written_refs;
+    let row = refs.get(id);
+    let start = lead_start(refs, id, row)?;
+    Some(refs.tilde(id).filter(|_| start == row.range.lo).unwrap_or(start))
 }
 
 /// A span as a key of a set.
