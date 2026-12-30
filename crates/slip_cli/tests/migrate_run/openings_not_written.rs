@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 const JUDGED: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 const GAP: [&str; 4] = ["spelling", "opening_not_written", "gap", "refused"];
 /// One invocation writes two openings, and no cut parts them.
-const TWO_OPENINGS: &str = "#define OPEN namespace legacy
+pub(super) const TWO_OPENINGS: &str = "#define OPEN namespace legacy
 #define BOTH(N) OPEN { } namespace N { void f() {} }
 BOTH(legacy)
 ";

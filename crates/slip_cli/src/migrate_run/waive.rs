@@ -182,13 +182,6 @@ pub(super) fn by_rule(refused: impl Iterator<Item = (Digest, String, Refused, bo
     Accepted { spelled_text: accepted.collect(), ..Accepted::default() }
 }
 
-impl Accepted {
-    /// The ids of the items that a line accepts.
-    pub fn items(&self) -> BTreeSet<String> {
-        self.items.iter().map(|item| item.id.clone()).collect()
-    }
-}
-
 #[derive(Clone, Debug)]
 struct Item {
     id: String,

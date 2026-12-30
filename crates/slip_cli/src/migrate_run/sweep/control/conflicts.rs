@@ -522,7 +522,8 @@ impl Row {
     }
 
     /// The same for each reader and in each plan, as long as the text before the
-    /// place is.
+    /// place is. But two commands can have one main file, and each that the plan was
+    /// made without is a cause of its own (WP-992).
     fn id(&self) -> String {
         let mut row = Encoder::new();
         row.str(self.class.name()).str(&self.kind).bool(self.at.is_some());
@@ -541,6 +542,9 @@ impl Row {
         // The movers tell collisions apart, whichever of the two an error names.
         if let Some(at) = self.declared.as_ref().filter(|_| self.class != Class::Declaration) {
             at.encode(&mut row);
+        }
+        if let Some(reader) = self.reader.as_ref().filter(|_| self.class == Class::Plan) {
+            row.digest(reader);
         }
         let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
         id.truncate(16);
@@ -2135,9 +2139,6 @@ impl Judged<'_> {
                 but_for.as_ref(),
                 &name,
             ) {
-                Ok(waive::Decision::All(accepted)) if !self.basis.plan_gaps.is_empty() => {
-                    self.left(causes, &accepted.items())?
-                }
                 Ok(waive::Decision::All(accepted)) => {
                     self.overruled_by_line(&mut causes.over, &accepted)?;
                     Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
