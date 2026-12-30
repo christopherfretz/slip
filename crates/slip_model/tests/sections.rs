@@ -489,6 +489,8 @@ fn map_shard() -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -623,6 +625,8 @@ fn verify_shard() -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -898,6 +902,8 @@ fn sample_map_shard(digests: Digests) -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }

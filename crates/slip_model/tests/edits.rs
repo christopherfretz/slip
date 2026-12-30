@@ -23,7 +23,7 @@ use slip_model::transform::{
 };
 use slip_model::uncovered::{Uncovered, UncoveredClass};
 use slip_model::wire::{Encoder, Error, ErrorKind};
-use slip_model::{Counter, Digest, FileRef, Outcome, Phase, Shard, Status};
+use slip_model::{Counter, Digest, FileRef, LineEdits, Outcome, Phase, Shard, Status};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -618,6 +618,8 @@ fn map_shard(edits: Edits) -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -705,6 +707,8 @@ fn small() -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -2251,6 +2255,7 @@ fn rename_request() -> Transform {
             dependent: slip_model::transform::Dependent::Offer,
             free_in: Vec::new(),
         }),
+        batch: Vec::new(),
         script: None,
     }
 }
@@ -2261,6 +2266,7 @@ fn script_request() -> Transform {
         ownership: ownership(&[b"/s/a", b"/s/\xffb"], &[]),
         indivisible: false,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: d(0x77),
             file: b"/t/move.cc".to_vec(),
@@ -2608,23 +2614,34 @@ fn transform_structural() {
 // spec/edits.md §3 (WP-139): `TRFM` is at version 2, which has the
 // rename's `dependent`; version 1 is refused, from bytes
 // (`UnsupportedVersion` at the version field) and from JSON (at
-// `version`); version 5 is newer than supported (3 is read since WP-118
-// and 4 since WP-943, and a version 2 payload under either is not one of
-// that version). `refuse`
-// round-trips.
+// `version`); version 6 is newer than supported (3 is read since WP-118,
+// 4 since WP-943 and 5 since WP-1005, and a version 2 payload under any of
+// them is not one of that version). `refuse` round-trips.
 #[test]
 fn transform_version_1_is_refused() {
     let bytes = rename_bytes();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
+<<<<<<< HEAD
     for v in [1u32, 3, 5] {
+=======
+    for v in [1u32, 6] {
+>>>>>>> a97dc02d9
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())), (ErrorKind::UnsupportedVersion, 12));
     }
+<<<<<<< HEAD
     let mut w = Writer::new(*b"TRFM", 4);
     w.section(1, payload);
     // A version 2 payload ends where version 4 has `free_in`.
     assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Truncated);
+=======
+    for v in [3, 4, 5] {
+        let mut w = Writer::new(*b"TRFM", v);
+        w.section(1, payload);
+        assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
+    }
+>>>>>>> a97dc02d9
     let mut j = rename_request().to_json();
     set(&mut j, &["version"], Value::Int(1));
     assert_eq!(Transform::from_json(&j).unwrap_err().path, "version");
@@ -2927,4 +2944,44 @@ fn section_70_invariants() {
     let mut s = uncovered_shard();
     s.edits = None;
     assert!(s.validate().is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Section 62: the later renames of a batch (spec/landed/edits/WP-1005.md §3)
+
+#[test]
+fn wp1005_section_62_round_trips_and_is_critical() {
+    let line = |edits| LineEdits { edits, uncovered: Vec::new() };
+    let with = |list| {
+        let mut s = map_shard(sample());
+        s.line_edits = Some(list);
+        s
+    };
+    let s = with(vec![line(empty_edits()), line(sample()), line(failed_run())]);
+    s.validate().unwrap();
+    let bytes = s.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+    let text = dump(&bytes).unwrap();
+    assert!(text.contains("\"line_edits\""), "{text}");
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+    // Below the ignorable ids: a reader that does not know it refuses the shard.
+    const { assert!(62 < slip_model::container::FIRST_IGNORABLE) };
+
+    // Each rename of the batch by its place, the first from section 32.
+    let edits = |k: usize| s.line(k).map(|(e, _)| e.clone());
+    assert_eq!([edits(0), edits(2)], [Some(sample()), Some(sample())]);
+    assert_eq!(edits(3), Some(failed_run()));
+    assert_eq!(edits(4), None);
+
+    let refused = |s: &Shard, what: &str| {
+        let e = s.validate().unwrap_err();
+        assert!(e.contains("line_edits") && e.contains(what), "{e}");
+    };
+    refused(&with(Vec::new()), "is empty");
+    let other = Edits { transform: d(0x45), ..sample() };
+    refused(&with(vec![line(sample()), line(other)]), "of another request");
+    let scheme = Edits { scheme: SCHEME + 1, ..sample() };
+    refused(&with(vec![line(scheme)]), "");
+    let alone = Shard { edits: None, ..with(vec![line(sample())]) };
+    refused(&alone, "with no edits section");
 }

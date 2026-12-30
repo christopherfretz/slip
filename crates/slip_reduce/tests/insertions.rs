@@ -55,6 +55,7 @@ fn request(indivisible: bool, owned: &[&[u8]], readonly: &[&[u8]]) -> (Transform
         },
         indivisible,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: d(0x44),
             file: b"/t/x.cc".to_vec(),
@@ -166,6 +167,8 @@ fn make_shard(
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     };
     shard.validate().unwrap();

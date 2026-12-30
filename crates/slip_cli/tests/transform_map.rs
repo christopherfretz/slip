@@ -758,6 +758,7 @@ impl TaskTree {
             ownership: Ownership { owned: vec![os_bytes(&self.subject)], readonly: vec![] },
             indivisible: false,
             rename: None,
+            batch: Vec::new(),
             script: Some(Script {
                 id,
                 file: os_bytes(file),

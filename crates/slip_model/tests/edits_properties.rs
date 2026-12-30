@@ -66,6 +66,8 @@ fn map_shard(edits: Edits) -> Shard {
         one_sided_derived: None,
         uncovered: None,
         fresh_name: None,
+        fresh_names: None,
+        line_edits: None,
         base_image: None,
     }
 }
@@ -560,6 +562,7 @@ fn corrupted_transform_requests() {
             dependent: slip_model::transform::Dependent::Offer,
             free_in: Vec::new(),
         }),
+        batch: Vec::new(),
         script: None,
     };
     for v in variants(*b"TRFM", &t.to_bytes(), 1) {
