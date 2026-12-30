@@ -4,19 +4,36 @@
 
 use crate::keys::{KeyKind, Name, RuleTable};
 
+/// The two names of one rename.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OneName<'a> {
+    /// The old name and the new one.
+    pub was: &'a str,
+    pub now: &'a str,
+    /// The renamed entity is a namespace (WP-998).
+    pub namespace: bool,
+}
+
 /// The old and the new name when `rules` are those of one rename request:
 /// each gives an entity of the same scope the same new identifier for the
-/// same old one. An overload set has a rule for each of its entities. Not the
-/// rule of a namespace, which is a migration's.
-pub fn one_new_name(rules: &RuleTable) -> Option<(&str, &str)> {
+/// same old one. An overload set has a rule for each of its entities.
+///
+/// The rule of a namespace counts only when the run is a rename request
+/// (`rename_request`), and beside no rule of another kind: that of a migration
+/// can look the same, and only the request tells the two apart.
+pub fn one_new_name(rules: &RuleTable, rename_request: bool) -> Option<OneName<'_>> {
     let rules = rules.rules();
     let first = rules.first()?;
     // A rule leads from the image back to the source.
     let (Name::Identifier(now), Name::Identifier(was)) = (&first.name, &first.to_name) else {
         return None;
     };
+    let namespace = first.kind == KeyKind::Namespace;
+    if namespace && !rename_request {
+        return None;
+    }
     let one = rules.iter().all(|r| {
-        r.kind != KeyKind::Namespace
+        (r.kind == KeyKind::Namespace) == namespace
             && r.parent == first.parent
             && r.to_parent == first.parent
             && r.name == first.name
@@ -25,7 +42,8 @@ pub fn one_new_name(rules: &RuleTable) -> Option<(&str, &str)> {
     if !one || was == now {
         return None;
     }
-    Some((std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?))
+    let (was, now) = (std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?);
+    Some(OneName { was, now, namespace })
 }
 
 /// What one condition came to.
@@ -119,7 +137,8 @@ pub struct FreshName {
     /// Every written B is a token of the rename, and its spelling checks held.
     pub n1: FreshCondition,
     /// Every written A is a non-dependent reference to a recorded entity, or
-    /// a declaration outside every template.
+    /// a declaration outside every template. In the rename of a namespace a
+    /// dependent A and a declaration in a template hold too (WP-998).
     pub n2: FreshCondition,
     /// The front end looks neither name up without a token.
     pub n3: FreshCondition,
