@@ -231,28 +231,6 @@ pub(crate) fn flag_unnamed_class_places(ctx: &mut Ctx<'_, '_, '_>) {
     }
 }
 
-/// `unreachable` for a namespace (WP-998): an opening of it that is written
-/// (it has an extent row) and whose name `decl_names` does not give. Left
-/// alone it would open a second namespace under the old name.
-pub(crate) fn flag_unnamed_openings(ctx: &mut Ctx<'_, '_, '_>) {
-    if !ctx.asks_for_namespaces() {
-        return;
-    }
-    let ast = ctx.unit.ast();
-    let named: HashSet<DeclId> = ctx.named.old.iter().map(|d| d.decl).collect();
-    for d in ast.decls.ids() {
-        if ast.decls.get(d).kind() != DeclKind::Namespace
-            || named.contains(&d)
-            || written::row(ctx.unit, d).is_none()
-        {
-            continue;
-        }
-        if let Some(id) = ctx.subjects.of_decl(ctx.keys, d) {
-            ctx.subjects.flag(id, subject_flags::UNREACHABLE);
-        }
-    }
-}
-
 /// `name_taken` (§9.5): the scope a subject's name enters declares an
 /// entity named like the new name, or a macro of that name is defined in
 /// the unit. Decided from what this observer shows:

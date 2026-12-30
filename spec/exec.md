@@ -1322,12 +1322,12 @@ slip declare --plan <id or file> --from <file> --out <file>
 slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
 slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
-           (--from <qualified name> --to <identifier> [--kind function|variable|class]
+           (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
             [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
             | --transform <file.cpp> [--transform-arg <option>]… [--indivisible])
            --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
            [the store, selection, memory, timeout and worker options of `parse`]
-slip rename --from <qualified name> --to <identifier> [--kind function|variable|class]
+slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
            [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
            (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            --owned <path>… [--readonly <path>]… [--rebuilt <path>]…

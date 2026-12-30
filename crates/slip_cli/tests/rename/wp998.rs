@@ -289,23 +289,23 @@ fn wp998_v8_a_macro_body() {
             "#define OPEN namespace format {\n#define CLOSE }\n\
              namespace legacy { OPEN int z() { return 0; } CLOSE }\n\
              int main() { return legacy::format::z() + legacy::format::width() - 3; }\n",
-            "refusal site_refused",
+            "refusal site_refused macro_body: ",
         ),
         (
             "v8-reference",
             "#define WIDTH legacy::format::width()\nint main() { return WIDTH - 3; }\n",
-            "refusal site_refused",
+            "refusal site_refused macro_body: ",
         ),
         (
             "v8-pasted",
             "#define NS(a, b) a##b\nint main() { return legacy::NS(for, mat)::width() - 3; }\n",
-            "refusal site_refused",
+            "refusal site_refused pasted: ",
         ),
         (
             "v8-pasted-opening",
             "#define NS(a, b) a##b\nnamespace legacy { namespace NS(for, mat) { int z() \
              { return 0; } } }\nint main() { return legacy::format::z(); }\n",
-            "refusal ",
+            "refusal site_refused pasted: ",
         ),
     ] {
         let text: &'static str = Box::leak(format!("#include \"f.h\"\n{main}").into_boxed_str());
@@ -611,6 +611,20 @@ fn wp998_a_root_namespace_is_refused() {
     assert!(out.has_line("refusal subject_unsupported: old"), "{out:?}");
     assert_eq!(out.code(), Some(1), "{out:?}");
     assert_eq!(t.read("src/a.cpp"), main);
+}
+
+/// §2: the scope is one that some reader declares, or the request is wrong.
+#[test]
+fn wp998_a_scope_that_nothing_declares_is_an_input_error() {
+    let t = tree("scope", &[F, ("src/a.cpp", "#include \"f.h\"\nint main() { return 0; }\n")]);
+    let mut args = vec!["rename", "--db", "cdb.json", "--from", "legcy::format", "--to", NEW];
+    args.extend(["--kind", "namespace", "--owned", "src", "--write"]);
+    args.extend(["--store", "store"]);
+    let out = t.slip(&args);
+    let said = "slip: free-in: no observer declares the namespace `legcy`";
+    assert!(out.stderr.lines().any(|l| l == said), "{out:?}");
+    assert_eq!(out.code(), Some(3), "{out:?}");
+    assert_eq!(t.read("src/f.h"), image(F.1, OLD));
 }
 
 /// No other `--kind` takes in a namespace, and this one takes in nothing else.

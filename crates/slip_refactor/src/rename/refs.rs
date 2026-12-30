@@ -193,6 +193,7 @@ mod tests {
     ///   unreachable: Kiln never records `Role::Elaborated` for a variable.
     #[test]
     fn wp149_role_table_covers_every_kiln_role() {
+        let action = |role, kind, classes| action(role, kind, classes, false);
         let fn_kinds = [KeyKind::Function, KeyKind::FunctionTemplate];
         let var_kinds = [KeyKind::Variable, KeyKind::VariableTemplate];
         let other_kinds = [
@@ -210,78 +211,52 @@ mod tests {
             match role {
                 Role::Expr | Role::Member | Role::SpecTarget | Role::Redecl => {
                     for k in fn_kinds.into_iter().chain(var_kinds) {
-                        assert_eq!(
-                            action(role, Some(k), true, false),
-                            Action::Edit,
-                            "{role:?} {k:?}"
-                        );
+                        assert_eq!(action(role, Some(k), true), Action::Edit, "{role:?} {k:?}");
                     }
                     for k in other_kinds {
-                        assert_eq!(
-                            action(role, Some(k), true, false),
-                            Action::Refuse,
-                            "{role:?} {k:?}"
-                        );
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
                 Role::Template => {
-                    assert_eq!(
-                        action(role, Some(KeyKind::FunctionTemplate), true, false),
-                        Action::Edit
-                    );
-                    assert_eq!(
-                        action(role, Some(KeyKind::VariableTemplate), true, false),
-                        Action::Edit
-                    );
+                    assert_eq!(action(role, Some(KeyKind::FunctionTemplate), true), Action::Edit);
+                    assert_eq!(action(role, Some(KeyKind::VariableTemplate), true), Action::Edit);
                     // Unreachable: Kiln never records `Role::Template` for a
                     // non-template function or variable (defensive `Refuse`).
                     assert_eq!(
-                        action(role, Some(KeyKind::Function), true, false),
+                        action(role, Some(KeyKind::Function), true),
                         Action::Refuse,
                         "unreachable: Kiln never records Role::Template for a non-template Function"
                     );
                     assert_eq!(
-                        action(role, Some(KeyKind::Variable), true, false),
+                        action(role, Some(KeyKind::Variable), true),
                         Action::Refuse,
                         "unreachable: Kiln never records Role::Template for a non-template Variable"
                     );
                     for k in other_kinds {
-                        assert_eq!(
-                            action(role, Some(k), true, false),
-                            Action::Refuse,
-                            "{role:?} {k:?}"
-                        );
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
                 Role::Elaborated => {
                     for k in fn_kinds {
-                        assert_eq!(
-                            action(role, Some(k), true, false),
-                            Action::Edit,
-                            "{role:?} {k:?}"
-                        );
+                        assert_eq!(action(role, Some(k), true), Action::Edit, "{role:?} {k:?}");
                     }
                     // Unreachable: Kiln never records `Role::Elaborated` for a
                     // variable or variable template (defensive `Refuse`).
                     for k in var_kinds {
                         assert_eq!(
-                            action(role, Some(k), true, false),
+                            action(role, Some(k), true),
                             Action::Refuse,
                             "unreachable: Kiln never records Role::Elaborated for a {k:?}"
                         );
                     }
                     for k in other_kinds {
-                        assert_eq!(
-                            action(role, Some(k), true, false),
-                            Action::Refuse,
-                            "{role:?} {k:?}"
-                        );
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
                 Role::UsingDecl => {
                     for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
                         assert_eq!(
-                            action(role, Some(k), true, false),
+                            action(role, Some(k), true),
                             Action::UsingDecl,
                             "{role:?} {k:?}"
                         );
@@ -299,16 +274,12 @@ mod tests {
                 | Role::UdSuffix
                 | Role::Label => {
                     for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
-                        assert_eq!(
-                            action(role, Some(k), true, false),
-                            Action::Refuse,
-                            "{role:?} {k:?}"
-                        );
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
             }
             // Unknown / missing key kind never silently edits.
-            assert_ne!(action(role, None, true, false), Action::Edit, "{role:?} None");
+            assert_ne!(action(role, None, true), Action::Edit, "{role:?} None");
         }
     }
 

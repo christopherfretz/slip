@@ -150,7 +150,6 @@ pub(crate) fn run(
     spec_members::collect(&mut ctx, &hits);
     subjects::flag_unreachable(&mut ctx, &hits);
     subjects::flag_unnamed_class_places(&mut ctx);
-    subjects::flag_unnamed_openings(&mut ctx);
     subjects::flag_name_taken(&mut ctx);
 
     decls::claim(&mut ctx);
