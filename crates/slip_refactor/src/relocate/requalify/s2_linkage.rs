@@ -255,7 +255,9 @@ fn is_s2_stay<L: BasisPartLoader>(
 /// The search for the movers that change the identity of a staying declaration
 /// (WP-1004). The front end says which declarations a linkage name is written with
 /// ([`NameDependencies`](slip_kiln::linkage_deps::NameDependencies)), once for the
-/// unit. Trial moves decide only what that record leaves open.
+/// unit. The moves that are prepared are the whole one, that of the movers in no name
+/// and one for each mover in a name. A row that the record leaves open is searched
+/// among all movers.
 struct Search<'a> {
     unit: &'a Unit<'a>,
     rename: NamespaceRename<'a>,
@@ -265,7 +267,7 @@ struct Search<'a> {
     whole: Option<DeclIdentityMove<'a>>,
     /// What the record says of each row.
     named: HashMap<DeclId, Result<Named, &'static str>>,
-    /// Every mover in the name of some row.
+    /// Every mover in the name of some row, in their order.
     in_names: Vec<DeclId>,
     /// The move of the movers that are in no name of a row. A key that it changes
     /// holds more than the linkage name.
@@ -377,31 +379,26 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// The culprits from the front end's record, or why it does not decide them.
+    /// The culprits from the front end's record, or why it does not decide them. The
+    /// record says which movers can be one, the key of `first` under the move of each
+    /// alone says which are: all in the name of any row are tried, since a key also
+    /// holds constraints that its name does not.
     fn from_name(&mut self, first: DeclId, pre: &[u8]) -> Result<Vec<DeclId>, &'static str> {
-        let named = self.named.get(&first).cloned().ok_or("no_row")??;
+        let named = self.named.get(&first).ok_or("no_row")?.as_ref().map_err(|&why| why)?;
         self.tally.tag_only += usize::from(!named.tag_only.is_empty());
         let others = self.others.as_ref().ok_or("others_refused")?;
         if others.declaration_key(first).as_deref() != Ok(pre) {
             return Err("not_in_name");
         }
-        // Where the whole move is accepted, each spelled mover can move. Where it is
-        // refused, a mover that cannot move alone is no culprit.
-        let (mut found, open) = match &self.whole {
-            Some(whole) if whole.declaration_key(first).is_err() => {
-                return Err("moved_key_unknown");
-            }
-            Some(_) => (named.spelled, named.tag_only),
-            None => (Vec::new(), self.in_names.clone()),
-        };
-        for mover in open {
+        let mut found = Vec::new();
+        for i in 0..self.in_names.len() {
+            let mover = self.in_names[i];
             if self.changes_alone(mover, first, pre) {
                 found.push(mover);
             }
         }
-        found.sort_unstable();
         if found.is_empty() && self.whole.is_some() {
-            return Err("not_in_name");
+            return Err("only_together");
         }
         Ok(found)
     }

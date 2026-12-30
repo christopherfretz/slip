@@ -673,7 +673,8 @@ Code 52, `linkage_identity`, refuses when an external-linkage mangled
 declaration that stays because its definition is absent from the closed
 world (`S2:declared_only`) has its Kiln declaration identity changed by
 moving entities; its pins are the moving entities responsible so the
-post-image continues to link against the unseen provider.
+post-image continues to link against the unseen provider. How they are found is
+[WP-1004](landed/migrate/WP-1004.md).
 These pins are a real limit, not a gap (WP-264): a type that enters the mangled name of a
 declaration whose provider is outside the observed world stays; the remedy is to observe the
 provider's translation units or to make the declaring header read-only, not a Slip change.

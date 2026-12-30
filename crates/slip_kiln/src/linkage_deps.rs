@@ -33,7 +33,7 @@ pub enum NotAnswered {
     Attribution,
 }
 
-/// The declarations of a [`Asked`] list that are in one linkage name, each list in
+/// The declarations of an [`Asked`] list that are in one linkage name, each list in
 /// the order of the question.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Named {

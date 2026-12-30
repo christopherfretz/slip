@@ -85,7 +85,8 @@ fn ask(tag: &str, source: &str, movers: &[&str], staying: &[&str]) -> Answers {
 }
 
 /// `spec/landed/migrate/WP-1004.md` §1: a function that is only declared has a row,
-/// and the row names the moving class of its parameter. Two moves are prepared.
+/// and the row names the moving class of its parameter. Three moves are
+/// prepared: the whole one, that of `Other`, and that of `Tag`.
 #[test]
 fn a_declared_function_names_its_moving_parameter() {
     let source = "namespace legacy {
@@ -101,7 +102,7 @@ fn a_declared_function_names_its_moving_parameter() {
     );
     assert!(got.whole);
     assert_eq!(got.rows, [said(&["legacy::Tag"]), said(&[])]);
-    assert_eq!(got.plans, 2);
+    assert_eq!(got.plans, 3);
 }
 
 /// §1: the argument of a staying class template, and a moving class template.
@@ -126,7 +127,7 @@ fn a_declared_function_names_moving_templates_and_arguments() {
         got.rows,
         [said(&["legacy::Arg"]), said(&["legacy::Goes"]), said(&["legacy::Arg", "legacy::Goes"])]
     );
-    assert_eq!(got.plans, 2);
+    assert_eq!(got.plans, 4);
 }
 
 /// §1: a hidden friend, and a member function and a constructor of a staying class.
@@ -150,7 +151,7 @@ fn friends_and_members_name_their_moving_parameters() {
     assert!(got.whole);
     let tag = || said(&["legacy::Tag"]);
     assert_eq!(got.rows, [tag(), tag(), said(&[]), tag()]);
-    assert_eq!(got.plans, 2);
+    assert_eq!(got.plans, 3);
 }
 
 /// §1: a namespace in a name is no mover, whatever moves out of it.
@@ -166,7 +167,7 @@ fn a_namespace_prefix_names_no_mover() {
         ask("prefix", source, &["legacy::inner::Goes"], &["legacy::prefix", "legacy::member"]);
     assert!(got.whole);
     assert_eq!(got.rows, [said(&[]), said(&["legacy::inner::Goes"])]);
-    assert_eq!(got.plans, 2);
+    assert_eq!(got.plans, 3);
 }
 
 /// §1: a name with C language linkage holds no declaration.
@@ -230,5 +231,29 @@ fn a_mover_in_a_constraint_is_found_by_trial() {
     assert_eq!(
         got.rows,
         [tried(&["legacy::Good"][..]), tried(&["legacy::Tag", "legacy::Good"][..])]
+    );
+}
+
+/// §2: a mover in the name of one row is tried for every row, so a constraint that
+/// holds it is seen although the name of its own row does not.
+#[test]
+fn a_mover_in_one_name_is_tried_for_every_row() {
+    let source = "namespace legacy {
+        struct Tag {}; struct Other {};
+        template <class T> requires (sizeof(Tag) > 0) struct Stay {};
+        void constrained(Stay<int>);
+        void take(Tag);
+        void mixed(Stay<int>, Other);
+    }";
+    let got = ask(
+        "every-row",
+        source,
+        &["legacy::Tag", "legacy::Other"],
+        &["legacy::constrained", "legacy::take", "legacy::mixed"],
+    );
+    assert!(got.whole);
+    assert_eq!(
+        got.rows,
+        [said(&["legacy::Tag"]), said(&["legacy::Tag"]), said(&["legacy::Tag", "legacy::Other"])]
     );
 }
