@@ -177,11 +177,19 @@ fn check_written_snapshot(case: &str, directive: &str) {
                 inclusions: unit.inclusions(),
             };
             let digest = slip_digest::digest(&input, &digest_options(&rules, &files));
-            let plain = extract_with_declarations(unit, &digest, &rule, &own, &path, None).unwrap();
+            let plain =
+                extract_with_declarations(unit, &digest, &rule, &own, &path, None, false).unwrap();
             let mut written = Vec::new();
-            let recorded =
-                extract_with_declarations(unit, &digest, &rule, &own, &path, Some(&mut written))
-                    .unwrap();
+            let recorded = extract_with_declarations(
+                unit,
+                &digest,
+                &rule,
+                &own,
+                &path,
+                Some(&mut written),
+                false,
+            )
+            .unwrap();
             // Compare the entire map, including each encoded blob and its content id.
             assert_eq!(recorded.blobs, plain.blobs);
             let (header, _) =

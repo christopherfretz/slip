@@ -1,11 +1,14 @@
 //! A call for which another compiler searches a namespace or a class that the front end
 //! does not (`spec/migrate.md` §2.2, kind 7, item (8)). Such a place stops the run only if
-//! the move can change what it holds.
+//! the move can change what it holds, and it holds a function of the name (WP-1006).
 
 use super::emitted_images::{Compiler, clang, gccs};
 use super::equal_undecided::{Case, ENGINE, LADDERS, moved, value};
 use super::wp463_ladders::rows;
 use super::*;
+
+#[path = "unsearched_places/by_name.rs"]
+mod by_name;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const CLOSED: [&str; 2] = [ENGINE, "--closed-world"];
@@ -47,6 +50,28 @@ fn refused(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
         assert!(said.contains("lookup_unknown: ") && said.contains(NOT_WHOLE), "{said}");
         assert_eq!(ran.patch, "", "{}", ran.at);
     });
+}
+
+/// As [`refused`], and what the program would return if the move were made all the same:
+/// with g++, and with clang++. `None`: the compiler does not accept it.
+fn refused_image(tag: &str, main: &str, more: &[&str], returns: [Option<i32>; 2]) {
+    refused(tag, &[("m.cpp", main)], more);
+    each(|compiler, standard| {
+        let tree = test_root(&format!("wp1006-{tag}-{}-{standard}", compiler.name));
+        fs::write(tree.join("m.cpp"), moved_by_hand(main)).unwrap();
+        let want = returns[usize::from(compiler.name.contains("clang"))];
+        let mut check = (compiler.build)();
+        check.arg(format!("-std={standard}")).args(["-w", "-fsyntax-only"]);
+        let accepted = check.arg(tree.join("m.cpp")).output().unwrap().status.success();
+        assert_eq!(accepted, want.is_some(), "{}", tree.display());
+        if let Some(want) = want {
+            assert_eq!(value(compiler, standard, &tree, "-O0"), want, "{}", tree.display());
+        }
+    });
+}
+
+fn moved_by_hand(main: &str) -> String {
+    main.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::")
 }
 
 /// `lib::endl` names `lib` in its type alone. g++ searches `lib` for `operator<<` too.
@@ -132,9 +157,9 @@ int main() { legacy::R r; for (int i : r) return i; return 0; }
     published("unsearched-range-for", &[("dep/lib.h", dep), ("m.cpp", main)], &[]);
 }
 
-/// `P << man`, where `man` is a template on `B` of a namespace that the move touches.
-#[test]
-fn a_place_under_either_root_stops_the_run() {
+/// `P << man`, where `man` is a template on `B` of a namespace that the move touches, and
+/// what the program ends with.
+fn under_either_root() -> [(&'static str, String, String); 4] {
     let user = |b: &str, man: &str, member: &str| {
         format!(
             "struct P {{ {member} P& operator<<({b}<int>& (*)({b}<int>&)) {{ v = 7; return *this; }} }}; }}
@@ -144,13 +169,19 @@ int main() {{ o::P p; p << {man}; return p.v; }}
     };
     let man = |b: &str| format!("template <class T> {b}<T>& man({b}<T>& b) {{ return b; }}\n");
     let own = "int v = 0;";
-    let programs = [
+    let rival = |ns: &str, b: &str| {
+        format!(
+            "namespace {ns} {{ inline o::P& operator<<(o::P& p, {b}<int>& (*)({b}<int>&)) {{ p.v = 50; return p; }} }}\n"
+        )
+    };
+    [
         (
             "from",
             "namespace legacy { template <class T> struct B {}; template <class T> B<T>& man(B<T>& b) { return b; } }
 namespace o { "
                 .to_owned()
                 + &user("legacy::B", "legacy::man", own),
+            rival("acme", "legacy::B"),
         ),
         (
             "nested",
@@ -158,6 +189,7 @@ namespace o { "
                 .to_owned()
                 + &man("legacy::in::B")
                 + &user("legacy::in::B", "o::man", own),
+            rival("acme { namespace in", "legacy::in::B").replace("} }\n", "} } }\n"),
         ),
         (
             "inline",
@@ -166,6 +198,7 @@ namespace o { "
                 .to_owned()
                 + &man("legacy::B")
                 + &user("legacy::B", "o::man", own),
+            rival("acme", "legacy::B"),
         ),
         (
             "to",
@@ -175,28 +208,45 @@ namespace o { "
                 .to_owned()
                 + &man("acme::B")
                 + &user("acme::B", "o::man", "legacy::M m; int& v = m.v;"),
+            rival("legacy", "acme::B"),
         ),
-    ];
-    for (tag, main) in &programs {
-        refused(&format!("unsearched-under-{tag}"), &[("m.cpp", main)], &[]);
+    ]
+}
+
+/// The other root has an `operator<<` for the same arguments, which the move brings into the
+/// place. For the image g++ 13 then says that `p << man` is ambiguous; clang++ does not
+/// search there, and its program returns 7.
+#[test]
+fn a_place_under_either_root_stops_the_run() {
+    for (tag, main, rival) in &under_either_root() {
+        // The rival stands before `main`, which is the last line.
+        let (before, call) = main.split_once("int main()").unwrap();
+        let main = format!("{before}{rival}int main(){call}");
+        refused_image(&format!("unsearched-under-{tag}"), &main, &[], [None, Some(7)]);
     }
 }
 
 /// `x` is searched together with its inline namespaces, so it is touched if the old root
 /// is one of them.
-#[test]
-fn a_place_around_an_inline_root_stops_the_run() {
-    let program = |inline: &str| {
-        format!(
-            "namespace x {{ template <class T> struct B {{}}; {inline}namespace legacy {{ struct M {{ int v = 0; }}; }} }}
+fn around_a_root(inline: &str, rival: &str) -> String {
+    format!(
+        "namespace x {{ template <class T> struct B {{}}; {inline}namespace legacy {{ struct M {{ int v = 0; }}; }} }}
 namespace o {{ template <class T> x::B<T>& man(x::B<T>& b) {{ return b; }}
 struct P {{ x::legacy::M m; P& operator<<(x::B<int>& (*)(x::B<int>&)) {{ m.v = 7; return *this; }} }}; }}
-int main() {{ o::P p; p << o::man; return p.m.v; }}
+{rival}int main() {{ o::P p; p << o::man; return p.m.v; }}
 "
-        )
-    };
-    refused("unsearched-inline-root", &[("m.cpp", &program("inline "))], &IN_X);
-    published("unsearched-plain-root", &[("m.cpp", &program(""))], &IN_X);
+    )
+}
+
+/// `x::acme` has an `operator<<` for the same arguments, and is a part of `x` once `legacy`,
+/// which is inline, has become it. For the image g++ 13 says that the call is ambiguous,
+/// clang++ returns 7. Where `legacy` is not inline `x` is not touched.
+#[test]
+fn a_place_around_an_inline_root_stops_the_run() {
+    let rival = "namespace x { namespace acme { inline o::P& operator<<(o::P& p, x::B<int>& (*)(x::B<int>&)) { return p; } } }\n";
+    let main = around_a_root("inline ", rival);
+    refused_image("unsearched-inline-root", &main, &IN_X, [None, Some(7)]);
+    published("unsearched-plain-root", &[("m.cpp", &around_a_root("", ""))], &IN_X);
 }
 
 /// After the move the using-declaration of `lib` also brings the `touch` that `acme` has.
@@ -217,21 +267,45 @@ int main() {{ return touch(X{{}}, lib::man); }}
     published("unsearched-no-using", &[("m.cpp", &program(""))], &[]);
 }
 
-/// The place is the class `S`, for its friends.
-#[test]
-fn a_class_of_the_old_root_as_place_stops_the_run() {
-    let program = |ns: &str| {
-        format!(
-            "namespace legacy {{ struct M {{ int v = 7; }}; }}
-namespace {ns} {{ struct S {{ void m(int) {{}} template <class T> void m(T*) {{}} }}; }}
+/// The place is the class `S`, for its friends, and its namespace.
+fn a_member_of_a_class(ns: &str, friend: &str, rival: &str) -> String {
+    format!(
+        "namespace legacy {{ struct M {{ int v = 7; }}; }}
 struct X {{}};
-int touch(X, void ({ns}::S::*)(int)) {{ return legacy::M{{}}.v; }}
+namespace {ns} {{ struct S {{ {friend}void m(int) {{}} template <class T> void m(T*) {{}} }}; }}
+{rival}int touch(X, void ({ns}::S::*)(int)) {{ return legacy::M{{}}.v; }}
 int main() {{ return touch(X{{}}, &{ns}::S::m); }}
 "
-        )
-    };
-    refused("unsearched-class", &[("m.cpp", &program("legacy"))], &[]);
-    published("unsearched-class-outside", &[("m.cpp", &program("o"))], &[]);
+    )
+}
+
+/// `S` has a friend `touch`, which g++ 13 finds but cannot call, before the move and after
+/// it: the image returns 7. The rule goes by the name and does not ask which function the
+/// call would take. With a `touch` of `acme` for the same arguments g++ 13 says that the
+/// image's call is ambiguous.
+#[test]
+fn a_class_of_the_old_root_as_place_stops_the_run() {
+    let friend = a_member_of_a_class("legacy", "friend int touch(S, int) { return 50; } ", "");
+    refused_image("unsearched-class", &friend, &[], [Some(7), Some(7)]);
+    let rival = "namespace acme { inline int touch(X, void (legacy::S::*)(int)) { return 50; } }\n";
+    let rival = a_member_of_a_class("legacy", "", rival);
+    refused_image("unsearched-class-rival", &rival, &[], [None, Some(7)]);
+    let outside = a_member_of_a_class("o", "", "");
+    published("unsearched-class-outside", &[("m.cpp", &outside)], &[]);
+}
+
+/// The programs of the three tests above without the function that each adds. They were
+/// refused before WP-1006, since the move touches a place that g++ searches. That protected
+/// nothing: neither root has a function of the name, so g++ finds there what clang++ finds,
+/// none, and each returns 7 before the move and after it.
+#[test]
+fn a_touched_place_without_a_function_of_the_name_moves() {
+    for (tag, main, _) in &under_either_root() {
+        published(&format!("unnamed-under-{tag}"), &[("m.cpp", main)], &[]);
+    }
+    published("unnamed-inline-root", &[("m.cpp", &around_a_root("inline ", ""))], &IN_X);
+    let class = a_member_of_a_class("legacy", "", "");
+    published("unnamed-class", &[("m.cpp", &class)], &[]);
 }
 
 /// Only the image's lookup has a touched place: `legacy` was searched for `Log`, which

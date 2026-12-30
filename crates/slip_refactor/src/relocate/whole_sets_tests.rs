@@ -38,8 +38,15 @@ fn read(src: &str, std: &str, amend: impl FnOnce(&mut Ast)) -> Read {
         let mut files = FileCache::new(&ownership, &path);
         let mut ties = FriendTies::default();
         let use_ties = keyless::use_ties(unit, &mut keys, &mut ns, &mut files, &mut ties);
-        let held =
-            holds::collect(unit, &rule, &mut keys, &mut ns, &mut files, &mut FriendTies::default());
+        let held = holds::collect(
+            unit,
+            &rule,
+            false,
+            &mut keys,
+            &mut ns,
+            &mut files,
+            &mut FriendTies::default(),
+        );
         let refs = slip_kiln::written::all_written_refs(unit);
         let (_, uses) = survey_adl::collect(unit, &refs, &rule, &mut keys, &mut ns, &mut files);
         let owned = survey_owned_refs::collect(unit, &mut keys, &mut ns, &mut files);
