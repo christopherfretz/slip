@@ -486,13 +486,51 @@ fn wp978_the_order_of_the_start_explains_equal_in_core() {
     assert!(!one.reason.contains("items that no row has"), "{}", one.reason);
 }
 
-/// `spec/landed/migrate/WP-963.md` §3: each row is told of a unit in which nothing
-/// differs but strings that are made from names. With any other row the list ends.
+/// `spec/landed/migrate/WP-982.md` §1: with the table of the literals that builtin macros
+/// made, a stringized place is a place. Without it, it is a spelled text, and a comparison
+/// with such a side says so.
 #[test]
-fn wp963_the_rows_that_differ_by_a_name_are_all_listed() {
-    let state = |position, name_text| {
-        RowState::Digest(Digest { core: 1, position, name_text, ..Digest::default() })
+fn wp982_the_table_tells_a_stringized_place_from_a_spelled_text() {
+    let scratch = Scratch::in_test_root_or_temp("wp982-table").unwrap();
+    let text = "#define STR_I(x) #x\n#define STR(x) STR_I(x)\nconst char *f() { return ";
+    let of = |case: &str, line: &str, what: &str, table: bool| {
+        let source = format!("{line}{text}{what}; }}\n");
+        let tree = Tree::new(&scratch, case, &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        (options.decl_extents_only, options.builtin_literals) = (true, table);
+        let (_, outcome) = tree.parse(&observer, &options, ReaderOutcome::plain).unwrap();
+        outcome.unwrap().unwrap()
     };
+    for (table, place) in [(true, "position"), (false, "spelled_text")] {
+        let case = |name: &str| format!("{name}-{table}");
+        let before = of(&case("a"), "", "STR(__LINE__)", table);
+        let after = of(&case("b"), "\n", "STR(__LINE__)", table);
+        assert_eq!(before.compare(&after).rows[0].components.names(), [place]);
+        assert_eq!(before.tells_places(&after), table);
+        let [before, after] =
+            [("c", "STR(a)"), ("d", "STR(b)")].map(|(name, what)| of(&case(name), "", what, table));
+        assert_eq!(before.compare(&after).rows[0].components.names(), ["spelled_text"]);
+    }
+    let [with, without] = [true, false].map(|table| of(&format!("e-{table}"), "", "\"\"", table));
+    assert!(!with.tells_places(&without) && !without.tells_places(&with));
+}
+
+/// `spec/landed/migrate/WP-963.md` §3, `spec/landed/migrate/WP-982.md` §2: each row is told of
+/// a unit in which nothing differs but the texts of strings. With any other row the list
+/// ends.
+#[test]
+fn wp963_the_rows_that_differ_by_a_text_are_all_listed() {
+    for (name, spelled) in [(1, 0), (0, 1), (1, 1)] {
+        texts_are_all_listed(|position, text| {
+            let [name_text, spelled_text] = [name * text, spelled * text];
+            let of = Digest { core: 1, position, name_text, ..Digest::default() };
+            RowState::Digest(Digest { spelled_text, ..of })
+        });
+    }
+}
+
+fn texts_are_all_listed(state: impl Fn(u128, u128) -> RowState) {
     let of = |name, last| {
         let mut rows = vec![(state(0, name), LIVE); LISTED_MAX + 3];
         rows.extend(last);

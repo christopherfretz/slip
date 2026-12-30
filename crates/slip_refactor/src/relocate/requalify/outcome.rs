@@ -21,7 +21,11 @@ const VA_LIST: &str = "std::__va_list";
 /// What the front end's digest has of one unit. It is plain data, and outlives
 /// the parse.
 #[derive(Debug)]
-pub struct ReaderOutcome(UnitOutcome);
+pub struct ReaderOutcome {
+    of: UnitOutcome,
+    /// [`Unit::literal_table`]: its `spelled_text` has no place in it.
+    literal_table: bool,
+}
 
 impl ReaderOutcome {
     /// Of a unit as it is; `None` without a live front end.
@@ -62,18 +66,23 @@ impl ReaderOutcome {
             }
             let _ = std::io::stderr().lock().write_all(log.as_bytes());
         }
-        Self(out)
+        Self { of: out, literal_table: unit.literal_table() }
     }
 
     /// Why the whole unit was not digested, in the front end's words, if it was
     /// not. One that has errors, say, was not.
     pub fn no_rows(&self) -> Option<String> {
-        self.0.unknown.map(|why| why.to_string())
+        self.of.unknown.map(|why| why.to_string())
     }
 
     /// The front end's comparison of the source with the image `after`.
     pub fn compare(&self, after: &Self) -> OutcomeDigest {
-        compared(&self.0, &after.0)
+        compared(&self.of, &after.of)
+    }
+
+    /// Whether the `spelled_text` of a comparison with `after` has no place in it.
+    pub fn tells_places(&self, after: &Self) -> bool {
+        self.literal_table && after.literal_table
     }
 }
 
@@ -115,15 +124,14 @@ fn told(said: &Comparison, before: &UnitOutcome, after: &UnitOutcome) -> Outcome
     let (mut live, mut not_live) = (RowCounts::default(), RowCounts::default());
     let mut reasons = BTreeMap::<String, u64>::new();
     // The list has an end, and a difference says more than what is not known. Where
-    // nothing differs but strings made from names, each row is told (WP-963).
-    let name_text = unit == UnitVerdict::EqualInCore
+    // nothing differs but the texts of strings, each row is told (WP-963, WP-982).
+    let texts = unit == UnitVerdict::EqualInCore
         && said.rows.iter().filter(|pair| pair.live).all(|pair| {
-            matches!(
-                verdict(pair.verdict),
-                (RowVerdict::Equal, ..) | (RowVerdict::EqualInCore, Components::NAME_TEXT, _)
-            )
+            let (verdict, components, _) = verdict(pair.verdict);
+            verdict == RowVerdict::Equal
+                || verdict == RowVerdict::EqualInCore && components.is_text()
         });
-    let most = if name_text { usize::MAX } else { LISTED_MAX };
+    let most = if texts { usize::MAX } else { LISTED_MAX };
     let (mut rows, mut later) = (Vec::new(), Vec::new());
     for pair in &said.rows {
         let Some(kind) = kind(pair.kind) else {

@@ -42,18 +42,35 @@ fn named<'a>(ended: &'a Ended, key: &str) -> Vec<(&'a str, &'a str)> {
 /// `equal`, `equal_in_core.name_text`, `refused_over_records` and
 /// `records_accept_digest_unknown`. The first line of the output has the same.
 fn who(ended: &Ended) -> [u64; 4] {
+    let [equal, name, spelled, over, unknown] = who_spelled(ended);
+    assert_eq!(spelled, 0, "{}", ended.out);
+    [equal, name, over, unknown]
+}
+
+/// The same with `equal_in_core.spelled_text` in the middle.
+fn who_spelled(ended: &Ended) -> [u64; 5] {
     let split = get_field(&ended.ran.summary, "decided_by_digest_as").unwrap();
     let core = get_field(split, "equal_in_core").unwrap();
     let of = |key| named(ended, key).len() as u64;
-    let who @ [equal, name, over, unknown] = [
+    let who @ [equal, name, spelled, over, unknown] = [
         get_u64(split, "equal").unwrap(),
         get_u64(core, "name_text").unwrap(),
+        get_u64(core, "spelled_text").unwrap(),
         of("refused_over_records"),
         of("records_accept_digest_unknown"),
     ];
+    // The line names the classes that have a reader.
+    let classes = [(name, " (name_text)"), (spelled, " (spelled_text)")];
+    let classes = classes.iter().filter(|(n, _)| *n > 0);
+    let mut in_core: Vec<_> =
+        classes.map(|(n, class)| format!("{n} equal_in_core{class}")).collect();
+    if in_core.is_empty() {
+        in_core.push("0 equal_in_core".into());
+    }
     let line = format!(
-        "; decided by the outcome digest: {equal} equal, {name} equal_in_core (name_text), \
-         {over} refused_over_records, {unknown} records_accept_digest_unknown"
+        "; decided by the outcome digest: {equal} equal, {}, {over} refused_over_records, \
+         {unknown} records_accept_digest_unknown",
+        in_core.join(", ")
     );
     let first = ended.out.lines().next().unwrap();
     assert!(first.ends_with(&line), "{first}");

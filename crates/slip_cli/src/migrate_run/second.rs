@@ -26,8 +26,8 @@ use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
-use slip_verify::run::FOUND_DIFFERS_COUNTER;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
+use slip_verify::run::{FOUND_DIFFERS_COUNTER, LITERAL_TABLE_COUNTER};
 
 pub(super) use super::super::emitted::SymbolList;
 use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
@@ -36,10 +36,11 @@ use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
 use super::outside::{self, Held, Rows};
 use super::publication::Verdict;
+use super::waive;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
 use crate::args::DigestUse;
 use decides::Decides;
-pub(super) use digests::{Digested, NameText, Use, row_json as digest_row_json};
+pub(super) use digests::{Digested, TextClass, TextRows, Use, row_json as digest_row_json};
 use digests::{Digests, Kind as DigestKind, Records, Table};
 pub(super) use over::{Over, Overruled, Refusing};
 
@@ -84,6 +85,9 @@ struct Said {
     over_records: Option<Overruled>,
     /// Of a run in which the digest judges (WP-984): what it did beside the records.
     decides: Option<Decides>,
+    /// In a closed world, the rows of each reader whose digest has nothing against it but
+    /// the texts of strings, with a spelled one among them (WP-982), accepted or not.
+    texts: BTreeMap<Digest, TextRows>,
     /// Those in which verify leaves a row undecided, accepted or not.
     with_undecided_rows: BTreeSet<Digest>,
     /// The commands that the front end does not take and that may read a file
@@ -442,23 +446,37 @@ fn digest_barred(rows: Left<'_>, (closed_world, hold): (bool, bool)) -> Option<S
     unseen.or_else(|| (!closed_world).then(|| NOT_CLOSED.to_owned()))
 }
 
-/// The rows for which the line `waive-class name-text` can accept a refused reader
-/// with the digest `said` (`spec/landed/migrate/WP-963.md` §2); none if it cannot.
-/// `rows` are what verify leaves to the digest, if there is anything, and `answer` is what
-/// the compiled comparison says, if it was asked.
-fn by_name_text(
+/// The rows for whose texts a refused reader with the digest `said` can be accepted, by
+/// what their [`TextClass`] takes (`spec/landed/migrate/WP-963.md` §2,
+/// `spec/landed/migrate/WP-982.md` §1); none if it cannot. `rows` are what verify leaves to
+/// the digest, `None` of a reader that it accepts, and `answer` is what the compiled
+/// comparison says, if it was asked.
+fn by_texts(
     said: &Digested,
     (uses, closed_world, hold): (DigestUse, bool, bool),
     rows: Option<Left<'_>>,
     answer: Option<&Answer>,
-) -> NameText {
+) -> TextRows {
     let compiled = match answer {
         Some(Answer::Refused { strings, .. }) => *strings,
         // Here a compiler checks what was accepted, and says nothing against this one.
-        Some(Answer::Same(_) | Answer::NotCompiled { .. }) | None => uses == DigestUse::Only,
+        _ if uses == DigestUse::Only => true,
+        // The emitted code is equal, and no text differs there. The line is about one that does.
+        Some(Answer::Same(same)) => {
+            TextClass::of(&said.texts) == Some(TextClass::Spelled) && by_own(same)
+        }
+        Some(Answer::NotCompiled { .. }) | None => false,
     };
-    let barred = rows.is_some_and(|rows| digest_barred(rows, (closed_world, hold)).is_some());
-    if compiled && !barred { said.name_text.clone() } else { NameText::default() }
+    // Of one that verify accepts no row can bar it, and an open world does all the same.
+    let barred =
+        rows.map_or(!closed_world, |rows| digest_barred(rows, (closed_world, hold)).is_some());
+    if compiled && !barred { said.texts.clone() } else { TextRows::default() }
+}
+
+/// Whether the compiler of the reader's own command said it, of a file that the image
+/// changes.
+fn by_own(same: &Same) -> bool {
+    same.instead.is_none() && same.image_files > 0
 }
 
 /// What the comparison said of each image it was asked about.
@@ -616,9 +634,8 @@ pub(super) struct Refusal {
     pub digest: Option<Digested>,
     /// The first error line of the compiler, where it rejects the image.
     pub rejected: Option<String>,
-    /// The rows that differ by a name's text, if the line `waive-class name-text` can
-    /// accept the reader for them; else none ([`by_name_text`]).
-    pub name_text: NameText,
+    /// The rows for whose texts the reader can be accepted, else none ([`by_texts`]).
+    pub texts: TextRows,
     /// The digest refuses the reader over verify's records, which accept it (WP-984).
     pub over_records: bool,
 }
@@ -919,6 +936,7 @@ impl Second {
         let closed_world = every_build_is_seen(basis);
         let mut digests = self.read_digests(basis, round, refused, verdict);
         let how = (self.digests.digest, closed_world, self.hold);
+        let texts = spelled_texts(how, &digests.of, (readers.iter().chain(&against), &changed));
         let settled = settle_by_digest(how, &mut digests.of, (&readers, &changed), verdict);
         let mut over = over_records(how, &mut digests.of, (&against, &changed));
         let to_compile: Vec<_> = readers
@@ -962,10 +980,11 @@ impl Second {
             let rows = (&OpenRows::default(), self.hold);
             let unconfirmed = || not_confirmed(*reader, over.answer.as_ref(), rows, |_| None);
             over.unconfirmed = self.digests.cross_check.then(unconfirmed).flatten();
-            // No line accepts a reader that the cross-check does not confirm.
+            // Neither a line nor the rule about spelled texts accepts a reader that the
+            // cross-check does not confirm.
             if over.unconfirmed.is_none() {
-                over.name_text =
-                    by_name_text(&over.digest, how, Some(Left::Refused), over.answer.as_ref());
+                let left = Some(Left::Refused);
+                over.texts = by_texts(&over.digest, how, left, over.answer.as_ref());
             }
         }
         verdict.over = over;
@@ -988,6 +1007,7 @@ impl Second {
             };
             Decides::new(named(&settled.over_records), named(&settled.not_known))
         });
+        said.texts.extend(texts);
         let mut digests = digests.of;
         let marked = |reader: &&Reader<'_>| {
             let id = &reader.observer.id;
@@ -1037,18 +1057,18 @@ impl Second {
                 || self.digests.cross_check && unread && !undecided;
             let mut digest = digests.remove(observer);
             let rows = said.undecided.get(observer).map(|u| &u.rows);
-            // No line accepts a reader that the cross-check does not confirm.
+            // Nor does either accept this one then.
             let confirmed = !self.digests.cross_check
                 || rows.is_none_or(|rows| {
                     let answer = answers.get(observer);
                     not_confirmed(*observer, answer, (rows, self.hold), found).is_none()
                 });
             // The digest of a reader that reads no changed file is not asked.
-            let name_text = digest.as_ref().filter(|_| !unread && confirmed);
-            let name_text = name_text.map(|digest| {
-                by_name_text(digest, how, rows.map(Left::Rows), answers.get(observer))
-            });
-            let name_text = name_text.unwrap_or_default();
+            let texts = digest
+                .as_ref()
+                .filter(|_| !unread && confirmed)
+                .map(|digest| by_texts(digest, how, rows.map(Left::Rows), answers.get(observer)));
+            let texts = texts.unwrap_or_default();
             let mut words = digest.as_ref().map(Digested::words).unwrap_or_default();
             let over_records = settled.over_records.contains(observer);
             if over_records {
@@ -1115,7 +1135,7 @@ impl Second {
                 symbols: list,
                 digest,
                 rejected,
-                name_text,
+                texts,
                 over_records,
                 ..Refusal::default()
             };
@@ -1183,7 +1203,11 @@ impl Second {
             } else {
                 Records::Accepted
             };
-            let said = match shard(basis.store, (&basis.plan_id, Phase::Verify, round), observer) {
+            let shard = shard(basis.store, (&basis.plan_id, Phase::Verify, round), observer);
+            let tells_places = shard.as_ref().is_ok_and(|(shard, _)| {
+                shard.counters.iter().any(|c| c.name == LITERAL_TABLE_COUNTER && c.value == 1)
+            });
+            let said = match shard {
                 Ok((shard, _)) => {
                     out.table.count_dropped(&shard.counters);
                     shard.outcome_digest.ok_or("its verify result has no digest")
@@ -1191,7 +1215,7 @@ impl Second {
                 Err(_) => Err("this pass has no verify result of it"),
             };
             out.table.add(observer, records, said.as_ref().map_err(|why| *why));
-            out.add(id, said);
+            out.add(id, said, tells_places);
         }
         out
     }
@@ -1312,6 +1336,24 @@ fn reads_nothing(reader: &Reader<'_>, changed: &BTreeMap<PathBuf, Vec<u8>>) -> b
     reader.inputs.as_ref().is_some_and(unread)
 }
 
+/// The rows of those of `readers` in which a spelled text changes and nothing but texts
+/// (WP-982); none in an open world, where nobody is accepted for them.
+fn spelled_texts<'a>(
+    (uses, closed_world, _): (DigestUse, bool, bool),
+    digests: &BTreeMap<Digest, Digested>,
+    (readers, changed): (impl Iterator<Item = &'a Reader<'a>>, &BTreeMap<PathBuf, Vec<u8>>),
+) -> Vec<(Digest, TextRows)> {
+    if uses == DigestUse::Off || !closed_world {
+        return Vec::new();
+    }
+    let of = |reader: &Reader<'_>| {
+        let texts = &digests.get(&reader.observer.id)?.texts;
+        let spelled = texts.iter().any(|row| TextClass::Spelled.is_in(row));
+        (spelled && !reads_nothing(reader, changed)).then(|| (reader.observer.id, texts.clone()))
+    };
+    readers.filter_map(of).collect()
+}
+
 /// What the digest says of `readers`, which verify refuses (WP-979): it is asked as
 /// it is of one that verify cannot decide. None in an open world, where it could
 /// accept none of them.
@@ -1328,15 +1370,15 @@ fn over_records(
         let mut digest = digests.remove(&id)?;
         let unread = reads_nothing(reader, changed);
         if unread {
-            digest.name_text = NameText::default();
+            digest.texts = TextRows::default();
         }
         let said = Covered::by_digest(id, &digest, Left::Refused, (closed_world, hold));
         let said = said.and_then(|covered| {
             let why = || Some("the front end reads no file that the image changes".to_owned());
             if unread { Err(why()) } else { Ok(covered) }
         });
-        let name_text = NameText::default();
-        Some((id, Over { digest, said, answer: None, unconfirmed: None, name_text }))
+        let texts = TextRows::default();
+        Some((id, Over { digest, said, answer: None, unconfirmed: None, texts }))
     };
     readers.iter().filter_map(ask).collect()
 }
@@ -1425,6 +1467,7 @@ impl Images {
             if let Some(decides) = &mut said.decides {
                 decides.forget(reader);
             }
+            said.texts.remove(&reader);
             if let Some(over) = &mut said.over_records {
                 over.accepted.remove(&reader);
                 over.refused.remove(&reader);
@@ -1456,10 +1499,10 @@ impl Images {
         said.flat_map(|said| said.undecided.iter().map(|(id, u)| (*id, u.open.is_none())))
     }
 
-    /// Notes that a line of the steps file accepts `readers` of `image` by their
-    /// digests (WP-963). No compiler was asked about some of them.
+    /// Notes that `readers` of `image` are accepted for the changed texts in their
+    /// digests (WP-963, WP-982). No compiler was asked about some of them.
     /// Verify refuses those in `over`, so they are asked about only now (WP-979).
-    pub fn note_name_text(
+    pub fn note_texts(
         &mut self,
         image: Digest,
         readers: impl Iterator<Item = Digest> + Clone,
@@ -1478,7 +1521,10 @@ impl Images {
         let alone: Vec<_> = readers.clone().filter(|id| !asked(id)).collect();
         said.reading_only.extend(alone);
         if let Some(decides) = &mut said.decides {
-            decides.by_name_text(readers);
+            for reader in readers {
+                let spelled = said.texts.get(&reader).map(|rows| TextClass::of(rows));
+                decides.by_text(reader, spelled.flatten().unwrap_or(TextClass::Name));
+            }
         }
     }
 
@@ -1528,6 +1574,39 @@ impl Images {
         (fields, lines)
     }
 
+    /// The image that [`Self::digests`] is about, if a reader of it can be accepted by the
+    /// rule about spelled texts (WP-982): the digest is asked, in a closed world.
+    pub fn asks_texts(&self, image: Option<Digest>) -> Option<Digest> {
+        let image = image.or(self.end)?;
+        self.said.get(&image)?.over_records.as_ref().map(|_| image)
+    }
+
+    /// The readers of `image` in which a spelled text changes and that are accepted without
+    /// the rule about these: by verify or a comparison, or by a line about their items
+    /// (`by_item`). Each with its main file and its rows. `by_texts` are accepted for them.
+    pub fn told_texts(
+        &self,
+        image: Digest,
+        observers: &[Observer],
+        accepted: Option<&waive::Accepted>,
+    ) -> Vec<(String, TextRows)> {
+        let Some(said) = self.said.get(&image).filter(|said| !said.texts.is_empty()) else {
+            return Vec::new();
+        };
+        let mut own: BTreeSet<Digest> = said.accepted_readers().copied().collect();
+        own.retain(|id| !said.released.contains(id));
+        if let Some(accepted) = accepted {
+            own.extend(accepted.readers());
+            let by_texts: BTreeSet<_> = accepted.by_texts().collect();
+            own.retain(|id| !by_texts.contains(id));
+        }
+        let of = |o: &Observer| {
+            let texts = said.texts.get(&o.id).filter(|_| own.contains(&o.id))?;
+            Some((main_of(o), texts.clone()))
+        };
+        observers.iter().filter_map(of).collect()
+    }
+
     /// How many readers of `image` the digest accepts over verify's records.
     pub fn overruled(&self, image: Option<Digest>) -> usize {
         image.and_then(|image| self.said.get(&image)).map_or(0, Said::overruled)
@@ -1556,7 +1635,7 @@ impl Images {
     pub fn found_equal(&self, image: Digest, reader: Digest) -> Option<&'static str> {
         match self.said.get(&image)?.answers.get(&reader)? {
             Answer::Same(same) => {
-                let own = same.instead.is_none() && same.texts.is_empty() && same.image_files > 0;
+                let own = by_own(same) && same.texts.is_empty();
                 own.then_some("the compiled comparison")
             }
             _ => None,
@@ -2024,7 +2103,7 @@ pub(super) mod tests {
         let edits = BTreeMap::from([("/s/a.h".into(), Vec::new())]);
         let file = if changes { "/s/a.h" } else { "/s/b.h" };
         let readers = [Reader { observer: &observer, inputs: Some([file.into()].into()) }];
-        let mut digests = BTreeMap::from([(reader, Digested::of(said))]);
+        let mut digests = BTreeMap::from([(reader, Digested::of(said, true))]);
         over_records(how, &mut digests, (&readers, &edits)).remove(&reader)
     }
 
