@@ -2080,8 +2080,8 @@ mod tests {
             );
             discovered.insert(observer.id, proof);
             if let Some(live) = live {
-                let mut proof = Evidence::default();
-                proof.liveness = Answers::of(&BTreeSet::from([at.clone()]), |_| live.clone());
+                let liveness = Answers::of(&BTreeSet::from([at.clone()]), |_| live.clone());
+                let proof = Evidence { liveness, ..Evidence::default() };
                 checked.insert(observer.id, proof);
             }
         }
@@ -2264,12 +2264,11 @@ mod tests {
             Said::Failed => return None,
         };
         let asked = asked.iter().filter(|cut| gap != Some(*cut)).cloned().collect();
-        let mut proof = Evidence::default();
-        proof.liveness = Answers::of(&asked, |cut| {
+        let liveness = Answers::of(&asked, |cut| {
             let live = said.iter().find(|(of, _)| of == cut).map(|(_, live)| live.clone());
             live.unwrap_or(Liveness::Unread)
         });
-        Some(proof)
+        Some(Evidence { liveness, ..Evidence::default() })
     }
 
     /// Runs `prepare` over three commands whose files are written and read as
@@ -2277,7 +2276,7 @@ mod tests {
     /// and `late` when it is asked again; the second admits `admits`.
     /// The text has all that `prepare` leaves: what closed, what was refused
     /// and by whom, and the content of the request that the plan gets.
-    fn close_all(late: Option<&Cut>, admits: &[Cut], said: [Said; 3]) -> String {
+    fn close_all(late: Option<&Cut>, admits: &[Cut], said: &[Said; 3]) -> String {
         use std::fmt::Write as _;
         let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp1026-check").unwrap();
         let observers = [dummy_observer(1), dummy_observer(2), dummy_observer(3)];
@@ -2322,7 +2321,7 @@ mod tests {
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(Failure::Input(why)) => return why,
-            Err(_) => panic!("another failure"),
+            Err(other) => panic!("{other:?}"),
         };
         let name = |key: &Digest| cuts.iter().position(|at| at.key() == *key).unwrap();
         let mut text = String::new();
@@ -2393,7 +2392,7 @@ mod tests {
             ("whole group", None, &both[..], says([1, 1], read(0)), whole.to_owned()),
             ("admitted, not read", None, &one[..], none(), unread.to_owned()),
         ] {
-            assert_eq!(close_all(late, admits, [first(), second, none()]), expected, "{name}");
+            assert_eq!(close_all(late, admits, &[first(), second, none()]), expected, "{name}");
         }
     }
 
@@ -2405,7 +2404,7 @@ mod tests {
         let first = || Said::All(four_cuts().map(|at| (at, read(1))).to_vec());
         let second = || vec![(a.clone(), read(1)), (b.clone(), read(0)), (c.clone(), read(0))];
         let one = [a.clone()];
-        let failed = close_all(None, &one, [first(), Said::All(second()), Said::Failed]);
+        let failed = close_all(None, &one, &[first(), Said::All(second()), Said::Failed]);
         assert_eq!(
             failed,
             "refused 0 Some(3) no_answer\nrefused 1 Some(3) no_answer\n\
@@ -2413,19 +2412,19 @@ mod tests {
              group refused {0, 2} cut_not_closed\ngroup refused {0, 1} cut_not_closed\n\
              inputs 0\nrequest none\n"
         );
-        let late = close_all(Some(&own), &one, [first(), Said::All(second()), Said::Failed]);
+        let late = close_all(Some(&own), &one, &[first(), Said::All(second()), Said::Failed]);
         assert!(late.contains("missing or changed placement evidence"), "{late}");
         // One answer of the third command is lost; it reads none of the files.
         let lost = Said::Without(own.clone(), Vec::new());
-        let lost = close_all(None, &one, [first(), Said::All(second()), lost]);
+        let lost = close_all(None, &one, &[first(), Said::All(second()), lost]);
         assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
         // The same in the second check, which asks about that cut alone.
         let lost = Said::Without(own.clone(), Vec::new());
-        let lost = close_all(Some(&own), &one, [first(), Said::All(second()), lost]);
+        let lost = close_all(Some(&own), &one, &[first(), Said::All(second()), lost]);
         assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
         // One answer of the second is lost, about a file that it reads.
         let lost = Said::Without(b.clone(), second());
-        let lost = close_all(None, &one, [first(), lost, Said::All(Vec::new())]);
+        let lost = close_all(None, &one, &[first(), lost, Said::All(Vec::new())]);
         assert!(lost.contains("refused 1 Some(2) no_answer\n"), "{lost}");
     }
 
