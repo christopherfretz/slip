@@ -390,12 +390,12 @@ impl Covered {
         reader: Digest,
         said: &Digested,
         rows: Left<'_>,
-        (closed_world, hold): (bool, bool),
+        hold: bool,
     ) -> std::result::Result<Self, Option<String>> {
         if said.unit != UnitVerdict::Equal {
             return Err(None);
         }
-        match digest_barred(rows, (closed_world, hold)) {
+        match digest_barred(rows, hold) {
             Some(bar) => Err(Some(bar)),
             None => Ok(Self(reader)),
         }
@@ -406,12 +406,12 @@ impl Covered {
     }
 }
 
-/// Whether the digest judges a move: with `only`, in a closed world
-/// (`spec/landed/migrate/WP-984.md`). The one place that says whether the digest judges a run,
-/// by the world of the plan ([`every_build_is_seen`]). The look-up of the compilers and the
-/// report ask it; what becomes of a reader is decided by the option and the same premise.
-fn digest_judges((uses, closed_world, _): (DigestUse, bool, bool)) -> bool {
-    uses == DigestUse::Only && closed_world
+/// Whether the digest judges a move: with `only` (`spec/landed/migrate/WP-984.md`). The one
+/// place that says it of a run. The look-up of the compilers and the report ask it. The
+/// commands of the plan are all that will ever compile what the run changes
+/// (`spec/migrate.md` §1.1), so what no command emits is nowhere.
+fn digest_judges(uses: DigestUse) -> bool {
+    uses == DigestUse::Only
 }
 
 /// Why the answer of the cross-check does not confirm a reader that only the digest
@@ -448,12 +448,11 @@ const HOLDS_REFUSED: &str = "verify refuses it, and `--hold-unseen-rows` holds e
 
 /// Why no outcome digest accepts a reader of which verify leaves `rows` to it,
 /// whatever it says; `None`: it can.
-fn digest_barred(rows: Left<'_>, (closed_world, hold): (bool, bool)) -> Option<String> {
-    let unseen = match rows {
+fn digest_barred(rows: Left<'_>, hold: bool) -> Option<String> {
+    match rows {
         Left::Rows(rows) => rows::held(rows, hold),
         Left::Refused => hold.then(|| HOLDS_REFUSED.to_owned()),
-    };
-    unseen.or_else(|| (!closed_world).then(|| NOT_CLOSED.to_owned()))
+    }
 }
 
 /// The rows for whose texts a refused reader with the digest `said` can be accepted, by
@@ -463,7 +462,7 @@ fn digest_barred(rows: Left<'_>, (closed_world, hold): (bool, bool)) -> Option<S
 /// comparison says, if it was asked.
 fn by_texts(
     said: &Digested,
-    (uses, closed_world, hold): (DigestUse, bool, bool),
+    (uses, hold): (DigestUse, bool),
     rows: Option<Left<'_>>,
     answer: Option<&Answer>,
 ) -> TextRows {
@@ -477,9 +476,8 @@ fn by_texts(
         }
         Some(Answer::NotCompiled { .. }) | None => false,
     };
-    // Of one that verify accepts no row can bar it, and an open world does all the same.
-    let barred =
-        rows.map_or(!closed_world, |rows| digest_barred(rows, (closed_world, hold)).is_some());
+    // Of one that verify accepts no row can bar it.
+    let barred = rows.is_some_and(|rows| digest_barred(rows, hold).is_some());
     if compiled && !barred { said.texts.clone() } else { TextRows::default() }
 }
 
@@ -749,7 +747,6 @@ fn shard(
 /// Looks up the compiler of every command, before the run does any work.
 pub(super) fn judge(
     args: &MigrateRunArgs,
-    plan: &Plan,
     store: &Store,
     readers: (&[Observer], &[Outside]),
     err: &mut dyn Write,
@@ -768,7 +765,7 @@ pub(super) fn judge(
     };
     let dir = scratch.join("emitted");
     // Nobody asks the compiler of a reader then, so it need not be there (WP-984).
-    let judges = digest_judges((args.outcome_digest, every_build_is_seen(plan), false));
+    let judges = digest_judges(args.outcome_digest);
     let idle = judges && !args.cross_check_compiled;
     Judge::with(dir, readers, (&args.compilers, idle), pool, limits, budget, &mut say)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
@@ -846,16 +843,11 @@ fn found_in(
     found_differs(reader.and_then(of).map(|(shard, _)| shard.counters))
 }
 
-/// Why a reader that verify cannot decide stays undecided in a plan of an open world.
-const NOT_CLOSED: &str =
-    "the plan is not of a closed world, and another build may use what no command here emits";
-
 /// Accepts in `verdict` those of the readers `marked`, which verify cannot
 /// decide, whose answer is [`Covered`] and against which `found` has nothing
 /// ([`found_in`]), and says of the others why not. `not_asked` says it of one
 /// that no compiler is to decide, whatever its answer is.
 fn settle_undecided(
-    closed_world: bool,
     (marked, hold): (Vec<Digest>, bool),
     found: impl Fn(Digest) -> Option<String>,
     not_asked: impl Fn(Digest) -> Option<String>,
@@ -870,7 +862,6 @@ fn settle_undecided(
         let covered = answer.map(|answer| Covered::of(reader, answer, &rows, hold));
         let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
         let open = match covered {
-            Some(Ok(_)) if !closed_world => Some(NOT_CLOSED.to_owned()),
             Some(Ok(covered)) => {
                 let why = found(reader);
                 if why.is_none() {
@@ -947,10 +938,13 @@ impl Second {
             readers.partition(|r| !refused.contains(&r.observer.id));
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
-        let closed_world = every_build_is_seen(basis.plan);
         let mut digests = self.read_digests(basis, round, refused, verdict);
-        let how = (self.digests.digest, closed_world, self.hold);
-        let texts = spelled_texts(how, &digests.of, (readers.iter().chain(&against), &changed));
+        let how = (self.digests.digest, self.hold);
+        let texts = spelled_texts(
+            self.digests.digest,
+            &digests.of,
+            (readers.iter().chain(&against), &changed),
+        );
         let settled = settle_by_digest(how, &mut digests.of, (&readers, &changed), verdict);
         let mut over = over_records(how, &mut digests.of, (&against, &changed));
         let to_compile: Vec<_> = readers
@@ -1005,12 +999,12 @@ impl Second {
         images.forget(id, basis.selected.iter().map(|o| o.id));
         let said = images.said.entry(id).or_default();
         let over = said.over_records.take().unwrap_or_default();
-        said.over_records = (closed_world && self.digests.digest != DigestUse::Off).then_some(over);
+        said.over_records = (self.digests.digest != DigestUse::Off).then_some(over);
         // An image that is asked about again is asked about as a whole.
         said.by_order = by_order;
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
         said.digests = (self.digests.digest != DigestUse::Off).then_some(digests.table);
-        said.decides = digest_judges(how).then(|| {
+        said.decides = digest_judges(self.digests.digest).then(|| {
             let main = |id: &Digest| {
                 let of = basis.selected.iter().find(|o| o.id == *id);
                 of.map_or_else(|| id.to_string(), main_of)
@@ -1046,7 +1040,7 @@ impl Second {
             }
         };
         let marking = (marked, self.hold);
-        settle_undecided(closed_world, marking, found, not_asked, &answers, said, verdict);
+        settle_undecided(marking, found, not_asked, &answers, said, verdict);
         let to_confirm = settled.accepted.iter().filter(|_| self.digests.cross_check);
         let unconfirmed: BTreeMap<Digest, String> = to_confirm
             .filter_map(|id| {
@@ -1302,12 +1296,11 @@ struct Settled {
 /// them that verify cannot decide. A reader of which the front end reads no file
 /// of `changed` goes on as without it. Its compiler can read one all the same.
 fn settle_by_digest(
-    how: (DigestUse, bool, bool),
+    (uses, hold): (DigestUse, bool),
     digests: &mut BTreeMap<Digest, Digested>,
     (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
     verdict: &mut Verdict,
 ) -> Settled {
-    let (uses, closed_world, hold) = how;
     let mut out = Settled::default();
     if uses == DigestUse::Off {
         return out;
@@ -1322,7 +1315,7 @@ fn settle_by_digest(
         let undecided = verdict.undecided.get(&id);
         let of_records = undecided.is_none();
         let accepted = if let Some(rows) = undecided {
-            let covered = Covered::by_digest(id, said, Left::Rows(rows), (closed_world, hold));
+            let covered = Covered::by_digest(id, said, Left::Rows(rows), hold);
             covered.map(|covered| verdict.accept(&covered))
         } else {
             said.against().map_or(Ok(()), |_| Err(None))
@@ -1338,7 +1331,7 @@ fn settle_by_digest(
             Err(None) => {
                 said.kind = said.against();
                 out.refused.insert(id);
-                if of_records && digest_judges(how) {
+                if of_records && digest_judges(uses) {
                     let unknown = said.unit == UnitVerdict::Unknown;
                     let of = if unknown { &mut out.not_known } else { &mut out.over_records };
                     of.insert(id);
@@ -1357,13 +1350,13 @@ fn reads_nothing(reader: &Reader<'_>, changed: &BTreeMap<PathBuf, Vec<u8>>) -> b
 }
 
 /// The rows of those of `readers` in which a spelled text changes and nothing but texts
-/// (WP-982); none in an open world, where nobody is accepted for them.
+/// (WP-982).
 fn spelled_texts<'a>(
-    (uses, closed_world, _): (DigestUse, bool, bool),
+    uses: DigestUse,
     digests: &BTreeMap<Digest, Digested>,
     (readers, changed): (impl Iterator<Item = &'a Reader<'a>>, &BTreeMap<PathBuf, Vec<u8>>),
 ) -> Vec<(Digest, TextRows)> {
-    if uses == DigestUse::Off || !closed_world {
+    if uses == DigestUse::Off {
         return Vec::new();
     }
     let of = |reader: &Reader<'_>| {
@@ -1375,14 +1368,13 @@ fn spelled_texts<'a>(
 }
 
 /// What the digest says of `readers`, which verify refuses (WP-979): it is asked as
-/// it is of one that verify cannot decide. None in an open world, where it could
-/// accept none of them.
+/// it is of one that verify cannot decide.
 fn over_records(
-    (uses, closed_world, hold): (DigestUse, bool, bool),
+    (uses, hold): (DigestUse, bool),
     digests: &mut BTreeMap<Digest, Digested>,
     (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
 ) -> BTreeMap<Digest, Over> {
-    if uses == DigestUse::Off || !closed_world {
+    if uses == DigestUse::Off {
         return BTreeMap::new();
     }
     let ask = |reader: &Reader<'_>| {
@@ -1392,7 +1384,7 @@ fn over_records(
         if unread {
             digest.texts = TextRows::default();
         }
-        let said = Covered::by_digest(id, &digest, Left::Refused, (closed_world, hold));
+        let said = Covered::by_digest(id, &digest, Left::Refused, hold);
         let said = said.and_then(|covered| {
             let why = || Some("the front end reads no file that the image changes".to_owned());
             if unread { Err(why()) } else { Ok(covered) }
@@ -1401,17 +1393,6 @@ fn over_records(
         Some((id, Over { digest, said, answer: None, unconfirmed: None, texts }))
     };
     readers.iter().filter_map(ask).collect()
-}
-
-/// Whether the commands of the run are all that will ever compile what it
-/// changes. Only then may this comparison accept what verify cannot decide:
-/// it does not see what no command emits (`spec/landed/migrate/WP-794.md`
-/// §6). The one place that asks. The plan's declaration answers. A command
-/// that the front end does not take holds the image by itself
-/// ([`Images::outside_passes`]); one that an option releases is no evidence
-/// for or against a reader, which is judged by its own code.
-fn every_build_is_seen(plan: &Plan) -> bool {
-    plan.closed_world
 }
 
 impl Images {
@@ -2112,7 +2093,7 @@ pub(super) mod tests {
     /// refuses, and what its compiler does.
     pub fn over(reader: Digest, unit: UnitVerdict, answer: Option<Answer>) -> Option<Over> {
         let said = OutcomeDigest { unit, ..OutcomeDigest::unknown("a made reason") };
-        let how = (DigestUse::First, true, false);
+        let how = (DigestUse::First, false);
         over_of(reader, &said, how, true).map(|over| Over { answer, ..over })
     }
 
@@ -2120,7 +2101,7 @@ pub(super) mod tests {
     pub fn over_of(
         reader: Digest,
         said: &OutcomeDigest,
-        how: (DigestUse, bool, bool),
+        how: (DigestUse, bool),
         changes: bool,
     ) -> Option<Over> {
         let observer = Observer { id: reader, ..observer() };

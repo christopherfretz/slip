@@ -22,7 +22,6 @@ fn migrate(
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     args.extend(os(options));

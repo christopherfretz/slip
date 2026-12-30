@@ -77,7 +77,6 @@ impl MiniTree {
             mains.iter().enumerate().map(|(i, m)| observer_of(&subject, m, i as u64)).collect();
         observers.sort_by_key(|o| o.id);
         let plan = Plan {
-            closed_world: false,
             tool_slip: "s".into(),
             tool_kiln: "k".into(),
             configurations: vec![Configuration {

@@ -56,7 +56,7 @@ pub(super) fn overlay_only(
     residue: bool,
     spellings: Vec<Obligation>,
 ) -> Report {
-    report.set_pattern_premise(closed_world, closed_world, false);
+    report.set_pattern_premise(closed_world);
     report.overlay(
         IMAGE,
         &Overlay {
@@ -654,7 +654,7 @@ fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
         let judged = closed.migration_verdicts(input(&sites)).unwrap();
         assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
         assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
-        assert!(judged.observers[0].reasons.contains(&MigrationReason::OpenWorldEvidenceMissing));
+        assert!(judged.observers[0].reasons.contains(&MigrationReason::ComparisonIncomplete));
         assert!(judged.run_wide_failure);
 
         let expected = if clean.by_outcome.is_some() {

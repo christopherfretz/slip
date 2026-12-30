@@ -31,7 +31,7 @@ use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_c
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
 use crate::commands::{self, Failure, Result};
-use crate::skipped_includes::closed_world_holds;
+use crate::skipped_includes::runs_every_compile;
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards, MapGateError, Memo, Stale};
 
@@ -68,8 +68,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let (plan, plan_id) = match &a.source {
         PlanSource::Db(dbs) => {
             let mut sink = std::io::sink();
-            let (plan, id, _) =
-                commands::build_and_publish(dbs, false, a.run.jobs, &store, &mut sink)?;
+            let (plan, id, _) = commands::build_and_publish(dbs, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
@@ -112,7 +111,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let mut fold_opts =
         FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
-    fold_opts.closed_world = closed_world_holds(&plan, selected.len());
+    fold_opts.closed_world = runs_every_compile(&plan, selected.len());
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 
@@ -251,7 +250,7 @@ pub(crate) fn run_survey_pool(
         worker.args.push("--survey-cover-records".into());
     }
     if key.closed_world {
-        worker.args.push("--closed-world-declared".into());
+        worker.args.push("--every-compile-planned".into());
     }
     if let Some(sites) = sites {
         worker.args.push("--migrate-sites-dir".into());

@@ -1159,12 +1159,7 @@ int main() { return XX(legacy::f()); }
         source,
         "",
         &[],
-        &[
-            "--closed-world",
-            "--placement-assumptions",
-            "--site-ladders",
-            "--no-old-spelling-aliases",
-        ],
+        &["--placement-assumptions", "--site-ladders", "--no-old-spelling-aliases"],
     );
     let result = report(&summary);
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };

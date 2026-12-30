@@ -1279,7 +1279,7 @@ fn execute_run(
         if generated.is_some() { &layout.dir } else { &layout.src }.into(),
     ];
     if opts.closed_world {
-        m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
+        m_args.push("--placement-assumptions".into());
     }
     if opts.assert_flatten_i4 {
         m_args.push("--assert-flatten-i4".into());
@@ -1452,11 +1452,6 @@ fn execute_run(
     let plan_id = Digest::from_hex(&summary.plan_id)
         .ok_or_else(|| format!("invalid plan digest in summary: {}", summary.plan_id))?;
     let plan = read_store_plan(migrate_store_dir, plan_id, "migrate")?;
-    if plan.closed_world != opts.closed_world {
-        return Err("the migration plan does not record the requested closed-world premise"
-            .to_owned()
-            .into());
-    }
     let mut measurement = Vec::new();
     if opts.judged_control {
         let rounds = summary_val.get("rounds").and_then(Value::as_array).unwrap_or_default();
@@ -1742,24 +1737,16 @@ fn execute_run(
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
         // Post-image readers can be affected even if the pre-image did not
-        // mark them edited. Verify the whole selection for an admitted site.
-        let verify_units = if plan.closed_world || has_residue || has_judge_sites {
-            summary.units.iter().collect::<Vec<_>>()
-        } else {
-            judged_units.clone()
-        };
+        // mark them edited, and only a run over every observer sees every compile.
+        let verify_units = summary.units.iter().collect::<Vec<_>>();
         say(out, &format!("step verify: started ({} unit(s))", verify_units.len()));
 
         // Run `slip parse` into a clean verify-store (RuleTable::empty pre-image).
         let mut parse_args: Vec<OsString> =
             vec!["parse".into(), "--store".into(), verify_store_dir.clone().into()];
-        if plan.closed_world {
-            let store = Store::open(migrate_store_dir, Access::Shared)
-                .map_err(|err| format!("cannot open migration store: {err}"))?;
-            parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
-        } else {
-            parse_args.extend(["--db".into(), database.into()]);
-        }
+        let store = Store::open(migrate_store_dir, Access::Shared)
+            .map_err(|err| format!("cannot open migration store: {err}"))?;
+        parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
         for p in owned {
             parse_args.extend(["--owned".into(), p.into()]);
         }
@@ -1783,8 +1770,8 @@ fn execute_run(
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
         let verify_plan = parse_judge_plan(&p_out.stdout)?;
-        if plan.closed_world && verify_plan != plan_id {
-            return Err("verify did not load the closed-world migration plan".to_owned().into());
+        if verify_plan != plan_id {
+            return Err("verify did not load the migration plan".to_owned().into());
         }
         let parsed_plan = read_store_plan(&verify_store_dir, verify_plan, "verify")?;
         excluded_entries = excluded_entry_counts(&parsed_plan);
@@ -1841,70 +1828,51 @@ fn execute_run(
         if let Some(j) = opts.jobs {
             v_args.extend(["-j".into(), j.to_string().into()]);
         }
-        for verify_round in 1..=2 {
-            let mut verify_cmd = Command::new(slip);
-            verify_cmd
-                .args(&v_args)
-                .arg("--round")
-                .arg(verify_round.to_string())
-                .env("SLIP_HARNESS", "1");
-            if verify_round == 2 {
-                verify_cmd.arg("--strict-patterns");
-            }
-            let v_out = run_verify_child(verify_cmd, "verify", opts.verify_timeout)?;
-            if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
-                let stderr = String::from_utf8_lossy(&v_out.stderr);
-                return Err(
-                    format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
-                );
-            }
-            let checked_verify = judged_run(
-                &v_out,
-                "verify",
-                Phase::Verify,
-                verify_plan,
-                verify_round,
-                &verify_store_dir,
-                &verify_selected,
-            )?;
-            verify_rss = verify_rss.across(checked_verify.rss);
-            let report_bytes = fs::read(&verify_report_path)
-                .map_err(|error| format!("cannot read slip verify report: {error}"))?;
-            let report = json::parse(&report_bytes)
-                .map_err(|e| format!("malformed slip verify report: {e}"))?;
-            let verdicts =
-                parse_verify_verdicts(&report, &verify_units, verify_plan, verify_round, ov_id)?;
-            check_verify_report_binding(
-                &report,
-                &checked_verify.reported_path,
-                decl_id,
-                parsed_plan.observers.len() as u64,
-            )?;
-            if verify_status(&report) != v_out.status.code() {
-                return Err("slip verify report disagrees with process status".to_owned().into());
-            }
-            verify_verdicts = verdicts;
-            if verify_round == 1
-                && has_judge_sites
-                && plan.closed_world
-                && verify_verdicts.values().any(|v| {
-                    matches!(v, VerifyVerdict::Indeterminate { cause }
-                        if cause.split(',').any(|r| r == "open_world_evidence_missing"))
-                })
-            {
-                // Recompute independent evidence from the same image, without
-                // carrying any claim from the failed closed-world premise.
-                verify_verdicts.clear();
-                continue;
-            }
-            let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
-            verify_verdicts
-                .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
-            kept = Some(asked::kept_counts(&report)?);
-            verify_cause_totals = Some(verify_causes(&report)?);
-            verify_blame_totals = Some(verify_blame(&report)?);
-            break;
+        let verify_round = 1;
+        let mut verify_cmd = Command::new(slip);
+        verify_cmd
+            .args(&v_args)
+            .arg("--round")
+            .arg(verify_round.to_string())
+            .env("SLIP_HARNESS", "1");
+        let v_out = run_verify_child(verify_cmd, "verify", opts.verify_timeout)?;
+        if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
+            let stderr = String::from_utf8_lossy(&v_out.stderr);
+            return Err(
+                format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
+            );
         }
+        let checked_verify = judged_run(
+            &v_out,
+            "verify",
+            Phase::Verify,
+            verify_plan,
+            verify_round,
+            &verify_store_dir,
+            &verify_selected,
+        )?;
+        verify_rss = verify_rss.across(checked_verify.rss);
+        let report_bytes = fs::read(&verify_report_path)
+            .map_err(|error| format!("cannot read slip verify report: {error}"))?;
+        let report =
+            json::parse(&report_bytes).map_err(|e| format!("malformed slip verify report: {e}"))?;
+        let verdicts =
+            parse_verify_verdicts(&report, &verify_units, verify_plan, verify_round, ov_id)?;
+        check_verify_report_binding(
+            &report,
+            &checked_verify.reported_path,
+            decl_id,
+            parsed_plan.observers.len() as u64,
+        )?;
+        if verify_status(&report) != v_out.status.code() {
+            return Err("slip verify report disagrees with process status".to_owned().into());
+        }
+        verify_verdicts = verdicts;
+        let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
+        verify_verdicts.retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
+        kept = Some(asked::kept_counts(&report)?);
+        verify_cause_totals = Some(verify_causes(&report)?);
+        verify_blame_totals = Some(verify_blame(&report)?);
         if has_residue
             && summary
                 .residue
@@ -3114,7 +3082,6 @@ pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<Str
     let mut excluded = 0u64;
     let mut unselected = 0u64;
     let mut failed = 0u64;
-    let mut not_closed_world = false;
     let mut no_observers = false;
     if let Some(rows) = get_field(assumptions, "disabled_by").and_then(members) {
         for row in rows {
@@ -3128,16 +3095,12 @@ pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<Str
                     unselected += count;
                 }
                 "round0_failed" => failed += 1,
-                "not_closed_world" => not_closed_world = true,
                 "no_observers" => no_observers = true,
                 _ => {}
             }
         }
     }
     let mut detail = format!("{excluded} excluded, {unselected} unselected, {failed} failed");
-    if not_closed_world {
-        detail.push_str(", not_closed_world");
-    }
     if no_observers {
         detail.push_str(", no_observers");
     }
@@ -3546,8 +3509,7 @@ fn parse_by_outcome<'a>(
                 return None;
             }
             if sites.is_some()
-                && (get_field(report, "closed_world_effective") != Some(&Value::Bool(true))
-                    || get_field(report, "strict_patterns") != Some(&Value::Bool(false)))
+                && get_field(report, "closed_world_effective") != Some(&Value::Bool(true))
             {
                 return None;
             }

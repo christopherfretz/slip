@@ -43,7 +43,6 @@ fn fixture(name: &str, lib: &str, flags: &[&str]) -> (Value, String) {
         &[("config.h", CONFIG), ("utility.h", UTILITY), ("lib.h", lib)],
         flags,
     );
-    assert_eq!(result.get("closed_world"), Some(&Value::Bool(false)));
     let a5 = result.get("assumptions").unwrap().get("a5").unwrap();
     assert_eq!(a5.get("enabled"), Some(&Value::Bool(false)));
     assert!(rows(a5, "allowed").is_empty());

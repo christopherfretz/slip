@@ -58,23 +58,22 @@ entity is on one side only. It does not claim the names inside the
 substitutions Kiln did not record (§8). The two claims are counted apart
 everywhere and never summed; `verified` keeps its meaning.
 
-### 1.1 Closed-world premise
+### 1.1 The closed-world premise
 
-A closed-world plan declares that its observers include every translation
-unit that can include or import the run's owned files (`migrate.md` §1.1).
-Verify uses that declaration only if the full stored observer set is
-selected and can participate in comparison. A plan exclusion for a
-compilation, an omitted observer or an observer that cannot be compared
-withholds the closed-world exemptions for the run. The report gives the
-declared premise and its availability.
+The tool answers for the builds the compilation database gives, and for nothing else
+(`migrate.md` §1.1). A run rests on that, the **premise**, only if it sees
+every one of these builds: the plan left out no compile, all its observers
+are selected, and each can be compared. Otherwise the exemptions below are
+withheld for the run. The report says whether the premise held
+(`closed_world_effective`).
 
 The premise extends step 2r to selected changes of found sets in owned
 files. Every instantiated selection still compares in both images. When
 the full run records no instantiation at an eligible owned site, the
 outcome tier can accept the site while listing the difference (§9.3).
-`--strict-patterns` requests the open-world comparison and outcome rules
-for this run. The report still states the stored declaration and reports
-the premise as ineffective.
+The judge of a migration and the check of the tree it publishes do not ask
+for this extension: they compare such a site by the ordinary rules, and
+report the premise as not used.
 
 **What the premise is for, and what happens without it.** If a unit
 outside the run instantiates a template of the run, the edit can change
@@ -516,7 +515,7 @@ is a **dependency entity** if
   one named by an owned macro is a read of it, `r4b`, refused); (V2)
   every read-only instance that this build enters through read-only
   text outside every owned or influenced group, under an inclusion
-  directive that is not computed (g), or under a closed world is judged
+  directive that is not computed (g), or in a whole run is judged
   as a written one (g), is taken as entered there too
   (limit (iv): an assumption, not a fact of every variant; an owned
   `#undef` of a read-only guard re-enters here a file a variant skips,
@@ -578,7 +577,7 @@ is a **dependency entity** if
   malformed, `<order>` is indeterminate with this rule's cause naming
   the directive: the dependency's build may enter another file
   (`wp180r3_computed_include_in_ro_context_refused`). The operand is
-  not judged, unless the run declares its closed world. Then a directive
+  not judged, unless the run is whole (`migrate.md` §1.1). Then a directive
   that names a file, is not influenced and lies in an ordered stream is
   judged as the inclusion of the same header written out, when the record
   says what its operand read and each definition read is clean: made by a
@@ -689,7 +688,7 @@ is a **dependency entity** if
   bring in owned code. What a skipped inclusion directive there would name
   decides, not what skipped the group: a group that holds one (an `#embed`
   too) of an owned or rebuilt file, or of a macro, makes `<order>` **indeterminate**, unless
-  the run declares its closed world (`spec/landed/verify/WP-242.md`). A
+  the run is whole (`spec/landed/verify/WP-242.md`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
   group is **not refused**; the answer is wrong where the dependency's
@@ -745,7 +744,7 @@ is a **dependency entity** if
   no macro directives in skipped groups (WP-3728 records only the
   inclusion family), until a token-level content check of skipped groups;
   (L2) a computed inclusion whose header name comes from a `-D` macro,
-  which a closed world accepts and the open one refuses (g)
+  which a whole run accepts and any other refuses (g)
   (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
   `WA-g2`), because the stream records no reads for inclusion operands
   at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
@@ -846,7 +845,7 @@ is a **dependency entity** if
   read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
   `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
   translation unit that reaches a computed inclusion in read-only text,
-  whatever its outcome (`k_r3_once`, `k_r3_guard`), under a closed world
+  whatever its outcome (`k_r3_once`, `k_r3_guard`), in a whole run
   only one whose operand is not clean (g); every guard skip of a
   disturbed guard, and every once or import skip of a file an influenced
   inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
@@ -866,20 +865,21 @@ is a **dependency entity** if
   once` in a skipped group (`vg`) is limit (ii); command-line once and
   guard skips (`vc3`, `vc5`) are counted under limit (iii). Clang 19
   proofs: `refs/archive/design-180r3`; (vii) **a computed inclusion that
-  names another file in a build the database does not show**: under a
-  closed world (g) accepts it, the change is published, and that build can
-  have another value afterwards. The open world refuses the first three.
+  names another file in a build the database does not show**: in a whole
+  run (g) accepts it, the change is published, and that build can
+  have another value afterwards. A run that lacks a compile refuses the first
+  three.
   An identifier that the operand leaves unexpanded has no read, so an owned
   `#undef` of it is not seen
-  (`wp901_known_limit_closed_world_identifier_left_in_the_operand`); the
+  (`wp901_known_limit_identifier_left_in_the_operand`); the
   other definition of the operand is in a group skipped here, which records
   none (limit (ii);
-  `wp901_known_limit_closed_world_operand_defined_in_a_skipped_group`); the
+  `wp901_known_limit_operand_defined_in_a_skipped_group`); the
   operand is a command-line macro
-  (`wp901_known_limit_closed_world_operand_of_the_command_line`); and the
-  same choice between two inclusions that are written out, which both worlds
-  accept
-  (`wp901_known_limit_closed_world_written_choice_in_a_skipped_group`). The
+  (`wp901_known_limit_operand_of_the_command_line`); and the
+  same choice between two inclusions that are written out, which every
+  run accepts
+  (`wp901_known_limit_written_choice_in_a_skipped_group`). The
   dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
@@ -6778,7 +6778,7 @@ operands `f10`, a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
 breakdown crediting each macro of a site's union with the site's whole
 count) and under-counts L1–L7 (directives in a skipped group `MF-g1`;
 macro-named `#include` `WA-g2`, `g10`, refused by §2.1 (g) in read-only
-text unless a closed world accepts it; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
+text unless a whole run accepts it; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
 never mentions; predefines and other flags; a `-D` macro whose
 replacement in the dependency's build would run a stack event or
 `__COUNTER__`, or name another macro in a pragma operand, `k1`–`k4`;
@@ -6832,7 +6832,7 @@ the walk keeps the first inclusion influenced throughout;
 design 180r3): under F1, rule (2) (d), (f), (g), (h) refuse every judged
 read of an evented name or of `__COUNTER__`, `__LINE__`,
 `__INCLUDE_LEVEL__`, every translation unit that reaches a computed
-inclusion in read-only text (under a closed world, one whose operand is not
+inclusion in read-only text (in a whole run, one whose operand is not
 clean) and every guard skip of a disturbed guard,
 named over-refusals until the rule moves onto Kiln's shadow preprocess
 (P3). A push and its pop both hidden in owned macros (`j1`), an
@@ -7140,19 +7140,18 @@ for `verified-by-outcome` if every contributing comparison records it as
 owned. The report retains the site in the unwitnessed listing and identifies
 the outcome-tier acceptance. An observer gets that tier only when all its
 remaining findings and unwitnessed sites are eligible for it. Its strict
-verdict and residue are retained. With `--strict-patterns`, the usual
-open-world comparison, verdict and residue rules apply. An actual
+verdict and residue are retained. Where the comparison did not ask for the
+premise (§1.1), the ordinary comparison, verdict and residue rules apply. An actual
 difference in a selection row remains a finding.
 
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`. Every report gives the
-booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
+boolean `closed_world_effective` (§1.1).
 When comparison used the premise, `observers.strict_verified` counts
 strictly verified observers after accounting for pattern residue,
 whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.
-For a closed-world plan or a run that used a whole-entity change,
-`outcome_verdict` is `verified`,
+In every report `outcome_verdict` is `verified`,
 `verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
 `by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.
@@ -8045,10 +8044,9 @@ ordinary obligation.
 
 A parse failure in an identified observer may coexist with acceptance of
 an independent observer. Once the closed-world premise is ineffective, an
-individual verdict may use evidence valid under the existing open-world
-comparison and acceptance rules. If the available evidence relied on
-closed-world exemptions, compare the same parsed image under the open-world
-rules. An observer without that evidence remains unverified. The whole-run
+individual verdict may use evidence that is valid without the premise. If
+the available evidence relied on its exemptions, compare the same parsed
+image without them. An observer without that evidence remains unverified. The whole-run
 verdict and its failures remain as in §§7 and 9.4. For example, if A fails
 to parse and B
 is a clean reader of an independent, confirmed site, the run remains not

@@ -18,7 +18,6 @@ use super::wp463_ladders::rows;
 use super::*;
 
 const ENGINE: &str = "--judged-control";
-const CLOSED: &str = "--closed-world";
 const HOLD: &str = "--hold-unseen-rows";
 
 /// A program: `w` is in `acme` before the owned header, `t` in it after that.
@@ -46,7 +45,7 @@ impl Text {
     }
 
     fn run(self, tag: &str, compiler: &Compiler, standard: &str, further: &[&str]) -> Ran {
-        self.case(tag, &[]).run(compiler, standard, &[&[ENGINE, CLOSED], further].concat())
+        self.case(tag, &[]).run(compiler, standard, &[&[ENGINE], further].concat())
     }
 }
 
@@ -418,7 +417,7 @@ fn set_becomes_empty() {
 int main() { return legacy::opt(legacy::Pin(), 1); }";
     for compiler in compilers() {
         let case = EMPTY.case("empty", &[("b.cpp", other)]);
-        let ran = case.run(&compiler, "c++17", &[ENGINE, CLOSED]);
+        let ran = case.run(&compiler, "c++17", &[ENGINE]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(judged(&ran, "/b.cpp").0.get("sets_only"), Some(&1), "{}", ran.at);
         let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
@@ -817,8 +816,7 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
         }
         let main = with_match!("int main() { return acme::P<acme::OS>::v() == 3 ? 1 : 2; }");
         let case = Text { main, ..MATCH }.case("match-branch", &[]);
-        let (code, _, ran) =
-            case.run_beside(&compiler, "c++17", &[ENGINE, CLOSED], "\"-O2\",\"-c\"", &[]);
+        let (code, _, ran) = case.run_beside(&compiler, "c++17", &[ENGINE], "\"-O2\",\"-c\"", &[]);
         assert_eq!(code, 0, "{}", ran.at);
         assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
         found_another(&ran, "/m.cpp", "the operand 1 became 2");
@@ -1032,7 +1030,7 @@ inline int never() { return acme::P<acme::OS>::v(); }\n";
     for compiler in compilers() {
         let run = |tag, main| {
             let case = Text { main, ..MATCH }.case(tag, &[("a.cpp", a)]);
-            case.run(&compiler, "c++17", &[ENGINE, CLOSED])
+            case.run(&compiler, "c++17", &[ENGINE])
         };
         let ran = run("match-other", used);
         found_another(&ran, "/a.cpp", FOUND);
@@ -1047,22 +1045,17 @@ inline int never() { return acme::P<acme::OS>::v(); }\n";
     }
 }
 
-/// Without the comparison the row is what it was, a refusal: with
-/// `--records-only`, and in a world that is not closed.
+/// Without the comparison, with `--records-only`, the row is what it was, a refusal.
 #[test]
 fn row_is_never_accepted_without_the_comparison() {
     let _back_out = back_out::back_out();
     let compiler = clang();
-    for (tag, options) in
-        [("records", &[ENGINE, CLOSED, "--records-only"][..]), ("open", &[ENGINE][..])]
-    {
-        let ran = PUT.case(tag, &[]).run(&compiler, "c++17", options);
-        assert_eq!(ran.patch, "", "{}", ran.at);
-        let (counters, findings) = judged(&ran, "/m.cpp");
-        assert_eq!(counters.get("sets_only"), Some(&1), "{}", ran.at);
-        assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
-        assert!(rows(&ran.summary, "emitted").is_empty(), "{}: {}", ran.at, ran.said);
-    }
+    let ran = PUT.case("records", &[]).run(&compiler, "c++17", &[ENGINE, "--records-only"]);
+    assert_eq!(ran.patch, "", "{}", ran.at);
+    let (counters, findings) = judged(&ran, "/m.cpp");
+    assert_eq!(counters.get("sets_only"), Some(&1), "{}", ran.at);
+    assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
+    assert!(rows(&ran.summary, "emitted").is_empty(), "{}: {}", ran.at, ran.said);
 }
 
 /// An iterator whose `!=` is a general template, and a range of it with the sum
@@ -1594,11 +1587,11 @@ fn a_lookup_that_another_reader_compiles_has_its_class() {
 int moves(acme::OS o) {{ return legacy::emit(o, 0); }}\n"
         );
         let case = Text { t, main, ..UNSEEN }.case(&format!("unseen-{tag}"), &[("b.cpp", &b)]);
-        let ran = case.run(&compiler, "c++17", &[ENGINE, CLOSED]);
+        let ran = case.run(&compiler, "c++17", &[ENGINE]);
         moved(&ran, &compiler, "c++17", [4, 4]);
         let want = [("b.cpp", in_b), ("m.cpp", in_m)].map(|(f, c)| (f.to_owned(), c.to_owned()));
         assert_eq!(classes(&ran), want, "{}", ran.at);
-        let held = case.run(&compiler, "c++17", &[ENGINE, CLOSED, HOLD]);
+        let held = case.run(&compiler, "c++17", &[ENGINE, HOLD]);
         assert_eq!(held.patch, "", "{}", held.at);
     }
 }

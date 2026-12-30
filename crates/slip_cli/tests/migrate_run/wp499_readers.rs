@@ -75,7 +75,6 @@ fn run_cases(
             "legacy",
             "--to",
             "acme",
-            "--closed-world",
             "--placement-assumptions",
             "-j",
             "1",

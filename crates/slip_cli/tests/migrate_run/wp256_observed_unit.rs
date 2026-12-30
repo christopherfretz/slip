@@ -85,7 +85,6 @@ fn run_in(
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     for (flag, path) in [
@@ -361,7 +360,6 @@ fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     let store = root.join("store");

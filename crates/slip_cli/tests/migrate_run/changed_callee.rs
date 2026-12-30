@@ -11,7 +11,6 @@ use super::equal_undecided::{Case, ENGINE, LADDERS, compilers, decided_in, moved
 use super::wp463_ladders::rows;
 use super::*;
 
-const CLOSED: &str = "--closed-world";
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 /// `acme` has an operator that takes `X` after a conversion of the first operand.
@@ -174,7 +173,7 @@ fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
     let case = better("callee", S, "static_assert(legacy::S<1, acme::X>::size == 1);");
     let names = ["legacy::S<1, acme::X>::<definition>::<operands>"];
     each(&STANDARDS, |compiler, standard, mode| {
-        let ran = case.run(compiler, standard, &[mode, CLOSED]);
+        let ran = case.run(compiler, standard, &[mode]);
         refused(&ran, compiler, standard, &names, FOUND);
         // The finding is of what stays by the policy and names no edit, so the
         // engine holds the file of the reader.
@@ -272,7 +271,7 @@ fn wp908_another_callee_that_leaves_no_code_is_refused() {
     for (tag, template, uses, names, why) in &forms {
         let case = better(tag, template, uses);
         each(&STANDARDS, |compiler, standard, mode| {
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             refused(&ran, compiler, standard, names, why);
         });
     }
@@ -309,7 +308,7 @@ struct S { enum { size = N }; }; }
     for (tag, template, standards, names) in forms {
         let case = better(tag, template, SIZE);
         each(standards, |compiler, standard, mode| {
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             refused(&ran, compiler, standard, names, why);
         });
     }
@@ -328,7 +327,7 @@ namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
     );
     let case = Case::new("could-find", &[("dep/lib.h", lib), ("m.cpp", &main)]);
     each(&STANDARDS, |compiler, standard, mode| {
-        let ran = case.run(compiler, standard, &[mode, CLOSED]);
+        let ran = case.run(compiler, standard, &[mode]);
         moved(&ran, compiler, standard, [0, 0]);
         decided_in(&ran, "/m.cpp");
         assert_eq!(judged(&ran, "/m.cpp").0.get("found_differs"), Some(&0), "{}", ran.at);
@@ -361,19 +360,19 @@ namespace acme {{ template <class T> int put(other::Os, const T &) {{ return 3; 
         );
         let case = Case::new(tag, &[("dep/lib.h", &lib), ("m.cpp", &main)]);
         each(&STANDARDS, |compiler, standard, mode| {
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             refused(&ran, compiler, standard, NAMES, "have no known place");
         });
     }
 }
 
-/// §1: the wrong program stays refused in a plan without a closed world, in one
-/// that leaves a command out, and in a run that selects a part of the commands,
-/// which publishes nothing at all. In the second the plan still declares a closed
-/// world, and the walks of verify do not take it for one: a program of which only a
-/// set has grown is published there, so nothing but the rule refuses the wrong one.
+/// §1: the wrong program stays refused in a plan that leaves a command out, and in a
+/// run that selects a part of the commands, which publishes nothing at all. In the
+/// first the walks of verify do not take the plan for a whole one: a program of which
+/// only a set has grown is published there, so nothing but the rule refuses the wrong
+/// one.
 #[test]
-fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
+fn wp908_another_callee_is_refused_where_a_command_is_missing() {
     const NAMES: &[&str] = &["legacy::S<1, acme::X>::<definition>::<operands>"];
     let _back_out = back_out::back_out();
     let uses = "static_assert(legacy::S<1, acme::X>::size == 1);";
@@ -389,11 +388,8 @@ fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
     let right = Case::new("could-find-part", &[("dep/lib.h", lib), ("m.cpp", &right), low]);
     each(&STANDARDS[..1], |compiler, standard, mode| {
         let path = compiler.path.to_str().unwrap();
-        let ran = wrong.run(compiler, standard, &[mode]);
-        refused(&ran, compiler, standard, NAMES, "not of a closed world");
-
         let left_out: &[&[&str]] = &[&[path, "-c", "low.S"]];
-        let options = [mode, CLOSED, "--publish-unconfirmed=LOW"];
+        let options = [mode, "--publish-unconfirmed=LOW"];
         let run = |case: &Case| case.run_beside(compiler, standard, &options, "\"-c\"", left_out);
         let (_, _, ran) = run(&wrong);
         refused(&ran, compiler, standard, NAMES, FOUND);
@@ -405,7 +401,7 @@ fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
         decided_in(&ran, "/m.cpp");
 
         let not_selected: &[&[&str]] = &[&[path, "-std=c++17", "-c", "../b.cpp"]];
-        let options = [mode, CLOSED, "--only", "src/m.cpp"];
+        let options = [mode, "--only", "src/m.cpp"];
         let (_, _, ran) = wrong.run_beside(compiler, standard, &options, "\"-c\"", not_selected);
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(rows(&ran.summary, "units").len(), 1, "{}: {}", ran.at, ran.said);
@@ -469,7 +465,7 @@ fn wp908_another_callee_beside_an_undecided_member_is_refused() {
         let tag = format!("undecided-{tag}");
         let case = better(&tag, &class, "static_assert(legacy::S<1, acme::X>::size == 1);");
         each(&STANDARDS, |compiler, standard, mode| {
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             // The operands, and the assertion under its two keys.
             refused_with(&ran, 3, kinds);
         });
@@ -488,7 +484,7 @@ fn wp908_an_undecided_member_alone_is_still_released() {
         let tag = format!("undecided-only-{tag}");
         let case = better(&tag, &class, "static_assert(legacy::S<1, acme::X>::size == 1);");
         each(&STANDARDS, |compiler, standard, mode| {
-            released_with(&case.run(compiler, standard, &[mode, CLOSED]), compiler, standard, 0);
+            released_with(&case.run(compiler, standard, &[mode]), compiler, standard, 0);
         });
     }
     let lib = "#pragma once\nnamespace legacy { struct Y {}; bool operator<=(Y,Y); }\n";
@@ -506,7 +502,7 @@ static_assert(sizeof(legacy::S<int>) > 0);
         let tag = format!("undecided-grows-{tag}");
         let case = Case::new(&tag, &[("dep/lib.h", lib), ("m.cpp", &main)]);
         each(&STANDARDS, |compiler, standard, mode| {
-            released_with(&case.run(compiler, standard, &[mode, CLOSED]), compiler, standard, 0);
+            released_with(&case.run(compiler, standard, &[mode]), compiler, standard, 0);
         });
     }
 }
@@ -573,7 +569,7 @@ constexpr int take(W w) { return w.v; }
         for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
             let case = picked(&format!("holds-{when}-{tag}"), lib, before, member, PICK);
             each(&STANDARDS, |compiler, standard, mode| {
-                let ran = case.run(compiler, standard, &[mode, CLOSED]);
+                let ran = case.run(compiler, standard, &[mode]);
                 // The member under its two keys.
                 refused_with(&ran, 2, &[DerivedChanged]);
             });
@@ -619,7 +615,7 @@ template<class U> constexpr int make(U, long) { return 1; }
         for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
             let case = picked(&format!("candidate-{when}-{tag}"), lib, before, member, PICK);
             each(standards, |compiler, standard, mode| {
-                refused_with(&case.run(compiler, standard, &[mode, CLOSED]), found, kinds);
+                refused_with(&case.run(compiler, standard, &[mode]), found, kinds);
             });
         }
     }
@@ -649,7 +645,7 @@ fn wp908_a_dropped_substitution_is_still_released() {
         ] {
             let case = picked(&format!("{what}-{tag}"), HOLDS_AFTER, before, &member, pick);
             each(&STANDARDS, |compiler, standard, mode| {
-                let ran = case.run(compiler, standard, &[mode, CLOSED]);
+                let ran = case.run(compiler, standard, &[mode]);
                 released_with(&ran, compiler, standard, unproven);
             });
         }
@@ -669,12 +665,7 @@ fn known_wrong_wp908_another_constructor_in_an_array_bound_is_published() {
         for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
             let case = picked(&format!("bound-{when}-{tag}"), lib, W, member, PICK);
             each(&STANDARDS[..1], |compiler, standard, mode| {
-                released_with(
-                    &case.run(compiler, standard, &[mode, CLOSED]),
-                    compiler,
-                    standard,
-                    1,
-                );
+                released_with(&case.run(compiler, standard, &[mode]), compiler, standard, 1);
             });
         }
     }

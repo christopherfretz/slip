@@ -8,7 +8,7 @@
 //! selects the other.
 //!
 //! The ladders and the engine do not publish the third one, and not because of
-//! the overload either: verify cannot decide the lambda. In the closed world
+//! the overload either: verify cannot decide the lambda. Without `--records-only`
 //! the compiler of the database decides it (WP-794). Without a lambda every
 //! mode publishes the image (`explicit_constraint` and `explicit_deduction` of
 //! `common/failed_lookup.rs`).
@@ -22,7 +22,7 @@
 //! (WP-623).
 use super::built::{gcc, with_linker};
 use super::emitted_images::{Compiler, compiled_by, gccs};
-use super::equal_undecided::{NOT_CLOSED, OTHER};
+use super::equal_undecided::OTHER;
 use super::wp438_judge::{run_fixture, run_text, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{causes, first_rejection};
@@ -189,9 +189,9 @@ int g() {
 int main() { return legacy::g(); }
 ";
 
-/// The closed-world rows of [`INSIDE`]: a database that names Clang, and one that
+/// The compared rows of [`INSIDE`]: a database that names Clang, and one that
 /// names GCC 14. A `wrong` program returns `by_gcc` after the move with GCC.
-fn inside_in_the_closed_world(
+fn inside_compared(
     at: &str,
     standard: &str,
     dep: &str,
@@ -221,10 +221,10 @@ fn inside_in_the_closed_world(
     for (of_gcc, compiler) in databases.into_iter().enumerate() {
         let Some(compiler) = compiler else { continue };
         for mode in ["--judged-control", "--site-ladders"] {
-            let at = format!("{at}-closed-{of_gcc}{mode}");
+            let at = format!("{at}-compared-{of_gcc}{mode}");
             let root = test_root(&at);
             let extra = [("dep/dep.h", dep)];
-            let options = (&[mode, "--closed-world"][..], standard);
+            let options = (&[mode][..], standard);
             let summary = run_fixture(&root, "40", INSIDE, "", &extra, options, |db| {
                 compiled_by(db, compiler.to_str().unwrap());
             });
@@ -258,7 +258,7 @@ fn a_second_judge_of_another_family(at: &str, standard: &str, dep: &str, gccs: &
             let at = format!("{at}-{}{mode}", gcc.name);
             let root = test_root(&at);
             let extra = [("dep/dep.h", dep)];
-            let options = [mode, "--closed-world", "--compiler", &named];
+            let options = [mode, "--compiler", &named];
             let options = (&options[..], standard);
             let (code, said) = run_text(&root, "40", INSIDE, "", &extra, options, |_| {});
             assert_eq!(code, 3, "{at}: {said}");
@@ -276,15 +276,15 @@ fn a_second_judge_of_another_family(at: &str, standard: &str, dep: &str, gccs: &
 /// 50 with GCC. That is the old loop's, and no package owns it.
 ///
 /// With `k` the image is WRONG with GCC, 50 and not 7, and right with Clang.
-/// Its twin is right with both. The engine and the ladders publish neither, for
-/// the same rows: verify cannot decide the lambda in the array bound. So
+/// Its twin is right with both. With `--records-only` the engine and the ladders
+/// publish neither, for the same rows: verify cannot decide the lambda in the array bound. So
 /// their refusal does not show that they see the fault.
 ///
-/// The rows are equal in both images, so in the closed world a compiler decides
+/// The rows are equal in both images, so a compiler decides
 /// (`spec/landed/migrate/WP-794.md`). A database that names GCC 14 refuses the
 /// program and lets the twin through; one that names Clang publishes both. The
 /// database's compiler decides; a product built by another compiler than the
-/// database names is outside the closed world. There GCC 14 gives 50 for the
+/// database names is none of its builds. There GCC 14 gives 50 for the
 /// program, and GCC 13 rejects the source as well as the image.
 #[test]
 fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
@@ -306,7 +306,7 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
                 (root, summary, patch)
             };
             // The first image is refused, and then all that `m.cpp` reads stays.
-            let (_, summary, patch) = run(&["--judged-control"]);
+            let (_, summary, patch) = run(&["--judged-control", "--records-only"]);
             let stop = (get_str(&summary, "stop_reason"), &*patch);
             assert_eq!(stop, (Some("base_verified"), ""), "{at}");
             assert_eq!(movers(&summary), Some(0), "{at}");
@@ -333,17 +333,17 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
             let undecided = ["function", "operands", "resolved"];
             assert_eq!(found, undecided.map(|part| [part, "undeclared_local"]), "{at}");
 
-            let (_, summary, patch) = run(&["--site-ladders"]);
+            let (_, summary, patch) = run(&["--site-ladders", "--records-only"]);
             let stop = (get_str(&summary, "stop_reason"), &*patch);
             assert_eq!(stop, (Some("reader_not_accepted"), ""), "{at}");
             let [reader] = rows(get_field(&summary, "not_accepted").unwrap(), "readers") else {
                 panic!("{at}: {summary:?}")
             };
             let reason = get_field(reader, "reason").unwrap();
-            let reason = ["reason", "detail"].map(|key| get_str(reason, key).unwrap());
-            assert_eq!(reason, ["undecided", NOT_CLOSED], "{at}");
+            let reason = ["reason", "detail"].map(|key| get_str(reason, key));
+            assert_eq!(reason, [Some("undecided"), None], "{at}");
 
-            inside_in_the_closed_world(&at, standard, &dep, (name == "k", by_gcc), &others);
+            inside_compared(&at, standard, &dep, (name == "k", by_gcc), &others);
             a_second_judge_of_another_family(&at, standard, &dep, &others);
 
             let (root, summary, _) = run(&[]);

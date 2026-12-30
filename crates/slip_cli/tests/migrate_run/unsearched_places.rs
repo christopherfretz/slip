@@ -12,7 +12,6 @@ use super::*;
 mod by_name;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const CLOSED: [&str; 2] = [ENGINE, "--closed-world"];
 const IN_X: [&str; 4] = ["--from", "x::legacy", "--to", "x::acme"];
 const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not-searched;";
 
@@ -34,7 +33,7 @@ fn each(mut check: impl FnMut(&Compiler, &str)) {
 fn published(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
     let case = Case::new(tag, files);
     each(|compiler, standard| {
-        let ran = case.run(compiler, standard, &[&CLOSED, more].concat());
+        let ran = case.run(compiler, standard, &[&[ENGINE], more].concat());
         moved(&ran, compiler, standard, [7, 7]);
     });
 }
@@ -43,7 +42,7 @@ fn published(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
 fn refused(tag: &str, files: &[(&'static str, &str)], more: &[&str]) {
     let case = Case::new(tag, files);
     each(|compiler, standard| {
-        let options = [&CLOSED, more].concat();
+        let options = [&[ENGINE], more].concat();
         let (code, said, ran) = case.run_beside(compiler, standard, &options, "\"-c\"", &[]);
         assert_eq!(value(compiler, standard, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
         assert_eq!(code, 1, "{}: {said}", ran.at);
@@ -335,7 +334,7 @@ int main() {{ return touch(legacy::Log{{}}, man); }}
         let case =
             Case::new(&format!("unsearched-image-{tag}"), &[("dep/lib.h", dep), ("m.cpp", &main)]);
         each(|compiler, standard| {
-            let (code, said, ran) = case.run_beside(compiler, standard, &CLOSED, "\"-c\"", &[]);
+            let (code, said, ran) = case.run_beside(compiler, standard, &[ENGINE], "\"-c\"", &[]);
             assert_eq!(code, 0, "{}: {said}", ran.at);
             assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"), "{}", ran.at);
             assert_eq!(ran.patch, "", "{}", ran.at);
@@ -401,7 +400,7 @@ fn wp905_a_closure_type_behind_an_alias_stops_the_run() {
         let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
         let case = Case::new(&format!("closure-{tag}"), &files);
         for compiler in &compilers() {
-            for options in [&[][..], &[LADDERS], &[ENGINE], &CLOSED] {
+            for options in [&[][..], &[LADDERS], &[ENGINE]] {
                 let (code, said, ran) = case.run_beside(compiler, "c++20", options, "\"-c\"", &[]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 assert_eq!(code, 1, "{}: {said}", ran.at);

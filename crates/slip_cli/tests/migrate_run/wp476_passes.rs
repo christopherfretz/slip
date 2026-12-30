@@ -819,7 +819,7 @@ int other() { return 3; }
     let policy = "stay legacy::(anonymous namespace)::stay()\nstay legacy::guarded()\nstay legacy::later_hold()\n";
     for passes in [&[][..], &["--passes", "1"], &["--passes", "2"]] {
         let root = test_root("wp476-qualified-anonymous");
-        let mut options = vec!["--closed-world", "--placement-assumptions", "--site-ladders"];
+        let mut options = vec!["--placement-assumptions", "--site-ladders"];
         options.extend_from_slice(passes);
         let result = run_with_options(
             &root,

@@ -29,25 +29,25 @@ In JSON:
 { "from": ["legacy"], "to": ["acme"] }
 ```
 
-### 1.1 The closed-world premise
+### 1.1 The closed world
 
-`slip plan --closed-world` and `slip migrate run --db ... --closed-world`
-record the operator's declaration that every translation unit that can
-include or import the run's owned files is among the plan's observers.
-The stored plan identifies that exact observer set. Using an existing
-`--plan` inherits its declaration. Neither selecting a subset of observers
-nor opening a previous plan adds the premise. Verify uses it only with
-complete coverage of the stored observer set (`spec/verify.md` §1).
+The tool answers for the builds the compilation database gives, and for nothing else.
+A program that no command compiles can change what it does, and no report says
+so. This is no option: there is no other mode, and nothing declares it.
 
-The plan, migration and verification reports state the premise. Verify also
-reports whether it could use the premise for the requested selection. The
-LLVM corpus targets that provide a whole slice declare the premise on the
-plan for that slice. An explicit target exclusion or a missing closure
-entry in the compilation database leaves the target's plan open-world.
+A run is **whole** when its plan left out no compile of its databases and it
+selects all of the plan's observers. An excluded entry that is no compile
+leaves nothing out. Where this specification says that something holds "in a
+closed world", it means a whole run. In a run that is not whole (a command
+that Slip cannot read, `--only`, `--limit`) the missing compiles are builds
+that the databases give and that nobody looked at, so what rests on them is
+refused.
 
-The premise changes verify's comparison and its outcome tier, and one rule of
-the fold: S2 for class allocation functions (§4.3 step 3). Raw facts, every
-other rule of the fold and the edits are the same in both worlds.
+A whole run differs from any other in verify's comparison and its outcome
+tier (`spec/verify.md` §1.1), and in one rule of the fold: S2 for class
+allocation functions (§4.3 step 3). Raw facts, every other rule of the fold
+and the edits are the same in both. Verify reports whether its run was whole
+(`closed_world_effective`).
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -2025,7 +2025,7 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    declares the entity at namespace scope. Policy `moves` for the
    entity or its unit overrides S2. Unevaluated references go through
    the ordinary rewriting and verification rules.
-   In a closed world that holds, a declared-only member whose key is in
+   In a whole run (§1.1), a declared-only member whose key is in
    `class_allocation` in every observer that records it as `Used`, and is
    `Unknown` in none, does not hold its class
    (`spec/landed/migrate/WP-780.md`).
@@ -3667,9 +3667,9 @@ runs, in order, stopping at the first failure:
   basis' (rule H-M of §11.2 over `RootSegments`, the tiling of the root body
   by the runs); a failure is a map **error**, never a refusal.
 
-**Placement assumptions.** A closed-world corpus target may opt into
+**Placement assumptions.** A corpus target may opt into
 `--placement-assumptions` for its complete compilation database. Placement
-assumptions are enabled only when the plan is closed-world, has at least one
+assumptions are enabled only when the plan has at least one
 observer, every observer is selected, every observer's round-0 survey status is
 `Ok`, and no excluded database entry leaves the placement population incomplete
 under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
@@ -3706,7 +3706,7 @@ zero when none are tied. When `--placement-assumptions` is requested but
 disabled, `slip migrate run` emits a single diagnostic on stderr at the
 point of decision naming every disabling cause (each excluded entry's path and
 language/reason, the number of unselected observers, each round-0 failure, and
-any missing closed-world premise or empty plan), records the same list under
+an empty plan), records the same list under
 `assumptions.disabled_by` (`[{kind, path, reason}]`) alongside
 `assumptions.requested` and `assumptions.enabled` in `summary.json`, and prints
 `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
@@ -3757,7 +3757,7 @@ when some command admitted it on A8 and either refused it on fleet scope or
 admitted it only on A5 or A6 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
-database is the configuration set (the closed-world opt-in, every command
+database is the configuration set (every command
 selected and parsed), C2 every command answered (no answer, a record gap,
 an ambiguous buffer, precompiled input or changed content is a refusal,
 never "not live"), C3 only Kiln's liveness decides which commands carry the

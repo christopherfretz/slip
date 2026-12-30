@@ -14,14 +14,8 @@ use super::wp463_ladders::rows;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-const ENGINE: &[&str] = &[
-    "--closed-world",
-    "--placement-assumptions",
-    "--judged-control",
-    "--max-rounds",
-    "12",
-    "--unlisted-readonly",
-];
+const ENGINE: &[&str] =
+    &["--placement-assumptions", "--judged-control", "--max-rounds", "12", "--unlisted-readonly"];
 
 const BLOCK: &str = "extern \"C\" {\nint ext_count_(int);\n}\n";
 const USE: &str = "int use() { return ext_count_(3); }\n";

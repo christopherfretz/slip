@@ -65,6 +65,19 @@ impl Tree {
         std::fs::write(p, text).unwrap();
     }
 
+    /// Adds a command to `cdb.json` that Slip does not read, so that a plan of it leaves
+    /// a compile out.
+    fn leave_out(&self) {
+        let dir = self.root.display();
+        let row = format!(
+            ",\n{{\"directory\": \"{dir}\", \"file\": \"left.cpp\", \
+             \"arguments\": [\"cl\", \"/c\", \"left.cpp\"]}}"
+        );
+        let mut db = self.read("cdb.json");
+        db.insert_str(db.rfind(']').unwrap(), &row);
+        self.write("cdb.json", &db);
+    }
+
     fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.path(rel)).unwrap()
     }
@@ -2564,24 +2577,23 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
         let limit = wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
         assert_eq!(wp290_limit_line(&app.stdout, SKIPPED_INCLUDE, "src/b.cpp"), limit);
         assert!(out.stdout.contains("skipped include \"../owned/api.h\" at "), "{}", out.stdout);
-        // It bars nothing, so no way out is offered.
-        assert!(!out.stdout.contains("--closed-world"), "{}", out.stdout);
     }
 }
 
-/// WP-242: `slip rename` checks its image under the closed world the plan
-/// declares, where the skipped include of an owned header is only listed.
-/// Under a plan without it the same include is a limit of the run.
+/// WP-242: `slip rename` checks its image for the builds that the plan gives,
+/// where the skipped include of an owned header is only listed. Where the plan
+/// leaves a compile out, the same include is a limit of the run.
 #[test]
-fn wp242_a_rename_hands_the_plans_closed_world_to_its_check() {
-    for (name, closed, answer) in [
-        ("wp242-rename-closed", true, "closed world declared"),
-        ("wp242-rename-open", false, "limit open_configuration"),
+fn wp242_a_rename_tells_its_check_whether_the_plan_is_whole() {
+    for (name, whole, answer) in [
+        ("wp242-rename-whole", true, "no build of the run reads it"),
+        ("wp242-rename-left-out", false, "limit open_configuration"),
     ] {
         let t = wp180_rename_f_tree(name, "-DDEP_NO_F", false);
-        let mut args = vec!["plan", "--db", "cdb.json", "--store", "store"];
-        args.extend(closed.then_some("--closed-world"));
-        let plan = t.slip(&args);
+        if !whole {
+            t.leave_out();
+        }
+        let plan = t.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
         let out = rename(&t, plan.value("plan").unwrap(), &["--readonly", "src/dep"]);
         assert_eq!(last_state(&out), Some("verified"), "{out:?}");
         let said = out.stdout.lines().find(|l| l.starts_with("skipped include "));

@@ -687,9 +687,7 @@ fn s9_4_member_order() {
         [
             "report",
             "plan",
-            "closed_world",
             "closed_world_effective",
-            "strict_patterns",
             "round",
             "declared",
             "rules",
@@ -2229,7 +2227,7 @@ fn rule_u_counts_as_compared_for_the_closed_world() {
     let mut run = rule_u_run();
     run.plan_observers = 2;
     let mut r = report_with(&run, Some(ids(&[])));
-    r.set_pattern_premise(true, true, false);
+    r.set_pattern_premise(true);
     let post = common::with_named(&run.verified(0x10));
     let pre = pre_shard(0x10, &[]);
     r.add_unchanged_with_job_at(0, &post.observer, b"/m/a.cc", Some(&post), common::MAP_OK, &pre);

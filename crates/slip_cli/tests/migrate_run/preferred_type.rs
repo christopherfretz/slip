@@ -192,7 +192,7 @@ fn wp860_a_type_named_in_preferred_type_moves_with_its_class() {
         for standard in ["c++17", "c++20", "c++23"] {
             let tag = format!("wp860-preferred-type-{name}-{standard}");
             let root = test_root(&tag);
-            let options = ["--judged-control", "--closed-world"];
+            let options = ["--judged-control"];
             let extra = [("h.h", header.as_str()), ("second.cpp", second)];
             let summary = run_with_standard(&root, "10", main, "", &extra, &options, standard);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");

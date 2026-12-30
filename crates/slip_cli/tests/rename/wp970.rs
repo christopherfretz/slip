@@ -29,10 +29,9 @@ const PASTED: &str = "a macro pastes the name to another token";
 const INTO: &str = "a macro pastes the name into the old or the new name";
 const ASM: &str = "an asm label or the text of an asm names it";
 
-/// In a closed world: elsewhere a name that stays keeps the rename from writing.
 fn end_of(name: &str, std: &str, text: &str, rename: (&str, &str), more: &[&str]) -> End {
     let files = [("src/a.cpp", text)];
-    Run { name, std, files: &files, rename, more, closed: true, ..Run::default() }.end()
+    Run { name, std, files: &files, rename, more, ..Run::default() }.end()
 }
 
 /// `text` renamed in a reader with undecided keys, at C++23.

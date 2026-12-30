@@ -12,7 +12,6 @@ use super::wp636_stays::lost;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const CLOSED: &[&str] = &["--judged-control", "--closed-world"];
 
 /// A run over all `.cpp` of `files`: patch, verify's report, summary, and the values of
 /// `a.cpp` before the edit and of its image, one for each compiler, Clang last.
@@ -126,11 +125,11 @@ template <class T> int show(const T &v) {
 /// after the move there is none. The image is right, 40 before and after, and `verify`
 /// said `verified` until Kiln WP-5745, as the attempt had an account of all that it looked
 /// up. It has none since then, so the three rows that differ reject the image: an attempt
-/// of the dependency's operator, of the trait, and of `std::enable_if_t`. No mode publishes
-/// anything, with or without `--judge-rounds`, but for the engine in a closed world: there
-/// the compiler emits the same for the reader, which decides about the rows (WP-799).
+/// of the dependency's operator, of the trait, and of `std::enable_if_t`. By the records no
+/// mode publishes anything, with or without `--judge-rounds`. The engine asks the compiler,
+/// which emits the same for the reader, and that decides about the rows (WP-799).
 #[test]
-fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() {
+fn wp802_a_trait_whose_failed_attempt_vanishes_is_published() {
     let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let (dependency, kit) = (format!("{STREAM}}}\n"), KIT.replace("CALL", "v"));
@@ -153,7 +152,9 @@ fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() 
             ("ordinary", &[]),
         ] {
             let tag = format!("vanished-attempt-{mode}-{standard}");
-            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
+            let records: &[&str] = if mode == "ordinary" { &[] } else { &["--records-only"] };
+            let options = [options, records].concat();
+            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, &options, &files);
             let why: &[_] = match mode {
                 "ordinary" => &["verify_rejected"],
                 _ => &["finding: DerivedChanged"; 3],
@@ -161,9 +162,9 @@ fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() 
             assert_eq!(lost(&tag, &summary, &patch), why, "{tag}");
             assert_eq!(values[0], vec![40; gcc.len() + 1], "{tag}");
         }
-        // In a closed world the compiled code decides about the three rows (WP-799).
-        for options in [CLOSED, &[ENGINE, &["--closed-world"]].concat()] {
-            let tag = format!("vanished-attempt-closed-{}-{standard}", options.len());
+        // The compiled code decides about the three rows (WP-799).
+        for options in [&["--judged-control"][..], ENGINE] {
+            let tag = format!("vanished-attempt-compared-{}-{standard}", options.len());
             let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");

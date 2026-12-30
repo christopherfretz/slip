@@ -69,7 +69,7 @@ fn harness_run(tag: &str, files: &[(&str, &str)], readonly: &[&str], units: &[&s
     fs::write(&policy, "").unwrap();
     let cdb = write_cdb(&root, oracle::oracle().as_command_word(), units);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    args.extend(os(&["--closed-world", "--placement-assumptions"]));
+    args.extend(os(&["--placement-assumptions"]));
     args.extend(scope.iter().cloned());
     for (flag, path) in [
         ("--db", cdb.clone()),

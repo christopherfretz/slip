@@ -1995,7 +1995,6 @@ impl Judged<'_> {
         let by_digest = !over.accepted.is_empty() || !by_rule.is_empty();
         let accepted = self.accepted || refused.is_empty() && by_digest;
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
-        let closed_world = self.basis.plan.closed_world;
         let group_all = |all: &BTreeMap<Digest, All>| -> Result<Causes> {
             let mut rows = Vec::new();
             for id in &refused {
@@ -2025,7 +2024,7 @@ impl Judged<'_> {
                 rows.extend(others);
                 Some(group(rows, &name))
             };
-            let left_out = if closed_world { LeftOut::of(&items) } else { LeftOut::default() };
+            let left_out = LeftOut::of(&items);
             // An item that is left out says nothing, so it hides no such reason.
             let listed = (!left_out.items.is_empty()).then(|| {
                 let seen: Vec<_> = items.iter().filter(|item| left_out.lists(item)).collect();
@@ -2170,8 +2169,7 @@ impl Judged<'_> {
             cxx20: self.basis.selected.iter().any(cxx20),
         };
         let mut fields = self.header(causes);
-        let closed_world = self.basis.plan.closed_world;
-        fields.extend(closed_world.then(|| ("equal_uncertified", left_out.json())));
+        fields.push(("equal_uncertified", left_out.json()));
         let listed = causes.listed.as_ref().unwrap_or(items);
         let listed = listed.iter().filter(|item| left_out.lists(item));
         let one = |item: &Item| {

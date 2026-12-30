@@ -293,7 +293,7 @@ fn again(root: &Path, policy: &Path) -> (i32, String) {
 }
 
 fn again_args(root: &Path, policy: &Path) -> Vec<OsString> {
-    let mut args = os(&["migrate", "run", "--judged-control", "--closed-world"]);
+    let mut args = os(&["migrate", "run", "--judged-control"]);
     args.extend(os(&["--judge-rounds", "40", "-j", "1", "--from", "old", "--to", "neu"]));
     let src = root.join("src");
     for (option, path) in [
@@ -480,7 +480,7 @@ fn wp951_both_owned_sides_have_a_rename_the_movers_first() {
 fn wp951_a_rename_comes_first_beside_one_cxx20_reader() {
     let root = test_root("wp951-mixed");
     let rounds = root.join("rounds");
-    let mut options = vec!["--judged-control", "--closed-world", "--from", "old", "--to", "neu"];
+    let mut options = vec!["--judged-control", "--from", "old", "--to", "neu"];
     options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
     let files = [("dep/neu.h", PICK), ("n.cpp", "#include \"dep/neu.h\"\n")];
     let later = |cdb: &Path| {

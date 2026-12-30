@@ -898,7 +898,7 @@ fn kept(tag: &str, program: &str, value: i32, pairs: usize) {
     }
 }
 
-/// `run`, which stores `target` in a `std::function`, is published in a closed world
+/// `run`, which stores `target` in a `std::function`, is published
 /// with every compiler at both levels. The whole library is read each time, so
 /// this is one standard and one mode; [`FREE`] stands in for the rest.
 fn stored(tag: &str, of_namespace: &str, target: &str, check: impl Fn(&Compiler, &Ran)) {
@@ -912,7 +912,7 @@ int main() {{ return legacy::run(1); }}
 "
     );
     let case = Case::new(tag, &[("m.cpp", &main)]);
-    let options = ["--judged-control", "--closed-world"];
+    let options = ["--judged-control"];
     for compiler in compilers("a function that stores what it calls") {
         for level in LEVELS {
             let level = format!("\"-c\",\"{level}\"");

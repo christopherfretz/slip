@@ -32,7 +32,7 @@ pub enum Answer {
     /// The same where no rule matched a key and none is a namespace rule: the
     /// limit `open_configuration` (§9.3).
     Limit,
-    /// The run declares its closed world.
+    /// The run's plan lacks no compile, and no other build exists.
     ClosedWorld,
 }
 
@@ -41,7 +41,7 @@ impl Answer {
         match self {
             Answer::Refused => "refused",
             Answer::Limit => "limit open_configuration",
-            Answer::ClosedWorld => "closed world declared",
+            Answer::ClosedWorld => "no build of the run reads it",
         }
     }
 }
@@ -67,8 +67,8 @@ pub struct Fold {
     read: BTreeSet<Vec<u8>>,
     /// The plan positions of the observers one refuses.
     refused_observers: BTreeSet<u64>,
-    /// The first compile the plan left out though it declares its closed
-    /// world, which therefore does not hold: its file, and why.
+    /// The first compile the plan left out: its file, and why. The run then does
+    /// not see every build.
     left_out: Option<(Vec<u8>, String)>,
 }
 
@@ -149,8 +149,8 @@ impl Fold {
     }
 
     /// The `skipped include` lines of §9.4: one per include that names an
-    /// owned file, at most [`TEXT_MAX`], the refusing ones first; the two
-    /// ways out when one refuses; then the counts that refuse nothing.
+    /// owned file, at most [`TEXT_MAX`], the refusing ones first; the way
+    /// out when one refuses; then the counts that refuse nothing.
     pub fn text(&self, out: &mut String) {
         for ((answer, x), readers) in self.named.iter().take(TEXT_MAX) {
             let at = if x.line == 0 {
@@ -187,18 +187,10 @@ impl Fold {
             let _ = writeln!(
                 out,
                 "skipped include: a build of the read-only file with other flags may read \
-                 owned code. The closed world is declared (`--closed-world`) and does not hold: \
-                 the run leaves out the compile of {} ({why}). Give the run a command for it \
+                 owned code, and the run does not see every build: \
+                 it leaves out the compile of {} ({why}). Give the run a command for it \
                  that Slip can read, or take the entry out of the database.",
                 path(file),
-            );
-        } else if self.refused() {
-            out.push_str(
-                "skipped include: a build of the read-only file with other flags may read \
-                 owned code. If every build that uses these files is in the run, declare the \
-                 closed world: `--closed-world` says that no other build exists. If that \
-                 library's own build is not in the \
-                 run, put it there first.\n",
             );
         }
         let unread = self.unread_files().count();

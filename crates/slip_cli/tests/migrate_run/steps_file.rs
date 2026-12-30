@@ -22,8 +22,8 @@ struct Program<'a> {
     files: Vec<(&'a str, String)>,
     /// More options of the run.
     options: Vec<&'a str>,
-    /// Other builds than those of the database can use the files.
-    open_world: bool,
+    /// `--hold-unseen-rows`: the comparison finds the reader equal and does not accept it.
+    held: bool,
     compiler: Rc<Compiler>,
 }
 
@@ -35,7 +35,7 @@ impl Program<'_> {
         let mut options = vec!["--from", from, "--to", to];
         // `--site-ladders` is the other engine.
         options.extend((!self.options.contains(&LADDERS)).then_some(ENGINE));
-        options.extend((!self.open_world).then_some("--closed-world"));
+        options.extend(self.held.then_some("--hold-unseen-rows"));
         options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
         options.extend(&self.options);
         let files: Vec<_> = self.files.iter().map(|(path, text)| (*path, &**text)).collect();
@@ -129,7 +129,7 @@ fn equal<'a>(root: &'a Path, standard: &'a str, name: &str) -> Program<'a> {
         main,
         files,
         options,
-        open_world: false,
+        held: false,
         compiler: Rc::new(clang()),
     }
 }
@@ -151,7 +151,7 @@ fn differing<'a>(root: &'a Path, standard: &'a str) -> Program<'a> {
         main,
         files,
         options: Vec::new(),
-        open_world: false,
+        held: false,
         compiler: Rc::new(clang()),
     }
 }
@@ -177,15 +177,15 @@ const DIFFERS: &str = "not waivable: a row of the item differs, or is not shown 
 const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
                              entity; this tool has none yet; nothing is published";
 
-/// §3: the compiled comparison finds the reader equal and does not accept it, for the
-/// world is not closed. That is what `waive` is for.
+/// §3: the compiled comparison finds the reader equal and `--hold-unseen-rows` does not
+/// accept it. That is what `waive` is for.
 #[test]
 fn wp952_a_row_that_is_only_not_certified_is_waived() {
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-equal-{standard}"));
         let mut program = equal(&root, standard, "other");
         program.options.clear();
-        program.open_world = true;
+        program.held = true;
         let items = program.refused("");
         assert_eq!(items.len(), 3, "{items:?}");
         program.fails(&all("accept-change", &items), NOT_AVAILABLE);
@@ -212,7 +212,7 @@ fn wp952_a_stale_line_publishes_nothing() {
         let root = test_root(&format!("wp952-stale-{standard}"));
         let mut program = equal(&root, standard, "other");
         program.options.clear();
-        program.open_world = true;
+        program.held = true;
         let lines = all("waive", &program.refused(""));
         program.published(&lines);
         program.fails(
@@ -351,14 +351,14 @@ impl Program<'_> {
     /// No lines about the items publish the program: about all, about each alone, and
     /// about all that the list has after that.
     fn no_lines_publish(&self) {
-        for open_world in [false, true] {
+        for held in [false, true] {
             let program = Program {
                 names: self.names,
                 main: self.main.clone(),
                 files: self.files.clone(),
                 options: self.options.clone(),
                 compiler: Rc::clone(&self.compiler),
-                open_world,
+                held,
                 ..*self
             };
             let first = program.refused("");
@@ -496,8 +496,8 @@ fn wp952_the_plan_id_is_that_of_the_policy_alone() {
     assert_eq!(plan(), without);
     assert!(out.contains("\nchecked: rename legacy::f g function\n"), "{out}");
     assert_eq!(strs(&summary, "renames_checked"), ["rename legacy::f g function"]);
-    // In an open world the image is another one. Its reader is refused, and lines accept it.
-    program.open_world = true;
+    // With the option the image is another one. Its reader is refused, and lines accept it.
+    program.held = true;
     let lines = all("waive", &program.refused(""));
     let without = plan();
     program.published(&format!("{rename}{lines}"));

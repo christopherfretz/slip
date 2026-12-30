@@ -74,7 +74,7 @@ fn run(root: &Path, more: &str, steps: &str, jobs: usize) -> Ended {
     // machine has left.
     command.env_remove("MAKEFLAGS").env("SLIP_HARNESS", "1");
     command.args(["migrate", "run", "--from", "legacy", "--to", "acme", "--judged-control"]);
-    command.args(["--closed-world", "--outcome-digest", "only", "--memory", "0"]);
+    command.args(["--outcome-digest", "only", "--memory", "0"]);
     command.args(["-j", &jobs.to_string()]);
     for (option, path) in [
         ("--policy", policy),

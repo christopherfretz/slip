@@ -2,16 +2,14 @@
 //! digest of what a reader resolves to decides it before its compiler does.
 use super::emitted_images::{ABSENT, Compiler, Ran, clang, failing};
 use super::emitted_rows::clang_for_images;
-use super::equal_undecided::{ASK, CAN, Case, NOT_CLOSED, dep, moved};
+use super::equal_undecided::{ASK, CAN, Case, dep, moved};
 use super::wp463_ladders::rows;
 use super::*;
 
-const JUDGED: [&str; 2] = ["--judged-control", "--closed-world"];
+const JUDGED: [&str; 1] = ["--judged-control"];
 const FIRST: [&str; 2] = ["--outcome-digest", "first"];
 const ONLY: [&str; 2] = ["--outcome-digest", "only"];
 const CROSS: &str = "--cross-check-compiled";
-/// Not an option: [`run_by`] leaves `--closed-world` out.
-const OPEN_WORLD: &str = "open world";
 const STANDARD: &str = "c++20";
 /// A function that moves and one that calls it.
 pub(super) const CALL: &str = "namespace legacy { inline int g() { return 7; } }
@@ -73,9 +71,7 @@ fn run_at(
     let instead = format!("{ABSENT}={}", compiler(&tools));
     let rounds = tools.join("rounds");
     let own = ["--compiler", &instead, "--rounds-dir", rounds.to_str().unwrap()];
-    let judged = if options.contains(&OPEN_WORLD) { &JUDGED[..1] } else { &JUDGED[..] };
-    let options = options.iter().copied().filter(|option| *option != OPEN_WORLD);
-    let options: Vec<_> = judged.iter().copied().chain(own).chain(options).collect();
+    let options = [&JUDGED[..], &own, options].concat();
     let (code, _, ran) = case.run_beside(&absent, standard, &options, level, &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
     let conflicts = fs::read(rounds.join("conflicts.json")).ok();
@@ -340,29 +336,11 @@ fn wp953_only_starts_no_compiler() {
     }
 }
 
-/// Without `--closed-world` nothing accepts a reader that verify cannot decide. That is
-/// what `only` says too, in the words of a run without a digest, and it does not call an
-/// equal digest unknown.
+/// The digest accepts a reader that verify cannot decide, and no compiler is asked.
 #[test]
-fn wp953_only_names_the_closed_world() {
+fn wp953_only_accepts_a_reader_that_verify_cannot_decide() {
     let main = format!("static_assert([] {{ return 4; }}() == 4);\n{CALL}");
-    let case = program("world", &main);
-    let clang = |_: &Path| clang().path.display().to_string();
-    let [off, only] = [("world-off", &[][..]), ("world-only", &ONLY)].map(|(tag, digest)| {
-        let ended = run_by(tag, &case, clang, &[digest, &[OPEN_WORLD]].concat());
-        let list = json::write_pretty(ended.conflicts.as_ref().unwrap()).unwrap();
-        assert!(!list.contains("digest_unknown"), "{list}");
-        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
-        let [reader] = rows(&ended.ran.summary, "unconfirmed") else { panic!("{}", ended.out) };
-        let reader =
-            ["reason", "now", "release"].map(|key| get_str(reader, key).map(str::to_owned));
-        assert_eq!(reader[0].as_deref(), Some(NOT_CLOSED), "{tag}");
-        reader
-    });
-    assert_eq!(off, only);
-    // In a closed world the digest accepts the same reader.
-    let closed = without_a_compiler("world-closed", &case, &ONLY);
-    closed.published();
+    without_a_compiler("world", &program("world", &main), &ONLY).published();
 }
 
 /// Verify has undecided rows of its own on a reader whose digest is different. They

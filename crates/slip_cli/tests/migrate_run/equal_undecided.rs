@@ -17,9 +17,6 @@ pub(super) const LADDERS: &str = "--site-ladders";
 /// No option: the records alone decide, as before WP-713.
 const ORDINARY: &str = "";
 pub(super) const OTHER: &str = "the compiler emits something else";
-/// Why no comparison decides a reader without `--closed-world`.
-pub(super) const NOT_CLOSED: &str = "the plan is not of a closed world, and another build may use what \
-                                     no command here emits";
 
 /// Files under `src`; `m.cpp` is the program, and `dep` is read-only.
 pub(super) struct Case {
@@ -246,7 +243,7 @@ fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                let options = [mode, "--closed-world"];
+                let options = [mode];
                 let right = array("other").run(&compiler, standard, &options);
                 moved(&right, &compiler, standard, [7, 7]);
                 decided(&right);
@@ -264,22 +261,19 @@ fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
     }
 }
 
-/// §2: only a comparison that was made in the closed world decides, and no
-/// option stands for it.
+/// §2: only a comparison decides, and no option stands for it.
 #[test]
 fn wp794_without_the_comparison_the_reader_stays_refused() {
     let _back_out = back_out::back_out();
-    let own = clang();
     let root = test_root("wp794-options");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let fails = format!("{}={}", absent.path.display(), failing(&root).display());
     let released = "--publish-unconfirmed=MAIN";
     let missing = format!("--allow-not-compiled={}", absent.path.display());
-    let runs: [(&Compiler, &[&str], &str); 4] = [
-        (&own, &[], "not of a closed world"),
-        (&own, &[released], "not of a closed world"),
-        (&absent, &["--closed-world", &missing], "is not on this machine"),
-        (&absent, &["--closed-world", "--compiler", &fails], "out of luck"),
+    let runs: [(&Compiler, &[&str], &str); 3] = [
+        (&absent, &[&missing], "is not on this machine"),
+        (&absent, &[&missing, released], "is not on this machine"),
+        (&absent, &["--compiler", &fails], "out of luck"),
     ];
     for (compiler, options, why) in runs {
         for mode in [ENGINE, LADDERS] {
@@ -327,7 +321,7 @@ struct S : {bases} {{ int b() override {{ return 0; }} }};"
             for standard in ["c++20", "c++23"] {
                 for compiler in compilers() {
                     for mode in [ENGINE, LADDERS] {
-                        let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
+                        let ran = case.run(&compiler, standard, &[mode]);
                         if name == "k" && compiler.name != "clang" {
                             left_open(&ran, OTHER);
                             continue;
@@ -362,14 +356,12 @@ int other() { return legacy::none(); }\n";
     let why = "another command keeps it or has its new name in the source";
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
-            for options in
-                [&[LADDERS, "--closed-world"][..], &[LADDERS, "--closed-world", RELEASED]]
-            {
+            for options in [&[LADDERS][..], &[LADDERS, RELEASED]] {
                 let ran = case.run(&compiler, standard, options);
                 left_open(&ran, why);
                 assert_eq!(by_order(&ran, "elsewhere")[1], 1, "{}", ran.at);
             }
-            let ran = case.run(&compiler, standard, &[ENGINE, "--closed-world"]);
+            let ran = case.run(&compiler, standard, &[ENGINE]);
             moved(&ran, &compiler, standard, [8, 8]);
             let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
             assert!(get_str(reader, "reason").unwrap().ends_with(why), "{}: {reader:?}", ran.at);
@@ -418,7 +410,7 @@ fn wp794_a_released_command_leaves_the_comparison_its_say() {
                     files.iter().map(|(path, text)| (*path, text.as_str())).collect();
                 let case = Case::new(&format!("beside-{name}"), &files);
                 let run = |options: &[&str]| {
-                    let options = [&[mode, "--closed-world"], options].concat();
+                    let options = [&[mode], options].concat();
                     case.run_beside(&compiler, standard, &options, "\"-c\"", &more)
                 };
                 let low = "--publish-unconfirmed=LOW";
@@ -487,7 +479,7 @@ fn wp794_a_part_of_the_database_publishes_nothing() {
     for compiler in compilers() {
         for mode in [ENGINE, LADDERS] {
             for (options, left) in [(&["--only=/m.cpp"][..], 1), (&[], 0)] {
-                let options = [&[mode, "--closed-world"], options].concat();
+                let options = [&[mode], options].concat();
                 let (_, said, ran) = case.run_beside(&compiler, "c++23", &options, "\"-c\"", &[]);
                 let line = "not compared: 1 reader(s) that --only or --limit leaves out\n";
                 assert_eq!(said.contains(line), left == 1, "{}: {said}", ran.at);
@@ -521,7 +513,7 @@ fn wp794_records_only_needs_no_compiler() {
     let main = "namespace legacy { int g() { return 5; } }\nint main() { return legacy::g(); }\n";
     let case = Case::new("records-plain", &[("dep/dep.h", ""), ("m.cpp", main)]);
     for mode in [ENGINE, LADDERS] {
-        let options = [mode, "--closed-world", "--records-only"];
+        let options = [mode, "--records-only"];
         let ran = case.run(&absent, "c++23", &options);
         moved(&ran, &absent, "c++23", [5, 5]);
         assert_eq!(get_field(&ran.summary, "records_only"), Some(&Value::Bool(true)));
@@ -543,7 +535,7 @@ fn wp794_records_only_leaves_undecided_rows_refused() {
     for name in ["other", "k"] {
         for mode in [ENGINE, LADDERS] {
             let case = array(name);
-            let ran = case.run(&clang(), "c++23", &[mode, "--closed-world", "--records-only"]);
+            let ran = case.run(&clang(), "c++23", &[mode, "--records-only"]);
             assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
             // The engine goes on: `g` stays, and the image after that changes no file.
             let open = u64::from(mode == LADDERS);
@@ -551,7 +543,7 @@ fn wp794_records_only_leaves_undecided_rows_refused() {
             assert_eq!(counted(&ran, WHOSE), counts, "{}", ran.at);
         }
     }
-    let ran = array("other").run(&clang(), "c++23", &[ENGINE, "--closed-world"]);
+    let ran = array("other").run(&clang(), "c++23", &[ENGINE]);
     assert_eq!(counted(&ran, WHOSE), [Some(1), Some(0), Some(1), Some(1)], "{}", ran.at);
 }
 
@@ -563,7 +555,7 @@ fn wp794_records_only_gives_no_second_opinion() {
     let rest = "constexpr int never = ASK;\nint main() { return 7 + legacy::g(); }\n";
     let case = asking("opinion", "k", G, VALUES, rest);
     for compiler in gccs("a constant that differs") {
-        let options = [ENGINE, "--closed-world", "--records-only"];
+        let options = [ENGINE, "--records-only"];
         left_out(&case.run(&compiler, "c++23", &options[..2]), OTHER);
         moved(&case.run(&compiler, "c++23", &options), &compiler, "c++23", [7, 7]);
     }
@@ -631,7 +623,7 @@ int b() { return legacy::V().v; }
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                let options = [mode, "--closed-world"];
+                let options = [mode];
                 let ran = right.run(&compiler, standard, &options);
                 moved(&ran, &compiler, standard, [7, 7]);
                 assert_eq!(sum(&ran), [1, 1, 2, 1, 0], "{}", ran.at);
@@ -673,7 +665,7 @@ fn wp907_a_comparison_of_nothing_that_moved_decides_the_reader() {
     for compiler in compilers() {
         for mode in [ENGINE, LADDERS] {
             let case = asking("nothing", "other", "", VALUES, rest);
-            let ran = case.run(&compiler, "c++23", &[mode, "--closed-world"]);
+            let ran = case.run(&compiler, "c++23", &[mode]);
             moved(&ran, &compiler, "c++23", [7, 7]);
         }
     }
@@ -697,7 +689,7 @@ int main() {{ std::vector<legacy::W> w(1); auto p = std::make_unique<legacy::W>(
     );
     let level = [options, &["-c"]].concat().join("\", \"");
     let case = Case::new("library", &[("dep/d.h", dep), ("m.cpp", &main)]);
-    case.run_with(compiler, standard, &[mode, "--closed-world"], &format!("\"{level}\""))
+    case.run_with(compiler, standard, &[mode], &format!("\"{level}\""))
 }
 
 /// The word that gives GCC 13 its own library. The front end reads that of the
@@ -857,7 +849,7 @@ int main() { Timer t; return t.v + deflt(); }",
         let case = Case::new(tag, &files);
         for (i, compiler) in compilers.iter().enumerate() {
             let mode = if (n + i) % 2 == 0 { ENGINE } else { LADDERS };
-            let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
+            let ran = case.run(compiler, "c++23", &[mode]);
             moved(&ran, compiler, "c++23", [7, 7]);
             decided(&ran);
         }
@@ -886,7 +878,7 @@ fn wp794_a_number_away_from_its_text_is_no_length() {
     for compiler in gccs("a constant like the length of a text") {
         for standard in ["c++20", "c++23"] {
             for level in ["\"-O0\", \"-c\"", "\"-O2\", \"-c\""] {
-                let options = [ENGINE, "--closed-world"];
+                let options = [ENGINE];
                 let ran = sized("k", rest).run_with(&compiler, standard, &options, level);
                 assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
@@ -928,7 +920,7 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
             let main = "int main() { return 7 + legacy::g(); }\n";
             for compiler in compilers() {
                 let case = asking(tag, "k", G, VALUES, &format!("{never}\n{main}"));
-                let ran = case.run(&compiler, standard, &[ENGINE, "--closed-world"]);
+                let ran = case.run(&compiler, standard, &[ENGINE]);
                 if undecided {
                     decided(&ran);
                 } else if compiler.name != "clang" {
@@ -962,7 +954,7 @@ int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
 ";
     for compiler in compilers() {
         for name in ["k", "other"] {
-            let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
+            let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE]);
             if name == "k" && compiler.name != "clang" {
                 left_open(&ran, "the operand 12 became 10");
             } else {
@@ -984,7 +976,7 @@ int main() { char a[ASK]; return sizeof a + TRY(legacy::g()); }
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
+                let ran = case.run(&compiler, standard, &[mode]);
                 moved(&ran, &compiler, standard, [7, 7]);
             }
         }
@@ -1009,7 +1001,7 @@ int main() { char a[ASK]; return sizeof a + g<legacy::E>(); }
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
                 for released in [&[][..], &["--publish-unconfirmed=MAIN"]] {
-                    let options = [&[mode, "--closed-world"], released].concat();
+                    let options = [&[mode], released].concat();
                     let ran = case.run(&compiler, standard, &options);
                     left_open(&ran, TEXTS);
                     left_open(&ran, text);
@@ -1067,7 +1059,7 @@ fn wp794_a_wrapper_of_the_same_compiler_decides() {
         let allowed = format!("--allow-not-compiled={written}");
         for standard in ["c++20", "c++23"] {
             for mode in [ENGINE, LADDERS] {
-                let options = [mode, "--closed-world", "--compiler", &named];
+                let options = [mode, "--compiler", &named];
                 let ran = array("other").run(&gcc, standard, &options);
                 moved(&ran, &gcc, standard, [7, 7]);
                 decided(&ran);
@@ -1076,7 +1068,7 @@ fn wp794_a_wrapper_of_the_same_compiler_decides() {
                 assert_eq!(get_field(row, "instead"), Some(&Value::Null), "{}", ran.at);
                 left_open(&array("k").run(&gcc, standard, &options), OTHER);
 
-                let options = [mode, "--closed-world", "--compiler", &another];
+                let options = [mode, "--compiler", &another];
                 let case = array("other");
                 let root = test_root(&format!("wp794-wrapper-{}-{standard}{mode}", gcc.name));
                 let extra = [("dep/dep.h", case.file("dep/dep.h"))];
@@ -1141,7 +1133,7 @@ int main() {
         ];
         let case = Case::new(&format!("same-text-{name}"), &files);
         for compiler in gccs("another template of the same text") {
-            let ran = case.run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
+            let ran = case.run(&compiler, "c++23", &[ENGINE]);
             if name == "k" {
                 // The rest of the instruction is the machine's: `call ...@PLT`, `bl ...`.
                 left_open(&ran, " _ZN6legacy3canI1FciEEii");
@@ -1202,7 +1194,7 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
                 continue;
             }
             for compiler in &compilers {
-                let options: Vec<_> = mode.split_whitespace().chain(["--closed-world"]).collect();
+                let options: Vec<_> = mode.split_whitespace().collect();
                 let level = with_its_library(compiler, &root);
                 let ran = case.run_with(compiler, standard, &options, &level);
                 let both = "+using namespace legacy; using namespace ::acme;";
@@ -1246,7 +1238,7 @@ namespace acme { inline int old(int) { return 9; } }"
                         continue;
                     }
                     let level = with_its_library(compiler, &root);
-                    let ran = case.run_with(compiler, standard, &[mode, "--closed-world"], &level);
+                    let ran = case.run_with(compiler, standard, &[mode], &level);
                     let both = "using namespace legacy; using namespace ::acme;";
                     let qualified = ran.patch.contains(&format!("return legacy::{call} + mv();"));
                     assert_eq!(

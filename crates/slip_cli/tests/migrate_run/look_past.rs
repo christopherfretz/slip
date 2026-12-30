@@ -27,7 +27,7 @@ pub(super) fn run_with(
     more: &[&str],
 ) -> (i32, Value, Option<Value>, String) {
     let rounds = root.join("rounds");
-    let mut options = vec!["--judged-control", "--closed-world", "--from", "old", "--to", "neu"];
+    let mut options = vec!["--judged-control", "--from", "old", "--to", "neu"];
     options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
     options.extend(more);
     if !more.contains(&"-j") {
@@ -349,7 +349,6 @@ fn wp950_no_plan_is_made_that_no_judgment_is_left_for() {
     let rounds = root.join("rounds");
     let options = [
         "--judged-control",
-        "--closed-world",
         "--from",
         "old",
         "--to",

@@ -16,8 +16,8 @@ use super::wp438_judge::run_fixture;
 use super::*;
 
 const MODES: [(&str, &[&str]); 2] = [
-    ("engine", &["--closed-world", "--placement-assumptions", "--judged-control"]),
-    ("ladders", &["--closed-world", "--placement-assumptions", "--site-ladders"]),
+    ("engine", &["--placement-assumptions", "--judged-control"]),
+    ("ladders", &["--placement-assumptions", "--site-ladders"]),
 ];
 const ALL: &[&str] = &["c++17", "c++20", "c++23"];
 /// For programs with a requires-clause.

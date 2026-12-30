@@ -88,7 +88,7 @@ use crate::{locate, negatives};
 /// place; nothing under [`verify`] reads either.
 #[derive(Clone, Debug)]
 pub struct Params {
-    /// This run selected every observer of a closed-world plan.
+    /// This run sees every compile of its databases.
     pub closed_world: bool,
     /// What the post walk is told of the skipped `#include`s of read-only
     /// files (`spec/verify.md` §2.1 limit (iii); WP-242).

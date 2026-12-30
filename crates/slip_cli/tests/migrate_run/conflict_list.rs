@@ -86,7 +86,6 @@ pub(super) fn run_with(
     let rounds = root.join("rounds");
     let options = [
         "--judged-control",
-        "--closed-world",
         "--from",
         "old",
         "--to",
@@ -398,8 +397,7 @@ fn listed(
     more: &[&str],
 ) -> (Value, String) {
     let rounds = root.join("rounds");
-    let mut options =
-        vec!["--judged-control", "--closed-world", "--from", "old", "--to", "neu", "--rounds-dir"];
+    let mut options = vec!["--judged-control", "--from", "old", "--to", "neu", "--rounds-dir"];
     options.push(rounds.to_str().unwrap());
     options.extend(more);
     let (code, out, _) = run_to_end(root, "40", main, policy, files, (&options, "c++17"), |_| {});
@@ -724,7 +722,7 @@ fn wp945_a_run_that_fails_early_leaves_no_list() {
         assert!(names.iter().all(|name| rounds.join(name).exists()));
         let mut options =
             vec!["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
-        options.extend(["--judged-control", "--closed-world"].iter().filter(|_| judged));
+        options.extend(["--judged-control"].iter().filter(|_| judged));
         let parse = (&options[..], "c++17");
         let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
         assert_ne!(code, 0, "{out}");

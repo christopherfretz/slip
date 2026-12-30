@@ -1,6 +1,5 @@
 //! The limits `spec/landed/migrate/WP-569.md` states, and what the site ladders
 //! make of the same programs. Each test pins what the run does today.
-use super::equal_undecided::NOT_CLOSED;
 use super::*;
 
 pub(super) const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -116,10 +115,17 @@ fn gives(stop: &str, verdict: &str, lines: &[&str]) -> Given {
 
 /// In the site ladders nothing is published, and the readers verify does not
 /// accept are those of `unaccepted`. Only undecided rows that are equal in both
-/// images speak against each, and `detail` says why no comparison decides them
+/// images speak against each, and `detail` says why the comparison does not decide them
 /// (WP-794).
-fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]) {
-    let (given, summary) = run_and_summary_at("c++20", tag, files, &LADDERS);
+fn withheld(
+    tag: &str,
+    files: &[(&str, &str)],
+    options: &[&str],
+    detail: Option<&str>,
+    unaccepted: &[&str],
+) {
+    let options = [&LADDERS[..], options].concat();
+    let (given, summary) = run_and_summary_at("c++20", tag, files, &options);
     assert_eq!(given, gives("reader_not_accepted", "no image", &[]), "{tag}");
     let listed = get_field(&summary, "not_accepted").unwrap();
     let Some(Value::Array(readers)) = get_field(listed, "readers") else {
@@ -132,7 +138,7 @@ fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]
         assert_eq!(get_str(reader, "state"), Some("mismatch"), "{tag}: {reader:?}");
         let reason = get_field(reader, "reason").unwrap();
         assert_eq!(get_str(reason, "reason"), Some("undecided"), "{tag}: {reader:?}");
-        assert_eq!(get_str(reason, "detail"), Some(detail), "{tag}: {reader:?}");
+        assert_eq!(get_str(reason, "detail"), detail, "{tag}: {reader:?}");
     }
     assert_eq!(names, unaccepted, "{tag}");
 }
@@ -154,11 +160,12 @@ fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
 /// local/closure-owner`, equal before and after), and a ladder run publishes
 /// only what verify accepts for every reader (WP-571). Before that rule it
 /// published a right image with both functions moved, as `not_verified`.
-/// The reason is that of WP-794: in the closed world the comparison decides the
+/// That is so with `--records-only`: otherwise the comparison decides the
 /// row (`closed_world_limits.rs`). WP-643 is to let verify read the unit.
 #[test]
 fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
-    withheld("instantiation", &texts(&instantiation()), NOT_CLOSED, &["a.cpp"]);
+    let files = instantiation();
+    withheld("instantiation", &texts(&files), &["--records-only"], None, &["a.cpp"]);
 }
 
 /// A refused name in a header, in the site ladders. The files that include the
@@ -166,8 +173,8 @@ fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
 /// lambda of its `static_assert` nothing is published: verify accepts neither of the files
 /// that include it (`unsupported local/closure-owner`, equal before and after),
 /// though the run edits neither (WP-571). Before that rule the third file's
-/// function moved here too, in a right image. The reason is that of WP-794. It
-/// is the same in the closed world (`closed_world_limits.rs`), as no edit
+/// function moved here too, in a right image. The comparison does
+/// not decide them (WP-794, `closed_world_limits.rs`), as no edit
 /// reaches the two files. WP-643 is to let verify read them.
 #[test]
 fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
@@ -175,7 +182,7 @@ fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
         let files = header_with(value);
         let files = texts(&files);
         if value == LAMBDA {
-            withheld(tag, &files, NOT_REACHED, &["a.cpp", "b.cpp"]);
+            withheld(tag, &files, &[], Some(NOT_REACHED), &["a.cpp", "b.cpp"]);
         } else {
             let (stop, _, lines) = run(tag, &files, &LADDERS);
             assert_eq!((stop.as_str(), lines), ("refusal_free", vec![THIRD.to_owned()]), "{tag}");

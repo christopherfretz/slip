@@ -17,7 +17,6 @@ use std::process::Command;
 
 const MODES: [&[&str]; 3] = [&["--judged-control"], &["--site-ladders"], &[]];
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const CLOSED: &[&str] = &["--closed-world"];
 
 /// The two functions that place, and the two that no unit of the run defines.
 const PLACING: &str = "public: void *operator new(std::size_t, Rec &) noexcept; \
@@ -372,8 +371,8 @@ fn each_mode(
 /// No program needs a definition of the two functions: the sources and the
 /// images link without one, and every class moves.
 #[test]
-fn a_class_that_is_only_placed_moves_in_a_closed_world() {
-    each_mode("idioms", idioms, CLOSED, |ran, tag, standard| {
+fn a_class_that_is_only_placed_moves() {
+    each_mode("idioms", idioms, &[], |ran, tag, standard| {
         assert_eq!(ran.stay(), [""; 0], "{tag}: {:?}", ran.summary);
         ran.give_seven(tag, standard, false);
         for (i, _) in ran.programs.iter().enumerate() {
@@ -386,22 +385,27 @@ fn a_class_that_is_only_placed_moves_in_a_closed_world() {
     });
 }
 
-/// Another unit of the program, which the run does not see, may call the
-/// functions. So the class stays, as it did in both worlds.
+/// A unit of the program whose command the plan leaves out may call the
+/// functions. So the class stays.
 #[test]
-fn a_class_that_is_only_placed_stays_in_an_open_world() {
-    each_mode("open", idioms, &[], |ran, tag, standard| {
-        let all: Vec<_> = ran.programs.iter().map(|p| p.name).collect();
-        assert_eq!(ran.stay(), all, "{tag}: {}", ran.patch);
-        ran.give_seven(tag, standard, false);
-    });
+fn every_class_that_is_only_placed_stays_beside_a_command_left_out() {
+    for standard in STANDARDS {
+        for mode in MODES {
+            let options = [mode, allowed(mode)].concat();
+            let ran = migrate("open", standard, idioms(), &options, left_out);
+            let tag = format!("open {standard} {mode:?}");
+            let all: Vec<_> = ran.programs.iter().map(|p| p.name).collect();
+            assert_eq!(ran.stay(), all, "{tag}: {}", ran.patch);
+            ran.give_seven(&tag, standard, false);
+        }
+    }
 }
 
 /// The library outside the database defines the member under the old name, and
 /// an object of the program needs that definition.
 #[test]
-fn a_class_with_a_member_that_an_object_needs_stays_in_a_closed_world() {
-    each_mode("uses", uses, CLOSED, |ran, tag, standard| {
+fn a_class_with_a_member_that_an_object_needs_stays() {
+    each_mode("uses", uses, &[], |ran, tag, standard| {
         let all: Vec<_> = ran.programs.iter().map(|p| p.name).collect();
         assert_eq!(ran.stay(), all, "{tag}: {}", ran.patch);
         ran.give_seven(tag, standard, true);
@@ -419,7 +423,7 @@ fn a_class_with_a_member_that_an_object_needs_stays_in_a_closed_world() {
 /// one. One run only, because verify takes long for this header. The front end
 /// records the same uses at C++17.
 #[test]
-fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() {
+fn a_class_that_make_unique_allocates_in_another_unit_stays() {
     let class = "public: int k; Ent(int v) : k(v) {}";
     let program = Program {
         unit: "int other();\n",
@@ -428,7 +432,7 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() 
         library: LIBRARY,
         ..program("make_unique", class, "public", "", "if (other() != 3) return 1;")
     };
-    let ran = migrate("make-unique", "c++23", vec![program], CLOSED, |_| ());
+    let ran = migrate("make-unique", "c++23", vec![program], &[], |_| ());
     assert_eq!(ran.stay(), ["make_unique"], "{}", ran.patch);
     ran.give_seven("make-unique", "c++23", true);
     for compiler in compilers() {
@@ -438,7 +442,7 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() 
 }
 
 /// The run folds again with one more unit that stays (WP-726). The second fold knows
-/// the closed world too: `f` stays alone, and the class moves. Only with `--back-out` is
+/// that no command is missing too: `f` stays alone, and the class moves. Only with `--back-out` is
 /// that image published (WP-980).
 #[test]
 fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
@@ -450,8 +454,7 @@ fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
     }
     let _back_out = back_out::back_out();
     for standard in STANDARDS {
-        let options = [&["--judged-control"][..], CLOSED].concat();
-        let ran = migrate("again", standard, programs(), &options, |_| ());
+        let ran = migrate("again", standard, programs(), &["--judged-control"], |_| ());
         let stayed = stays(&ran.summary);
         let [(units, ..)] = &stayed[..] else { panic!("{standard}: {stayed:?}") };
         assert_eq!(*units, ["legacy::f()"], "{standard}");
@@ -474,6 +477,16 @@ fn also(db: &Path, file: &Path, arguments: &[&str]) {
     fs::write(db, entry).unwrap();
 }
 
+/// A command of a driver that Slip does not read.
+fn left_out(db: &Path) {
+    also(db, &db.with_file_name("p0.cpp"), &["clang-cl", "/c"]);
+}
+
+/// A run that compares has to be told that the compiler of [`left_out`] is not there.
+fn allowed(mode: &[&str]) -> &'static [&'static str] {
+    if mode.is_empty() { &[] } else { &["--allow-not-compiled=clang-cl"] }
+}
+
 /// A unit beside the owned files, so a run may leave it out.
 fn beside(db: &Path) {
     let cxx = oracle::oracle().as_command_word().to_string_lossy().into_owned();
@@ -482,31 +495,23 @@ fn beside(db: &Path) {
     also(db, &file, &[&cxx, "-c"]);
 }
 
-/// The closed world holds for a run which sees all the compiles that the
-/// database gives. If one is left out of the plan, or not selected, the class
+/// A run answers for the compiles that the database gives. If one is left out of the plan, or not selected, the class
 /// stays: that compile may call the functions.
 #[test]
 fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
-    // Slip reads no command of this driver.
-    let left_out = |db: &Path| also(db, &db.with_file_name("p0.cpp"), &["clang-cl", "/c"]);
     for standard in STANDARDS {
         for mode in MODES {
-            let options = [mode, CLOSED].concat();
             let one = || vec![program("constructor", CTOR, "private", "", PLACE)];
-            let ran = migrate("beside", standard, one(), &options, beside);
+            let ran = migrate("beside", standard, one(), mode, beside);
             assert_eq!(ran.stay(), [""; 0], "{standard} {mode:?}: {:?}", ran.summary);
-            // A run that compares has to be told that this compiler is not there.
-            let allow: &[&str] =
-                if mode.is_empty() { &[] } else { &["--allow-not-compiled=clang-cl"] };
-            let options = [&options[..], allow].concat();
+            let options = [mode, allowed(mode)].concat();
             let ran = migrate("left-out", standard, one(), &options, left_out);
             assert_eq!(ran.stay(), ["constructor"], "{standard} {mode:?}: {}", ran.patch);
         }
         for selection in [["--only", "/src/"], ["--limit", "2"]] {
-            let options = [&selection[..], CLOSED].concat();
             let tag = format!("selected{}", selection[0]);
             let one = vec![program("constructor", CTOR, "private", "", PLACE)];
-            let ran = migrate(&tag, standard, one, &options, beside);
+            let ran = migrate(&tag, standard, one, &selection, beside);
             assert_eq!(rows(&ran.summary, "units").len(), 2, "{selection:?}");
             assert_eq!(ran.stay(), ["constructor"], "{standard} {selection:?}: {}", ran.patch);
         }
@@ -526,7 +531,7 @@ fn a_whole_run_and_a_partial_one_on_the_same_store_give_their_own_answers() {
             let mut root = test_root(&format!("wp780-{tag}{}", mode.concat()));
             let mut plan = None;
             for selection in order {
-                let options = [mode, CLOSED, selection].concat();
+                let options = [mode, selection].concat();
                 let one = vec![program("constructor", CTOR, "private", "", PLACE)];
                 let _ = fs::remove_file(root.join("final.patch"));
                 let _ = fs::remove_dir_all(root.join("image"));
@@ -551,15 +556,15 @@ fn wp780_limit_a_new_expression_in_a_template_never_instantiated_holds_the_class
         let class = "public: int k; Ent(int v) : k(v) {}";
         vec![program("never instantiated", class, "public", after, PLACE)]
     }
-    each_mode("never", never, CLOSED, |ran, tag, standard| {
+    each_mode("never", never, &[], |ran, tag, standard| {
         assert_eq!(ran.stay(), ["never instantiated"], "{tag}: {}", ran.patch);
         ran.give_seven(tag, standard, false);
     });
 }
 
 /// STATED LIMIT: a library that is not in the database defines the functions
-/// and calls them itself. No unit of the run sees that. The closed world says
-/// that there is no such library; in an open one the class stays.
+/// and calls them itself. No unit of the run sees that, and the tool does not
+/// answer for that library's build.
 #[test]
 fn wp780_limit_a_call_in_a_library_outside_the_database_is_not_seen() {
     fn library() -> Vec<Program> {
@@ -570,12 +575,8 @@ void *legacy::Ent::create() { return new Ent(5); }
 ";
         vec![Program { library: calls, ..program("library", class, "public", "", PLACE) }]
     }
-    each_mode("library", library, CLOSED, |ran, tag, standard| {
+    each_mode("library", library, &[], |ran, tag, standard| {
         assert_eq!(ran.stay(), [""; 0], "{tag}: {:?}", ran.summary);
-        ran.give_seven(tag, standard, true);
-    });
-    each_mode("library-open", library, &[], |ran, tag, standard| {
-        assert_eq!(ran.stay(), ["library"], "{tag}: {}", ran.patch);
         ran.give_seven(tag, standard, true);
     });
 }

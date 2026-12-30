@@ -2,7 +2,6 @@
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
 use super::built::{gcc, with_linker};
-use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::listed_first;
@@ -27,7 +26,7 @@ fn judge(tag: &str, main: &str, extra: &[(&str, &str)]) -> Judged {
 }
 
 fn judge_with_policy(tag: &str, main: &str, extra: &[(&str, &str)], policy: &str) -> Judged {
-    judge_within("40", tag, main, extra, policy)
+    judge_within("40", tag, main, extra, policy, &[])
 }
 
 fn judge_within(
@@ -36,10 +35,11 @@ fn judge_within(
     main: &str,
     extra: &[(&str, &str)],
     policy: &str,
+    options: &[&str],
 ) -> Judged {
     let root = test_root(&format!("wp584-{tag}"));
-    let options = &["--judged-control"];
-    let summary = run_with_standard(&root, judge_rounds, main, policy, extra, options, STANDARD);
+    let options = [&["--judged-control"], options].concat();
+    let summary = run_with_standard(&root, judge_rounds, main, policy, extra, &options, STANDARD);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let units = extra
         .iter()
@@ -72,7 +72,8 @@ const SWAP: &str = "emitted: legacy::swap(legacy::Arg &, legacy::Arg &)";
 /// The row and the stay of a file whose comparison of two `Arg` is lost.
 const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
 
-/// The first answer of a run that is rejected. It then ends as `then` says.
+/// The first answer of a run with `--records-only` that is rejected. It then ends as
+/// `then` says.
 fn first(
     tag: &str,
     main: &str,
@@ -85,7 +86,8 @@ fn first(
         &Then { stop, stays, value: 7 },
         |run: &Judged| (&run.root, &run.summary),
         |rounds, mark| {
-            judge_within(&rounds.to_string(), &format!("{tag}-{mark}"), main, extra, policy)
+            let (rounds, tag) = (rounds.to_string(), format!("{tag}-{mark}"));
+            judge_within(&rounds, &tag, main, extra, policy, &["--records-only"])
         },
     )
 }
@@ -335,7 +337,7 @@ int main() { return legacy::unrelated() + 7; }
 /// STATED LIMITS, not wanted behaviour. The front end does not keep the
 /// qualifier of the pseudo-destructor of a scalar, so verify rejects an edited
 /// reader of one (`lost-read`; WP-623 has the reader that no edit reaches). The
-/// reason is that of WP-794: in the closed world the comparison decides such a
+/// runs that are rejected have `--records-only`: otherwise the comparison decides such a
 /// reader (`closed_world_limits.rs`). It keeps the one of `p->Q::~Q()` since
 /// WP-923, and `read` is published. The
 /// qualifier gets no new spelling either (WP-567), so a template
@@ -358,10 +360,8 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     let qualified = template("p->B::~B()");
     let plain = template("p->~B()");
     let reads = format!("#include \"dep/dep.h\"\n{APART}");
-    let read = format!(
-        "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: all that m.cpp reads: \
-         legacy::unrelated()"
-    );
+    let read = "unaccounted spelling/pseudo-destructor-qualifier: all that m.cpp reads: \
+                legacy::unrelated()";
     let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
     let changed =
         &[("finding", "Changed"), ("finding", "DerivedChanged"), ("finding", "DerivedChanged")][..];
@@ -378,7 +378,7 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
             broken,
             ("base_verified", &["diagnostic: legacy::f"]),
         ),
-        ("lost-read", &reads, library, undecided, ("base_verified", &[&read])),
+        ("lost-read", &reads, library, undecided, ("base_verified", &[read])),
         ("lost-plain", &plain, used, changed, ("base_verified", &["finding: legacy::f"])),
     ];
     for (name, main, dep, wanted, then) in programs {
@@ -461,8 +461,8 @@ template int f<[] { return 4; }()>();
 /// enumeration or in an explicit instantiation, and rejects an edited reader
 /// of one. One such line in a file that names what moves refuses the image,
 /// although that image is right. All that the file reads stays then (WP-636),
-/// which here is all that could move. The reason is that of WP-794: in the
-/// closed world the comparison decides the row (`closed_world_limits.rs`).
+/// which here is all that could move. The rejected runs have
+/// `--records-only`: otherwise the comparison decides the row (`closed_world_limits.rs`).
 /// WP-643 is to let verify read them. In an initializer the same lambda is read. WP-623 has
 /// the same lines in a file that no edit reaches.
 #[test]
@@ -481,10 +481,7 @@ fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
             judge(name, MOVES, &extra).published();
             continue;
         }
-        let stay = format!(
-            "unsupported local/closure-owner; {NOT_CLOSED}: all that b.cpp reads: legacy::moves()"
-        );
-        let stays = [stay.as_str()];
+        let stays = ["unsupported local/closure-owner: all that b.cpp reads: legacy::moves()"];
         let run = first(name, MOVES, &extra, "", ("base_verified", &stays));
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
         assert_eq!(run.stopped("budget_exhausted"), wanted, "{name}");

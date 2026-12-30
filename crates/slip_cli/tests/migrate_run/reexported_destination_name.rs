@@ -404,7 +404,7 @@ fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
             ),
         ],
     };
-    let ordinary = ("ordinary", &["--closed-world", "--placement-assumptions"][..]);
+    let ordinary = ("ordinary", &["--placement-assumptions"][..]);
     for std in STANDARDS {
         let (root, summary, published) = judge(&alone, MODES[0], std);
         assert!(!published, "{std}");

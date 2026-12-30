@@ -17,11 +17,9 @@ use super::super::refused::{NO_REFLECTION, refused_for};
 use super::super::wp584_compilers::{code_at, published};
 use super::*;
 
-const ENGINE: (&str, &[&str]) =
-    ("engine", &["--closed-world", "--judged-control", "--judge-rounds", "40"]);
-const LADDERS: (&str, &[&str]) =
-    ("ladders", &["--closed-world", "--site-ladders", "--judge-rounds", "20"]);
-const ORDINARY: (&str, &[&str]) = ("ordinary", &["--closed-world"]);
+const ENGINE: (&str, &[&str]) = ("engine", &["--judged-control", "--judge-rounds", "40"]);
+const LADDERS: (&str, &[&str]) = ("ladders", &["--site-ladders", "--judge-rounds", "20"]);
+const ORDINARY: (&str, &[&str]) = ("ordinary", &[]);
 /// The engine first: it is the mode a migration runs in.
 const EVERY_MODE: [(&str, &[&str]); 3] = [ENGINE, LADDERS, ORDINARY];
 

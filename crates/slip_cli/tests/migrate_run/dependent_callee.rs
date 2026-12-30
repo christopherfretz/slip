@@ -13,7 +13,6 @@ use super::*;
 use slip_model::verdict::FindingKind;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-const CLOSED: &[&str] = &["--closed-world"];
 const CONVERTS: &str = "constexpr operator long() const { return 1000; }";
 const LIB: &str = "namespace legacy {\nstruct Nano {}; struct Micro {};\n\
                    template <class A, class B> constexpr long conv(long v) { return v / 1000; }\n}\n";
@@ -166,7 +165,7 @@ fn uninstantiated() -> String {
 #[test]
 fn wp973_the_callee_of_an_instantiated_template_gets_its_path() {
     everywhere(|by| {
-        let ended = run("instantiated", LIB, &instantiated(), by, CLOSED);
+        let ended = run("instantiated", LIB, &instantiated(), by, &[]);
         ended.marked();
         ended.writes(PATH, 5);
     });
@@ -177,7 +176,7 @@ fn wp973_the_callee_of_an_instantiated_template_gets_its_path() {
 #[test]
 fn wp973_the_callee_of_a_template_without_an_instance_gets_its_path() {
     everywhere(|by| {
-        let ended = run("uninstantiated", LIB, &uninstantiated(), by, CLOSED);
+        let ended = run("uninstantiated", LIB, &uninstantiated(), by, &[]);
         ended.marked();
         ended.writes(PATH, 0);
         let listed = "released, compiled_by_no_reader: ";
@@ -198,7 +197,7 @@ fn wp973_the_published_template_takes_a_later_instantiation() {
                 long other() { return 1; }\n} }\n\
                 int main() { return (int)legacy::proj::other() - 1; }\n";
     everywhere(|by| {
-        let ended = run("later", lib, body, by, CLOSED);
+        let ended = run("later", lib, body, by, &[]);
         ended.marked();
         let [_, image] = ended.writes(PATH, 0);
         let file = image.join("m.cpp");
@@ -231,7 +230,7 @@ fn wp973_a_callee_without_a_dependent_argument_is_written_as_before() {
                  -int main() { return (int)(legacy::proj::other() - 1); }\n\
                  +int main() { return (int)(acme::proj::other() - 1); }\n";
     for compiler in compilers() {
-        let ended = run("not-dependent", LIB, &body, (&compiler, "c++17"), CLOSED);
+        let ended = run("not-dependent", LIB, &body, (&compiler, "c++17"), &[]);
         assert!(judged(&ended.ran, "/m.cpp").1.is_empty(), "{}", ended.ran.at);
         ended.writes(PATH, 0);
         assert_eq!(ended.ran.patch, patch);
@@ -280,7 +279,7 @@ fn wp973_a_callee_in_the_signature_of_a_template_that_stays_is_published() {
         ),
     ];
     let compiler = clang();
-    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
+    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds"];
     for (tag, stays, returned, result) in cases {
         let main = format!(
             "#include \"dep/lib.h\"\nnamespace legacy {{\n\
@@ -324,10 +323,8 @@ fn wp973_a_callee_that_only_a_known_argument_finds_keeps_its_name() {
                 inline long use() { return pick<int>(Box<Nano>{}); }\n} }\n\
                 int main() { return (int)legacy::proj::use(); }\n";
     let compiler = clang();
-    for options in [CLOSED, &[]] {
-        let ended = run("known-argument", lib, body, (&compiler, "gnu++23"), options);
-        ended.writes("{ return pick<int>(Box<::legacy::Nano>{}); }", 3);
-    }
+    let ended = run("known-argument", lib, body, (&compiler, "gnu++23"), &[]);
+    ended.writes("{ return pick<int>(Box<::legacy::Nano>{}); }", 3);
 }
 
 /// §1: one file is read as code and in a macro argument, and the call is dependent in both. The
@@ -344,7 +341,7 @@ fn wp973_a_callee_that_a_macro_argument_also_reads_gets_its_path() {
     let lib = format!("#pragma once\n{LIB}");
     let files =
         [("dep/lib.h", &*lib), ("names.def", "NAME(conv<Nano, Micro>(v))\n"), ("m.cpp", main)];
-    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
+    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds"];
     for compiler in compilers() {
         let case = Case::new("wp973-two-readings", &files);
         let (code, _, ran) = case.run_beside(&compiler, "gnu++23", &options, "\"-c\"", &[]);
@@ -362,8 +359,8 @@ fn wp973_a_callee_that_needs_two_forms_is_listed_with_both() {
     let two = "long use() { return Waiter<long>{5000}.f() + Waiter<other::Tag>{}.f(); }";
     let body = plain("T ns;", two, "legacy::proj::use()");
     everywhere(|by| {
-        run("two-forms", &with_other(""), &body, by, CLOSED).lists_both(12);
-        let ended = run("two-forms-that-compile", &with_other(CONVERTS), &body, by, CLOSED);
+        run("two-forms", &with_other(""), &body, by, &[]).lists_both(12);
+        let ended = run("two-forms-that-compile", &with_other(CONVERTS), &body, by, &[]);
         ended.unmarked();
         ended.lists_both(12);
     });
@@ -376,7 +373,7 @@ fn wp973_a_callee_that_the_argument_finds_goes_back_to_its_name() {
     let body =
         plain("T ns;", "long use() { return Waiter<other::Tag>{}.f(); }", "legacy::proj::use()");
     everywhere(|by| {
-        let ended = run("by-argument", &with_other(CONVERTS), &body, by, CLOSED);
+        let ended = run("by-argument", &with_other(CONVERTS), &body, by, &[]);
         ended.unmarked();
         ended.goes_back(7);
     });
@@ -427,7 +424,7 @@ fn wp973_an_instance_that_no_code_shows_is_refused_by_its_records() {
     );
     for compiler in [clang(), compilers().remove(0)] {
         let by = (&compiler, "gnu++23");
-        for options in [CLOSED, &["--closed-world", "--outcome-digest", "first"]] {
+        for options in [&[][..], &["--outcome-digest", "first"]] {
             let check = |tag: &str, lib: &str, body: &str, value: i32| {
                 let ended = run(tag, lib, body, by, options);
                 ended.unmarked();
@@ -453,7 +450,7 @@ fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
     );
     for compiler in compilers() {
         let by = (&compiler, "gnu++23");
-        let ended = run("variable-size", &with_other(CONVERTS), &body, by, CLOSED);
+        let ended = run("variable-size", &with_other(CONVERTS), &body, by, &[]);
         ended.marked();
         ended.writes("::legacy::conv<::legacy::Nano, ::legacy::Micro>(T{})", 8);
     }
@@ -463,7 +460,7 @@ fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
 /// Where they do not hold the path is refused, and the bare name is tried next.
 #[test]
 fn wp973_without_the_conditions_of_the_comparison_the_path_is_refused() {
-    let held: &[&str] = &["--closed-world", "--hold-unseen-rows"];
+    let held: &[&str] = &["--hold-unseen-rows"];
     everywhere(|by| {
         for (tag, options) in [("open", &[][..]), ("held", held)] {
             run(tag, LIB, &instantiated(), by, options).lists_both(5);
@@ -477,7 +474,7 @@ fn wp973_the_digest_of_the_outcome_decides_the_row() {
     for compiler in [clang(), compilers().remove(0)] {
         let by = (&compiler, "c++17");
         for mode in ["first", "only"] {
-            let digest = ["--closed-world", "--outcome-digest", mode];
+            let digest = ["--outcome-digest", mode];
             for (tag, body, value) in
                 [("digest", instantiated(), 5), ("digest-none", uninstantiated(), 0)]
             {
@@ -529,7 +526,7 @@ fn wp973_a_callee_in_a_signature_keeps_its_name() {
         for (tag, text, value) in cases {
             let by = (&compiler, "gnu++23");
             let tag = format!("signature-{tag}");
-            let ended = run(&tag, &with_other(CONVERTS), &whole(text), by, CLOSED);
+            let ended = run(&tag, &with_other(CONVERTS), &whole(text), by, &[]);
             ended.writes("conv<::legacy::Nano, ::legacy::Micro>(", value);
             assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
         }
@@ -600,22 +597,20 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
                   -> decltype(conv<Nano, Micro>(T{})) { return 1; }\n\
                   int main() { return (int)legacy::proj::use(); }\n";
     let compiler = clang();
-    let check = |tag: &str, body: &str, standard: &str, options: &[&str]| {
-        let ended = run(&format!("redeclared-{tag}"), LIB, body, (&compiler, standard), options);
+    let check = |tag: &str, body: &str, standard: &str| {
+        let ended = run(&format!("redeclared-{tag}"), LIB, body, (&compiler, standard), &[]);
         assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
         assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
         ended.writes("conv<::legacy::Nano, ::legacy::Micro>(T{})", 3);
     };
     for (tag, text) in cases {
         let text = format!("{}\nlong use() {{ return 3; }}", text.replace('E', E));
-        for options in [CLOSED, &[]] {
-            check(tag, &whole(&text), "gnu++23", options);
-        }
+        check(tag, &whole(&text), "gnu++23");
         if tag == "result" || tag == "trailing" {
-            check(tag, &whole(&text), "c++17", CLOSED);
+            check(tag, &whole(&text), "c++17");
         }
     }
-    check("behind", behind, "gnu++23", CLOSED);
+    check("behind", behind, "gnu++23");
 }
 
 /// §5: a row without a place says only which declaration it is in. So the callee in the body goes
@@ -627,7 +622,7 @@ fn limit_wp973_a_callee_in_the_signature_takes_the_path_of_the_body_with_it() {
          { return conv<Nano, Micro>(t); }\nlong use() { return 3; }",
     );
     let compiler = clang();
-    let ended = run("signature-and-body", LIB, &body, (&compiler, "gnu++23"), CLOSED);
+    let ended = run("signature-and-body", LIB, &body, (&compiler, "gnu++23"), &[]);
     ended.writes(" return conv<::legacy::Nano, ::legacy::Micro>(t);", 3);
     assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
 }
@@ -642,7 +637,7 @@ fn wp973_a_set_in_two_namespaces_or_on_two_sides_has_no_path() {
     let sides = format!("namespace legacy {{ {more} }}\n{}", instantiated());
     everywhere(|by| {
         for (tag, lib, body) in [("namespaces", &*two, &instantiated()), ("sides", LIB, &sides)] {
-            let ended = run(&format!("two-{tag}"), lib, body, by, CLOSED);
+            let ended = run(&format!("two-{tag}"), lib, body, by, &[]);
             let list = ended.refused(5);
             let [item] = items(&list) else { panic!("{}: {list:?}", ended.ran.at) };
             let tried = rows(item, "tried").iter().map(|t| get_str(t, "spelling").unwrap());
@@ -660,7 +655,7 @@ fn limit_wp973_a_callee_in_a_local_type_is_listed() {
          long use() { return g(5000L) + 2; }",
     );
     let compiler = clang();
-    let ended = run("local-type", LIB, &body, (&compiler, "gnu++23"), CLOSED);
+    let ended = run("local-type", LIB, &body, (&compiler, "gnu++23"), &[]);
     let list = ended.refused(3);
     let [item] = items(&list) else { panic!("{}: {list:?}", ended.ran.at) };
     let tried = rows(item, "tried");
@@ -680,7 +675,7 @@ fn limit_wp973_a_callee_that_needs_its_path_in_text_that_stays_is_listed() {
     let files =
         [("dep/lib.h", "#pragma once\nnamespace legacy { struct Nano {}; }\n"), ("m.cpp", main)];
     let case = Case::with_policy("wp973-stays-needs-path", "stay legacy::stays\n", &files);
-    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
+    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds"];
     let (code, out, ran) = case.run_beside(&clang(), "gnu++23", &options, "\"-c\"", &[]);
     assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
     let list = json::parse(&fs::read(ran.root.join("rounds/conflicts.json")).unwrap()).unwrap();

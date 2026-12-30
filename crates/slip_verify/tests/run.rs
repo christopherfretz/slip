@@ -1107,7 +1107,7 @@ fn wp470_only_whole_entity_users_drop_from_strict() {
     let decl = declared(&[1, 2], &[3], &[4]);
     for (used, tier) in [(&[1, 2][..], Tier::ByOutcome), (&[][..], Tier::Strict)] {
         let mut report = Report::new(header(vec![], 2), &decl);
-        report.set_pattern_premise(true, true, false);
+        report.set_pattern_premise(true);
         report.add(&d(1), b"/1.cpp", Some(&ok_shard(1, verified_verdict(used), None)), MAP_OK);
         report.add(&d(2), b"/2.cpp", Some(&ok_shard(2, verified_verdict(&[3, 4]), None)), MAP_OK);
         let acceptance = report.acceptance();

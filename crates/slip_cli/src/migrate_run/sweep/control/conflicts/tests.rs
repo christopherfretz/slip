@@ -828,7 +828,7 @@ fn wp974_an_item_has_the_equal_rows_of_its_witness() {
 fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
     const K: u8 = 2;
     // The kinds in the list, and whether the waivers are decided on the reason too.
-    let run = |closed_world, with_equal: bool, source: &dyn Fn(Digest) -> Source, key: u8| {
+    let run = |with_equal: bool, source: &dyn Fn(Digest) -> Source, key: u8| {
         let mut one_image = open_finding(FindingKind::Indeterminate, 9, 5);
         one_image.post = Some(Digest([5; 32]));
         let mut findings = vec![one_image];
@@ -856,9 +856,6 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
         with_basis("wp974-image-reason", |basis| {
             let bytes = shard.to_bytes();
             basis.store.publish_shard(&basis.plan_id, Phase::Verify, 1, &READER, &bytes).unwrap();
-            let mut plan = basis.plan.clone();
-            plan.closed_world = closed_world;
-            let basis = Basis { plan: &plan, ..*basis };
             let judged = Judged {
                 m: &m,
                 refused: BTreeSet::from([READER]),
@@ -870,7 +867,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 equal_by: &|_| None,
                 table: &Physical::default(),
                 p: &p,
-                basis: &basis,
+                basis,
                 root: Root::default(),
                 tried: &Tried::new(),
                 front_end: None,
@@ -890,16 +887,15 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
     let made = |key: Digest| Source::Made { file: b"/src/t.h".to_vec(), key };
     let sources: [&dyn Fn(Digest) -> Source; 3] = [&missing, &Source::Unit, &made];
     for source in sources {
-        let run = |closed_world, with_equal, key| run(closed_world, with_equal, source, key);
+        let run = |with_equal, key| run(with_equal, source, key);
         let says = |kinds: &str, decided| (kinds.to_owned(), decided);
         // Nothing else names the entity.
-        assert_eq!(run(true, false, K), says("Indeterminate ownership", true));
-        assert_eq!(run(true, true, 77), says("Indeterminate ownership", true));
+        assert_eq!(run(false, K), says("Indeterminate ownership", true));
+        assert_eq!(run(true, 77), says("Indeterminate ownership", true));
         // An item that is listed names it.
-        assert_eq!(run(true, true, 9), says("Indeterminate", false));
-        assert_eq!(run(false, true, K), says("Indeterminate Indeterminate", false));
+        assert_eq!(run(true, 9), says("Indeterminate", false));
         // Only the item that is left out names it.
-        assert_eq!(run(true, true, K), says("Indeterminate ownership", false));
+        assert_eq!(run(true, K), says("Indeterminate ownership", false));
     }
 }
 
@@ -1256,7 +1252,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         ("an image that is wrong", &|of| of.but_for = None),
         ("another answer", &|of| of.stop = protocol::Stop::ReaderRetryDisagreed),
         ("a regression", &|of| of.stop = protocol::Stop::RegressionWithoutDifference),
-        // The compiled comparison, an open world and `--hold-unseen-rows` leave no rows.
+        // The compiled comparison and `--hold-unseen-rows` leave no rows.
         ("no rows", &|of| of.over.as_mut().unwrap().texts = Arc::default()),
     ];
     for (what, change) in refused {

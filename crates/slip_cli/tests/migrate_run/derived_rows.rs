@@ -1130,7 +1130,7 @@ fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
                 ("ordinary", &[][..]),
                 ("ladders", &["--site-ladders"]),
                 ("engine", &["--judged-control"]),
-                ("closed", &["--judged-control", "--closed-world"]),
+                ("closed", &["--judged-control"]),
             ] {
                 let at = format!("{}, {mode}, {}", p.name, compiler.name);
                 let mode = format!("{mode}-{}", compiler.name);

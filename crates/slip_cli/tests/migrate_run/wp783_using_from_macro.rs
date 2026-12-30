@@ -8,9 +8,9 @@ use super::wp636_stays::same_value;
 
 /// The three ways to run, the engine first.
 const MODES: [(&str, &str, &[&str]); 3] = [
-    ("engine", "40", &["--closed-world", "--judged-control"]),
-    ("ladders", "20", &["--closed-world", "--site-ladders"]),
-    ("ordinary", "", &["--closed-world"]),
+    ("engine", "40", &["--judged-control"]),
+    ("ladders", "20", &["--site-ladders"]),
+    ("ordinary", "", &[]),
 ];
 
 /// `|` and `&` for each enumeration that asks for them.

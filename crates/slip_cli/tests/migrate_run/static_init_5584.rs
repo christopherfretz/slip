@@ -68,7 +68,7 @@ fn wp903_known_loss_a_split_block_before_a_later_constexpr_definition_is_held() 
                 for mode in MODES {
                     let at = format!("wp903-split-{name}-{}-{standard}{mode}", database.name);
                     let root = test_root(&at);
-                    let options = ["--closed-world", mode];
+                    let options = [mode];
                     let (code, said, summary) = run_switched(
                         &root,
                         "40",
@@ -141,8 +141,7 @@ fn moved(
     dep: &str,
 ) -> (Option<i32>, Option<i32>) {
     let root = test_root(at);
-    let options: &[&str] =
-        if mode.is_empty() { &["--closed-world"] } else { &["--closed-world", mode] };
+    let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
     let (code, said, _) = run_switched(
         &root,
         "40",

@@ -469,9 +469,6 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
 
 const LOSING_ENGINE: [(&str, &[&str]); 2] =
     [("engine", &["--judged-control"]), ("engine-40", ENGINE)];
-/// A closed world too, in which the compiled code decides about a reader (WP-799).
-const LOSING_ENGINE_AND_CLOSED: [(&str, &[&str]); 3] =
-    [LOSING_ENGINE[0], LOSING_ENGINE[1], ("closed", &["--judged-control", "--closed-world"])];
 const PUBLISHING_LADDERS: [(&str, &[&str]); 2] = [("ladders", LADDERS), ("ladders-20", LADDERS_20)];
 const UNKNOWN_LEGACY: &str = "diagnostic: use of undeclared identifier 'legacy'";
 
@@ -508,13 +505,13 @@ fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
 /// proposal from that record, so the image keeps `p.legacy::B::m()`, which does not
 /// compile. The loss is `legacy::B`: with the engine it stays for that name and the rest
 /// moves (WP-884). The ladders give the name a using-declaration and publish the rest.
-/// A closed world changes nothing: there is no code to compare (WP-799).
+/// There is no code to compare (WP-799).
 #[test]
 fn wp802_known_loss_a_specialization_whose_base_hides_nothing() {
     let _back_out = back_out::back_out();
     let source = format!("{HIDDEN}{HIDES_LEGACY}{}", SPECIALIZED.replace("BASE", "Plain"));
     for standard in ["c++20", "c++23"] {
-        for (mode, options) in LOSING_ENGINE_AND_CLOSED {
+        for (mode, options) in LOSING_ENGINE {
             let tag = format!("specialized-Plain-{standard}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&both_gcc(), &tag, standard, options, &source, "");
@@ -591,8 +588,7 @@ fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
 /// before and after. The engine and the ordinary mode published it until Kiln WP-5792. In
 /// the engine's image `AL` has no declaration, and the ordinary mode refuses to spell the
 /// name (`dependent_member_qualifier`). The ladders keep `Q` in `legacy` and move nothing.
-/// A closed world changes nothing: the engine's image does not compile, so there is no
-/// code to compare (WP-799).
+/// The engine's image does not compile, so there is no code to compare (WP-799).
 #[test]
 fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
     let _back_out = back_out::back_out();
@@ -605,7 +601,7 @@ fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
             unmoved(&tag, &values, 1, 1);
             (tag, patch, summary)
         };
-        for (mode, options) in LOSING_ENGINE_AND_CLOSED {
+        for (mode, options) in LOSING_ENGINE {
             let (tag, patch, summary) = migrated(mode, options);
             let why = "diagnostic: use of undeclared identifier 'AL'";
             assert_eq!(lost(&tag, &summary, &patch), [why], "{tag}");

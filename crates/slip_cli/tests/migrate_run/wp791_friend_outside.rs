@@ -162,7 +162,7 @@ fn run_all(
     for standard in STANDARDS {
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
             let at = format!("wp791-{tag}-{mode}-{standard}");
-            let options = ["--closed-world", option];
+            let options = [option];
             let flags = [&*format!("-std={standard}")];
             let run = migrate_limited(rounds, &flags, &at, main, files, policy, &options);
             assert_eq!(run.stop(), end, "{at}: {}\n{:?}", run.patch, run.summary);
@@ -468,7 +468,7 @@ fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
             let at = format!("{tag} {mode} {standard}");
             let root = test_root(&format!("wp791-{tag}-{mode}-{standard}"));
-            let options = ["--closed-world", option];
+            let options = [option];
             let summary = if end == "fold_error" {
                 run_that_stops(&root, main, "", files, &options, standard)
             } else {

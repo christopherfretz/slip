@@ -572,8 +572,10 @@ An **observer** is one compilation: a `Command`. Two database entries that
 normalise to the same `Command` are one observer, whichever configurations
 they came from. A configuration is a label on a compilation database.
 
-The plan, kind `PLAN`, version 1. Sections 1 through 4 are required.
-Section 5 is optional and non-ignorable. Its absence means open world.
+The plan, kind `PLAN`, version 1. Sections 1 through 4 are required, and
+there is no other. Section 5 was a declaration about the builds that the
+databases do not show (WP-420, removed by WP-1019); a plan that has it is
+refused as one with an unknown section.
 
 | Id | Section | Payload |
 |---|---|---|
@@ -581,7 +583,6 @@ Section 5 is optional and non-ignorable. Its absence means open world.
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
-| 5 | closed_world | `uv(1)`, present only when the plan declares the premise (`migrate.md` §1.1). Its JSON value is `true`. |
 
 ```
 Configuration := name:     str        unique within the plan
@@ -1682,7 +1683,7 @@ ChangedSite := index: uv, rows: uv, flags: uv
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r),
                                     bit 2 owned (the template is defined in owned text in both images
-                                    and the closed-world premise applies),
+                                    and the run is whole, migrate.md §1.1),
                                     bit 3 string (a string site, never with bit 0 or 1); no other bit
 ```
 

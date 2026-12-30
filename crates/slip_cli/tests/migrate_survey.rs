@@ -2142,11 +2142,11 @@ fn wp482_different_worker_binary_is_refused_with_diagnostic() {
     );
 }
 
-/// The survey of a closed plan gives the stay set that `migrate run` acts on:
+/// The survey gives the stay set that `migrate run` acts on:
 /// a class that is only placed is no S2 seed if the run sees every unit, and it is
-/// one in an open world and with `--only`.
+/// one with `--only`.
 #[test]
-fn wp780_the_survey_of_a_closed_plan_counts_no_seed_for_a_class_that_is_only_placed() {
+fn wp780_the_survey_counts_no_seed_for_a_class_that_is_only_placed() {
     let root = test_root("wp780-closed-survey");
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
@@ -2165,14 +2165,9 @@ fn wp780_the_survey_of_a_closed_plan_counts_no_seed_for_a_class_that_is_only_pla
         fs::write(src.join(file), text).unwrap();
     }
     let db = write_cdb(&src, &["u.cpp", "w.cpp"]);
-    for (world, only, seeds) in [
-        (&["--closed-world"][..], &[][..], 0),
-        (&["--closed-world"], &["--only", "u.cpp"], 1),
-        (&[], &[], 1),
-    ] {
-        let store = root.join(format!("store{}{}", world.len(), only.len()));
+    for (only, seeds) in [(&[][..], 0), (&["--only", "u.cpp"], 1)] {
+        let store = root.join(format!("store{}", only.len()));
         let mut args: Vec<OsString> = vec!["plan".into(), "--db".into(), db.clone().into()];
-        args.extend(world.iter().map(OsString::from));
         args.extend(["--store".into(), store.clone().into()]);
         let (code, out, err) = run_slip(&args);
         assert_eq!(code, 0, "{out}{err}");
@@ -2188,6 +2183,6 @@ fn wp780_the_survey_of_a_closed_plan_counts_no_seed_for_a_class_that_is_only_pla
         args.extend(only.iter().map(OsString::from));
         let (code, out, err) = run_slip(&args);
         assert_eq!(code, 0, "{out}{err}");
-        assert!(out.contains(&format!("S2 declared_only: {seeds}\n")), "{world:?} {only:?}: {out}");
+        assert!(out.contains(&format!("S2 declared_only: {seeds}\n")), "{only:?}: {out}");
     }
 }

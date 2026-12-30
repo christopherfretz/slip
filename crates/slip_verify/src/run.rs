@@ -1526,14 +1526,6 @@ struct StrictMode {
     strings: bool,
 }
 
-/// The declared premise, whether the selection could use it, and strict mode.
-#[derive(Clone, Copy, Debug, Default)]
-struct PatternPremise {
-    declared: bool,
-    requested: bool,
-    strict: bool,
-}
-
 #[derive(Clone, Copy, Debug, Default)]
 struct PatternResidue {
     sites: u64,
@@ -1692,7 +1684,8 @@ pub struct Report {
     all_good: bool,
     /// `--strict-names` / `--strict-strings` (§7.1, WP-112, WP-188).
     strict: StrictMode,
-    pattern_premise: PatternPremise,
+    /// The comparison used the premise that this run sees every compile (§1.1).
+    pattern_premise: bool,
     pattern_residue: OnceCell<BTreeMap<u64, PatternResidue>>,
     /// The file identities the caller found ([`Report::identities`]), and
     /// the overlay's files' among them; `None` until given.
@@ -1882,7 +1875,7 @@ impl Report {
             any_bad: false,
             all_good: true,
             strict: StrictMode::default(),
-            pattern_premise: PatternPremise::default(),
+            pattern_premise: false,
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
@@ -1925,16 +1918,15 @@ impl Report {
         }
     }
 
-    /// Set this run's declared premise and whether the comparison used it.
+    /// Says whether the comparison used the premise that this run sees every
+    /// compile there is (`spec/verify.md` §1.1). Off by default.
     ///
     /// # Panics
     ///
-    /// If called after adding an observer, or if `requested` is set without
-    /// the declaration or together with `strict`.
-    pub fn set_pattern_premise(&mut self, declared: bool, requested: bool, strict: bool) {
+    /// If called after adding an observer.
+    pub fn set_pattern_premise(&mut self, used: bool) {
         assert!(self.selected == 0);
-        assert!(!requested || (declared && !strict));
-        self.pattern_premise = PatternPremise { declared, requested, strict };
+        self.pattern_premise = used;
     }
 
     /// Says that the run is one rename request, of an entity or an overload
@@ -1950,7 +1942,7 @@ impl Report {
     }
 
     fn closed_world_complete(&self) -> bool {
-        self.pattern_premise.requested
+        self.pattern_premise
             && self.selected > 0
             && self.selected == self.header.plan_observers
             && self.selected == self.compared
@@ -2429,8 +2421,7 @@ impl Report {
         &self.skipped_includes
     }
 
-    /// The plan declares its closed world and left the compile of `file` out
-    /// (`why`), so no skipped include is lifted: the text names it.
+    /// The plan left the compile of `file` out (`why`), so no skipped include is lifted: the text names it.
     pub fn closed_world_lacks(&mut self, file: Vec<u8>, why: String) {
         self.skipped_includes.left_out(file, why);
     }
@@ -3654,7 +3645,7 @@ impl Report {
                 let witnessed = cs.rows > 0;
                 let owned = cs.flags & CHANGED_OWNED != 0;
                 self.patterns.any_owned |= owned;
-                let track = self.pattern_premise.requested;
+                let track = self.pattern_premise;
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
                         entry.witnessed |= witnessed;
@@ -3688,7 +3679,7 @@ impl Report {
             }
         }
         if observer_had_patterns {
-            if self.pattern_premise.requested {
+            if self.pattern_premise {
                 self.patterns.participants.insert(index, (*observer, main.to_vec()));
             }
             self.patterns.observers = self.patterns.observers.saturating_add(1);
@@ -3887,7 +3878,7 @@ impl Report {
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        (self.pattern_premise.requested && !self.closed_world_complete())
+        (self.pattern_premise && !self.closed_world_complete())
             || self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
             || self.kept_rejected().next().is_some()
@@ -3990,7 +3981,7 @@ impl Report {
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
+        if self.pattern_premise && !self.closed_world_complete() {
             return BTreeMap::new();
         }
         let mut rows: BTreeMap<_, _> =
@@ -4112,7 +4103,7 @@ impl Report {
         }
         observers.push(("indeterminate_only", uv(self.indeterminate_only)));
         observers.push(("verified_by_outcome", uv(outcome_count)));
-        if self.pattern_premise.requested {
+        if self.pattern_premise {
             let verified = if self.closed_world_complete() {
                 self.accepted
                     .iter()
@@ -4204,9 +4195,7 @@ impl Report {
         let mut members = vec![
             ("report", Value::Str(REPORT.to_owned())),
             ("plan", digest(&h.plan)),
-            ("closed_world", Value::Bool(self.pattern_premise.declared)),
             ("closed_world_effective", Value::Bool(self.closed_world_complete())),
-            ("strict_patterns", Value::Bool(self.pattern_premise.strict)),
             ("round", uv(h.round)),
             ("declared", digest(&h.declared)),
             ("rules", digest(&h.rules)),
@@ -4236,9 +4225,7 @@ impl Report {
         if self.overlay.is_some() {
             members.push(("overlay_read", self.overlay_read_json()));
         }
-        if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
-            members.push(("outcome_verdict", Value::Str(self.outcome_verdict().to_owned())));
-        }
+        members.push(("outcome_verdict", Value::Str(self.outcome_verdict().to_owned())));
         if !outcome.is_empty() {
             members.push(self.by_outcome_json(&outcome));
         }
@@ -4370,7 +4357,7 @@ impl Report {
             ("notes", Value::Array(notes)),
             ("unwitnessed", Value::Array(unwitnessed)),
         ];
-        if self.pattern_premise.requested {
+        if self.pattern_premise {
             fields.push((
                 "residue_observers",
                 Value::Array(
@@ -5298,13 +5285,7 @@ impl Report {
         let h = &self.header;
         let mut out = String::new();
         let _ = writeln!(out, "plan {}", h.plan);
-        let _ = writeln!(
-            out,
-            "closed_world {} effective {}, strict_patterns {}",
-            self.pattern_premise.declared,
-            self.closed_world_complete(),
-            self.pattern_premise.strict
-        );
+        let _ = writeln!(out, "closed_world_effective {}", self.closed_world_complete());
         let _ = writeln!(out, "round {}", h.round);
         let _ = writeln!(out, "declared {} rules {}", h.declared, h.rules);
         if let Some(o) = &self.overlay {
@@ -5323,9 +5304,7 @@ impl Report {
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
         self.decided_by_records_text(&mut out);
-        if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
-            let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
-        }
+        let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         let groups = self.sorted_groups();
         let strict_names = if self.strict.names { self.sorted_names() } else { Vec::new() };
         let strict_strings = if self.strict.strings { self.sorted_strings() } else { Vec::new() };

@@ -7,7 +7,6 @@ use super::wp463_ladders::rows;
 use super::*;
 
 const ENGINE: &[&str] = &[
-    "--closed-world",
     "--placement-assumptions",
     "--judged-control",
     "--unlisted-readonly",

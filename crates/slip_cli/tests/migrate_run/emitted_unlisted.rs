@@ -64,10 +64,9 @@ impl Program<'_> {
     ) -> Ran {
         let at = format!("wp713-unlisted-{}-{}-{standard}{mode}", self.tag, compiler.name);
         let root = test_root(&at);
-        let closed = self.file.starts_with("dep/").then_some("--closed-world");
         let option = option(&root);
         let mode = Some(mode).filter(|m| !m.is_empty());
-        let options: Vec<_> = mode.into_iter().chain(closed).chain(option.as_deref()).collect();
+        let options: Vec<_> = mode.into_iter().chain(option.as_deref()).collect();
         let files = [
             ("lib.h", LIBRARY),
             ("other.h", "#pragma once\n#define CALL 7\n"),

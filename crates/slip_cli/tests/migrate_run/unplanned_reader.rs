@@ -21,8 +21,8 @@ use super::wp636_stays::{causes, control};
 use super::*;
 
 pub(super) const MODES: [(&str, &[&str]); 2] = [
-    ("engine", &["--closed-world", "--placement-assumptions", "--judged-control"]),
-    ("ladders", &["--closed-world", "--placement-assumptions", "--site-ladders"]),
+    ("engine", &["--placement-assumptions", "--judged-control"]),
+    ("ladders", &["--placement-assumptions", "--site-ladders"]),
 ];
 pub(super) const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 

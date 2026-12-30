@@ -6,7 +6,6 @@
 use std::collections::BTreeSet;
 
 use super::built::{gcc, gcc_13, with_linker};
-use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
@@ -495,20 +494,20 @@ int main() {
             assert_eq!(get_u64(gate, "unverified"), Some(1), "{}", ran.at);
             for mode in LADDERS {
                 let ran = program.run(compiler, standard, mode);
+                // Clang emits no name that moves, and the same for both images, which
+                // decides the reader (WP-907).
+                if compiler.name == "clang" {
+                    ran.published(compiler, standard, [7, 7]);
+                    continue;
+                }
                 let stop = if mode == LADDERS[1] { "base_verified" } else { "reader_not_accepted" };
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some(stop), "{}", ran.at);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 // Verify cannot decide it, and the compiler does not release
-                // it (WP-794). Clang emits no name that moves, and the same for
-                // both: that decides nothing outside a closed world (WP-907).
-                // Which instruction differs first is the machine's: a constant
-                // of the program, or the size of the frame.
-                let (reason, end) = if compiler.name == "clang" {
-                    (NOT_CLOSED, "undecided")
-                } else {
-                    ("the compiler emits something else: ", "refused")
-                };
-                let end = if mode == LADDERS[1] { "unchanged" } else { end };
+                // it (WP-794). Which instruction differs first is the machine's: a
+                // constant of the program, or the size of the frame.
+                let reason = "the compiler emits something else: ";
+                let end = if mode == LADDERS[1] { "unchanged" } else { "refused" };
                 let [row] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let said = ["verify", "now"].map(|name| get_str(row, name));
                 assert_eq!(said, [Some("unverified"), Some(end)], "{}", ran.at);

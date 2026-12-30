@@ -14,7 +14,7 @@ use super::*;
 #[test]
 fn wp903_a_direct_initialization_from_a_member_of_a_known_base_moves() {
     let gcc = both_gcc();
-    let options = [&["--closed-world"], ENGINE].concat();
+    let options = ENGINE;
     for (name, member) in
         [("plain", "m"), ("parentheses", "(m)"), ("this", "this->m"), ("qualified", "B::m")]
     {

@@ -153,7 +153,7 @@ pub enum MigrationReason {
     NotParsed,
     Mismatch,
     Coverage,
-    OpenWorldEvidenceMissing,
+    ComparisonIncomplete,
     PatternResidue,
     Stale,
     Ownership,
@@ -170,7 +170,7 @@ impl MigrationReason {
             Self::NotParsed => "not_parsed",
             Self::Mismatch => "mismatch",
             Self::Coverage => "coverage",
-            Self::OpenWorldEvidenceMissing => "open_world_evidence_missing",
+            Self::ComparisonIncomplete => "comparison_incomplete",
             Self::PatternResidue => "pattern_residue",
             Self::Stale => "stale",
             Self::Ownership => "ownership",
@@ -528,7 +528,7 @@ impl Report {
     /// reader (stale, spelling, ownership) is left to the gates, as it is for
     /// an accepted reader.
     pub fn migration_undecided(&self) -> BTreeMap<Digest, Undecided> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
+        if self.pattern_premise && !self.closed_world_complete() {
             return BTreeMap::new();
         }
         let acceptance = self.acceptance();
@@ -565,7 +565,7 @@ impl Report {
     /// nor one with a changed string or a pattern that no finding has. As for
     /// [`Report::migration_undecided`], what bars the run is left to the gates.
     pub fn migration_refused_by_rows(&self) -> BTreeSet<Digest> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
+        if self.pattern_premise && !self.closed_world_complete() {
             return BTreeSet::new();
         }
         let shown = |reason: &Reason| match reason {
@@ -833,7 +833,7 @@ impl Report {
 
     /// Interpret the exact comparison held by this report. When a requested
     /// closed-world comparison loses its premise, run this on an independent
-    /// open-world comparison of the same parsed image to obtain local tiers.
+    /// comparison without the premise (§1.1) of the same parsed image to obtain local tiers.
     /// This report cannot on its own issue those tiers from closed-world rows.
     pub fn migration_verdicts(&self, input: JudgeInput<'_>) -> Option<MigrationReport> {
         self.migration_verdicts_with_carry(input, &BTreeSet::new())
@@ -881,7 +881,7 @@ impl Report {
                 global.insert(MigrationReason::Spelling);
                 BTreeSet::new()
             });
-        let closed_world_lost = self.pattern_premise.requested && !self.closed_world_complete();
+        let closed_world_lost = self.pattern_premise && !self.closed_world_complete();
         let run_wide_failure = closed_world_lost
             || !global.is_empty()
             || !spelling_files.is_empty()
@@ -925,7 +925,7 @@ impl Report {
                     rejected_sites.insert(site.clone());
                 }
                 if closed_world_lost && matches!(state, State::Verified | State::Mismatch) {
-                    reasons.insert(MigrationReason::OpenWorldEvidenceMissing);
+                    reasons.insert(MigrationReason::ComparisonIncomplete);
                 }
                 let accepted = tiers.get(&position);
                 let tier = if accepted.is_some_and(|a| a.tier == Tier::ByOutcome) {

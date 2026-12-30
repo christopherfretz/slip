@@ -161,7 +161,7 @@ fn a_friend_that_does_not_count() {
     assert_eq!(u64_at(&report, "observers.verified"), n, "{found:#?}");
 }
 
-/// The outcome tier admits this observer of a closed world without the
+/// The outcome tier admits this observer without the
 /// friend, and not with it.
 #[test]
 fn no_tier_admits_the_friend() {
@@ -188,7 +188,7 @@ fn no_tier_admits_the_friend() {
                 entry(&f, "b.cpp", &format!("{std} -DWITNESS")),
             ];
             f.write("cdb.json", &format!("[{}]\n", entries.join(",\n")));
-            let args = ["plan", "--db", "cdb.json", "--store", "store", "--closed-world"];
+            let args = ["plan", "--db", "cdb.json", "--store", "store"];
             let out = f.slip(&args);
             assert_eq!(out.code(), Some(0), "{out:?}");
             let plan = out.value("plan").unwrap().to_owned();

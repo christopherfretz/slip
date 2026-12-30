@@ -2397,7 +2397,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `nominations_clear` and `findings - indeterminate` in `not_verified`.
     For every waived mismatch, `keys` must equal `findings`. A count
     alone supplies no waiver. The separate pattern-only waiver still
-    needs the matching residue and effective closed-world premise. Counted
+    needs the matching residue and a whole run (`migrate.md` §1.1). Counted
     apart from `verified` in the transcript, the result's `totals` and
     the history point, never summed with it.
     Where the tier cannot apply (a frozen or unparsed unit) the unit is
@@ -2551,15 +2551,15 @@ image against sequential application and the published overlay bytes
 `bench/targets.toml` names the migrations the harness measures, one table
 per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
 
-A whole LLVM target slice declares the closed-world premise on a plan
-over its slice's database. Path targets filter by the observers' real
-main-file paths. Test targets use their link closure's filtered database.
-An explicit target exclusion or a closure unit without a database entry
-withholds the premise. The run summary names each explicit exclusion
-and its reason alongside the premise flag.
-For a closed-world plan the verify judge reads that same plan and
-compares every observer in the slice. Clang judges the same affected
-units as on an open-world run.
+The tool answers for the builds the compilation database gives, and for nothing else (`migrate.md` §1.1).
+Path targets filter by the observers' real main-file paths. Test targets use
+their link closure's filtered database. The result's `closed_world` says
+whether that database is the whole target: an explicit target exclusion or a
+closure unit without a database entry makes it false. It is a fact about the
+target, and no option of a run follows from it. The run summary names each
+explicit exclusion and its reason beside it.
+The verify judge reads the plan of the migration and compares every observer
+in the slice. Clang judges the affected units.
 The outcome tally counts an accepted unwitnessed-pattern residue only
 in `verified_by_outcome`.
 

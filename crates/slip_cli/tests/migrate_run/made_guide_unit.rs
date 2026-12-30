@@ -10,7 +10,6 @@ use super::*;
 
 const STANDARD: &str = "gnu++23";
 const ENGINE: &[&str] = &[
-    "--closed-world",
     "--placement-assumptions",
     "--judged-control",
     "--outcome-digest",

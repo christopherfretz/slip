@@ -13,9 +13,8 @@ use super::super::wp506_recheck::{INLINE, files};
 use super::*;
 
 const ENGINE: [&str; 5] =
-    ["--closed-world", "--placement-assumptions", "--judged-control", "--outcome-digest", "off"];
-const LADDERS: [&str; 5] =
-    ["--closed-world", "--placement-assumptions", "--site-ladders", "--outcome-digest", "off"];
+    ["--placement-assumptions", "--judged-control", "--outcome-digest", "off"];
+const LADDERS: [&str; 5] = ["--placement-assumptions", "--site-ladders", "--outcome-digest", "off"];
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
 const ALL: [&str; 4] = ["c++17", "c++20", "c++23", "gnu++23"];
 /// `legacy::call` stays, and its call of `f` finds nothing once `legacy::f` has moved.

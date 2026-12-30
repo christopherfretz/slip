@@ -281,11 +281,8 @@ pub fn read_tool_judge_report(
     let mut report = Report::new(header, &declared);
     report.pre_round(TOOL_JUDGE_PRE_ROUND);
     report.enable_migration_verdicts();
-    // `slip migrate run`'s internal judge and publication-gate verify passes
-    // run with `strict_patterns: true` (`judge.rs`, `publication.rs`), under
-    // which `verify_pass` (`verify_cmd.rs`) never requests the closed-world
-    // pattern premise (`requested = false`).
-    report.set_pattern_premise(plan.closed_world, false, true);
+    // The judge of `slip migrate run` compares without the premise that the run
+    // sees every compile (`verify_pass` in `verify_cmd.rs`), which is off here.
     report.overlay(ov_id, &overlay);
 
     let positions: BTreeMap<Digest, u64> =
