@@ -420,7 +420,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let released = second::released(a, &selected, &outside)?;
     let with_second = a.site_ladders && !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
-    let second = with_second.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    let second = with_second.then(|| second::judge(a, &plan, &store, readers, err)).transpose()?;
     // Without a second judge no compiler is asked anything, and none is named.
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
     let named = named.transpose()?;
@@ -683,7 +683,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     judge_driver.name_text = name_text;
     judge_driver.second = second.map(|judge| {
         let digests = second::Use { digest: a.outcome_digest, cross_check: a.cross_check_compiled };
-        let how = (a.hold_unseen_rows, digests);
+        let how = (a.hold_unseen_rows, digests, judge_driver.name_text.clone());
         second::Second::new(judge, &ownership, entities, released, how)
     });
     judge_driver.images.outside = outside;

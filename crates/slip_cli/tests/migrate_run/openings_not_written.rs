@@ -281,6 +281,69 @@ fn wp980_an_opening_is_listed_beside_a_collision() {
     }
 }
 
+/// §1: with `only` the digest judges each reader and no compiler is asked (WP-984). A reader
+/// that it accepts for its texts, by the rule or by the line, one whose digest is equal, and
+/// these together publish nothing past an opening whose stays nobody declared.
+#[test]
+fn wp980_what_only_accepts_does_not_publish_past_an_opening() {
+    let spelled = "inline void report(const char *) {}
+#define CHECK(x) do { if (!(x)) { report(\"failed: \" #x); } } while (false)
+namespace legacy { inline bool ok() { return true; } }
+int checked() { CHECK(legacy::ok()); return 0; }
+";
+    let name = "inline void print(const char *) {}
+template <class T> void named() { print(__PRETTY_FUNCTION__); }
+namespace legacy { struct U { int n; }; }
+int says() { named<legacy::U>(); return 0; }
+";
+    // The records refuse it, and its digest is equal.
+    let equal = "#define SHARED part::shared
+namespace legacy::part::shared { class Info { public: int v() const { return 1; } }; }
+namespace legacy::part::shared { struct Own { int n; }; }
+namespace legacy {
+using namespace SHARED;
+int own(const Info *i) { return i ? i->v() : Own{0}.n; }
+}
+int own() { return legacy::own(nullptr); }
+";
+    let line = "waive-class name-text \"names in the log only\"\n";
+    let digest = [JUDGED, &["--outcome-digest", "only"]].concat();
+    for standard in STANDARDS {
+        for (tag, more, lines) in [
+            ("spelled", &[spelled][..], None),
+            ("name", &[name], Some(line)),
+            ("equal", &[equal], None),
+            ("all", &[spelled, name, equal], Some(line)),
+        ] {
+            let mut files: Files = vec![("m.cpp", TWO_OPENINGS.into()), ("b.cpp", USER.into())];
+            let mains = ["c.cpp", "d.cpp", "e.cpp"];
+            files.extend(mains.into_iter().zip(more).map(|(main, text)| (main, (*text).into())));
+            let now = test_root(&format!("wp980-only-{tag}-{standard}"));
+            let args = command(&now, &files, standard, &digest);
+            let first = go(&now, args.clone(), lines);
+            let gap = |item: &&Value| what(item) == GAP;
+            let gaps: Vec<_> = first.refused().iter().filter(gap).collect();
+            let [item] = gaps[..] else { panic!("{tag}: {}", first.out) };
+            is_gap(item, ("m.cpp", 3, 1), "include_split", &["legacy::f()"]);
+            assert_eq!(first.not_written(), (1, vec!["legacy::f()"]), "{tag}");
+            // The digest accepts each of these readers, so the opening alone is in the way.
+            let split = get_field(&first.summary, "decided_by_digest_as").unwrap();
+            let core = get_field(split, "equal_in_core").unwrap();
+            let core = ["spelled_text", "name_text"].map(|key| get_u64(core, key).unwrap());
+            let has = |text: &str| u64::from(more.contains(&text));
+            assert_eq!(core, [has(spelled), has(name)], "{tag}: {}", first.out);
+            for key in ["refused_over_records", "records_accept_digest_unknown"] {
+                let of = get_field(&first.summary, key).unwrap();
+                assert_eq!(get_u64(of, "readers"), Some(0), "{tag}: {}", first.out);
+            }
+            // With the stay declared it publishes.
+            let declared = format!("{}stay legacy::f()\n", lines.unwrap_or_default());
+            let second = go(&now, args, Some(&declared));
+            assert!(!second.published().is_empty(), "{tag}: {}", second.out);
+        }
+    }
+}
+
 /// §1: verify's records refuse a reader and its outcome digest accepts it (WP-979), so no
 /// reader is against the image. The opening still ends the run, and its line publishes.
 #[test]

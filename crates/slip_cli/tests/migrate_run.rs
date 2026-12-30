@@ -3836,6 +3836,8 @@ mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
 
+#[path = "migrate_run/c_linkage_in_unnamed_namespace.rs"]
+mod c_linkage_in_unnamed_namespace;
 #[path = "migrate_run/conflict_list.rs"]
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]
@@ -3889,5 +3891,7 @@ mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
 
+#[path = "migrate_run/wp989_literal_then_macro.rs"]
+mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;

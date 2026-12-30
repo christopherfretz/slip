@@ -371,14 +371,21 @@ fn stands_in(written: &str, own: Option<&Compiler>, other: &Compiler) -> Result<
 
 /// Looks up the programs of `commands`. An error is what the user has to
 /// decide before the run is worth its time.
+///
+/// `idle`: nobody asks the compilers of `readers` anything, so they are not looked up.
 fn look_up<'a>(
-    all: impl Iterator<Item = &'a Command>,
+    readers: impl Iterator<Item = &'a Command>,
+    outside: impl Iterator<Item = &'a Command>,
+    idle: bool,
     options: &Compilers,
     say: &mut dyn FnMut(&str),
 ) -> Result<BTreeMap<Named, Found>, String> {
-    let mut commands: BTreeMap<Named, u64> = BTreeMap::new();
-    for command in all {
-        *commands.entry(named_by(command)).or_default() += 1;
+    let mut commands: BTreeMap<Named, (u64, bool)> = BTreeMap::new();
+    let readers = readers.map(|command| (command, !idle));
+    for (command, asked) in readers.chain(outside.map(|command| (command, true))) {
+        let (count, any) = commands.entry(named_by(command)).or_default();
+        *count += 1;
+        *any |= asked;
     }
     for given in options.named.keys().chain(&options.not_compiled) {
         if !commands.keys().any(|(argv0, _)| argv0 == given) {
@@ -387,7 +394,8 @@ fn look_up<'a>(
     }
     let mut compilers = BTreeMap::new();
     let mut missing = Vec::new();
-    for (name, commands) in commands {
+    let asked = commands.into_iter().filter(|(_, (_, asked))| *asked);
+    for (name, (commands, _)) in asked {
         let written = shown(&name.0);
         let own = find_program(
             OsStr::from_bytes(&name.0),
@@ -496,17 +504,18 @@ impl Judge {
         budget: u64,
         say: &mut dyn FnMut(&str),
     ) -> Result<Self, String> {
-        Self::with(dir, (observers, &[]), options, pool, limits, budget, say)
+        Self::with(dir, (observers, &[]), (options, false), pool, limits, budget, say)
     }
 
     /// Looks up the compiler of every command, also of those that the front
     /// end does not take. An error is what the user has to decide before the
     /// run is worth its time. `say` gets the lines about programs the command
-    /// line speaks of.
+    /// line speaks of. `idle`: [`Self::compare`] gets no reader in this run, and the
+    /// compilers of `observers` need not be there.
     pub fn with(
         dir: PathBuf,
         (observers, outside): (&[Observer], &[Outside]),
-        options: &Compilers,
+        (options, idle): (&Compilers, bool),
         pool: Pool,
         limits: Limits,
         budget: u64,
@@ -514,7 +523,7 @@ impl Judge {
     ) -> Result<Self, String> {
         let commands = observers.iter().map(|observer| &observer.command);
         let outside = outside.iter().filter_map(|entry| entry.command.as_ref().ok());
-        let compilers = look_up(commands.chain(outside), options, say)?;
+        let compilers = look_up(commands, outside, idle, options, say)?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
         let spent = Spent { elapsed: Duration::ZERO, compilers: Some(Duration::ZERO) };

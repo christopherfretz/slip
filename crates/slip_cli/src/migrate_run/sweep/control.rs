@@ -337,6 +337,7 @@ pub(super) fn run(
                 basis,
                 root: conflicts::Root::of(basis.args),
                 accepted: false,
+                for_texts: &[],
             };
             let list = judged.unjudged()?;
             p.list_alone(list, basis)?;
@@ -379,7 +380,7 @@ pub(super) fn run(
                 p.last_round = m.verdict.verify_round;
                 let mut unpublished = None;
                 if !publishes {
-                    let judged = conflicts::Judged {
+                    let mut judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
@@ -394,6 +395,7 @@ pub(super) fn run(
                         basis,
                         root: conflicts::Root::of(basis.args),
                         accepted,
+                        for_texts: &[],
                     };
                     // No plan that looks past a collision is published, so no line is of it.
                     let lines = if looks_past {
@@ -401,9 +403,17 @@ pub(super) fn run(
                     } else {
                         (&driver.waivers[..], driver.name_text.as_ref())
                     };
-                    match judged.apply(lines, result.stop)? {
+                    // The report counts each reader by itself, also where no line is asked.
+                    let image = Digest(c.id.overlay);
+                    let line = driver.name_text.as_ref();
+                    let by_digest = driver.images.digest_judges(image);
+                    let in_core = if by_digest { judged.in_core(line)? } else { Vec::new() };
+                    judged.for_texts = &in_core;
+                    let applied = judged.apply(lines, result.stop)?;
+                    let in_core = in_core.iter().map(|(id, class, _)| (*id, *class));
+                    driver.images.note_in_core(image, in_core);
+                    match applied {
                         conflicts::Applied::Accepted(waived, over) => {
-                            let image = Digest(c.id.overlay);
                             for reader in waived.each() {
                                 m.verdict.waive(reader);
                             }
@@ -415,11 +425,14 @@ pub(super) fn run(
                             // They hold nothing back.
                             let mut held = rejected.clone();
                             let texts = by_rule.readers();
-                            let accepted = |id| over.is(id) || texts.contains(&id);
+                            // One of the line is told, and its item still stands in the list.
+                            let equal = |id| over.is(id) && !over.for_texts.contains(&id);
+                            let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
                             let why = m.unpublished(&held, basis.tracks, &p);
-                            let image = Digest(c.id.overlay);
+                            let told = over.for_texts.clone();
                             driver.images.overrule(image, over, &mut m.verdict.over);
+                            driver.images.note_texts(image, told.into_iter());
                             driver.note_waived(image, by_rule);
                             unpublished = Some((why, list));
                         }

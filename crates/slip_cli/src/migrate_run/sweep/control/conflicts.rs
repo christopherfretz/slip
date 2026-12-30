@@ -8,7 +8,8 @@ use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
 use crate::migrate_run::second::{
-    Decided, Digested, Overruled, Refusal, SymbolList, TextClass, TextRows, digest_row_json,
+    Decided, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass, TextRows,
+    digest_row_json,
 };
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -906,6 +907,9 @@ pub(super) struct Judged<'a> {
     /// Every reader accepts the image. Only the image of a plan that looks past
     /// a collision is listed then.
     pub accepted: bool,
+    /// Where the digest judges, the readers that are accepted for their texts
+    /// ([`Self::in_core`]).
+    pub for_texts: &'a [overrule::InCore],
 }
 
 fn text(bytes: &[u8]) -> Value {
@@ -1215,6 +1219,9 @@ impl Judged<'_> {
             of_name().count(),
             names.join(", ")
         );
+        if refusal.is_some_and(|refusal| refusal.over_records) {
+            row.message.push_str(RECORDS_ACCEPT);
+        }
         let mut evidence = Encoder::new();
         evidence.count(rows.len());
         for of in rows.iter() {
@@ -2089,7 +2096,10 @@ impl Judged<'_> {
     }
 
     /// The end with a refused reader left, and the items `waived`.
-    fn left(&self, causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+    fn left(&self, mut causes: Causes, waived: &BTreeSet<String>) -> Result<Applied> {
+        // Where the digest judges, each reader is told by itself (WP-984).
+        let of = self.for_texts.iter().map(|(id, _, rows)| (*id, rows.clone()));
+        self.list_overruled(&mut causes.over, of);
         let list = self.list(&causes, waived)?;
         Ok(Applied::Refused(list, causes.over, causes.by_rule))
     }
