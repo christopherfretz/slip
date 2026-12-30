@@ -444,6 +444,9 @@ pub struct Refuted {
 /// not run: there a key can be that of two entities, and a name found is the
 /// front end's of it. So its first two results say nothing that a verdict may
 /// use.
+///
+/// With `ranges` a list has the range that its texts replace (WP-987).
+#[allow(clippy::too_many_arguments, reason = "those of the check, and one switch")]
 pub fn check_and_ask(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -451,6 +454,7 @@ pub fn check_and_ask(
     obligations: &[Obligation],
     heads: &[HeadObligation],
     requirements: &[Option<Requirement>],
+    ranges: bool,
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>, Vec<Refuted>) {
     let mut check = Check::new(unit, input, walk);
     if unit.errors() != 0 {
@@ -466,6 +470,9 @@ pub fn check_and_ask(
         _ => None,
     });
     let refutations: Vec<_> = refutations.collect();
+    let files = obligations.iter().map(|ob| ob.file.as_slice());
+    let files = files.chain(heads.iter().flat_map(|h| h.members.iter().map(|_| h.file.as_slice())));
+    let files: Vec<&[u8]> = files.collect();
     let set = |at| matches!(requirements.get(at), Some(Some(Requirement::DefinitionCandidates)));
     let check = &mut checked.check;
     let mut broken = String::new();
@@ -479,7 +486,16 @@ pub fn check_and_ask(
         };
         // A panic can leave the keys half made, so it ends the questions.
         if broken.is_empty() {
-            match catch_unwind(AssertUnwindSafe(|| check.ask(query, row, key))) {
+            let ask = || {
+                let mut answer = check.ask(query, row, key);
+                if let Answer::Listed(list) = &mut answer
+                    && ranges
+                {
+                    list.written = check.in_front(row, files[at]);
+                }
+                answer
+            };
+            match catch_unwind(AssertUnwindSafe(ask)) {
                 Ok(answer) => return answer,
                 Err(payload) => broken = panicked(&*payload),
             }
@@ -1705,6 +1721,19 @@ impl Check<'_, '_> {
         }
     }
 
+    /// The range in `file` from the start of the whole written name to the start of
+    /// `row`'s name. Its start is the front end's record, as that of
+    /// [`whole_written_range`], also for a name without a referent.
+    fn in_front(&self, row: Row, file: &[u8]) -> Option<(u64, u64)> {
+        let refs = &self.input.ast.written_refs;
+        let (id, _) = refs.iter().find(|(_, r)| r.range == row.name && r.role == row.role)?;
+        let start = written::written_start_of(self.unit, id)?;
+        let place = |span| ranges::file_range_or_why_in(&self.unit.tokens(), span).ok();
+        let name = place(row.name)?;
+        let whole = place(Span::new(start, row.name.hi))?;
+        in_front_of(whole, name, (self.input.subject_path)(name.file) == file)
+    }
+
     /// The name that `row` writes: the identifier that the front end has for the
     /// text of its span, else the name of what it found there (an operator).
     fn terminal(&self, row: Row) -> Option<DeclName> {
@@ -1945,12 +1974,37 @@ fn collisions(
     })
 }
 
+/// The bytes from the start of `whole` to that of `name`, in the file of the obligation.
+/// `there` says whether the name is in that one.
+fn in_front_of(whole: FileRange, name: FileRange, there: bool) -> Option<(u64, u64)> {
+    let one_file = whole.file == name.file && there;
+    (one_file && whole.lo <= name.lo).then_some((whole.lo.into(), name.lo.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use slip_kiln::kiln::ast::written_refs::RefLookup;
     use slip_kiln::kiln::definition_lookup::{DeclIdentityMoveError, DefinitionCandidate};
 
     use super::*;
+
+    /// WP-987, `spec/model.md` §8.17: there is no range if the start is in another file, or
+    /// if the name is not in the file of the obligation. The front end refuses a span over
+    /// two files before that (`wp987_a_qualifier_of_another_file_has_no_range`).
+    #[test]
+    fn wp987_the_range_in_front_of_a_name_is_in_the_file_of_the_obligation() {
+        let sm = SourceManager::new();
+        let files = ["a.h", "b.h"].map(|name| sm.add_virtual(name, String::new()).unwrap());
+        let at = |file: usize, lo, hi| {
+            let tier = ranges::Tier::File;
+            FileRange { file: files[file], lo, hi, tier }
+        };
+        assert_eq!(in_front_of(at(1, 5, 11), at(1, 10, 11), true), Some((5, 10)));
+        assert_eq!(in_front_of(at(1, 10, 11), at(1, 10, 11), true), Some((10, 10)));
+        assert_eq!(in_front_of(at(0, 5, 11), at(1, 10, 11), true), None);
+        assert_eq!(in_front_of(at(1, 5, 11), at(1, 10, 11), false), None);
+        assert_eq!(in_front_of(at(1, 11, 12), at(1, 10, 11), true), None);
+    }
 
     #[test]
     fn d1_spelling_requires_the_recorded_written_role() {

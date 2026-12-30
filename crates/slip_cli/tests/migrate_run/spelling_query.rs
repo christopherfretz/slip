@@ -44,15 +44,21 @@ struct Ran {
 /// The files under `src`, the first of which is `m.cpp`. A second run in one
 /// directory begins without what the first one stored.
 fn run_in(root: &Path, files: &[(&str, &str)], options: &[&str]) -> Ran {
+    run_within("40", root, files, options)
+}
+
+/// The same with so many judgments.
+fn run_within(rounds: &str, root: &Path, files: &[(&str, &str)], options: &[&str]) -> Ran {
     let store = root.join("store");
     if store.exists() {
         fs::remove_dir_all(&store).unwrap();
     }
     let options = [&JUDGED[..], options].concat();
     let [("m.cpp", main), more @ ..] = files else { panic!("no m.cpp") };
-    let (code, out, summary) = run_to_end(root, "40", main, "", more, (&options, "c++20"), |db| {
-        compiled_by(db, clang().path.to_str().unwrap());
-    });
+    let (code, out, summary) =
+        run_to_end(root, rounds, main, "", more, (&options, "c++20"), |db| {
+            compiled_by(db, clang().path.to_str().unwrap());
+        });
     let store = Store::open(&store, Access::Shared).unwrap();
     let id = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
     let plan = Plan::from_bytes(&store.read_plan(&id).unwrap().unwrap()).unwrap();
@@ -69,7 +75,9 @@ fn run_in(root: &Path, files: &[(&str, &str)], options: &[&str]) -> Ran {
     Ran { root: root.to_owned(), code, out, summary, patch, images }
 }
 
+/// The run with `ask` of a program that ends alike with `off` and `use` (WP-987).
 fn ask(tag: &str, main: &str) -> (case_scratch::Scratch, Ran) {
+    used::as_off(tag, &[("m.cpp", main)], &used::driver(&["NEW::use"]));
     let root = test_root(&format!("wp985-{tag}"));
     let ran = run_in(&root, &[("m.cpp", main)], &ASK);
     (root, ran)
@@ -285,6 +293,8 @@ namespace legacy { int other() { return f(1); } }
         ["1", "3", "3"].map(|jobs| run_in(&root, &files, &[&ASK[..], &["-j", jobs]].concat()));
     let names: usize = (0..3).map(|image| runs[0].answers(image).names.len()).sum();
     assert_eq!(names, 3, "{}", runs[0].out);
+    let calls = used::driver(&["NEW::use", "NEW::used", "NEW::other"]);
+    used::as_off("twice", &files, &calls);
     for ran in &runs[1..] {
         assert_eq!(ran.patch, runs[0].patch);
         let query = |ran: &Ran| get_field(&ran.summary, "spelling_query").cloned();
@@ -321,6 +331,7 @@ fn wp985_nothing_but_the_answers_changes() {
     let copied = "namespace legacy { inline int g() { return 7; } struct S { int v; }; }
 int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }
 ";
+    used::as_off("moved", &[("m.cpp", copied)], "");
     for (tag, main) in [("hidden", HIDDEN), ("moved", copied)] {
         let root = test_root(&format!("wp985-off-{tag}"));
         let files = [("m.cpp", main)];
@@ -346,7 +357,10 @@ int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }
 fn wp985_the_option_needs_the_judged_control() {
     for (options, said) in [
         (&["--spelling-query", "ask"][..], "`--spelling-query ask` requires `--judged-control`"),
-        (&["--judged-control", "--spelling-query", "x"], "`--spelling-query` takes `off` or `ask`"),
+        (
+            &["--judged-control", "--spelling-query", "x"],
+            "`--spelling-query` takes `off`, `ask` or `use`",
+        ),
     ] {
         let command = ["migrate", "run", "--db", "x", "--owned", "x", "--from", "a", "--to", "b"];
         let (code, _, err) =
@@ -355,3 +369,6 @@ fn wp985_the_option_needs_the_judged_control() {
         assert!(err.contains(said), "{err}");
     }
 }
+
+#[path = "spelling_query/used.rs"]
+mod used;

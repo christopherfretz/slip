@@ -1,6 +1,9 @@
 //! WP-471. Route the same WP-477 findings to the ladder's physical sites
 //! and units. No second reading of the ownership lists or spelling votes.
-use super::{Address, Index, Matches, Round, Target, Value, json_u64, location};
+use super::{
+    Address, BTreeSet, Digest, Index, Ladders, Matches, Overlay, Round, Site, Survey, Target,
+    Value, json_u64, location,
+};
 use crate::migrate_run::issues::{Issue, Source};
 
 impl Index<'_> {
@@ -32,6 +35,32 @@ impl Index<'_> {
             }
         }
     }
+}
+
+/// The site of an obligation of `image`, found as that of a failed spelling is
+/// (WP-987). `None` for a number that the image does not have, for a unit, and for
+/// what has no site.
+pub(in super::super) fn spelling_site<'a>(
+    survey: &'a Survey,
+    image: &'a Overlay,
+    ladders: &'a Ladders,
+    movers: &'a BTreeSet<Digest>,
+) -> impl Fn(u64) -> Option<Site> {
+    let index = Index::new(survey, image, ladders, movers);
+    move |number| {
+        let ob = image.obligation(usize::try_from(number).ok()?)?;
+        index.issue(&crate::migrate_run::issues::spelling(ob)).site().cloned()
+    }
+}
+
+/// The file and the first byte before the edits of an obligation of `image`.
+pub(in super::super) fn spelled_before(image: &Overlay, number: u64) -> Option<(Vec<u8>, u64)> {
+    let ob = image.obligation(usize::try_from(number).ok()?)?;
+    let Source::Spelling { file, lo, .. } = crate::migrate_run::issues::spelling(ob) else {
+        return None;
+    };
+    let path = &image.files[file].path;
+    Some((path.clone(), super::before(image, path, lo)))
 }
 
 impl Round {

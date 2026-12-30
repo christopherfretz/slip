@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use slip_digest::FixedAs;
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, is_made_guide};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
@@ -931,7 +931,11 @@ fn unit_of(
     d: DeclId,
     e: DeclId,
 ) -> (bool, Option<Digest>) {
-    let u = unit_or_closure(ast, keys, holders, d);
+    // WP-993: a deduction guide that the front end made has no text, so no members fact
+    // holds it. It goes where the template goes that it deduces, by the front end's name
+    // of the guide.
+    let guided = if is_made_guide(ast, d) { deduction_guide_template(ast, d) } else { None };
+    let u = unit_or_closure(ast, keys, holders, guided.unwrap_or(d));
     if u == e {
         return (true, None);
     }
