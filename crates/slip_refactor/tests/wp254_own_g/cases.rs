@@ -8,6 +8,7 @@
 //! The C++ of every shape is design 254r's `254r-cxx/` (`gen_cases.py`, clang-19).
 
 use super::*;
+use slip_model::migrate::local_unit_key;
 
 /// The fold of `r`'s facts under `Derived::Wired` (no `S1g`).
 fn wired(r: &Done) -> FoldOutput {
@@ -69,10 +70,7 @@ fn names_by_key(fx: &Fixture) -> BTreeMap<Digest, String> {
                     m.insert(ent.key, ent.name);
                 }
                 for ent in fact.local {
-                    m.insert(
-                        slip_model::migrate::local_unit_key(&ent.key, &blob.file),
-                        ent.name.clone(),
-                    );
+                    m.insert(local_unit_key(&ent.key, &blob.file), ent.name.clone());
                     m.insert(ent.key, ent.name);
                 }
             }
@@ -677,7 +675,7 @@ fn c12_text(open: &str, close: &str) -> String {
 }
 
 /// What the class B differential found: the `kept` names only the rebuilt root exports,
-/// the `kept` names only the owned all-stayers block exports (a key that is the owned
+/// the `kept` names only the owned all-stayers block exports (a key that is an owned
 /// file's `local_unit_key` of a rebuilt-side `local_kept` entry is named `<scoped> name`),
 /// and the `local_kept` names only the rebuilt side has.
 #[derive(Debug, PartialEq, Eq)]
@@ -729,7 +727,6 @@ fn differential_with(
     let obs = one("a.cpp");
     let owned_tag = format!("{tag}_owned");
     let fx = Fixture::build(&owned_tag, &files, &obs);
-    let k_h = fx.path("k.h");
     let pinned: Vec<_> = pinned.iter().map(|n| fx.path(n)).collect();
     let mut policy = String::new();
     for ex in &fx.extracted {
@@ -743,7 +740,7 @@ fn differential_with(
                 let _ = writeln!(policy, "stay @{}", e.key);
             }
             for e in fact.local.iter().filter(|e| e.is_unit && !e.dependency) {
-                let key = slip_model::migrate::local_unit_key(&e.key, &blob.file);
+                let key = local_unit_key(&e.key, &blob.file);
                 let _ = writeln!(policy, "stay @{key}");
             }
         }
@@ -765,8 +762,10 @@ fn differential_with(
         m.get(k).cloned().unwrap_or_else(|| format!("?{k}"))
     };
     let local_only: Vec<Digest> = local_rb.difference(&local_ow).copied().collect();
-    let scoped: BTreeMap<Digest, Digest> =
-        local_only.iter().map(|k| (slip_model::migrate::local_unit_key(k, &k_h), *k)).collect();
+    let scoped: BTreeMap<Digest, Digest> = pinned
+        .iter()
+        .flat_map(|file| local_only.iter().map(move |k| (local_unit_key(k, file), *k)))
+        .collect();
     let mut only_rebuilt: Vec<String> =
         kept_rb.difference(&kept_ow).map(|k| name(&names_rb, k)).collect();
     only_rebuilt.sort();
@@ -822,20 +821,14 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
     // Fix round 3 (design 254r2 §3, T-B1): the matrix's other placements. Nested,
     // unnamed and linkage-specification placements are
     // `own_g_rebuilt_root_kept_differential_variants`; these are the rest, each with
-    // exactly the named differences of the direct placement (in the included file
-    // without the TU-local unnamed constructs, see `kept_matrix_more_placements`; an
-    // explicit instantiation writes only its template's unit: no difference).
+    // exactly the named differences of the direct placement (an explicit instantiation
+    // writes only its template's unit: no difference).
     let want = |p: &str| -> Differential {
         let q = if p == "macro_nested" { "legacy::inner" } else { "legacy" };
         match p {
             "instantiation" => Differential {
                 only_rebuilt: vec![],
                 only_owned: BTreeSet::new(),
-                local_only_rebuilt: vec![],
-            },
-            "included" => Differential {
-                only_rebuilt: vec![format!("{q}::KE"), format!("{q}::ka"), format!("{q}::kb")],
-                only_owned: names(&["legacy::kc()"]),
                 local_only_rebuilt: vec![],
             },
             _ => Differential {
@@ -1438,8 +1431,9 @@ fn own_g_two_component_from_mixed_qualifier_stays_s1g() {
 /// - Pass 3a's `#include` site (the union in a file included inside the opening) and
 ///   Pass 3b's foreign site (the union's two ends in different files, MF-G1: recorded
 ///   at its home in `x.h`): the unit's id is scoped by another file than the opening's,
-///   so the extract fails closed (`unnamed_scope`, design 232r §3.1, pre-existing).
-///   Without the object's unit nothing is recorded there and the extract would go on.
+///   and the unit carries that file (`spec/landed/migrate/WP-988.md`; the extract failed
+///   closed before, `unnamed_scope`). It is exported to `local_kept` with that file.
+///   Without the object's unit nothing is recorded there.
 /// - Pass 3a's direct site with the union's members in an included file (both ends in
 ///   `x.h`): the object stays by policy, is extracted as one TU-local unnamed unit, and
 ///   is exported to `local_kept`, never to `kept`; the image is checked (`run`).
@@ -1459,17 +1453,17 @@ fn own_g_anon_union_object_unit_at_include_and_foreign_sites() {
         ("u_open.inc", "static union {\n".to_owned()),
         ("u_close.inc", "};\n".to_owned()),
     ];
-    for (tag, mut files) in [("include", include), ("foreign", foreign)] {
+    for (tag, scope, mut files) in
+        [("include", "u.inc", include), ("foreign", "u_open.inc", foreign)]
+    {
         files.push(("m.cpp", m.to_owned()));
         let refs: Vec<(&str, &str)> =
             files.iter().map(|(rel, text)| (*rel, text.as_str())).collect();
-        let (_tree, _scratch, err) =
-            Fixture::try_build(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"))
-                .err()
-                .unwrap_or_else(|| {
-                    panic!("{tag}: a TU-local unnamed unit of another file fails closed")
-                });
-        assert!(err.contains("unnamed_scope"), "{tag}: {err}");
+        let r = run(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"), "stay legacy::au\n");
+        assert!(r.stays("legacy::au"), "{tag}: {}", r.summary());
+        assert_eq!(foreign_scopes(&r.fx), [scope], "{tag}");
+        let local = &r.out.stay_set.local_kept;
+        assert!(local.iter().any(|lr| lr.file.ends_with(scope.as_bytes())), "{tag}: {local:?}");
     }
 
     let x = format!(
@@ -1875,19 +1869,13 @@ fn kept_matrix_more_placements() -> Vec<(&'static str, (Done, Done, Differential
         )
     };
     let mut out = Vec::new();
-    // In a file included inside the opening, without `c12`'s TU-local unnamed units (the
-    // `static` anonymous union, the unnamed namespace): the owned twin of those fails
-    // closed (`unnamed_scope`, design 232r §3.1: a TU-local unit of an opening whose id
-    // is scoped by the included file), so they have no reference to compare with here;
-    // the rebuilt root with the whole `c12` body is rendered and verified below.
-    let body = C12_BODY.replace("static union { int kau; };\n", "").replace(
-        "namespace { union { int kau2; }; int kl; using namespace ::other; using ::other::o; }\n",
-        "",
-    );
+    // In a file included inside the opening: the whole body. Its TU-local unnamed units
+    // (the `static` anonymous union, the unnamed namespace) were left out while the owned
+    // twin failed closed on them (`unnamed_scope`); each now carries the included file.
     let k = "#pragma once\nnamespace other { int o; }\nnamespace legacy {\n#include \"{D}body.inc\"\n}\n";
     out.push((
         "included",
-        differential_with("own_g_fr3_c12_inc", k, &[("body.inc", body.as_str())], &ke_only),
+        differential_with("own_g_fr3_c12_inc", k, &[("body.inc", C12_BODY)], &ke_only),
     ));
     let files = [
         (
