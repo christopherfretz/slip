@@ -1765,6 +1765,16 @@ impl Judged<'_> {
         json_obj(fields)
     }
 
+    /// How many uses `item` has, and where the first of them are.
+    fn uses(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(&'static str, Value)> {
+        if item.uses.is_empty() {
+            return Vec::new();
+        }
+        let first = item.uses.iter().take(NAMED);
+        let first = first.map(|at| place(Some(at), None, &self.root, texts)).collect();
+        vec![("uses", json_u64(item.uses.len() as u64)), ("used_at", Value::Array(first))]
+    }
+
     /// The item, and what can be done about it.
     fn item(
         &self,
@@ -1848,12 +1858,7 @@ impl Judged<'_> {
         fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
         fields.extend(self.opened(item));
-        if !item.uses.is_empty() {
-            let first = item.uses.iter().take(NAMED);
-            let first = first.map(|at| place(Some(at), None, &self.root, texts)).collect();
-            fields.push(("uses", json_u64(item.uses.len() as u64)));
-            fields.push(("used_at", Value::Array(first)));
-        }
+        fields.extend(self.uses(item, texts));
         fields.extend(item.row.symbol_fields());
         fields.push(if bucket {
             ("causes", Value::Str(NOT_APART.into()))
