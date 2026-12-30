@@ -294,3 +294,19 @@ fn a_mover_in_a_name_for_its_tag_is_no_culprit() {
     assert!(got.whole);
     assert_eq!(got.rows, [said(&["legacy::Tag"]), said(&["legacy::Tagged"])]);
 }
+
+/// §2: a mover that the front end does not let move alone, and that is in no name, is
+/// left out of the move of the others.
+#[test]
+fn a_mover_that_cannot_move_and_is_in_no_name_is_left_out() {
+    let source = "namespace acme { struct Clash { int there; }; }
+    namespace legacy {
+        struct Clash {}; struct Tag {}; struct A {};
+        void take(Tag);
+    }";
+    let movers = ["legacy::Clash", "legacy::Tag", "legacy::A"];
+    let got = ask("left-out", source, &movers, &["legacy::take"]);
+    assert!(!got.whole);
+    assert_eq!(got.rows, [said(&["legacy::Tag"])]);
+    assert_eq!(got.plans, 5, "the whole move, the others twice, Clash and Tag");
+}
