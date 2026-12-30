@@ -8,7 +8,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const ENGINE: &[&str] =
+pub(super) const ENGINE: &[&str] =
     &["--closed-world", "--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
 /// Only the friend line declares the function. It has C linkage and is used, so its class
@@ -29,25 +29,32 @@ const PLACED: &str = "namespace legacy::proj {\n\
     int main() { return legacy::proj::run(); }\n";
 /// The elaborated type declares `legacy::Y` in a class body outside the namespace, and
 /// the extract refuses the whole file (`wp652_placed_class`).
-const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
+pub(super) const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
     struct legacy::A::N { struct Y *p; int k; };\n\
     namespace legacy { inline int f() { A::N n{}; return n.p ? 1 : 4; } }\n\
     int g() { return legacy::f(); }\n";
 /// Nothing speaks against it.
-const FINE: &str = "namespace legacy { int one() { return 1; } int two() { return one() + 1; } }\n";
+pub(super) const FINE: &str =
+    "namespace legacy { int one() { return 1; } int two() { return one() + 1; } }\n";
 /// Refused for a reason of its own: the destination has the class.
-const TAKEN: &str = "namespace acme { struct T { int v; }; }\n\
+pub(super) const TAKEN: &str = "namespace acme { struct T { int v; }; }\n\
     namespace legacy { struct T {}; T t; }\n";
 const MAIN: &str = "int main() { return 0; }\n";
 
-struct Ran {
-    root: case_scratch::Scratch,
-    code: i32,
-    said: String,
-    summary: Value,
+pub(super) struct Ran {
+    pub root: case_scratch::Scratch,
+    pub code: i32,
+    pub said: String,
+    pub summary: Value,
 }
 
-fn run(name: &str, standard: &str, policy: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
+pub(super) fn run(
+    name: &str,
+    standard: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    more: &[&str],
+) -> Ran {
     run_after(name, standard, policy, files, more, |_| ())
 }
 
@@ -78,17 +85,17 @@ fn run_after(
 }
 
 impl Ran {
-    fn stop(&self) -> &str {
+    pub fn stop(&self) -> &str {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
-    fn list(&self) -> Value {
+    pub fn list(&self) -> Value {
         let text = fs::read(self.root.join("rounds/conflicts.json"));
         json::parse(&text.unwrap_or_else(|_| panic!("no list: {}", self.said))).unwrap()
     }
 
     /// Exit 1 with the list, `n` units without a plan, and no output file.
-    fn writes_nothing(&self, n: u64) -> Value {
+    pub fn writes_nothing(&self, n: u64) -> Value {
         assert_eq!((self.code, self.stop()), (1, "conflicts"), "{}", self.said);
         let first =
             format!("plan gaps {n}: nothing can be published: {n} unit(s) could not be planned\n");
@@ -143,11 +150,11 @@ fn is_unplaced(gap: &Value) {
     assert!(get_field(gap, "file_readers").is_none(), "{gap:?}");
 }
 
-fn count(list: &Value, what: &str) -> u64 {
+pub(super) fn count(list: &Value, what: &str) -> u64 {
     get_u64(get_field(list, "readers").unwrap(), what).unwrap()
 }
 
-fn file(item: &Value) -> &str {
+pub(super) fn file(item: &Value) -> &str {
     get_str(get_field(item, "place").unwrap(), "file").unwrap().rsplit('/').next().unwrap()
 }
 

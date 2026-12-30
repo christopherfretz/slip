@@ -693,6 +693,9 @@ pub struct WorkerArgs {
     /// `--start-up-census`: every map job writes what its unit starts to
     /// this directory, and nothing else (`spec/landed/exec/WP-651.md`).
     pub start_up_census: Option<PathBuf>,
+    /// `--migrate-reread`: every map job reads the definition sets of its reader
+    /// again, as this directory asks (`spec/landed/migrate/WP-1008.md`).
+    pub migrate_reread: Option<PathBuf>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -2126,6 +2129,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--closed-world-declared",
             "--rename-request",
             "--start-up-census",
+            "--migrate-reread",
             "--symbols-from",
             "--symbols-to",
             "--symbols-compilers",
@@ -2194,6 +2198,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
     }
+    let migrate_reread = values.one("--migrate-reread").map(PathBuf::from);
+    if migrate_reread.is_some() && (survey_from.is_none() || migrate_basis.is_some()) {
+        return usage("`--migrate-reread` requires the rule and no migration plan");
+    }
     let survey_cover_records = values.flag("--survey-cover-records");
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
@@ -2227,6 +2235,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             true => SpellingQuery::Ask,
         },
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
+        migrate_reread,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

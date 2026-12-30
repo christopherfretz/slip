@@ -92,6 +92,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         rule: rule.clone(),
         files: files_id,
         cover_records: false,
+        closed_world: false,
         tool: survey_key::require_running_image("migrate survey")?,
     };
     let (expected, _) = round0_shards(&store, &key, &selected, &a.run, err)?;
@@ -249,6 +250,9 @@ pub(crate) fn run_survey_pool(
     // Cover records attest the unchanged source and live in the round-zero shard.
     if key.cover_records && sites.is_none() {
         worker.args.push("--survey-cover-records".into());
+    }
+    if key.closed_world {
+        worker.args.push("--closed-world-declared".into());
     }
     if let Some(sites) = sites {
         worker.args.push("--migrate-sites-dir".into());

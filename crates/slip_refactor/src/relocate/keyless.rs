@@ -1649,6 +1649,7 @@ mod tests {
                 let facts = super::super::holds::collect(
                     unit,
                     &rule,
+                    false,
                     &mut keys,
                     &mut ns_cache,
                     &mut file_cache,
