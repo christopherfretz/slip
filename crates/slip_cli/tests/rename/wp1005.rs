@@ -432,6 +432,11 @@ fn wp1005_what_no_batch_may_have() {
             "line 2: the new name `Beta` is the last part of `m::Beta`, which line 1 renames",
         ),
         ("kind", "\nrename n names namespace\n", "line 2: `rename` of a `namespace`: the kind is"),
+        (
+            "kind-later",
+            "rename n::Alpha First class\nrename n names namespace\n",
+            "line 2: `rename` of a `namespace`: the kind is",
+        ),
         ("other", "rename n::Alpha First class\nmoves n::Beta\n", "line 2: `moves`: not `rename "),
         ("words", "rename n::Alpha\n", "line 1: `rename` needs"),
         ("keyword", "# one\nrename n::Alpha while class\n", "line 2: "),
@@ -665,4 +670,215 @@ fn wp1005_a_choice_that_only_both_change() {
     for line in ends(&out) {
         assert!(line.ends_with("refused in 1: mismatch"), "{out:?}");
     }
+}
+
+/// A dependent call of `n::S::probe`, a declared token when that is renamed.
+const TOKEN: &str = "#include \"s.h\"\ntemplate <class T> int use(const T &t) { return t.probe(); }\n\
+    int g() { return use(n::S{}); }\n";
+
+const PROBE_AND_OTHER: [Line<'_>; 2] =
+    [("n::S::probe", "sample", "function"), ("n::other", "extra", "function")];
+
+// A single run has the rule for fresh names for no reader when its rename has
+// a declared token anywhere. So the batch has it for no reader of that rename:
+// `u.cpp` does not read the token's file.
+#[test]
+fn wp1005_a_declared_token_in_another_reader_refuses_as_one_after_the_other() {
+    let header = "#pragma once\nnamespace n { struct S { int probe() const { return 3; } }; \
+        inline int other(int x) { return x; } }\n";
+    let main = format!(
+        "{COMPARE}#include \"s.h\"\nint g();\n\
+         int main() {{ return n::S{{}}.probe() * 10 + g() + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "token-elsewhere",
+        files: &[("src/s.h", header), ("src/t.cpp", TOKEN), ("src/u.cpp", &main)],
+        units: &["src/t.cpp", "src/u.cpp"],
+        lines: &PROBE_AND_OTHER,
+        ..Case::default()
+    };
+    let alone = case.one(&case.tree("one"), case.lines[0]);
+    assert_eq!(alone.code(), Some(1), "{alone:?}");
+    let out = case.refused(1);
+    assert!(out.has_line("  records fails: the rename has a declared token: sample"), "{out:?}");
+}
+
+// The other reader does not have the token's entity: the rename has no part in
+// it, and the other line is judged there by the rule for fresh names.
+#[test]
+fn wp1005_a_declared_token_of_an_entity_that_the_other_reader_does_not_have() {
+    let entity = "#pragma once\nnamespace n { struct S { int probe() const { return 3; } }; }\n";
+    let other = "#pragma once\nnamespace n { inline int other(int x) { return x; } }\n";
+    let main = format!(
+        "{COMPARE}#include \"other.h\"\nint g();\nint main() {{ return g() + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "token-no-entity",
+        files: &[
+            ("src/s.h", entity),
+            ("src/other.h", other),
+            ("src/t.cpp", TOKEN),
+            ("src/u.cpp", &main),
+        ],
+        units: &["src/t.cpp", "src/u.cpp"],
+        lines: &PROBE_AND_OTHER,
+        ..Case::default()
+    };
+    let (t, out) = case.as_the_sequence();
+    let report = super::wp957::report(&t);
+    let rows = report.get("fresh_name").and_then(|r| r.as_array()).unwrap();
+    assert_eq!(rows.len(), 1, "the rule is asked of the other line alone: {out:?}");
+}
+
+// The token is in a group that the other reader skips.
+#[test]
+fn wp1005_a_declared_token_in_a_skipped_group_refuses() {
+    let header = "#pragma once\nnamespace n { struct S { int probe() const { return 3; } }; \
+        inline int other(int x) { return x; } }\n\
+        #ifdef USE\ntemplate <class T> int use(const T &t) { return t.probe(); }\n#endif\n";
+    let token = "#define USE\n#include \"s.h\"\nint g() { return use(n::S{}); }\n";
+    let main = format!(
+        "{COMPARE}#include \"s.h\"\nint g();\n\
+         int main() {{ return n::S{{}}.probe() * 10 + g() + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "token-skipped",
+        files: &[("src/s.h", header), ("src/t.cpp", token), ("src/u.cpp", &main)],
+        units: &["src/t.cpp", "src/u.cpp"],
+        lines: &PROBE_AND_OTHER,
+        ..Case::default()
+    };
+    let out = case.refused(1);
+    assert!(out.has_line("  records fails: the rename has a declared token: sample"), "{out:?}");
+}
+
+// A virtual function and its override are entities of two scopes.
+#[test]
+fn wp1005_an_override_set_of_several_scopes_refuses() {
+    let text = format!(
+        "{COMPARE}namespace n {{\n\
+         struct B {{ virtual int f() {{ return 1; }} virtual ~B() = default; }};\n\
+         struct D : B {{ int f() override {{ return 2; }} }};\n\
+         inline int other(int x) {{ return x; }}\n}}\n\
+         int call(n::B &b) {{ return b.f(); }}\n\
+         int main() {{ n::D d; return call(d) * 10 + n::other(1); }}\n"
+    );
+    let case = Case {
+        name: "override",
+        files: &[("src/a.cpp", &text)],
+        units: ONE,
+        lines: &[("n::B::f", "g", "function"), ("n::other", "extra", "function")],
+        ..Case::default()
+    };
+    let out = case.refused(1);
+    let why = "  records fails: the rename is of entities of several scopes: g";
+    assert!(out.has_line(why), "{out:?}");
+}
+
+#[test]
+fn wp1005_a_place_left_of_the_second_line_is_counted() {
+    let text = "#define DROP(x) 0\n\
+        namespace n { inline int alpha() { return 1; } inline int beta() { return 2; } }\n\
+        int main() { return n::alpha() + n::beta() + DROP(n::beta()); }\n";
+    let case = Case {
+        name: "left",
+        files: &[("src/a.cpp", text)],
+        units: ONE,
+        lines: &[("n::alpha", "first", "function"), ("n::beta", "snd", "function")],
+        ..Case::default()
+    };
+    let t = case.tree("batch");
+    let out = case.batch(&t);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(out.value("state"), Some("verified_with_residue"), "{out:?}");
+    let places = [
+        "line 2: renamed 2 places; 0 written unjudged; 0 left",
+        "line 3: renamed 2 places; 0 written unjudged; 1 left",
+    ];
+    assert_eq!(starting(&out, "line "), places, "{out:?}");
+}
+
+/// `CHECK(x)` drops its argument in the build that is judged.
+const CHECK: &str = "#ifdef TRACE\n#define CHECK(x) (x)\n#else\n#define CHECK(x) 0\n#endif\n";
+
+// `--write-unjudged`: no build says whether the `size` of a dropped argument
+// is the one of `a` or of `b`. It is left, in both orders of the lines.
+#[test]
+fn wp1005_unjudged_places_of_a_shared_old_name_do_not_follow_the_order_of_lines() {
+    let text = format!(
+        "{CHECK}namespace a {{ inline int size(int x) {{ return x; }} }}\n\
+         namespace b {{ inline int size(int x) {{ return 2 * x; }} }}\n\
+         int main() {{ return a::size(1) + b::size(2) + CHECK(b::size(3)); }}\n"
+    );
+    let a: Line<'_> = ("a::size", "length", "function");
+    let b: Line<'_> = ("b::size", "extent", "function");
+    let written = |name: &str, lines: &[Line<'_>]| {
+        let case = Case {
+            name,
+            files: &[("src/a.cpp", &text)],
+            units: ONE,
+            lines,
+            more: &["--write-unjudged"],
+        };
+        let t = case.tree("batch");
+        let out = case.batch(&t);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        let places = [
+            "line 2: renamed 2 places; 0 written unjudged; 1 left",
+            "line 3: renamed 2 places; 0 written unjudged; 1 left",
+        ];
+        assert_eq!(starting(&out, "line "), places, "{out:?}");
+        t.read("src/a.cpp")
+    };
+    let (ab, ba) = (written("unjudged-ab", &[a, b]), written("unjudged-ba", &[b, a]));
+    assert_eq!(ab, ba);
+    assert!(ab.contains("a::length(1) + b::extent(2) + CHECK(b::size(3))"), "{ab}");
+}
+
+// A line whose old last name no other line has writes its unjudged places, as
+// it does alone, also beside two lines that share one.
+#[test]
+fn wp1005_unjudged_places_of_a_name_of_its_own_are_written() {
+    let text = format!(
+        "{CHECK}namespace a {{ inline int alpha(int x) {{ return x; }} }}\n\
+         namespace b {{ inline int beta(int x) {{ return 2 * x; }} }}\n\
+         int main() {{ return a::alpha(1) + b::beta(2) + CHECK(b::beta(3)) + CHECK(a::alpha(4)); }}\n"
+    );
+    let case = Case {
+        name: "unjudged-own",
+        files: &[("src/a.cpp", &text)],
+        units: ONE,
+        lines: &[("a::alpha", "first", "function"), ("b::beta", "snd", "function")],
+        more: &["--write-unjudged"],
+    };
+    let (t, out) = case.as_the_sequence();
+    let want = "a::first(1) + b::snd(2) + CHECK(b::snd(3)) + CHECK(a::first(4))";
+    assert!(t.read("src/a.cpp").contains(want), "{out:?}");
+    let places = [
+        "line 2: renamed 2 places; 1 written unjudged; 0 left",
+        "line 3: renamed 2 places; 1 written unjudged; 0 left",
+    ];
+    assert_eq!(starting(&out, "line "), places, "{out:?}");
+
+    let text = format!(
+        "{CHECK}namespace a {{ inline int size(int x) {{ return x; }} inline int own() {{ return 5; }} }}\n\
+         namespace b {{ inline int size(int x) {{ return 2 * x; }} }}\n\
+         int main() {{ return a::size(1) + b::size(2) + a::own() + CHECK(b::size(3)) + CHECK(a::own()); }}\n"
+    );
+    let case = Case {
+        name: "unjudged-beside",
+        files: &[("src/a.cpp", &text)],
+        units: ONE,
+        lines: &[
+            ("a::size", "length", "function"),
+            ("a::own", "mine", "function"),
+            ("b::size", "extent", "function"),
+        ],
+        more: &["--write-unjudged"],
+    };
+    let t = case.tree("batch");
+    let out = case.batch(&t);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let want = "a::length(1) + b::extent(2) + a::mine() + CHECK(b::size(3)) + CHECK(a::mine())";
+    assert!(t.read("src/a.cpp").contains(want), "{out:?}");
 }
