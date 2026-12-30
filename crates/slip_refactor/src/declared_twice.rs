@@ -29,6 +29,16 @@ fn scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
         .then(|| ast.primary_context(at))
 }
 
+/// The same for the scope that has the name of `d`: an enumerator of an unscoped
+/// enumeration has its name in the scope around that too.
+fn scope_of_name(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.decls.get(d).kind() != DeclKind::EnumConstant {
+        return scope(ast, d);
+    }
+    let of = ast.decls.get(d).ctx()?;
+    if ast.is_scoped_enum(of) { None } else { scope(ast, of) }
+}
+
 /// Where the name of `d` is written, and where the expansion that wrote it is.
 fn places(unit: &Unit<'_>, d: DeclId) -> Option<(Place, Place)> {
     let (sm, loc) = (unit.sm(), unit.ast().decls.get(d).loc());
@@ -39,9 +49,21 @@ fn places(unit: &Unit<'_>, d: DeclId) -> Option<(Place, Place)> {
     Some((place(sm.spelling_loc(loc))?, place(sm.expansion_loc(loc))?))
 }
 
+/// What declares one name of one scope.
+#[derive(Default)]
+struct OfName {
+    /// The front end refused one of `all`.
+    refused: bool,
+    all: Vec<DeclId>,
+    enumerators: Vec<DeclId>,
+    /// Each opening of a namespace.
+    openings: Vec<DeclId>,
+}
+
 /// The declarations of a scope that declares one name more than once, where the
-/// front end refused one of them. None if the walk fails: this is evidence for a
-/// report, and no shard and no verdict may depend on it.
+/// front end refused one of them, or where one of them is a namespace and another is
+/// not (WP-997): it marks no namespace that it refused. None if the walk fails: this is
+/// evidence for a report, and no shard and no verdict may depend on it.
 pub fn rows(unit: &Unit<'_>, subject: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<Declared> {
     let walk = || with_input(unit, subject, |input| collect(unit, input));
     catch_unwind(AssertUnwindSafe(walk)).ok().and_then(Result::ok).unwrap_or_default()
@@ -49,22 +71,34 @@ pub fn rows(unit: &Unit<'_>, subject: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<Declared
 
 fn collect(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Declared> {
     let ast = unit.ast();
-    let mut named = HashMap::<_, (bool, Vec<_>)>::new();
+    let mut named = HashMap::<_, OfName>::new();
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
-        if node.name().is_empty() || !node.loc().is_valid() || node.kind() == DeclKind::Namespace {
+        if node.name().is_empty() || !node.loc().is_valid() {
             continue;
         }
-        if let Some(scope) = scope(ast, d) {
-            let (refused, all) = named.entry((scope, node.name())).or_default();
-            *refused |= node.has(DeclFlags::INVALID);
-            all.push(d);
+        let Some(scope) = scope_of_name(ast, d) else { continue };
+        let of = named.entry((scope, node.name())).or_default();
+        match node.kind() {
+            DeclKind::Namespace => of.openings.push(d),
+            DeclKind::EnumConstant => of.enumerators.push(d),
+            _ => {
+                of.refused |= node.has(DeclFlags::INVALID);
+                of.all.push(d);
+            }
         }
     }
     let mut keys = Keys::new(input);
     let mut out = Vec::new();
-    let several = named.into_values().filter(|(refused, all)| *refused && all.len() > 1);
-    for d in several.flat_map(|(_, all)| all) {
+    let of_name = |mut of: OfName| {
+        if !of.openings.is_empty() && !(of.all.is_empty() && of.enumerators.is_empty()) {
+            of.all.append(&mut of.enumerators);
+            of.all.append(&mut of.openings);
+            return of.all;
+        }
+        if of.refused && of.all.len() > 1 { of.all } else { Vec::new() }
+    };
+    for d in named.into_values().flat_map(of_name) {
         let Ok(key) = keys.key(d) else { continue };
         let Some((written, expanded)) = places(unit, d) else { continue };
         let name = slip_digest::display_name(ast, keys.entity(d));
@@ -93,6 +127,13 @@ pub fn collide(rows: &[Declared]) -> bool {
     rows.iter().any(|row| !keys.insert(row.key))
 }
 
+/// Whether one of `rows` is a namespace and another is not. Two such declarations of one
+/// name have two keys.
+pub fn beside_namespace(rows: &[Declared]) -> bool {
+    let is = |row: &Declared| row.kind == KeyKind::Namespace;
+    rows.iter().any(is) && !rows.iter().all(is)
+}
+
 /// What moves, and how.
 #[derive(Debug)]
 pub struct Move<'a> {
@@ -103,13 +144,22 @@ pub struct Move<'a> {
     pub stays: &'a [Digest],
 }
 
-/// The declarations of the source at `wanted`, each with its kind and what the
+/// The declarations of the source that are asked for.
+#[derive(Debug)]
+pub struct Wanted {
+    pub places: BTreeSet<(Place, Place)>,
+    /// Each namespace that the move gives one of these keys, wherever it is opened: an
+    /// opening that an edit wrote is at no place of the source (WP-997).
+    pub namespaces: BTreeSet<Digest>,
+}
+
+/// The declarations of the source that are `wanted`, each with its kind and what the
 /// move makes of it. The keys are those by which verify compares two images,
 /// with the rule the other way round. None if the walk fails, as in [`rows`].
 pub fn ruled(
     unit: &Unit<'_>,
     subject: &dyn Fn(&[u8]) -> Vec<u8>,
-    wanted: &BTreeSet<(Place, Place)>,
+    wanted: &Wanted,
     of: &Move<'_>,
 ) -> Vec<((Place, Place), KeyKind, Ruled)> {
     let walk = || with_input(unit, subject, |input| of_source(unit, input, wanted, of));
@@ -119,7 +169,7 @@ pub fn ruled(
 fn of_source(
     unit: &Unit<'_>,
     input: &Input<'_>,
-    wanted: &BTreeSet<(Place, Place)>,
+    wanted: &Wanted,
     of: &Move<'_>,
 ) -> Vec<((Place, Place), KeyKind, Ruled)> {
     let ast = unit.ast();
@@ -131,11 +181,22 @@ fn of_source(
     let mut out = Vec::new();
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
-        if node.name().is_empty() || !node.loc().is_valid() || scope(ast, d).is_none() {
+        if node.name().is_empty() || !node.loc().is_valid() || scope_of_name(ast, d).is_none() {
             continue;
         }
-        let Some(at) = places(unit, d).filter(|at| wanted.contains(at)) else { continue };
-        if let (Ok(key), Ok(unit)) = (moved.key(d), own.unit_id(d)) {
+        let Some(at) = places(unit, d) else { continue };
+        let space = node.kind() == DeclKind::Namespace && !wanted.namespaces.is_empty();
+        if !space && !wanted.places.contains(&at) {
+            continue;
+        }
+        let Ok(unit) = own.unit_id(d) else { continue };
+        // Of a namespace that stays in part, what moves has the other key.
+        let of_space = space.then(|| moved.mapped_namespace(d)).flatten();
+        if let Some(key) = of_space.filter(|key| wanted.namespaces.contains(key)) {
+            out.push((at, KeyKind::Namespace, Ruled { unit, key }));
+        } else if let Ok(key) = moved.key(d)
+            && wanted.places.contains(&at)
+        {
             out.push((at, key.kind, Ruled { unit, key: key.id() }));
         }
     }

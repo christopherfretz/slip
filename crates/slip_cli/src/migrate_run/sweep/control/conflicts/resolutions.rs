@@ -43,6 +43,8 @@ pub(super) struct Side {
     /// One of the two that compete for the name. Only such an entity has a rename.
     pub rival: bool,
     pub owned: bool,
+    /// A namespace without a unit: no line of the steps file binds one.
+    pub empty: bool,
 }
 
 /// What the rules read of an item.
@@ -248,6 +250,31 @@ pub(super) struct Rules<'a> {
 }
 
 impl Rules<'_> {
+    /// WP-997. A moving namespace stays if all that is in it does. No command renames one.
+    fn of_namespace(side: &Side) -> Vec<Resolution> {
+        let line = side.label.as_ref().map(|name| format!("stay {name}::*"));
+        let reads = |line: &String| {
+            Policy::parse(line).is_ok_and(
+                |read| matches!(&read.entries[..], [entry] if entry.to_string() == *line),
+            )
+        };
+        let line = line.filter(|line| !side.empty && reads(line));
+        let name = side.label.clone().unwrap_or_else(|| side.key.to_string());
+        let stay = line.map(|line| Resolution {
+            step: "stay",
+            line: Some(line),
+            effect: format!("{name} does not move"),
+            of: Some(name),
+            ..Resolution::default()
+        });
+        let by_hand = Resolution {
+            step: "rename",
+            effect: "rename the namespace in the source by hand, then run again".into(),
+            ..Resolution::default()
+        };
+        stay.into_iter().chain([by_hand]).collect()
+    }
+
     fn stay(&self, side: &Side) -> Resolution {
         // The label if the policy reads it back as it is, else the key.
         let label = || {
@@ -308,8 +335,20 @@ impl Rules<'_> {
         }
         let movers = || cause.sides.iter().filter(|side| side.moves);
         let others = cause.sides.iter().filter(|side| !side.moves);
-        let stays: Vec<_> = movers().map(|side| self.stay(side)).collect();
-        let renames: Vec<_> = movers().chain(others).filter_map(|side| self.rename(side)).collect();
+        let stays = movers().flat_map(|side| match side.kind {
+            Some(KeyKind::Namespace) => Self::of_namespace(side),
+            _ => vec![self.stay(side)],
+        });
+        let mut stays: Vec<_> = stays.collect();
+        let mut renames: Vec<_> =
+            movers().chain(others).filter_map(|side| self.rename(side)).collect();
+        if movers().any(|side| side.kind == Some(KeyKind::Namespace)) {
+            // First what the steps file can do, last what is done by hand.
+            let by_hand = stays.pop();
+            stays.append(&mut renames);
+            stays.extend(by_hand);
+            return stays;
+        }
         if cause.class.starts_with("collision/") {
             // A rename that the tool cannot do yet comes after what it can.
             let (last, first): (Vec<_>, _) = renames.into_iter().partition(|r| r.needs.is_some());

@@ -269,6 +269,20 @@ impl<'a> Keys<'a> {
         self.key_id_raw(e)
     }
 
+    /// The key id that a rule gives namespace `ns` for those of its members that it
+    /// maps (`spec/landed/migrate/WP-997.md`). It differs from [`Keys::key_id`] if some
+    /// of `ns` stays. None for what is no namespace, or has no such key.
+    pub fn mapped_namespace(&mut self, ns: DeclId) -> Option<Digest> {
+        let ns = self.w.entity(ns);
+        if self.w.ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return None;
+        }
+        match self.w.key_of_mapped(ns) {
+            crate::keys::KeyRes::Key { id, cause: None, .. } => Some(id),
+            _ => None,
+        }
+    }
+
     /// The key id of a content-keyed unit `e` (`Role::Content`, digest §3.3:
     /// a using-directive, `static_assert`, file-scope `asm`, etc.) whose
     /// bytes stay unchanged in place (WP-232, `spec/verify.md` §9.2).

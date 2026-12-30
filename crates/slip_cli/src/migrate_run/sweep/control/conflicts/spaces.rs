@@ -1,0 +1,118 @@
+//! WP-997. A namespace that lands beside another entity of its name
+//! (`spec/landed/migrate/WP-997.md`). The front end names both in one error. A namespace
+//! is no unit of the plan, so what the list says of one is from the survey's openings.
+use super::*;
+use slip_model::keys::Parent;
+use slip_model::migrate::namespace_parent;
+
+/// A namespace that owned files open.
+#[derive(Debug, Default)]
+pub(in super::super) struct Space {
+    pub name: String,
+    /// Where each of its openings has its name, or starts if a macro writes that.
+    pub openings: BTreeSet<(Vec<u8>, u64)>,
+    /// The units that it has, at any depth.
+    pub units: BTreeSet<Digest>,
+}
+
+impl Space {
+    pub fn files(&self) -> usize {
+        self.openings.iter().map(|(path, _)| path).collect::<BTreeSet<_>>().len()
+    }
+}
+
+/// By the key of the namespace before the edits.
+pub(in super::super) type Spaces = BTreeMap<Digest, Space>;
+
+impl Judged<'_> {
+    /// Every named namespace that an owned file opens. It is read once, and only for a
+    /// reader with such an error.
+    fn read_spaces(&self) -> Spaces {
+        let files = &self.basis.request.1.ownership;
+        let mut all = BTreeMap::<Vec<Vec<u8>>, Space>::new();
+        let read = self.p.survey.each_opening(self.basis.store, |file, opening| {
+            let path = opening.namespace_path;
+            if path.iter().any(Vec::is_empty) || !files.is_owned(file) {
+                return;
+            }
+            // A member is one of each namespace around it.
+            for depth in 1..=path.len() {
+                let of = all.entry(path[..depth].to_vec()).or_default();
+                of.units.extend(opening.members.iter().map(|member| member.key));
+            }
+            let lo = opening.name.map_or(opening.open_offset, |(lo, _)| lo);
+            all.entry(path).or_default().openings.insert((file.to_vec(), lo));
+        });
+        // Without the facts nothing can be said of a namespace, and its error is a gap.
+        if read.is_err() {
+            return Spaces::new();
+        }
+        let named = all.into_iter().filter_map(|(path, mut space)| {
+            let Parent::Unit(key) = namespace_parent(&path) else { return None };
+            space.name = String::from_utf8_lossy(&path.join(&b"::"[..])).into_owned();
+            Some((key, space))
+        });
+        named.collect()
+    }
+
+    /// The moving namespace `key`, if an error of this list is of a namespace.
+    pub(super) fn space(&self, key: &Digest) -> Option<&Space> {
+        self.spaces.get()?.get(key)
+    }
+
+    /// A namespace and another entity of its name that one error names, of which one
+    /// moves. The error is of one of the two declarations: a use that is ambiguous
+    /// names both too, and only follows. As for one key, the rule has to give each the
+    /// key that it has in the image.
+    pub(super) fn beside_namespace(&self, about: &About) -> Option<Collision> {
+        let own = about.image.as_ref()?;
+        if !about.twice.iter().any(|row| row.written == *own) {
+            return None;
+        }
+        let is = |row: &&Declared| row.kind == KeyKind::Namespace;
+        // A using-declaration is one declaration, whatever it brings in.
+        let rows = about.twice.iter().filter(|row| row.kind != KeyKind::UsingShadow);
+        let (openings, others): (Vec<_>, Vec<_>) = rows.partition(is);
+        let (opening, other) = (*openings.first()?, *others.first()?);
+        let ruled = |row: &Declared| row.source.filter(|source| source.key == row.key);
+        let (space, unit) = (ruled(opening)?, ruled(other)?);
+        let before = |row: &Declared| {
+            let (path, offset) = &row.written;
+            (path.clone(), blame::before(self.image.0, path, *offset))
+        };
+        let met = |rows: &[&Declared]| {
+            let met = rows.iter().filter(|row| ruled(row).is_some()).map(|row| {
+                let read_only = !self.basis.request.1.ownership.is_owned(&row.expanded.0);
+                (row.key, Met { name: row.name.clone(), kind: Some(row.kind), read_only })
+            });
+            met.collect()
+        };
+        let at = |(path, lo): &(Vec<u8>, u64)| self.at(path, *lo);
+        if space.unit != space.key {
+            let of = self.spaces.get_or_init(|| self.read_spaces()).get(&space.unit)?;
+            // Something in it moves, or nothing is in it.
+            if !of.units.is_empty() && of.units.is_disjoint(self.image.1) {
+                return None;
+            }
+            // One place for all the readers, whichever opening each of them has first.
+            let first = of.openings.first()?;
+            let image = (*first == before(opening)).then(|| opening.written.clone());
+            return Some(Collision {
+                movers: BTreeSet::from([space.unit]),
+                met: met(&others),
+                at: at(first),
+                image,
+                other: Some(at(&before(other))),
+            });
+        }
+        // An enumerator moves with its enumeration.
+        let unit = self.p.survey.unit(unit.unit).filter(|unit| self.image.1.contains(unit))?;
+        Some(Collision {
+            movers: BTreeSet::from([unit]),
+            met: met(&[opening]),
+            at: at(&before(other)),
+            image: Some(other.written.clone()),
+            other: Some(at(&before(opening))),
+        })
+    }
+}
