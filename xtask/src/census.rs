@@ -915,6 +915,7 @@ mod tests {
             binding: None,
             rule_use: None,
             spellings: None,
+            spelling_answers: None,
             names: None,
             negatives: has_negatives.then(Vec::new),
             found: None,

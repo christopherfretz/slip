@@ -267,6 +267,12 @@ fn wp985_two_declarations_with_the_key_are_not_asked() {
 namespace b { int f(int); int g() { return «f»(1); } }\n";
     let answer = ask(text, "acme::f(int)");
     assert_eq!(answer, Answer::NotAsked(NotAsked::SeveralDeclarations));
+    // The walk that finds two entities with one key does not run on this one.
+    let text = format!("{text}int error = nothing;\n");
+    let asked = ask_with(&text, &["acme::f(int)"], &[], recording());
+    assert_eq!(asked.errors, 1);
+    let answers: Vec<_> = asked.refuted.iter().map(|of| &of.answer).collect();
+    assert_eq!(answers, [&Answer::NotAsked(NotAsked::SeveralDeclarations)]);
 }
 
 /// The key of a definition's candidates is of all of them, and of no declaration.

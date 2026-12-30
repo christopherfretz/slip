@@ -56,6 +56,7 @@ fn map_shard(observer: Digest) -> Shard {
         binding: None,
         rule_use: None,
         spellings: None,
+        spelling_answers: None,
         names: None,
         negatives: None,
         found: None,
