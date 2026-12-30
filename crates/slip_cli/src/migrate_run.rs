@@ -1310,7 +1310,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &rule,
                         &ownership,
                         &fold_out,
-                        &store,
                         // Placement surveys supply fold facts, not cover records.
                         // Cover the input to this pass, original or banked.
                         surveys.as_ref().unwrap_or(&strict_surveys),
@@ -1404,7 +1403,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 &rule,
                                 &ownership,
                                 &cumulative,
-                                &store,
                                 &strict_surveys,
                                 &stays.difference(&units).map(|&k| first(k)).collect(),
                                 &creations.keys(),
@@ -1710,7 +1708,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &offers,
                 &observed,
                 &proposals.dropped,
-                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                || build_declared(&rule, &ownership, &fold_out, &strict_surveys),
                 &mut judge_driver,
                 err,
             )?;
@@ -1974,7 +1972,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 edit_set_id,
                 &edit_set,
                 original,
-                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                || build_declared(&rule, &ownership, &fold_out, &strict_surveys),
                 &mut judge_driver,
                 err,
             )?;
@@ -2455,7 +2453,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &rule,
                         &ownership,
                         fold,
-                        &store,
                         &strict_surveys,
                         &sweep_pins,
                         &sweep_created,
@@ -4096,14 +4093,12 @@ fn build_declared(
     rule: &MigrateRule,
     ownership: &Ownership,
     fold_out: &FoldOutput,
-    store: &Store,
     survey: &KeyedShards<'_>,
 ) -> Result<Declared> {
     build_declared_with_repairs(
         rule,
         ownership,
         fold_out,
-        store,
         survey,
         &BTreeSet::new(),
         &BTreeSet::new(),
@@ -4114,7 +4109,6 @@ fn build_declared_with_repairs(
     rule: &MigrateRule,
     ownership: &Ownership,
     fold_out: &FoldOutput,
-    store: &Store,
     survey: &KeyedShards<'_>,
     repairs: &BTreeSet<Digest>,
     created: &BTreeSet<Digest>,
@@ -4154,7 +4148,7 @@ fn build_declared_with_repairs(
     let rules = RuleTable::new(vec![verify_rule.clone()])
         .map_err(|e| Failure::Input(format!("migrate run: declared rule: {e}")))?;
     let owners = &fold_out.member_owners;
-    let kept = crate::declare::cover_records::kept(store, survey, &stayers, owners, &rules)?;
+    let kept = crate::declare::cover_records::kept(survey, &stayers, owners, &rules)?;
     let decl =
         Declared::new(vec![verify_rule], Vec::new(), created.iter().copied().collect(), Vec::new())
             .and_then(|d| d.with_kept(kept))
