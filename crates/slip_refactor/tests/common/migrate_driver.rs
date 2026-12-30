@@ -1315,9 +1315,7 @@ fn collect_first_decl_positions(
         let Some((file, off)) = sm.offset_of(exp) else { continue };
         let abs = subject_path(file);
         let Some(rel) = strip_root(&abs, root_prefix) else { continue };
-        let k = if ast.in_anonymous_namespace(e)
-            || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
-        {
+        let k = if slip_digest::query::is_tu_local(ast, e) {
             local_unit_key(&raw, &abs)
         } else {
             raw
