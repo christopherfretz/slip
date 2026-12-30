@@ -1,5 +1,6 @@
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::definition_lookup::MergedEntity;
+use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 
 use super::*;
@@ -77,4 +78,62 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
         })
         .unwrap();
     told.unwrap();
+}
+
+/// What `sides` says of `a.cpp`, by name and kind: the namespaces that move, the
+/// entities that stay and the specializations that do. `m.h` alone is read-only.
+fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
+    let scratch = Scratch::in_test_root_or_temp(&format!("wp996-{tag}")).unwrap();
+    let files = [("m.h", macros.as_bytes()), ("a.cpp", main.as_bytes())];
+    let tree = Tree::new(&scratch, "case", &files).unwrap();
+    let observer = tree.observer("a.cpp", "gnu++23", &[]);
+    let mut options = ParseOptions::default();
+    options.decl_extents_only = true;
+    options.pp_record = true;
+    options.resolve_skipped_includes = true;
+    let of = |unit: &slip_kiln::Unit<'_>| {
+        let (ast, sm) = (unit.ast(), unit.sm());
+        let path = |f: FileId| sm.file_name(f).as_bytes().to_vec();
+        let input = Input { ast, sm, subject_path: &path, inclusions: unit.inclusions() };
+        let dependency = |f: FileId| sm.file_name(f).ends_with("m.h");
+        let mut keys = Keys::with_read_only(&input, ReadOnly::new(&dependency));
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let sides = sides(ast, &rule, &[], &mut keys).unwrap();
+        [sides.moved, sides.stays, sides.retained].map(|ids| {
+            let of =
+                |d| format!("{:?} {}", ast.decls.get(d).kind(), slip_digest::display_name(ast, d));
+            ids.into_iter().map(of).collect()
+        })
+    };
+    tree.parse(&observer, &options, of).unwrap().1.unwrap()
+}
+
+/// WP-996. A macro of a read-only header writes a template in a namespace that moves, and
+/// its text spells the name of the template's parameter. The template moves, and the
+/// parameter is on no list: its place is that of the template. So is a parameter of a
+/// declarator. What the macro names itself is an entity of the header and stays.
+#[test]
+fn wp996_a_unit_that_a_macro_writes_moves_with_its_parameters() {
+    let moved = vec!["Namespace legacy".to_owned()];
+    for (tag, text) in [
+        ("template", "template <class T> int N(T x) { return x; }"),
+        ("function", "int N(int x) { return x; }"),
+        ("class", "template <class T> struct N { T v; }; template <class T> N(T) -> N<T>;"),
+        ("value", "template <int V> int N() { return V; }"),
+        ("template-template", "template <template <class> class C> int N() { return 0; }"),
+        ("partial", "template <class T> int N = 1; template <class T> int N<T *> = 2;"),
+        ("pointer", "int (*N)(int x) = nullptr;"),
+        ("function-type", "typedef int N(int x);"),
+    ] {
+        let define = format!("#define DEFINE(N) {text}\n");
+        for body in ["namespace { DEFINE(unit) }", "DEFINE(unit)"] {
+            let main = format!("#include \"m.h\"\nnamespace legacy {{ {body} }}\n");
+            let expected = [moved.clone(), vec![], vec![]];
+            assert_eq!(told(tag, &define, &main), expected, "{tag}: {body}");
+        }
+    }
+    let spelled = "#define DEFINE() template <class T> int unit(T x) { return x; }\n";
+    let main = "#include \"m.h\"\nnamespace legacy { namespace { DEFINE() } }\n";
+    let stays = vec!["FunctionTemplate legacy::(anonymous namespace)::unit".to_owned()];
+    assert_eq!(told("spelled", spelled, main), [moved, stays, vec![]]);
 }

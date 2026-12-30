@@ -48,7 +48,7 @@ use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
-use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, one_new_name};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, OneName, one_new_name};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::MigrateRule;
@@ -76,6 +76,7 @@ use slip_verify::guards::{
 };
 use slip_verify::outcome;
 
+use crate::args::SpellingQuery;
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::skipped_includes::SkippedIncludes;
 use crate::symbols::Compilers;
@@ -106,12 +107,15 @@ pub struct Params {
     /// image has a lookup that is not whole for the move is `unverifiable`
     /// (`spec/verify.md` §5.2 step 2, WP-905).
     pub moved: Option<MigrateRule>,
+    /// The run is one of `slip rename` (`--rename-request`): its one rule may be
+    /// that of a namespace (`one_new_name`). A migration never says so.
+    pub rename_request: bool,
     /// Whether the front end digests what the source and the image of such a
     /// reader resolve to, and compares the two (section 59, WP-953).
     pub outcome_digest: bool,
     /// Whether the front end is asked, for each name that the image refutes, which
     /// spellings reach the wanted declaration (section 61, WP-985).
-    pub spelling_query: bool,
+    pub spelling_query: SpellingQuery,
     /// Whose symbols the shard gets, as the front end names them (section 57).
     pub symbols: Option<Arc<Compilers>>,
     /// The findings a verdict keeps.
@@ -350,7 +354,7 @@ impl VerifyWalk<'_> {
         if verdict.kind == VerdictKind::Mismatch
             && let Some(overlay) = overlay
         {
-            post.fresh_name = fresh_name(unit, self.params.declared.rules(), overlay, &post);
+            post.fresh_name = fresh_name(unit, self.params, overlay, &post);
         }
         Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
@@ -361,11 +365,12 @@ impl VerifyWalk<'_> {
 /// of the image say of the two names. By itself it accepts nothing.
 fn fresh_name(
     unit: &slip_kiln::Unit<'_>,
-    rules: &RuleTable,
+    params: &Params,
     overlay: &Overlay,
     post: &Post,
 ) -> Option<FreshName> {
-    let (was, now) = one_new_name(rules)?;
+    let OneName { was, now, namespace } =
+        one_new_name(params.declared.rules(), params.rename_request)?;
     let wrote = |path: &[u8], lo: u64, hi: u64| {
         overlay.find(path).is_some_and(|index| {
             overlay
@@ -378,7 +383,7 @@ fn fresh_name(
                 })
         })
     };
-    let rename = slip_kiln::fresh_name::Rename { was, now, wrote: &wrote };
+    let rename = slip_kiln::fresh_name::Rename { was, now, namespace, wrote: &wrote };
     let mut facts = slip_kiln::fresh_name::facts(unit, &rename);
     facts.keys = post.substitutions;
     let spellings = post.spellings.as_ref().map(|(s, _)| s);
@@ -458,7 +463,10 @@ fn compare_live(
     if let Some(reason) = guards {
         return unverifiable_now(post, &reason);
     }
-    let whole = params.moved.as_ref().map(|rule| image_lookups_are_whole(input.ast, rule));
+    // The declared world, not `closed_world`: a judge verifies with that one off.
+    let closed_world = params.skipped_includes.closed_world;
+    let whole = params.moved.as_ref();
+    let whole = whole.map(|rule| image_lookups_are_whole(input.ast, rule, closed_world));
     if let Some(Err(reason)) = whole {
         return unverifiable_now(post, &reason);
     }
@@ -934,6 +942,7 @@ pub(crate) fn post_walk_parse_options(declared: &Declared) -> ParseOptions<'stat
 /// Production [`ParseOptions`] for `overlay_walk` (WP-482).
 pub(crate) fn overlay_walk_parse_options<'a>(
     declared: &Declared,
+    rename_request: bool,
     loaded: &'a Loaded<'a>,
     edits: &[MarkableEdit],
 ) -> ParseOptions<'a> {
@@ -950,7 +959,8 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     options.pp_record |= !declared.rules().is_empty() || obligated;
     options.resolve_skipped_includes |= !declared.rules().is_empty();
     // Section 71 reads the names of the declarations too (WP-948).
-    options.decl_extents_only |= obligated || one_new_name(declared.rules()).is_some();
+    options.decl_extents_only |=
+        obligated || one_new_name(declared.rules(), rename_request).is_some();
     options
 }
 
@@ -1278,7 +1288,8 @@ fn overlay_walk(
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
         let obligated = l.overlay().obligation_count() != 0;
-        let mut options = overlay_walk_parse_options(&params.declared, l, &edits);
+        let mut options =
+            overlay_walk_parse_options(&params.declared, params.rename_request, l, &edits);
         if observation.is_some() {
             options.written = true;
             options.odr_uses = true;
@@ -1287,7 +1298,7 @@ fn overlay_walk(
         let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
         directive_recording(&mut options, ladder, Side::Post)?;
         outcome_digest::Sides::recording(walk.sides, &mut options);
-        spelling_query::recording(params.spelling_query, &mut options);
+        spelling_query::recording(params.spelling_query.asks(), &mut options);
         let mut asked: Option<spelling_query::Answers> = None;
         let (mut openings, mut twice) = (BTreeMap::new(), Vec::new());
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
@@ -1308,7 +1319,7 @@ fn overlay_walk(
                     return (missing, None);
                 }
                 if unit.errors() != 0 {
-                    if params.spelling_query {
+                    if params.spelling_query.asks() {
                         let of = with_input(unit, subject, |input| {
                             let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                             let walk = WalkInputs {
@@ -1319,7 +1330,9 @@ fn overlay_walk(
                                 existing_local,
                                 existing_openings,
                             };
-                            spelling_query::Answers::of_diagnosed(unit, input, &walk, l, observer)
+                            let ranges = params.spelling_query.uses();
+                            let of = (l, observer, ranges);
+                            spelling_query::Answers::of_diagnosed(unit, input, &walk, of)
                         });
                         asked = Some(of.unwrap_or_else(spelling_query::Answers::failed));
                     }
@@ -1384,8 +1397,9 @@ fn overlay_walk(
                         let requirements =
                             candidate_requirements(l.overlay(), observer.id, &indices)?;
                         let (obs, needs) = (&obligations, &requirements);
-                        let (mut res, by_head, refuted) = if params.spelling_query {
-                            check_and_ask(unit, input, &walk_inputs, obs, &heads, needs)
+                        let (mut res, by_head, refuted) = if params.spelling_query.asks() {
+                            let ranges = params.spelling_query.uses();
+                            check_and_ask(unit, input, &walk_inputs, obs, &heads, needs, ranges)
                         } else {
                             let (res, by_head) = check_spellings_and_heads_with_requirements(
                                 unit,
@@ -1448,7 +1462,7 @@ fn overlay_walk(
             unit.declared = slip_refactor::declared_twice::named(twice, unit);
             source_keys::add(&mut unit.declared, walk.pre.as_ref(), observer, params, &loaded);
         }
-        if params.spelling_query {
+        if params.spelling_query.asks() {
             let errors = match diagnostics.as_deref() {
                 Some(slip_kiln::diagnostics::Capture::Ladder(unit)) => Some(unit),
                 _ => None,
@@ -3931,8 +3945,9 @@ mod tests {
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
                 moved: None,
+                rename_request: false,
                 outcome_digest: false,
-                spelling_query: false,
+                spelling_query: SpellingQuery::Off,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -4012,8 +4027,9 @@ mod tests {
             declared,
             image: Image::overlay(id, overlay.into()),
             moved: None,
+            rename_request: false,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: SpellingQuery::Off,
             symbols: None,
             limit: 1,
             locate: 1,
@@ -4152,8 +4168,9 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 declared: declared.clone(),
                 image: Image::new(vec![map.clone()]).unwrap(),
                 moved: None,
+                rename_request: false,
                 outcome_digest: false,
-                spelling_query: false,
+                spelling_query: SpellingQuery::Off,
                 symbols: None,
                 limit: 64,
                 locate,

@@ -346,6 +346,12 @@ impl Walk<'_> {
         Some(k)
     }
 
+    /// The key of namespace `ns` as the parent of what a rule maps. Where some of `ns`
+    /// stays, its own key is the other one (WP-997).
+    pub(crate) fn key_of_mapped(&mut self, ns: DeclId) -> KeyRes {
+        self.key_in(ns, Some(true))
+    }
+
     fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
         // Numbering an owner reads no key (`local.rs`).
         if crate::local::numbering_mode(self) {

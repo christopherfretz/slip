@@ -9,13 +9,15 @@
 //! and the next search starts from a new plan (`stay`).
 use super::*;
 use crate::migrate_run::one_pass::NOT_WRITTEN;
-use crate::migrate_run::{protocol, reach, waive};
+use crate::migrate_run::{protocol, reach, spelling_query, waive};
 use protocol::{Delta, Unit};
+use std::cell::OnceCell;
 use std::rc::Rc;
 #[cfg(test)]
 mod audit;
 mod compare;
 pub(in super::super) mod conflicts;
+mod front_end;
 mod late;
 mod past;
 mod prepare;
@@ -156,6 +158,7 @@ struct Engine<'a, 'b> {
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
     late: late::Late,
+    front_end: front_end::FrontEnd,
     /// What each judged image refuted, for the list of causes.
     tried: conflicts::Tried,
 }
@@ -177,6 +180,7 @@ impl protocol::Driver for Engine<'_, '_> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
+        self.front_end.judged(image.id, m);
         if self.basis.args.rounds_dir.is_some() {
             conflicts::refuted(&mut self.tried, m);
         }
@@ -185,6 +189,14 @@ impl protocol::Driver for Engine<'_, '_> {
 
     fn goes_back(&self, c: &Control, batch: &[Unit]) -> bool {
         self.gives_up_late(&c.judgment.evidence, batch)
+    }
+
+    fn refutes(
+        &self,
+        trial: &protocol::Judgment<Measured>,
+        batch: &[Unit],
+    ) -> BTreeSet<protocol::UnitId> {
+        self.refuted_texts(&trial.evidence, batch)
     }
 
     fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {
@@ -220,6 +232,9 @@ impl protocol::Driver for Engine<'_, '_> {
         }
         let image = self.prepare(None)?.ok();
         self.late.image = image.as_ref().map(|image| image.id);
+        if let Some(id) = self.late.image {
+            self.front_end.projected(id, &self.p.ladders);
+        }
         Ok(image)
     }
 }
@@ -304,10 +319,25 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
     };
     let searched = engine.start(complete, first_id)?;
-    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, tried, .. } = engine;
+    let end = searched.as_ref().ok().and_then(|result| result.control.as_ref());
+    let end = end.map(|c| &c.judgment.evidence);
+    engine.front_end.count(end, &mut engine.driver.spelling_query.uses);
+    let Engine {
+        counts,
+        judges,
+        outside,
+        unavailable,
+        steps,
+        stopped,
+        movers,
+        tried,
+        front_end,
+        ..
+    } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
         if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
@@ -325,6 +355,7 @@ pub(super) fn run(
             let judged = conflicts::Judged {
                 m: &m,
                 tried: &tried,
+                front_end: basis.args.spelling_query.uses().then_some(&front_end),
                 refused: basis.selected.iter().map(|o| o.id).collect(),
                 image: (&m.image, &image),
                 proposed: &movers,
@@ -338,6 +369,7 @@ pub(super) fn run(
                 root: conflicts::Root::of(basis.args),
                 accepted: false,
                 for_texts: &[],
+                spaces: OnceCell::new(),
             };
             let list = judged.unjudged()?;
             p.list_alone(list, basis)?;
@@ -383,6 +415,7 @@ pub(super) fn run(
                     let mut judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
+                        front_end: basis.args.spelling_query.uses().then_some(&front_end),
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
                         image: (&c.image.overlay, &c.image.movers),
                         proposed: &movers,
@@ -396,6 +429,7 @@ pub(super) fn run(
                         root: conflicts::Root::of(basis.args),
                         accepted,
                         for_texts: &[],
+                        spaces: OnceCell::new(),
                     };
                     // No plan that looks past a collision is published, so no line is of it.
                     let lines = if looks_past {
@@ -410,6 +444,13 @@ pub(super) fn run(
                     let in_core = if by_digest { judged.in_core(line)? } else { Vec::new() };
                     judged.for_texts = &in_core;
                     let applied = judged.apply(lines, result.stop)?;
+                    if let conflicts::Applied::Refused(list, ..)
+                    | conflicts::Applied::Wrong(list, _) = &applied
+                        && !looks_past
+                    {
+                        driver.spelling_query.uses.gaps_by_word =
+                            conflicts::front_end_words(&list.0);
+                    }
                     let in_core = in_core.iter().map(|(id, class, _)| (*id, *class));
                     driver.images.note_in_core(image, in_core);
                     match applied {

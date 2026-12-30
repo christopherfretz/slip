@@ -27,6 +27,7 @@ use slip_model::{
 use crate::check::{
     front_end_line, kiln_switch_in_environment, not_modelled, program, utf8_command,
 };
+use crate::inclusions::Inclusions;
 use crate::kiln::ast::Ast;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
@@ -35,6 +36,7 @@ use crate::kiln::source::fx::FxHashSet;
 use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
+use crate::linkage_deps::NameDependencies;
 use crate::lookups::{Driver, Lookups};
 use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
@@ -157,7 +159,10 @@ pub struct PlacementDiscovery {
     pub groups: BTreeSet<crate::placement_checks::Group>,
     /// Waived finding (`placement_checks::hazard_record`) -> the keys whose
     /// admitted A8 answer carries it, and this command's instances in it.
+    /// Filled by [`Unit::take_placement_discovery`].
     pub hazards: crate::placement_checks::Hazards,
+    /// `hazards` while the unit collects them.
+    hazard_lines: crate::placement_checks::HazardLines,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
 }
@@ -496,7 +501,7 @@ pub struct Unit<'r> {
     pp_record: Option<&'r PpRecord>,
     /// Extracted inclusion rows for units built without a live `PpRecord`
     /// (`Unit::of_snippet`, WP-180).
-    inclusions: Option<&'r crate::inclusions::Inclusions>,
+    inclusions: Option<&'r Inclusions>,
     lookups: Option<&'r Lookups>,
     /// The interner of the unit's identifiers and the lexer options of
     /// its preprocessor: what Kiln's lexer needs, read by
@@ -522,11 +527,16 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
+    /// The files by name, for the lines of the waived findings.
+    file_names: std::sync::Mutex<crate::placement_checks::FileNames>,
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
     /// The front end's query for spellings; `None` as for `outcome`.
     spelling: Option<&'r SpellingOf<'r>>,
+    /// The front end's walk for [`Unit::name_dependencies`]; `None` as for `outcome`.
+    ask_name_dependencies: Option<&'r (dyn Fn() -> NameDependencies + 'r)>,
+    name_dependencies: std::sync::OnceLock<NameDependencies>,
     /// [`ParseOptions::builtin_literals`], in a unit that imports nothing.
     literal_table: bool,
 }
@@ -576,8 +586,11 @@ impl<'r> Unit<'r> {
             placement_checks: None,
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
+            file_names: std::sync::Mutex::default(),
             outcome: None,
             spelling: None,
+            ask_name_dependencies: None,
+            name_dependencies: std::sync::OnceLock::new(),
             literal_table: false,
         }
     }
@@ -596,10 +609,7 @@ impl<'r> Unit<'r> {
         self
     }
 
-    pub(crate) fn with_inclusions(
-        mut self,
-        inclusions: &'r crate::inclusions::Inclusions,
-    ) -> Unit<'r> {
+    pub(crate) fn with_inclusions(mut self, inclusions: &'r Inclusions) -> Unit<'r> {
         self.inclusions = Some(inclusions);
         self
     }
@@ -638,6 +648,15 @@ impl<'r> Unit<'r> {
         let (mut ask, mut said) = (Some(ask), None);
         self.spelling?(&mut |query| said = ask.take().map(|ask| ask(query)));
         said
+    }
+
+    /// The declarations in the linkage names of the unit (WP-1004), from one walk
+    /// of the front end's mangler at the first call. The answers need a parse with
+    /// [`ParseOptions::written`] or [`ParseOptions::written_refs`]; without it no
+    /// name is answered. `None` as for [`Unit::outcome`].
+    pub fn name_dependencies(&self) -> Option<&NameDependencies> {
+        let ask = self.ask_name_dependencies?;
+        Some(self.name_dependencies.get_or_init(ask))
     }
 
     /// Whether [`Self::outcome`] tells a place that a builtin macro wrote from the
@@ -698,7 +717,7 @@ impl<'r> Unit<'r> {
     /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
     /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
     /// parse); `None` when the preprocessing record was not requested.
-    pub fn inclusions(&self) -> Option<&'r crate::inclusions::Inclusions> {
+    pub fn inclusions(&self) -> Option<&'r Inclusions> {
         self.inclusions
     }
 
@@ -989,7 +1008,12 @@ impl<'r> Unit<'r> {
                 return None;
             }
             for hazard in report.waived_hazards() {
-                crate::placement_checks::record_hazard(&mut evidence.hazards, self, hazard, key);
+                crate::placement_checks::record_hazard(
+                    &mut evidence.hazard_lines,
+                    self,
+                    hazard,
+                    key,
+                );
             }
         }
         Some(answer)
@@ -1088,7 +1112,7 @@ impl<'r> Unit<'r> {
                     }
                     for hazard in report.waived_hazards() {
                         crate::placement_checks::record_hazard(
-                            &mut evidence.hazards,
+                            &mut evidence.hazard_lines,
                             self,
                             hazard,
                             *key,
@@ -1161,7 +1185,15 @@ impl<'r> Unit<'r> {
     pub fn take_placement_discovery(&self) -> PlacementDiscovery {
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::mem::take(&mut *evidence)
+        let mut taken = std::mem::take(&mut *evidence);
+        std::mem::take(&mut taken.hazard_lines).fold(&mut taken.hazards);
+        taken
+    }
+
+    pub(crate) fn file_names(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::placement_checks::FileNames> {
+        self.file_names.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Checks one external macro in this command under the observed-configuration
@@ -1416,6 +1448,16 @@ pub fn observer_frontend_runs() -> u64 {
     FRONTEND_RUNS.get()
 }
 
+/// The inclusions of the record that the front end kept, if it kept one.
+fn inclusions_of(fe: &FrontEnd<'_, '_>) -> Option<Inclusions> {
+    let rec = fe.pp.record()?;
+    let mut inc = Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
+    if let Some(log) = fe.lookups {
+        inc.search_origins.clone_from(&log.list_origins);
+    }
+    Some(inc)
+}
+
 /// [`parse_observer_with`] with a hook run on the finished front end
 /// immediately before [`collect_inputs`] (used by tests to mutate a file
 /// between parsing and input collection).
@@ -1480,17 +1522,11 @@ fn parse_observer_hooked<R: Send>(
             });
         }
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
-        let inclusions = fe.pp.record().map(|rec| {
-            let mut inc =
-                crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file);
-            if let Some(log) = fe.lookups {
-                inc.search_origins.clone_from(&log.list_origins);
-            }
-            inc
-        });
+        let inclusions = inclusions_of(fe);
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
         let spelling = |ask: &mut dyn FnMut(&SpellingQuery<'_>)| ask(&spelling_query_of(fe));
+        let name_dependencies = || NameDependencies::of(fe);
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1511,8 +1547,11 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
+            file_names: std::sync::Mutex::default(),
             outcome: Some(&outcome),
             spelling: Some(&spelling),
+            ask_name_dependencies: Some(&name_dependencies),
+            name_dependencies: std::sync::OnceLock::new(),
             literal_table: options.builtin_literals && fe.ast.modules.units.len() <= 1,
         };
         let value = Some(f(&unit));
@@ -1541,7 +1580,7 @@ fn parse_observer_hooked<R: Send>(
 }
 
 fn spelling_query_of<'u>(fe: &'u FrontEnd<'_, '_>) -> SpellingQuery<'u> {
-    SpellingQuery::of(SpellingSession::new(fe), fe.ast.symbols())
+    SpellingQuery::of(|| SpellingSession::new(fe), fe.ast.symbols())
 }
 
 fn finish_parse<R>(

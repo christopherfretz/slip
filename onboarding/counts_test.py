@@ -511,6 +511,19 @@ class Values(Case):
         self.assertFalse([k for k in got if "other" in k.split()], got)
         self.check_clean(self.LIST)
 
+    def test_every_refusal_of_a_unit_is_a_plan_gap(self):
+        kinds = ("lookup_unknown", "ordinary_lookup_unknown", "extract_refused")
+        items = [{"class": "plan", "kind": kind, "label": "gap", "state": "refused", "order": 1,
+                  "readers": {"count": 1}, "resolutions": [], "steps_file": "secret"}
+                 for kind in kinds]
+        self.write("conflicts", json.dumps(dict(CONFLICTS, items=items)))
+        got = self.lines(self.LIST)
+        want = dict({"kind " + kind: 1 for kind in kinds}, **{"root_class plan": 3})
+        self.assertEqual({k: got.get("conflicts " + k) for k in want},
+                         {k: str(v) for k, v in want.items()})
+        self.assertFalse([k for k in got if "other" in k.split()], got)
+        self.check_clean(self.LIST)
+
     def test_unpublished_comparison(self):
         self.fill(summary={"emitted": None, "unconfirmed": [
             {"now": "refused"}, {"now": "undecided"}, {"now": "not compared"},

@@ -99,6 +99,8 @@ fn run_slip_once(
     if let Some(v) = friend_lines {
         cmd.env("SLIP_TRIAL_FRIEND_LINES", v);
     }
+    // So is the cross-check of WP-1004.
+    cmd.env_remove("SLIP_S2_LINKAGE_CHECK");
     // So is the trial of WP-819 (`migrate_run/reach_holds.rs`).
     cmd.env_remove("SLIP_TRIAL_REACH_HOLDS");
     if let Some(v) = harness {
@@ -2601,6 +2603,8 @@ mod wp496_ladder;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
 
+#[path = "migrate_run/reread_definitions.rs"]
+mod reread_definitions;
 #[path = "migrate_run/wp495_census.rs"]
 mod wp495_census;
 #[path = "migrate_run/wp500_directives.rs"]
@@ -3866,16 +3870,22 @@ mod list_equal_rows;
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
+#[path = "migrate_run/macro_written_unit.rs"]
+mod macro_written_unit;
 #[path = "migrate_run/made_guide_unit.rs"]
 mod made_guide_unit;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
+#[path = "migrate_run/namespace_collision.rs"]
+mod namespace_collision;
 #[path = "migrate_run/openings_not_written.rs"]
 mod openings_not_written;
 #[path = "migrate_run/plan_gaps.rs"]
 mod plan_gaps;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
+#[path = "migrate_run/refused_units.rs"]
+mod refused_units;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
 #[path = "migrate_run/spelling_query.rs"]

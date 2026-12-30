@@ -440,6 +440,23 @@ impl<D: Driver> Search<'_, D> {
     ) -> Result<(), D::Error> {
         let base = self.driver.files(&control.image);
         let full = self.driver.files(image);
+        if batch.len() > 1 {
+            let named = self.driver.refutes(answer, batch);
+            let (refuted, rest): (Vec<_>, Vec<_>) =
+                batch.iter().cloned().partition(|unit| named.contains(&unit.deltas));
+            if !refuted.is_empty() {
+                for unit in &refuted {
+                    let readers = trial.regressed.clone();
+                    self.out.ledger.refute(unit, control.id, base, answer, readers);
+                }
+                let suspects: BTreeSet<_> = refuted.into_iter().map(|unit| unit.deltas).collect();
+                for &reader in &trial.regressed {
+                    trial.suspects.insert(reader, suspects.clone());
+                }
+                halves.extend((!rest.is_empty()).then_some(rest));
+                return Ok(());
+            }
+        }
         // The proof for each unit alone: which readers of the failed trial
         // see *exactly* their input bytes on its own projection? Do not
         // retain the projected images, or judge them here.

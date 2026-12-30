@@ -219,6 +219,8 @@ pub struct MigrateClaimBuilder {
     pub(super) site_ladders: bool,
     /// The plan is for the judged search, which judges every written image.
     pub(super) judged: bool,
+    /// The compile database holds every build that exists.
+    pub(super) closed_world: bool,
     pub(super) next_rungs: Vec<NextRung>,
     pub(super) old_names: BTreeSet<OldName>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
@@ -253,6 +255,7 @@ impl MigrateClaimBuilder {
             ties: Arc::default(),
             site_ladders: false,
             judged: false,
+            closed_world: false,
             next_rungs: Vec::new(),
             old_names: BTreeSet::new(),
             judge_sites: None,

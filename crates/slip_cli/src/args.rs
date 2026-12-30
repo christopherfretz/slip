@@ -42,12 +42,12 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip units --plan <id> --fields --diff <KeyId> --round <verify round>
                   [--store <dir>] [--observer <id> | --only <substring>... [--limit <n>]]
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
-                  (--from <qualified name> --to <identifier> [--kind function|variable|class]
+                  (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
                    [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [the store, selection, memory, timeout and worker options of parse]
-       slip rename --from <qualified name> --to <identifier> [--kind function|variable|class]
+       slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
                   [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
@@ -372,7 +372,7 @@ pub enum MapTransform {
 pub struct RenameTarget {
     pub from: OsString,
     pub to: OsString,
-    /// `--kind function|variable|class`; `None`: any of them.
+    /// `--kind function|variable|class|namespace`; `None`: any of the first three.
     pub kind: Option<slip_model::transform::TargetKind>,
     /// Each `--free-in`, as given (`spec/edits.md` §9.5; WP-943).
     pub free_in: Vec<OsString>,
@@ -534,6 +534,28 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+/// `--spelling-query`: what is done with the spellings that the front end gives for
+/// the names that an image refutes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpellingQuery {
+    #[default]
+    Off,
+    /// They are stored and counted (WP-985).
+    Ask,
+    /// The judged control proposes them too (WP-987).
+    Use,
+}
+
+impl SpellingQuery {
+    pub fn asks(self) -> bool {
+        self != Self::Off
+    }
+
+    pub fn uses(self) -> bool {
+        self == Self::Use
+    }
+}
+
 /// What `migrate run --outcome-digest` asks the front end's digest for
 /// (`spec/landed/migrate/WP-953.md`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -595,9 +617,9 @@ pub struct MigrateRunArgs {
     /// `--outcome-digest`: whether the front end's digest of what a reader
     /// resolves to is asked before its compiler (WP-953).
     pub outcome_digest: DigestUse,
-    /// `--spelling-query ask`: the front end says, for each name that an image
+    /// `--spelling-query`: whether the front end says, for each name that an image
     /// refutes, which spellings reach the wanted declaration (WP-985).
-    pub spelling_query: bool,
+    pub spelling_query: SpellingQuery,
     /// `--cross-check-compiled`: the compiler is asked about every reader that
     /// it would be asked about without a digest, and another answer ends the run.
     pub cross_check_compiled: bool,
@@ -621,6 +643,8 @@ pub struct WorkerArgs {
     /// `--closed-world-declared`: the plan declares its closed world,
     /// whichever observers the verify phase selected (WP-242).
     pub closed_world_declared: bool,
+    /// `--rename-request`: `Params::rename_request` of every verify job.
+    pub rename_request: bool,
     pub worker_jobs: u64,
     pub worker_stack: u64,
     /// `--findings`: `limit` of every verify job the worker serves.
@@ -652,8 +676,9 @@ pub struct WorkerArgs {
     pub verify_ladders: bool,
     /// Compare the front end's outcome digests of each reader (WP-953).
     pub outcome_digest: bool,
-    /// `--verify-spelling-query`: `Params::spelling_query` of every verify job.
-    pub spelling_query: bool,
+    /// `--verify-spelling-query`, and `--verify-spelling-ranges` for `use`:
+    /// `Params::spelling_query` of every verify job.
+    pub spelling_query: SpellingQuery,
     pub migrate_pre: bool,
     /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
     pub symbols: Option<(String, String)>,
@@ -662,6 +687,9 @@ pub struct WorkerArgs {
     /// `--start-up-census`: every map job writes what its unit starts to
     /// this directory, and nothing else (`spec/landed/exec/WP-651.md`).
     pub start_up_census: Option<PathBuf>,
+    /// `--migrate-reread`: every map job reads the definition sets of its reader
+    /// again, as this directory asks (`spec/landed/migrate/WP-1008.md`).
+    pub migrate_reread: Option<PathBuf>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -753,6 +781,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--closed-world-declared",
+    "--rename-request",
     "--placement-assumptions",
     "--no-old-spelling-aliases",
     "--assert-flatten-i4",
@@ -1383,7 +1412,7 @@ fn plan_or_db(values: &Values, command: &str) -> Result<PlanSource, UsageError> 
     }
 }
 
-/// `--kind function|variable|class` (`spec/edits.md` §3).
+/// `--kind function|variable|class|namespace` (`spec/edits.md` §3).
 fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKind>, UsageError> {
     use slip_model::transform::TargetKind;
     match values.one("--kind").map(|v| v.to_str()) {
@@ -1391,8 +1420,9 @@ fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKi
         Some(Some("function")) => Ok(Some(TargetKind::Function)),
         Some(Some("variable")) => Ok(Some(TargetKind::Variable)),
         Some(Some("class")) => Ok(Some(TargetKind::Class)),
+        Some(Some("namespace")) => Ok(Some(TargetKind::Namespace)),
         Some(v) => usage(format!(
-            "`--kind`: `{}` is not `function`, `variable` or `class`",
+            "`--kind`: `{}` is not `function`, `variable`, `class` or `namespace`",
             v.unwrap_or("<not UTF-8>")
         )),
     }
@@ -1920,12 +1950,15 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 /// `--spelling-query`. `judged`: the run has the judged control, whose images are
 /// parsed with the evidence that the query needs.
-fn parse_spelling_query(values: &Values, judged: bool) -> Result<bool, UsageError> {
+fn parse_spelling_query(values: &Values, judged: bool) -> Result<SpellingQuery, UsageError> {
     match values.one("--spelling-query").map(|v| v.to_str()) {
-        None | Some(Some("off")) => Ok(false),
-        Some(Some("ask")) if judged => Ok(true),
-        Some(Some("ask")) => usage("`--spelling-query ask` requires `--judged-control`"),
-        Some(_) => usage("`--spelling-query` takes `off` or `ask`"),
+        None | Some(Some("off")) => Ok(SpellingQuery::Off),
+        Some(Some("ask")) if judged => Ok(SpellingQuery::Ask),
+        Some(Some("use")) if judged => Ok(SpellingQuery::Use),
+        Some(Some(word @ ("ask" | "use"))) => {
+            usage(format!("`--spelling-query {word}` requires `--judged-control`"))
+        }
+        Some(_) => usage("`--spelling-query` takes `off`, `ask` or `use`"),
     }
 }
 
@@ -2071,10 +2104,13 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
+            "--verify-spelling-ranges",
             "--migrate-pre",
             "--closed-world",
             "--closed-world-declared",
+            "--rename-request",
             "--start-up-census",
+            "--migrate-reread",
             "--symbols-from",
             "--symbols-to",
             "--symbols-compilers",
@@ -2083,11 +2119,13 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--survey-cover-records",
             "--closed-world",
             "--closed-world-declared",
+            "--rename-request",
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
+            "--verify-spelling-ranges",
             "--migrate-pre",
             "--migrate-physical",
             "--migrate-judged",
@@ -2141,6 +2179,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
     }
+    let migrate_reread = values.one("--migrate-reread").map(PathBuf::from);
+    if migrate_reread.is_some() && (survey_from.is_none() || migrate_basis.is_some()) {
+        return usage("`--migrate-reread` requires the rule and no migration plan");
+    }
     let survey_cover_records = values.flag("--survey-cover-records");
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
@@ -2148,6 +2190,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::Worker(WorkerArgs {
         closed_world: values.flag("--closed-world"),
         closed_world_declared: values.flag("--closed-world-declared"),
+        rename_request: values.flag("--rename-request"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
@@ -2167,8 +2210,13 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),
         outcome_digest: values.flag("--verify-outcome-digest"),
-        spelling_query: values.flag("--verify-spelling-query"),
+        spelling_query: match values.flag("--verify-spelling-query") {
+            false => SpellingQuery::Off,
+            true if values.flag("--verify-spelling-ranges") => SpellingQuery::Use,
+            true => SpellingQuery::Ask,
+        },
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
+        migrate_reread,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

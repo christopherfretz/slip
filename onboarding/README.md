@@ -42,6 +42,32 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.13, 2026-12-30 (afternoon).** Update as above (the front end's revision did not change), rebuild, and use a
+new output directory. Run [up-front.md](up-front.md); the command of the pass is the same.
+
+- **The definition sets are read again in the workers.** When something that was planned to move stays after
+  all, its readers are parsed once more. That was one reader after the other in the top process; now it is as
+  many at once as `-j` and the memory budget allow. **If the log has lines with `not re-read`, a worker gave no
+  answer: do not trust the list of that run.** Report the lines as counts, give `--memory` more or `-j` less,
+  and run again.
+- **Every unit that Slip refuses to plan is an item of the list** (class `plan`), whatever the reason, and
+  every other unit is judged. In v0.12 only `unit_unknown` was; any other reason ended the pass with
+  `fold_error` and no list. For `lookup_unknown` the item has the place of the call, if there is one, and says
+  what lifts it: qualify the call by hand. A `rename` line that cannot be checked for such a unit no longer
+  ends the run with status 3; the item says so.
+- **`slip rename` takes a namespace** (`--kind namespace`), and a namespace that collides with a function, a
+  class or another entity of the destination is **one** item of the class `collision/declaration`, not dozens
+  of `spelling` items (limit 16). The item still says to rename by hand: use `slip rename`.
+- **Fewer lookups are refused in a closed world.** Where the build's compiler also searches a namespace or a
+  class that the move touches, the call is refused only if that place holds a function of the name.
+- **The plan step does less work**: for functions that are only declared in the given builds it no longer
+  prepares the same trial moves for each of them, and the notes of the placement checks are written once
+  for each unit. No result changes.
+- **A template that a library's macro writes in an unnamed namespace** moves and is judged (limit 17).
+- Limit 19 is new: a member such as `std::unique_ptr<X>` with `X` completed later does not parse at
+  `-std=gnu++23`. Count such units in Part A and report the count.
+- `counts.py` knows the kinds `lookup_unknown`, `ordinary_lookup_unknown` and `extract_refused`.
+
 **v0.12, 2026-12-30 (later).** Update as above (the front end's revision did not change), rebuild, and use a
 new output directory. Run [up-front.md](up-front.md); the command of the pass is the same.
 

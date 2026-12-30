@@ -8,7 +8,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const ENGINE: &[&str] =
+pub(super) const ENGINE: &[&str] =
     &["--closed-world", "--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
 /// Only the friend line declares the function. It has C linkage and is used, so its class
@@ -29,25 +29,32 @@ const PLACED: &str = "namespace legacy::proj {\n\
     int main() { return legacy::proj::run(); }\n";
 /// The elaborated type declares `legacy::Y` in a class body outside the namespace, and
 /// the extract refuses the whole file (`wp652_placed_class`).
-const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
+pub(super) const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
     struct legacy::A::N { struct Y *p; int k; };\n\
     namespace legacy { inline int f() { A::N n{}; return n.p ? 1 : 4; } }\n\
     int g() { return legacy::f(); }\n";
 /// Nothing speaks against it.
-const FINE: &str = "namespace legacy { int one() { return 1; } int two() { return one() + 1; } }\n";
+pub(super) const FINE: &str =
+    "namespace legacy { int one() { return 1; } int two() { return one() + 1; } }\n";
 /// Refused for a reason of its own: the destination has the class.
-const TAKEN: &str = "namespace acme { struct T { int v; }; }\n\
+pub(super) const TAKEN: &str = "namespace acme { struct T { int v; }; }\n\
     namespace legacy { struct T {}; T t; }\n";
 const MAIN: &str = "int main() { return 0; }\n";
 
-struct Ran {
-    root: case_scratch::Scratch,
-    code: i32,
-    said: String,
-    summary: Value,
+pub(super) struct Ran {
+    pub root: case_scratch::Scratch,
+    pub code: i32,
+    pub said: String,
+    pub summary: Value,
 }
 
-fn run(name: &str, standard: &str, policy: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
+pub(super) fn run(
+    name: &str,
+    standard: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    more: &[&str],
+) -> Ran {
     run_after(name, standard, policy, files, more, |_| ())
 }
 
@@ -78,17 +85,17 @@ fn run_after(
 }
 
 impl Ran {
-    fn stop(&self) -> &str {
+    pub fn stop(&self) -> &str {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
-    fn list(&self) -> Value {
+    pub fn list(&self) -> Value {
         let text = fs::read(self.root.join("rounds/conflicts.json"));
         json::parse(&text.unwrap_or_else(|_| panic!("no list: {}", self.said))).unwrap()
     }
 
     /// Exit 1 with the list, `n` units without a plan, and no output file.
-    fn writes_nothing(&self, n: u64) -> Value {
+    pub fn writes_nothing(&self, n: u64) -> Value {
         assert_eq!((self.code, self.stop()), (1, "conflicts"), "{}", self.said);
         let first =
             format!("plan gaps {n}: nothing can be published: {n} unit(s) could not be planned\n");
@@ -102,6 +109,30 @@ impl Ran {
         let plans = items(&list).iter().filter(|i| get_str(i, "class") == Some("plan"));
         assert_eq!(plans.count() as u64, n, "{list:?}");
         list
+    }
+}
+
+/// What an item of a plan gap says in place of a step (WP-999).
+const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
+                       report it with the unit's name and the item's place";
+
+impl Ran {
+    /// WP-992 §3: the item has no step, and its report and the text say so.
+    fn says_no_step(&self, gap: &Value) {
+        assert!(rows(gap, "resolutions").is_empty(), "{gap:?}");
+        assert_eq!(get_str(gap, "report").unwrap().lines().last(), Some(NO_STEP), "{gap:?}");
+        let text = fs::read_to_string(self.root.join("rounds/conflicts.txt")).unwrap();
+        let item = text.split("\n\n").find(|item| item.starts_with(id(gap))).unwrap();
+        assert!(item.lines().any(|line| line.trim() == NO_STEP), "{text}");
+        assert!(!item.lines().any(|line| line.trim().starts_with('>')), "{text}");
+    }
+
+    /// The same, where the list has no other item: no line is proposed.
+    fn proposes_nothing(&self, gap: &Value) {
+        self.says_no_step(gap);
+        for file in ["steps.proposed", "steps.next"] {
+            assert_eq!(fs::read_to_string(self.root.join("rounds").join(file)).unwrap(), "");
+        }
     }
 }
 
@@ -119,11 +150,11 @@ fn is_unplaced(gap: &Value) {
     assert!(get_field(gap, "file_readers").is_none(), "{gap:?}");
 }
 
-fn count(list: &Value, what: &str) -> u64 {
+pub(super) fn count(list: &Value, what: &str) -> u64 {
     get_u64(get_field(list, "readers").unwrap(), what).unwrap()
 }
 
-fn file(item: &Value) -> &str {
+pub(super) fn file(item: &Value) -> &str {
     get_str(get_field(item, "place").unwrap(), "file").unwrap().rsplit('/').next().unwrap()
 }
 
@@ -139,12 +170,34 @@ fn wp992_a_stayer_without_a_place_is_an_item_and_the_readers_are_judged() {
         assert!(said.starts_with("fold: unit_unknown: owned stay-set unit "), "{said}");
         is_unplaced(gap);
         assert_eq!(get_u64(readers(gap), "count"), Some(0));
-        let [step] = rows(gap, "resolutions") else { panic!("{gap:?}") };
-        let line = format!("stay {NAME}");
-        assert_eq!(get_str(step, "line"), Some(&*line));
-        // KNOWN LIMIT: it stays already, so the line does not give it a place.
-        let ran = run("stayer-stays", standard, &format!("{line}\n"), &[("m.cpp", UNPLACED)], &[]);
-        is_unplaced(gap_of(&ran.writes_nothing(1)));
+        ran.proposes_nothing(gap);
+        let report = get_str(gap, "report").unwrap();
+        assert!(report.contains(&format!("\nunit: {NAME}\n")), "{report}");
+    }
+}
+
+/// WP-999: no step lifts a plan gap, so none is proposed. This is the line that the list
+/// proposed before, written by hand. KNOWN LIMIT: the unit stays already, so the gap stays,
+/// and the reader that the image passed without the line does not parse any more.
+#[test]
+fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
+    for standard in STANDARDS {
+        let files = [("m.cpp", UNPLACED), ("b.cpp", FINE)];
+        let ran = run("stayer-stays", standard, &format!("stay {NAME}\n"), &files, &[]);
+        let list = ran.writes_nothing(1);
+        let gap = gap_of(&list);
+        is_unplaced(gap);
+        ran.says_no_step(gap);
+        let counts = ["total", "accepted", "not_parsed"].map(|what| count(&list, what));
+        assert_eq!(counts, [2, 1, 1], "{list:?}");
+        let others: Vec<_> =
+            items(&list).iter().filter(|i| get_str(i, "class") != Some("plan")).collect();
+        let [other] = others[..] else { panic!("{list:?}") };
+        assert_eq!(what(other)[1], "sema_unknown_typename", "{list:?}");
+        // The other item has its steps, and the gap adds none to them.
+        let proposed = fs::read_to_string(ran.root.join("rounds/steps.proposed")).unwrap();
+        assert!(proposed.contains("stay legacy::proj::run()\n"), "{proposed}");
+        assert!(!proposed.contains(NAME), "{proposed}");
     }
 }
 
@@ -179,7 +232,11 @@ fn wp992_a_reader_that_the_extract_refuses_is_an_item_and_the_others_are_judged(
         assert_eq!((file(gap), get_u64(gap, "file_readers")), ("a.cpp", Some(1)));
         let [first] = strings(readers(gap), "first")[..] else { panic!("{gap:?}") };
         assert!(first.ends_with("/a.cpp"), "{first}");
-        assert!(rows(gap, "resolutions").is_empty(), "{gap:?}");
+        ran.proposes_nothing(gap);
+        let report = get_str(gap, "report").unwrap();
+        let place = report.lines().find_map(|line| line.strip_prefix("place: "));
+        assert!(place.is_some_and(|file| file.ends_with("a.cpp")), "{report}");
+        assert!(report.contains("\nsaid: unit_unknown: unit legacy::Y "), "{report}");
     }
 }
 

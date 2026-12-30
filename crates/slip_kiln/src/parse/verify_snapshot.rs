@@ -178,8 +178,11 @@ pub fn with_verify_snapshot<T: Send>(
                     placement_checks: None,
                     fact_placement: None,
                     placement_discovery: std::sync::Mutex::default(),
+                    file_names: std::sync::Mutex::default(),
                     outcome: None,
                     spelling: None,
+                    ask_name_dependencies: None,
+                    name_dependencies: std::sync::OnceLock::new(),
                     literal_table: false,
                 }))
             })

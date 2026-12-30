@@ -79,6 +79,9 @@ pub(super) fn violation(
 fn answer_violation(answer: &Answer) -> Option<&'static str> {
     match answer {
         Answer::Listed(list) if list.candidates.is_empty() => Some("a list of no spelling"),
+        Answer::Listed(SpellingList { written: Some((lo, hi)), .. }) if lo > hi => {
+            Some("the text in front of a name ends before it starts")
+        }
         Answer::Refused(r) if r.word != RefusalWord::NoCandidate && !r.disproofs.is_empty() => {
             Some("disproofs beside another word than NoCandidate")
         }
@@ -127,7 +130,10 @@ pub(super) fn encode(e: &mut Encoder, x: &SpellingAnswers) {
                 enc_word(e, *why);
             }
             Answer::Listed(list) => {
-                e.u8(1);
+                match list.written {
+                    None => e.u8(1),
+                    Some((lo, hi)) => e.u8(4).uv(lo).uv(hi),
+                };
                 encode_list(e, list);
             }
             Answer::Refused(refusal) => {
@@ -220,36 +226,45 @@ fn decode_answer(d: &mut Decoder<'_>) -> Result<Answer> {
     let at = d.offset();
     Ok(match d.u8()? {
         0 => Answer::NotAsked(dec_word(d)?),
-        1 => Answer::Listed(SpellingList {
-            site: SiteFacts {
-                role: dec_word(d)?,
-                class: dec_word(d)?,
-                calibration: dec_word(d)?,
-                written_rooted: dec_bool(d)?,
-                written_components: d.u8()?,
-                in_macro_argument: dec_bool(d)?,
-                selection_at_instantiation: dec_bool(d)?,
-                unit_has_errors: dec_bool(d)?,
-            },
-            candidates: dec_list(d, None, |d| {
-                Ok(Candidate {
-                    text: decode_text(d)?,
-                    as_written: dec_bool(d)?,
-                    decided: dec_word(d)?,
-                    proved: dec_word(d)?,
-                    via: dec_word(d)?,
-                    adl: dec_word(d)?,
-                    several_scopes: dec_word(d)?,
-                    glues: dec_word(d)?,
-                })
-            })?,
-        }),
+        1 => Answer::Listed(decode_list(d, None)?),
         2 => Answer::Refused(Refusal {
             word: dec_word(d)?,
             disproofs: dec_list(d, None, |d| Ok((decode_text(d)?, dec_word(d)?)))?,
         }),
         3 => Answer::Failed(d.str()?.to_owned()),
+        4 => {
+            let written = Some((d.uv()?, d.uv()?));
+            Answer::Listed(decode_list(d, written)?)
+        }
         _ => return Err(malformed(at, "unlisted kind of a spelling answer")),
+    })
+}
+
+fn decode_list(d: &mut Decoder<'_>, written: Option<(u64, u64)>) -> Result<SpellingList> {
+    Ok(SpellingList {
+        site: SiteFacts {
+            role: dec_word(d)?,
+            class: dec_word(d)?,
+            calibration: dec_word(d)?,
+            written_rooted: dec_bool(d)?,
+            written_components: d.u8()?,
+            in_macro_argument: dec_bool(d)?,
+            selection_at_instantiation: dec_bool(d)?,
+            unit_has_errors: dec_bool(d)?,
+        },
+        written,
+        candidates: dec_list(d, None, |d| {
+            Ok(Candidate {
+                text: decode_text(d)?,
+                as_written: dec_bool(d)?,
+                decided: dec_word(d)?,
+                proved: dec_word(d)?,
+                via: dec_word(d)?,
+                adl: dec_word(d)?,
+                several_scopes: dec_word(d)?,
+                glues: dec_word(d)?,
+            })
+        })?,
     })
 }
 
@@ -265,7 +280,8 @@ fn decode_text(d: &mut Decoder<'_>) -> Result<SpellingText> {
 // JSON
 
 const NAME: [&str; 5] = ["index", "found", "name", "diagnosed", "answer"];
-const ANSWER: [&str; 4] = ["not_asked", "listed", "refused", "failed"];
+const ANSWER: [&str; 5] = ["not_asked", "listed", "refused", "failed", "listed_at"];
+const LISTED_AT: [&str; 3] = ["lo", "hi", "list"];
 const LIST: [&str; 9] = [
     "role",
     "class",
@@ -317,7 +333,13 @@ pub(super) fn render(x: &SpellingAnswers) -> Value {
 fn render_answer(answer: &Answer) -> Value {
     let (kind, value) = match answer {
         Answer::NotAsked(why) => (0, json_word(*why)),
-        Answer::Listed(list) => (1, render_list(list)),
+        Answer::Listed(list) => match list.written {
+            None => (1, render_list(list)),
+            Some((lo, hi)) => {
+                let values = [json_uv(lo), json_uv(hi), render_list(list)];
+                (4, object(LISTED_AT.into_iter().zip(values).collect()))
+            }
+        },
         Answer::Refused(refusal) => {
             let disproof = |(text, why): &(SpellingText, _)| {
                 object(vec![("text", render_text(text)), ("why", json_word(*why))])
@@ -394,13 +416,15 @@ fn read_answer(v: &Value, at: &At<'_>) -> JResult<Answer> {
         _ => None,
     };
     let Some(kind) = one else {
-        return Err(at.error("expected one of `not_asked`, `listed`, `refused` or `failed`"));
+        return Err(
+            at.error("expected one of `not_asked`, `listed`, `refused`, `failed` or `listed_at`")
+        );
     };
     let [of] = read_record(v, at, [ANSWER[kind]])?;
     let at = &at.key(ANSWER[kind]);
     Ok(match kind {
         0 => Answer::NotAsked(read_word(of, at)?),
-        1 => Answer::Listed(read_spelling_list(of, at)?),
+        1 => Answer::Listed(read_spelling_list(of, at, None)?),
         2 => {
             let [word, disproofs] = read_record(of, at, ["word", "disproofs"])?;
             Answer::Refused(Refusal {
@@ -411,11 +435,20 @@ fn read_answer(v: &Value, at: &At<'_>) -> JResult<Answer> {
                 })?,
             })
         }
-        _ => Answer::Failed(read_str(of, at)?.to_owned()),
+        3 => Answer::Failed(read_str(of, at)?.to_owned()),
+        _ => {
+            let [lo, hi, list] = read_record(of, at, LISTED_AT)?;
+            let written = (read_uv(lo, &at.key("lo"))?, read_uv(hi, &at.key("hi"))?);
+            Answer::Listed(read_spelling_list(list, &at.key("list"), Some(written))?)
+        }
     })
 }
 
-fn read_spelling_list(v: &Value, at: &At<'_>) -> JResult<SpellingList> {
+fn read_spelling_list(
+    v: &Value,
+    at: &At<'_>,
+    written: Option<(u64, u64)>,
+) -> JResult<SpellingList> {
     let [role, class, calibration, rooted, components, argument, late, errors, candidates] =
         read_record(v, at, LIST)?;
     Ok(SpellingList {
@@ -429,6 +462,7 @@ fn read_spelling_list(v: &Value, at: &At<'_>) -> JResult<SpellingList> {
             selection_at_instantiation: read_bool(late, &at.key(LIST[6]))?,
             unit_has_errors: read_bool(errors, &at.key(LIST[7]))?,
         },
+        written,
         candidates: read_list(candidates, &at.key(LIST[8]), |v, at| {
             let [text, as_written, decided, proved, via, adl, scopes, glues] =
                 read_record(v, at, CANDIDATE)?;

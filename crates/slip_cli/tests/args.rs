@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
     DEFAULT_WORKER_STACK, Db, DeclareArgs, DigestUse, ImageArgs, Invocation, ParseArgs, PlanArgs,
-    PlanSource, RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
+    PlanSource, RunArgs, SpellingQuery, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
 };
 
 fn os(words: &[&str]) -> Vec<OsString> {
@@ -212,6 +212,7 @@ fn s8_4_worker_options() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: 3,
             worker_stack: 16 << 20,
             findings: DEFAULT_FINDINGS,
@@ -229,11 +230,12 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: SpellingQuery::Off,
             migrate_pre: false,
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
     assert_eq!(
@@ -241,6 +243,7 @@ fn s8_4_worker_options() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: DEFAULT_FINDINGS,
@@ -258,11 +261,12 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: SpellingQuery::Off,
             migrate_pre: false,
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
 }
@@ -274,6 +278,7 @@ fn s8_4_worker_findings_and_locate() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: 2,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 3,
@@ -291,11 +296,12 @@ fn s8_4_worker_findings_and_locate() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: SpellingQuery::Off,
             migrate_pre: false,
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
     assert_eq!(
@@ -303,6 +309,7 @@ fn s8_4_worker_findings_and_locate() {
         Ok(Invocation::Worker(WorkerArgs {
             closed_world: false,
             closed_world_declared: false,
+            rename_request: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 0,
@@ -320,11 +327,12 @@ fn s8_4_worker_findings_and_locate() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
-            spelling_query: false,
+            spelling_query: SpellingQuery::Off,
             migrate_pre: false,
             symbols: None,
             symbols_compilers: None,
             start_up_census: None,
+            migrate_reread: None,
         }))
     );
 }

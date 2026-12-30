@@ -226,6 +226,15 @@ fn ownership(report: &Report, out: &mut Vec<Issue>) {
     }
 }
 
+/// The place of an obligation that the image refutes.
+pub(super) fn spelling(ob: ObligationAt<'_>) -> Source {
+    let (lo, hi) = match ob {
+        ObligationAt::Spelled(s) => (s.lo, s.hi),
+        ObligationAt::Head(h, _) => (h.hi - 1, h.hi),
+    };
+    Source::Spelling { file: ob.file() as usize, lo, hi, key: ob.key() }
+}
+
 pub(super) fn collect(
     report: &Report,
     checked: &MigrationReport,
@@ -243,21 +252,15 @@ pub(super) fn collect(
             out.push(Issue::new("spelling", Source::Missing, vec![("index", json_u64(i as u64))]));
             continue;
         };
-        let file = ob.file() as usize;
+        let source = spelling(ob);
+        let Source::Spelling { file, lo, hi, key } = source else { unreachable!("a spelling") };
         let path = &image.files[file].path;
-        let key = ob.key();
         let mut fields =
             vec![("index", json_u64(i as u64)), ("key", digest(&key)), ("file", text(path))];
-        let (lo, hi) = match ob {
-            ObligationAt::Spelled(s) => {
-                fields.push(("lo", json_u64(s.lo)));
-                (s.lo, s.hi)
-            }
-            ObligationAt::Head(h, m) => {
-                fields.push(("ident", text(&m.ident)));
-                (h.hi - 1, h.hi)
-            }
-        };
+        fields.push(match ob {
+            ObligationAt::Spelled(_) => ("lo", json_u64(lo)),
+            ObligationAt::Head(_, m) => ("ident", text(&m.ident)),
+        });
         fields.push(("hi", json_u64(hi)));
         match &report.spellings()[i] {
             Outcome::DenotesOther { first, found, observers, .. } => fields.extend([
@@ -274,7 +277,7 @@ pub(super) fn collect(
             Outcome::Unseen => fields.push(("why", Value::Str("unseen".into()))),
             Outcome::Passed { .. } => unreachable!("failed obligation"),
         }
-        out.push(Issue::new("spelling", Source::Spelling { file, lo, hi, key }, fields));
+        out.push(Issue::new("spelling", source, fields));
     }
     out
 }

@@ -5,13 +5,14 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.12, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.13, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the
-source by hand** (a namespace that Slip cannot rename yet). Both results build, link and pass the same tests
-as before the move. If a step is wrong for your code, report the form that worked. For a first run over a
-whole code base, read ["A whole code base: measure first"](#a-whole-code-base-measure-first) before Step 1.
+source by hand** (a namespace that Slip could not rename then). Both results build, link and pass the same tests
+as before the move. Since v0.13 that hand edit is a `slip rename --kind namespace` (limit 16). If a
+step is wrong for your code, report the form that worked. For a first run over a whole code base, read
+["A whole code base: measure first"](#a-whole-code-base-measure-first) before Step 1.
 
 ## Rules (they outrank every step)
 
@@ -95,9 +96,9 @@ confirmed, and only the owner of the code can decide that.
 | Exit status | Meaning |
 |---|---|
 | 0 | every translation unit was accepted. `final.patch` is written, or there was nothing to change |
-| 1 | nothing is published. With `stop_reason` `conflicts` there is a list. With `pass_abandoned`, `incomplete_verification` or `fold_error` nothing was judged, and there is no list |
+| 1 | nothing is published. With `stop_reason` `conflicts` there is a list. With `pass_abandoned`, `incomplete_verification` or `fold_error` nothing was judged, and there is no list. A unit that parses and that Slip cannot plan is no `fold_error` (changed in v0.13): it is an item of the class `plan` |
 | 2 | the command line is wrong |
-| 3 | an input cannot be used. A line of the steps file that is malformed, not applied or stale ends here too, with its line number |
+| 3 | an input cannot be used. A line of the steps file that is malformed, not applied or stale ends here too, with its line number (but see Step 4 for a run with an item of the class `plan`) |
 | 4, 5 | published with units not compiled, or not confirmed. This needs one of the two options above |
 | 70 | an internal error: report it |
 
@@ -141,9 +142,9 @@ That is a defect of the tool, and a step only works around it. One mislabel is k
 |---|---|---|
 | `collision/declaration` | two entities would have one name after the move | `rename`; a hand edit where `slip rename` cannot take the entity |
 | `collision/binding` | a name in the code would find another entity after the move | `rename`; a hand edit where Slip has no step |
-| `spelling` | Slip wrote a name in a way that does not parse there, or cannot write a namespace block | report (a defect); see limit 16 for one case that is a collision |
+| `spelling` | Slip wrote a name in a way that does not parse there, or cannot write a namespace block | report (a defect); see limit 16 for a few forms that are a collision |
 | `proof` | the code parses, but a result differs or could not be decided | report (a defect, or a real change that the owner must see) |
-| `plan` | Slip could not plan one unit (new in v0.12). The rest was planned and judged, and nothing is published | report (a defect), with the message |
+| `plan` | Slip could not plan one unit, for whatever reason (since v0.13; in v0.12 only `unit_unknown`). The rest was planned and judged, and nothing is published | no step lifts it: report (a defect), with the message. For `lookup_unknown` a hand edit of the named call does, see below |
 | `change/name_text` | nothing changes but strings that the compiler makes from a name | `waive-class name-text` |
 | `unattributed` | a reader is blocked, and Slip cannot name the place or the entity | report; often there is no step |
 
@@ -159,10 +160,17 @@ The **kind** is one word for what was observed:
 | `digest_different` | the front end's digest of the result differs from that of the source |
 | `digest_unknown` | the front end could not digest the unit. **Report it first**, see "A gap is a defect of the tool" |
 | `opening_not_written` | Slip cannot write one of the namespace blocks of an entity (limit 13) |
-| `unit_unknown` | a unit that Slip could not plan: the item of the class `plan`. Its `state` is `refused` |
+| `unit_unknown` | class `plan`: Slip cannot say where the text of an entity is, or what holds a use of it. The `state` of every item of this class is `refused` |
+| `lookup_unknown`, `ordinary_lookup_unknown` | class `plan` (new in v0.13): Slip cannot say what a lookup finds, or what its result depends on. The place is the call or the name, if the refusal has one |
+| `extract_refused` | class `plan` (new in v0.13): a refusal without a word of its own |
 | `name_text` | a string that the compiler makes from a name changes (limit 6) |
 | `digest_disagrees`, `cross_check_…` | only with the cross-check of Step 4: the build compiler's code differs, it failed, or it gave no usable answer |
 | `compiled`, `compiled/…` | only without `--outcome-digest only`: the build compiler emits other code, rejects the result, or was not able to compare |
+
+**An item of the class `plan`** has no step, and nothing is published while one is there. For `lookup_unknown`
+and `ordinary_lookup_unknown` the list says what lifts it: qualify the name at the item's place by hand, as in
+`::f(x)`, and run again. Report it as well, with the item's words, and count the edit with the defects that
+you edited around (Rule 2). The plan was made without that unit, so another item can be a consequence of it.
 
 The fields of an item in `conflicts.json` that help most:
 
@@ -176,7 +184,8 @@ The fields of an item in `conflicts.json` that help most:
   in the destination already, stays or is read-only.
 - `tried`: the spellings that Slip tried, and what refuted them.
 - `resolutions`: the steps. `line` goes into the steps file, `command` is what you run, `effect` says what
-  follows. `workaround` marks a step that hides a gap. `needs` says that this tool cannot do the step yet.
+  follows, and `when` says when to take a step that is not simply one of several. `workaround` marks a step that
+  hides a gap. `needs` says that this tool cannot do the step yet.
 
 **Who decided.** These counts add up to all readers of the first judged result:
 
@@ -209,8 +218,8 @@ For each root item, in this order (Rule 2):
    your log: what the shape was, why no step of Slip's did it, how many places in how many files. Build and
    run the tests after it, as after a rename.
 3. **Report a defect of the tool** when the item is a `gap` and nothing in the code is in the way: Slip could
-   not write a name, could not prove an equal result, could not plan a unit. Send the minimized program ("A
-   gap is a defect of the tool"). Such an item is **not resolved** by any step. If the run has to go on,
+   not write a name, could not prove an equal result, could not plan a unit (class `plan`). Send the minimized
+   program ("A gap is a defect of the tool"). Such an item is **not resolved** by any step. If the run has to go on,
    make the smallest edit of the source that avoids the defect, in a commit of its own, and count it apart
    from the edits of 2.
 4. **Stay** only when the entity must keep its old namespace: users outside the component that cannot be
@@ -242,8 +251,9 @@ It makes the next pass check that it was done:
 rename old_namespace::Widget Widget_old class
 ```
 
-The form is `rename <qualified old name> <new identifier> [class|function|variable]`. The proposed name is the
-old one with the last part of `OLD` behind it. If you choose another, change the command and the line alike.
+The form is `rename <qualified old name> <new identifier> [class|function|variable|namespace]`. The
+proposed name is the old one with the last part of `OLD` behind it. If you choose another, change the
+command and the line alike.
 
 The item's `command` renames with `--db`. Slip then does not know that the database is complete, and it refuses
 to write if the name also stands in text that no build compiles, such as the argument of an `assert` under
@@ -266,10 +276,10 @@ has none. Make a new plan before each rename, because the one before it changed 
 "$OUT/rename.patch"`.
 
 A rename covers all functions of one name together, classes that are no templates, functions, function
-templates, variables and variable templates. It does not take namespaces, enumerations, enumerators, aliases,
-class templates, members or functions with C linkage (`--kind namespace` is a usage error, exit status 2): for
-those, rename by hand as "Choose" says, and log it. A rename by hand has no judge: build, run the tests, and
-let the next pass judge the move.
+templates, variables and variable templates, and since v0.13 a named namespace below the global scope, only
+with `--kind namespace` (limit 16). It does not take enumerations, enumerators, aliases, class templates,
+members or functions with C linkage: for those, rename by hand as "Choose" says, and log it.
+A rename by hand has no judge: build, run the tests, and let the next pass judge the move.
 
 | Exit status | Meaning |
 |---|---|
@@ -287,10 +297,13 @@ Read the end of the log even after 0:
 - Mentions in comments and strings are listed and never changed.
 
 Then rebuild the component, run its tests, look at `git diff`, and commit. Regenerate generated files if the
-rename touched what they are made from. A rename changes the text of `typeid(T).name()` for a renamed class.
+rename touched what they are made from. A rename changes the text of `typeid(T).name()` for a renamed class,
+and for a class in a renamed namespace.
 
 If the refusal is `name_taken`, choose another name. If it is `not_owned`, a file you may not edit uses the
-name: that entity has a reason to stay, so use `stay`. Any other refusal is a finding: report the cause with
+name: that entity has a reason to stay, so use `stay`. `subject_read_only` says the same of a declaration: a
+file you may not edit declares the entity, or opens the namespace, that you want to rename. Any other
+refusal is a finding: report the cause with
 Slip's word for it, and go on by "Choose", 2 or 3. Not by a `stay`.
 
 ### `waive-class name-text`
@@ -330,6 +343,8 @@ This takes every proposed line. Then edit `$OUT/steps`:
 - **Delete every proposed `stay` line that you did not decide yourself.** A line proposed for a `gap` is a
   stay that hides a defect, and a line proposed for a collision is the second choice after the rename. Keep a
   `stay` only for an entity that has to stay (Rule 2). For a rename that you made by hand there is no line.
+- For a namespace that collides no line is proposed (limit 16). After its rename you can add
+  `rename old_namespace::format format_old namespace`, and the next pass checks it.
 
 ## Step 4: run again
 
@@ -345,6 +360,12 @@ anything is judged. Exit status 3 names the line and says why:
 A bad `stay` line ends otherwise: exit status 1 with `stop_reason` `fold_error`, and the `fold_error` of the
 round is `policy_names_nothing` (renamed, or an old key) or `policy_ambiguous` (several entities). Copy the line
 from the last list, with its parameters.
+
+**With an item of the class `plan` the lines are checked less** (new in v0.13). A line can be about what only
+the refused unit declares. So a `rename` whose new name is not found, a `stay` that names nothing and a stale
+`waive` do not end such a run; a `rename` whose old name is still there does. Each item of a refused unit then
+says that the lines of the steps file could not be checked for that reader. A mistyped line can show only
+when the item is gone.
 
 Compare the new list with the last by counts. There are three ways to end:
 
@@ -401,7 +422,7 @@ first, with the kind of the item.
    is of runs without `--outcome-digest only`). `digest_different`: the front end resolved something in the
    result to something else, and the item names the first rows and the entities around them. `digest_unknown`:
    the front end could not digest the unit, and the message has its reason. Neither has a step that accepts
-   it. Report both ("Choose", 3). Limit 17 is one known reason for the second.
+   it. Report both ("Choose", 3).
 9. **Two rare shapes of the list.** A function with internal linkage that a header defines can be shown with
    the side of another entity of the same name and type. One text that is included inside two different
    namespaces gives one item for both. In both cases the verdict of the run is right; only the item is not.
@@ -436,22 +457,39 @@ first, with the kind of the item.
     stays beside the block), the run ends with `conflicts` and a `stay` line for the caller that works; count
     it with the defects that you edited around.
 16. **A namespace of `OLD` named like something in `NEW` that is no namespace** (a function `NEW::format`
-    and a namespace `OLD::format`). The language forbids the result, so this is a collision. This version
-    does not say so: the units that see both do not parse in the result, and the list has only `spelling`
-    items with the label `gap`, with kinds such as `sema_redefinition_different_kind` and
-    `sema_unexpected_namespace_name`, and with no step. Seen: 78 items in 52 of 168 units for one such
-    namespace. `slip rename` does not take a namespace, so rename it by hand: each `namespace` line that
-    opens it and each place that names it as a qualifier, in a commit of its own (91 places in 80 files in
-    that case). The next run had none of the 78 items.
+    and a namespace `OLD::format`; changed in v0.13). The language forbids the result. The list now has **one
+    item** for it, of the class `collision/declaration` with the label `conflict`, for all openings of the
+    namespace and all readers. It names both entities; its kind is the front end's name of the error, such as
+    `sema_redefinition_different_kind`. What follows from it is marked `after`. (Before, it was dozens of
+    `spelling` items without a step.) The first step of the item says to rename the namespace by hand, and
+    has no line and no command. **Use `slip rename` instead**, in the form of Step 3:
+    `--from "$OLD::format" --to format_old --kind namespace --free-in "$NEW"`. It edits every opening and
+    every place that names the namespace. It is refused, and nothing is written, if a macro's body writes one
+    of these places (then edit by hand and log it), or if a file you may not edit opens or names the
+    namespace (then it has a reason to stay). The last step, `stay OLD::format::*`, is only for a namespace
+    that has to keep its old root. If the other entity is owned, the item can offer its rename
+    too: run its `command`, but leave its line out of the steps file, which refuses it as `not checkable`. Two namespaces of one name merge and are no
+    collision. Still `spelling` items with the label `gap`: an owned alias template beside a namespace; a
+    namespace that one macro writes whole; and an alias of a namespace, or a using-declaration, that a
+    reader has after the namespace.
 17. **A template that a macro of a read-only header writes inside an unnamed namespace of `OLD`** (a test
-    library's macro that defines a matcher, for example). The reader is refused with the kind
-    `digest_unknown`, and the reason ends in `StayInUnnamedNamespace`, although nothing was declared to
-    stay. A defect of the tool: report the count. Without the template the same macro publishes.
+    library's macro that defines a matcher, for example; changed in v0.13). Such a template now moves with
+    its namespace and is judged like any other, if its name is an argument of the macro or is made with
+    `##`. In v0.12 its reader was refused as `digest_unknown`, with a reason that ends in
+    `StayInUnnamedNamespace`. That reason is left for what really stays in an unnamed namespace, as by
+    a `stay` line. A macro of a read-only header whose own text names `OLD` cannot be edited: that is a
+    `spelling` item of the kind `sema_undeclared_var_use`.
 18. **A class template constrained by a concept and used with deduced arguments** (`Writer w(c);`) stopped the
     pass in v0.11 with `fold_error` and `unit_unknown` for a deduction guide. It is planned and judged in
     v0.12. Still open: the same for a member class template of a class template, where the front end stops
     with an internal error; and such a template that is declared to stay while its concept moves, or whose
     alias template is declared to stay, which ends with a `proof` item.
+19. **A member such as `std::unique_ptr<X>` where `X` is completed later in the unit** (new in this list; the same for
+    another template whose `constexpr` members need `X` complete). At `-std=gnu++23` the front end refuses
+    such a unit, although GCC accepts it: the unit does not parse. **Count these units in Part A** of the first
+    look: they are among the units that do not parse, with an error about an incomplete type. Report the
+    count. For a handful, a patch of the source is the way: declare the destructor, or the member function that
+    needs `X`, in the class and define it out of line after `X` is complete. Log it as a hand edit.
 
 ## A whole code base: measure first
 
@@ -472,6 +510,19 @@ If it runs out of memory or of time, that is the result: stop it with SIGTERM (n
 process), and report the phase it was in, the last `wall` and `peak_rss` lines and the size of the store. If a
 command does not parse, the pass stops before judging: report Part A's counts, take those commands out as
 "Between A and B" says, and run the pass on the rest.
+
+**Look for `not re-read` in the log.** If something that was planned to move stays in the image after all, the
+readers of its declarations read their definition sets again. Since v0.13 the workers do that, as many at once
+as `-j` and `--memory` allow; before, one reader after the other was read in the top process. The log has
+`slip: definition sets: re-read <n> of <m> readers`, and for a reader without an answer
+
+```text
+slip: definition sets: not re-read: <file>: <why>
+```
+
+Its worker crashed twice, needed more memory than the pool allows, or took longer than `--observer-timeout`. The
+run goes on without that answer. **Do not trust the list of such a run**: report the number of these lines and
+the reasons, give `--memory` more or `-j` less, and run again.
 
 **Cut a large database into sections.** A pass reads every unit several times and plans every place where a
 moved name is written. Measured on open-source code with 4 to 8 workers: 100 to 170 units take 13 to 26 minutes when
@@ -547,9 +598,10 @@ Leave out `--conflicts` for a run that published. Read the output before you sen
 
 | What you see | What to do |
 |---|---|
-| `stop_reason` `fold_error` | a unit does not parse (`observer_errors`), or a `stay` line is bad: see Step 4. Anything else under that word is a defect: report the text of the `fold_error` with every name replaced. Since v0.12 a unit that cannot be planned (`unit_unknown`) no longer ends here: it is an item of the class `plan` |
-| the first line of the output is `plan gaps <n>: nothing can be published` | the list has `<n>` items of the class `plan`. Report each message with every name replaced, and a minimized program. Resolve the rest of the list as usual: the readers were judged |
+| `stop_reason` `fold_error` | a unit does not parse (`observer_errors`), or a `stay` line is bad: see Step 4. Anything else under that word is a defect: report the text of the `fold_error` with every name replaced. Since v0.13 a unit that parses and that Slip refuses to plan never ends here, whatever the reason: it is an item of the class `plan` |
+| the first line of the output is `plan gaps <n>: nothing can be published` | the list has items of the class `plan`. Report each message with every name replaced, and a minimized program. For `lookup_unknown`, qualify the named call by hand (Step 2). Resolve the rest of the list as usual: the readers were judged |
 | the pass was stopped, and there is no list | a list is written only when the pass ends, and the log is empty until then: see "A whole code base: measure first" |
+| the log has lines with `not re-read` | a worker gave no answer: do not trust the list, see "A whole code base: measure first" |
 | `slip migrate run --help` says `unknown option` | this command has no help text yet. The options are those of Step 1 |
 | exit status 3 at a `waive-class` line | the line needs `--outcome-digest only`, as in Step 1, and a reason that is not empty |
 | `judged_control.stop` in the summary is `budget_exhausted` | the list may be incomplete. Resolve it, or run again with `--judge-rounds 80` |

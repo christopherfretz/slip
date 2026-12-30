@@ -1,9 +1,10 @@
 //! `migrate run --spelling-query ask` (WP-985, `spec/landed/migrate/WP-985.md`):
 //! how often the front end was asked for the spellings of a refuted name, and
 //! what it said, over every reader of every image that the run judged. Nothing
-//! reads these counts, and nothing in the run reads the answers.
+//! reads these counts. With `use` the judged control proposes what the lists have
+//! (WP-987), and its counts are here too.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_exec::store::Store;
 use slip_model::json::Value;
@@ -12,7 +13,10 @@ use slip_model::spelling_answers::{
 };
 use slip_model::{Digest, Observer, Phase, Shard};
 
+use slip_reduce::ladder::Site;
+
 use super::{json_obj, json_u64};
+use crate::args::SpellingQuery;
 
 /// The counts of one kind of image.
 #[derive(Debug, Default)]
@@ -123,6 +127,79 @@ pub(super) struct Said {
     /// Names of section 26 that only the comparison of a macro's expansions
     /// refutes. It runs after the parse, so they are not asked.
     expansions: u64,
+    /// What the judged control made of the lists (WP-987).
+    pub uses: Uses,
+}
+
+/// The counts of `--spelling-query use`. A place or a text of two searches of one run
+/// is one place, and two texts.
+#[derive(Debug, Default)]
+pub(super) struct Uses {
+    /// The refuted names that the control looked at.
+    pub sites: BTreeSet<Site>,
+    /// Texts of an image that stand in the last one, which does not refute the name.
+    pub accepted: u64,
+    /// Those of an image that refutes the name again.
+    pub refuted_by_calibration: BTreeMap<&'static str, u64>,
+    pub refuted_by_proved: BTreeMap<&'static str, u64>,
+    /// Any other one: another failure kept its image from being the last.
+    pub unread: u64,
+    /// Why a place was given no text at the last look.
+    pub fell_back: BTreeMap<Site, &'static str>,
+    /// Places of a name that got no text because one of them had none.
+    pub partial_name: BTreeSet<Site>,
+    /// Refuted names that no site with an offer has.
+    pub no_site: BTreeSet<(Vec<u8>, u64)>,
+    /// How many `spelling` items of the list have each word. One with two is counted for
+    /// each, and one with none as `not_asked`.
+    pub gaps_by_word: BTreeMap<String, u64>,
+}
+
+impl Uses {
+    /// How many places had no text for this reason.
+    pub fn fell_back(&self, why: &str) -> u64 {
+        let places = match why {
+            "no_site" => self.no_site.len(),
+            "partial_name" => self.partial_name.len(),
+            why => self.fell_back.values().filter(|of| **of == why).count(),
+        };
+        places as u64
+    }
+
+    fn json(&self) -> Value {
+        let words = |of: &BTreeMap<&'static str, u64>| {
+            json_obj(of.iter().map(|(word, n)| (*word, json_u64(*n))).collect())
+        };
+        let refuted = self.refuted_by_calibration.values().sum::<u64>();
+        let reasons = [
+            "no_list",
+            "no_usable",
+            "no_common",
+            "no_range",
+            "no_site",
+            "not_at_base",
+            "tries",
+            "judgments",
+            "partial_name",
+        ];
+        let gaps = self.gaps_by_word.iter().map(|(word, n)| (word.clone(), json_u64(*n)));
+        json_obj(vec![
+            ("sites", json_u64(self.sites.len() as u64)),
+            ("proposed", json_u64(self.accepted + refuted + self.unread)),
+            ("accepted", json_u64(self.accepted)),
+            ("refuted", json_u64(refuted)),
+            ("unread", json_u64(self.unread)),
+            ("refuted_by_calibration", words(&self.refuted_by_calibration)),
+            ("refuted_by_proved", words(&self.refuted_by_proved)),
+            (
+                "fell_back",
+                json_obj(
+                    reasons.into_iter().map(|why| (why, json_u64(self.fell_back(why)))).collect(),
+                ),
+            ),
+            ("gaps_by_word", Value::Object(gaps.collect())),
+        ])
+    }
 }
 
 impl Said {
@@ -157,8 +234,8 @@ impl Said {
     }
 
     /// `spelling_query` of the summary: every count over all images, and then
-    /// apart for the clean and the diagnosed ones.
-    pub fn json(&self) -> Value {
+    /// apart for the clean and the diagnosed ones. With `use` also what came of them.
+    pub fn json(&self, with: SpellingQuery) -> Value {
         let mut all = Counts::default();
         all.merge(&self.clean);
         all.merge(&self.diagnosed);
@@ -169,6 +246,7 @@ impl Said {
         fields.push(("images_failed", json_u64(self.images_failed)));
         fields.push(("unanswered_in_a_diagnosed_image", json_u64(self.unanswered)));
         fields.push(("refuted_by_macro_expansions", json_u64(self.expansions)));
+        fields.extend(with.uses().then(|| ("use", self.uses.json())));
         json_obj(fields)
     }
 }

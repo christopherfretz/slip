@@ -1,6 +1,7 @@
 //! WP-992 (`spec/landed/migrate/WP-992.md` §1): with `list_plan_gaps` the fold goes on
 //! past a unit that it cannot place, and says so. Without it each of these fails.
 use super::*;
+use slip_model::refused_unit;
 use slip_reduce::fold::{PlanGap, PlanGapKind};
 
 const KNOWN: Digest = Digest([1; 32]);
@@ -39,7 +40,14 @@ fn owns(keys: &[(Digest, &str)]) -> FactRow {
 /// The words are those with which the fold would end.
 fn gap(kind: PlanGapKind, name: Option<&str>, error: &FoldError) -> PlanGap {
     let file = Some(b"/src/a.h".to_vec());
-    PlanGap { kind, what: GHOST, name: name.map(Into::into), file, words: error.to_string() }
+    PlanGap {
+        kind,
+        what: GHOST,
+        name: name.map(Into::into),
+        file,
+        words: error.to_string(),
+        place: None,
+    }
 }
 
 #[test]
@@ -165,7 +173,8 @@ fn wp992_a_plan_is_made_without_a_reader_whose_extract_refused_it() {
     };
     let alone = VecShards { items: vec![(good, Some(survey.clone()))] };
     let alone = fold(&alone, &store, &NoFiles, &mut options(false)).unwrap();
-    let out = fold(&with(SAID), &store, &NoFiles, &mut options(true)).unwrap();
+    let refused = &*refused_unit::message(SAID, None);
+    let out = fold(&with(refused), &store, &NoFiles, &mut options(true)).unwrap();
     assert_eq!(out.root_digest, alone.root_digest);
     let file = Some(b"/src/b.cpp".to_vec());
     let gap = PlanGap {
@@ -174,6 +183,7 @@ fn wp992_a_plan_is_made_without_a_reader_whose_extract_refused_it() {
         name: None,
         file,
         words: SAID.to_owned(),
+        place: None,
     };
     assert_eq!(out.plan_gaps, [gap]);
     let planned = make_shard_consulted(good, true, vec![blob], out.root_digest, vec![]);
@@ -183,7 +193,7 @@ fn wp992_a_plan_is_made_without_a_reader_whose_extract_refused_it() {
             &out.basis,
             &out.parts_bytes,
             &planned,
-            FailedMapSurveys { shards: &with(SAID), round: 0, failed: &BTreeSet::from([bad]) },
+            FailedMapSurveys { shards: &with(refused), round: 0, failed: &BTreeSet::from([bad]) },
             &store,
             &mut options(list),
         )
@@ -191,11 +201,62 @@ fn wp992_a_plan_is_made_without_a_reader_whose_extract_refused_it() {
     let fresh = check(true);
     assert!(matches!(fresh, Ok(BasisCheckOutcome::Fresh(_))), "{fresh:?}");
     assert!(check(false).is_err());
-    for (said, list) in [(SAID, false), ("the worker crashed", true), ("a unit_unknown: b", true)] {
+    // Without the line that marks a refusal its words are those of any worker that failed.
+    for (said, list) in [(refused, false), ("the worker crashed", true), (SAID, true)] {
         let end = fold(&with(said), &store, &NoFiles, &mut options(list)).unwrap_err();
         let FoldError::ObserverErrors { observers } = end else { panic!("{said}: {end}") };
         assert_eq!(observers[0].observer, bad);
+        assert_eq!(observers[0].first_error, refused_unit::words(said));
     }
+}
+
+/// WP-1007 (`spec/landed/migrate/WP-1007.md` §1, §4): the word that a refusal begins with is
+/// its kind and nothing else. The gap has the place that the refusal is about. A line of the
+/// policy that names nothing in the facts is told, for the refused reader can declare it.
+#[test]
+fn wp1007_the_fold_goes_on_whatever_word_a_refusal_begins_with() {
+    let (good, bad) = (d(0x10), d(0x20));
+    let mut store = BTreeMap::new();
+    let rows = vec![owns(&[(KNOWN, "legacy::K")]), members_row(&[KNOWN])];
+    let blob = put_blob(&mut store, &FactBlob::new(b"/src/a.h".to_vec(), rows));
+    let survey = make_shard(good, true, vec![blob]);
+    let place = Some((&b"/src/c.h"[..], 7));
+    for (said, place, word) in [
+        ("lookup_unknown: f() has a lookup that is not whole", place, "lookup_unknown"),
+        ("ordinary_lookup_unknown: Some((1, 2)): why", place, "ordinary_lookup_unknown"),
+        ("unit has no main file", None, "extract_refused"),
+    ] {
+        let message = refused_unit::message(said, place);
+        let shards = NamedShards {
+            items: vec![
+                (good, "/src/a.cpp".into(), survey.clone()),
+                (bad, "/src/b.cpp".into(), failed(bad, &message)),
+            ],
+        };
+        let with = |list, policy: &str| {
+            let mut opts = options(list);
+            opts.policy = Policy::parse(policy).unwrap();
+            fold(&shards, &store, &NoFiles, &mut opts)
+        };
+        let out = with(true, "").unwrap();
+        let [gap] = &out.plan_gaps[..] else { panic!("{:?}", out.plan_gaps) };
+        assert_eq!((gap.kind, gap.what, gap.word()), (PlanGapKind::Observer, bad, word));
+        assert_eq!(gap.words, said);
+        assert_eq!(gap.place, place.map(|(path, at)| (path.to_vec(), at)));
+        assert_eq!((&out.mover_units[..], &out.unbound[..]), (&[KNOWN][..], &[][..]));
+        let out = with(true, "stay legacy::K\nstay legacy::Other\n").unwrap();
+        assert_eq!(out.stayer_units, [KNOWN]);
+        let unbound: Vec<_> = out.unbound.iter().map(ToString::to_string).collect();
+        assert_eq!(unbound, ["stay legacy::Other"]);
+        let end = with(false, "").unwrap_err();
+        assert!(matches!(end, FoldError::ObserverErrors { .. }), "{end}");
+    }
+    // Where each reader has its facts, such a line is wrong.
+    let alone = VecShards { items: vec![(good, Some(survey))] };
+    let mut opts = options(true);
+    opts.policy = Policy::parse("stay legacy::Other").unwrap();
+    let end = fold(&alone, &store, &NoFiles, &mut opts).unwrap_err();
+    assert!(matches!(end, FoldError::PolicyNamesNothing { .. }), "{end}");
 }
 
 /// The option alone changes nothing.

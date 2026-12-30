@@ -22,11 +22,11 @@ const ENTITY: Digest = Digest([1; 32]);
 /// The one reader of `publication_tests::checked`.
 pub(super) const READER: Digest = Digest([1; 32]);
 
-fn at(lo: u64) -> Site {
+pub(super) fn at(lo: u64) -> Site {
     site(b"/src/n.cpp", lo, lo + 6)
 }
 
-fn write(text: &[u8]) -> Rung {
+pub(super) fn write(text: &[u8]) -> Rung {
     Rung::replace(vec![Piece::Literal(text.to_vec())])
 }
 
@@ -164,6 +164,7 @@ pub(super) fn with_engine_over<R>(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
     })
 }
@@ -1261,7 +1262,7 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
 
 /// The kept names at 10, 30 and 50, each with the spellings `a::f` and `::a::f`, and
 /// a name at 20 that is written. The first two are one group.
-fn kept_names() -> Projection {
+pub(super) fn kept_names() -> Projection {
     let mut pass = Sweep::default();
     let rungs = vec![(0, write(b"acme"))];
     let subjects = vec![ENTITY];
@@ -1273,7 +1274,7 @@ fn kept_names() -> Projection {
     pass.finish(&Offers::default(), &ContestTally::default())
 }
 
-fn with_groups<R>(p: Projection, test: impl FnOnce(&mut Engine<'_, '_>) -> R) -> R {
+pub(super) fn with_groups<R>(p: Projection, test: impl FnOnce(&mut Engine<'_, '_>) -> R) -> R {
     with_engine(&[], &[], p, |engine| {
         for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
             engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
@@ -1287,7 +1288,7 @@ fn chosen(engine: &mut Engine<'_, '_>, m: &Measured) -> Vec<Vec<(Site, Rung)>> {
     let first = |c: VecDeque<late::Choice>| {
         c.into_iter().next().map(|c| c.steps.into_iter().map(|(_, at, rung)| (at, rung)).collect())
     };
-    engine.choices(m).unwrap().into_iter().filter_map(first).collect()
+    engine.choices(m, &BTreeSet::new()).unwrap().into_iter().filter_map(first).collect()
 }
 
 /// A kept name has no step among those of the other sites. A name that nothing
@@ -1323,7 +1324,7 @@ fn wp896_the_names_of_a_group_step_together() {
     ] {
         with_groups(kept_names(), |engine| {
             assert_eq!(chosen(engine, &m), [both(first), vec![(at(50), write(first))]]);
-            let trial = engine.choices(&m).unwrap();
+            let trial = engine.choices(&m, &BTreeSet::new()).unwrap();
             engine.late.trial = trial.into_iter().map(|mut c| c.pop_front().unwrap()).collect();
             let id = protocol::ImageId { plan: ENTITY.0, overlay: ENTITY.0, declared: ENTITY.0 };
             engine.late.image = Some(id);
@@ -1368,7 +1369,7 @@ fn wp896_a_name_refused_later_brings_the_whole_group() {
 fn wp896_what_a_late_spelling_brought_up_has_half_of_the_judgments() {
     with_groups(kept_names(), |engine| {
         let m = measured(engine.p, &[at(10)], &[]);
-        let choice = engine.choices(&m).unwrap().remove(0).pop_front().unwrap();
+        let choice = engine.choices(&m, &BTreeSet::new()).unwrap().remove(0).pop_front().unwrap();
         let (kept, ..) = choice.steps[0].clone();
         assert!(engine.apply(&m.frame, [&kept].into_iter()));
         let with = measured(engine.p, &[at(20)], &[]);

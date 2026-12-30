@@ -301,6 +301,7 @@ LIST_KINDS = words("""
     definition_recheck unverified error diagnostic compiled compiled/image_rejected
     compiled/not_compared digest_different digest_unknown digest_disagrees
     cross_check_failed cross_check_unanswered name_text opening_not_written unit_unknown
+    lookup_unknown ordinary_lookup_unknown extract_refused
     Changed Removed Added Indeterminate DerivedChanged DerivedIndeterminate DerivedOnlyPre
     DerivedOnlyPost SideEffectUnplaced
     sema_redefinition sema_redefinition_different_concept sema_redefinition_different_kind
