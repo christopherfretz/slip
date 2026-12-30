@@ -301,6 +301,65 @@ fn only_external_linkage_makes_an_entity_of_an_unnamed_namespace_shared() {
     });
 }
 
+/// WP-993: a guide that Kiln made has no text. That is so for the guide, its function
+/// template and each specialisation.
+#[test]
+fn a_guide_that_no_text_declares_is_a_made_one() {
+    let source = "
+        template <class T> struct Made { Made(T, int); };
+        template <class T> struct Aggregate { T a; };
+        template <class T> struct Written { Written(T, ...); };
+        template <class T> Written(T, int, int) -> Written<T>;
+        Written(char, int, int, int) -> Written<char>;
+        template <class T> using Alias = Written<T>;
+        template <class T> struct Outer {
+            template <class U> struct Inner { Inner(U, ...); };
+            template <class U> Inner(U, int, int) -> Inner<U>;
+            Inner(char, int, int, int) -> Inner<char>;
+        };
+        Made made(1, 2);
+        Aggregate aggregate{1};
+        Written written(1, 2, 3);
+        Alias alias(1, 2, 3);
+        Outer<int>::Inner inner(1, 2, 3);
+    ";
+    // The guides by the template they deduce and the number of their parameters. No text
+    // declares one of `Alias`, not even the one formed from a written guide.
+    let (alias, written) = ("<deduction guide for Alias>", "<deduction guide for Written>");
+    let pattern = "Outer::<deduction guide for Inner>";
+    let member = "Outer<int>::<deduction guide for Inner>";
+    let of_text =
+        [(written, 3), (written, 4), (pattern, 3), (pattern, 4), (member, 3), (member, 4)];
+    let used = [("<deduction guide for Made>", 2), (alias, 3), (written, 3), (member, 3)];
+    snippet(source, |input| {
+        let ast = input.ast;
+        let mut found = BTreeSet::new();
+        let mut specialised = BTreeSet::new();
+        for d in ast.decls.ids() {
+            let spec = ast.spec_info(d).map(|(_, spec)| spec.template);
+            let template = spec.unwrap_or(d);
+            let guide = ast.template_info(template).and_then(|t| t.pattern).unwrap_or(template);
+            let made = slip_digest::query::is_made_guide(ast, d);
+            if ast.decls.get(guide).kind() != DeclKind::CXXDeductionGuide {
+                assert!(!made);
+                continue;
+            }
+            let params = ast.decls.function(guide).unwrap().params;
+            let count = ast.lists.iter::<DeclId>(params).count();
+            let name = slip_digest::display_name(ast, guide);
+            assert_eq!(made, !of_text.contains(&(&*name, count)), "{name} {count}");
+            if spec.is_some() {
+                specialised.insert((name.clone(), count));
+            }
+            found.insert((name, count));
+        }
+        let has =
+            |of: &BTreeSet<_>, (name, count): (&str, _)| of.contains(&(name.to_owned(), count));
+        assert!(of_text.iter().all(|&guide| has(&found, guide)), "{found:?}");
+        assert!(used.iter().all(|&guide| has(&specialised, guide)), "{specialised:?}");
+    });
+}
+
 #[test]
 fn wp434_pattern_friend_shares_a_chain_written_after_instantiation() {
     snippet(
