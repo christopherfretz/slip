@@ -9,14 +9,19 @@
 //! in which Kiln reports the position live admits it with an equal witness,
 //! and an edit with several cuts is admitted only where every cut is.
 
+use std::cell::RefCell;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 
 pub use kiln_driver::WitnessOpening;
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, InstanceKey, ObservedObligation, ObservedPlacement,
-    PlacementHazard, PlacementHazardArm, PlacementSite,
+    AssumedExternalMacros, AssumedObservedArms, InstanceKey, ObservedHazard, ObservedObligation,
+    ObservedPlacement, PlacementAssumptions, PlacementHazard, PlacementHazardArm,
+    PlacementHazardRule, PlacementReason, PlacementSite,
 };
-use kiln_source::{FileId, Loc};
+use kiln_source::fx::{FxHashMap, FxHasher};
+use kiln_source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::wire::Encoder;
@@ -245,6 +250,7 @@ pub(crate) fn admit_group(
 /// instances in it (Kiln's instance keys, whose anchored path starts in the
 /// command's own files). Buffer names are replaced by input paths where the
 /// unit read the buffer from exactly one. Slip derives none of it.
+#[derive(Debug)]
 pub(crate) struct HazardRecord {
     pub record: String,
     pub instance: String,
@@ -254,36 +260,175 @@ pub(crate) struct HazardRecord {
 /// answer carries it, the command's instances in it).
 pub type Hazards = BTreeMap<String, (BTreeSet<Digest>, BTreeSet<String>)>;
 
+/// The files of a unit by the name its source manager gives them, made the
+/// first time a line asks and kept with the unit. A name answers a file only
+/// when exactly one buffer has it.
+#[derive(Debug, Default)]
+pub(crate) struct FileNames {
+    /// The buffers taken in so far, in [`FileId`] order.
+    seen: usize,
+    named: FxHashMap<String, Named>,
+    /// Grows whenever a buffer made later changes what a name in `named`
+    /// answers: a line written before that is not the line of now.
+    changed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Named {
+    /// Asked for, and no buffer had it.
+    Nothing,
+    One(FileId),
+    Several,
+}
+
+impl FileNames {
+    /// Takes in the buffers made since the last call.
+    fn update(&mut self, sm: &SourceManager) {
+        if sm.file_ids().count() == self.seen {
+            return;
+        }
+        for file in sm.file_ids().skip(self.seen) {
+            self.seen += 1;
+            match self.named.entry(sm.file_name(file).to_owned()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Named::One(file));
+                }
+                Entry::Occupied(mut entry) => {
+                    let now = match entry.get() {
+                        Named::Nothing => Named::One(file),
+                        Named::One(_) | Named::Several => Named::Several,
+                    };
+                    if entry.insert(now) != now {
+                        self.changed += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The one file named `name`.
+    fn file(&mut self, name: &str) -> Option<FileId> {
+        match self.named.get(name) {
+            Some(&Named::One(file)) => Some(file),
+            Some(Named::Nothing | Named::Several) => None,
+            None => {
+                self.named.insert(name.to_owned(), Named::Nothing);
+                None
+            }
+        }
+    }
+
+    /// The input path of the one file named `name`; `?name` when no file or
+    /// more than one has the name, or the file is no input.
+    fn path(&mut self, unit: &Unit<'_>, name: &str) -> String {
+        self.file(name)
+            .and_then(|file| unit.real_path(file))
+            .map_or_else(|| format!("?{name}"), |path| String::from_utf8_lossy(path).into_owned())
+    }
+}
+
+/// The parts of a finding that its line is written from, and nothing else
+/// of it: Kiln gives a finding no identity, so equal parts are what makes
+/// two findings one line. [`hazard_record`] reads the finding only through
+/// this type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Finding<'a> {
+    reason: PlacementReason,
+    rule: PlacementHazardRule,
+    waived_by: PlacementAssumptions,
+    raising_site: Option<&'a PlacementSite>,
+    chain_opener: Option<&'a PlacementSite>,
+    arms: &'a [PlacementHazardArm],
+    observed: Option<&'a ObservedHazard>,
+}
+
+impl<'a> Finding<'a> {
+    fn of(hazard: &'a PlacementHazard) -> Finding<'a> {
+        Finding {
+            reason: hazard.reason,
+            rule: hazard.rule,
+            waived_by: hazard.waived_by,
+            raising_site: hazard.raising_site.as_ref(),
+            chain_opener: hazard.chain_opener.as_ref(),
+            arms: &hazard.arms,
+            observed: hazard.observed.as_ref(),
+        }
+    }
+
+    /// Narrows the search only; `==` decides. `reason` has no `Hash`.
+    fn hash(&self) -> u64 {
+        let mut hasher = FxHasher::default();
+        (self.rule, self.waived_by, self.raising_site, self.chain_opener).hash(&mut hasher);
+        (self.arms, self.observed).hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// The waived findings of one command as they are collected: each is
+/// written as a line once, however many cuts carry it.
+/// [`HazardLines::fold`] gives the [`Hazards`].
+#[derive(Debug, Default)]
+pub(crate) struct HazardLines {
+    lines: Vec<HazardLine>,
+    /// [`Finding::hash`] -> the lines, by index, that still hold.
+    found: FxHashMap<u64, Vec<usize>>,
+    /// [`FileNames::changed`] when the lines in `found` were written.
+    names: u64,
+}
+
+#[derive(Debug)]
+struct HazardLine {
+    hazard: PlacementHazard,
+    text: HazardRecord,
+    keys: BTreeSet<Digest>,
+}
+
+impl HazardLines {
+    /// Adds the lines to `hazards`: findings with one record become one.
+    pub(crate) fn fold(self, hazards: &mut Hazards) {
+        for HazardLine { text: HazardRecord { record, instance }, keys, .. } in self.lines {
+            let entry = hazards.entry(record).or_default();
+            entry.0.extend(keys);
+            entry.1.insert(instance);
+        }
+    }
+}
+
 /// Records one waived finding of the admitted A8 answer at `key`.
 pub(crate) fn record_hazard(
-    hazards: &mut Hazards,
+    hazards: &mut HazardLines,
     unit: &Unit<'_>,
     hazard: &PlacementHazard,
     key: Digest,
 ) {
-    let HazardRecord { record, instance } = hazard_record(unit, hazard);
-    let entry = hazards.entry(record).or_default();
-    entry.0.insert(key);
-    entry.1.insert(instance);
+    let mut names = unit.file_names();
+    names.update(unit.sm());
+    if hazards.names != names.changed {
+        hazards.names = names.changed;
+        hazards.found.clear();
+    }
+    let finding = Finding::of(hazard);
+    let HazardLines { lines, found, .. } = hazards;
+    let same = found.entry(finding.hash()).or_default();
+    if let Some(&at) = same.iter().find(|&&at| Finding::of(&lines[at].hazard) == finding) {
+        lines[at].keys.insert(key);
+        return;
+    }
+    same.push(lines.len());
+    lines.push(HazardLine {
+        hazard: hazard.clone(),
+        text: hazard_record(unit, &mut names, finding),
+        keys: BTreeSet::from([key]),
+    });
 }
 
-pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> HazardRecord {
-    let sm = unit.sm();
-    let path = |name: &str| {
-        let mut found = sm.file_ids().filter(|&f| sm.file_name(f) == name);
-        match (found.next(), found.next()) {
-            (Some(file), None) => unit
-                .real_path(file)
-                .map_or_else(|| format!("?{name}"), |p| String::from_utf8_lossy(p).into_owned()),
-            _ => format!("?{name}"),
-        }
+fn hazard_record(unit: &Unit<'_>, names: &mut FileNames, hazard: Finding<'_>) -> HazardRecord {
+    let names = RefCell::new(names);
+    let path = |name: &str| names.borrow_mut().path(unit, name);
+    let site_of = |s: &PlacementSite| {
+        format!("{}:{}@{}-{}", path(&s.file), s.line, s.byte_range.0, s.byte_range.1)
     };
-    let site = |site: &Option<PlacementSite>| {
-        site.as_ref().map_or_else(
-            || "-".to_owned(),
-            |s| format!("{}:{}@{}-{}", path(&s.file), s.line, s.byte_range.0, s.byte_range.1),
-        )
-    };
+    let site = |site: Option<&PlacementSite>| site.map_or_else(|| "-".to_owned(), site_of);
     let arm = |a: &PlacementHazardArm| {
         format!(
             "{}#{}.{}@{}-{}:{:?}:{:?}",
@@ -296,7 +441,6 @@ pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> Hazard
             a.condition_text
         )
     };
-    let site_of = |s: &PlacementSite| site(&Some(s.clone()));
     let instance = |key: &InstanceKey| {
         let mut out = path(&key.file);
         for via in &key.path {
@@ -308,7 +452,7 @@ pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> Hazard
     let arms = |arms: &[PlacementHazardArm]| arms.iter().map(arm).collect::<Vec<_>>().join(" ");
     let maybe = |key: Option<&InstanceKey>| key.map_or_else(|| "-".to_owned(), instance);
     // Kiln's A8 part of the finding (P3), as Kiln states it.
-    let (observed, instances) = hazard.observed.as_ref().map_or_else(
+    let (observed, instances) = hazard.observed.map_or_else(
         || ("-".to_owned(), "-".to_owned()),
         |o| {
             let (obligation, of) = match &o.obligation {
@@ -342,9 +486,9 @@ pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> Hazard
             hazard.rule,
             hazard.reason,
             hazard.waived_by.tags().join("+"),
-            site(&hazard.raising_site),
-            site(&hazard.chain_opener),
-            arms(&hazard.arms),
+            site(hazard.raising_site),
+            site(hazard.chain_opener),
+            arms(hazard.arms),
         ),
         instance: instances,
     }
@@ -582,6 +726,138 @@ mod tests {
         let path = tree.root().join("h.h").into_os_string().into_encoded_bytes();
         let withheld = Closed { withheld_files: BTreeSet::from([path]), ..closed };
         assert!(matches!(query(&withheld), Err(PlacementRefusal::Kiln(_))));
+    }
+
+    /// The answer of [`FileNames::path`] by a walk over every buffer.
+    fn walked(unit: &Unit<'_>, name: &str) -> String {
+        let sm = unit.sm();
+        let mut found = sm.file_ids().filter(|&f| sm.file_name(f) == name);
+        match (found.next(), found.next()) {
+            (Some(file), None) => unit
+                .real_path(file)
+                .map_or_else(|| format!("?{name}"), |p| String::from_utf8_lossy(p).into_owned()),
+            _ => format!("?{name}"),
+        }
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, the name table: a name that one
+    /// input has answers its path; a name of no buffer, of two, or of a
+    /// buffer that is no input answers `?name`. A buffer made after the
+    /// table is taken in, and `changed` grows when it alters an answer.
+    #[test]
+    fn a_file_name_answers_its_one_input_path() {
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-file-names").unwrap();
+        let tree = Tree::new(
+            &parent,
+            "file-names",
+            &[("h.h", b"int a;\n"), ("m.cpp", b"#include \"h.h\"\nint b;\n")],
+        )
+        .unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let options = ParseOptions { pp_record: true, ..Default::default() };
+        let (_, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            let sm = unit.sm();
+            let path = tree.root().join("h.h").to_string_lossy().into_owned();
+            let header = sm
+                .file_ids()
+                .find(|&f| unit.real_path(f) == Some(path.as_bytes()))
+                .map(|f| sm.file_name(f).to_owned())
+                .expect("h.h");
+            let (absent, virt) = ("nowhere.h", "<virtual>");
+            let mut names = FileNames::default();
+            let mut ask = |name: &str| {
+                names.update(sm);
+                let answer = names.path(unit, name);
+                assert_eq!(answer, walked(unit, name));
+                (answer, names.changed)
+            };
+            for file in sm.file_ids() {
+                ask(sm.file_name(file));
+            }
+            let (one, before) = ask(&header);
+            assert_eq!(one, path);
+            assert_eq!(ask(absent), (format!("?{absent}"), before));
+
+            // A buffer with a new name changes no earlier answer.
+            sm.add_virtual(virt, String::new()).unwrap();
+            assert_eq!(ask(virt), (format!("?{virt}"), before));
+            // A second buffer of a name, and a first of one asked before, do.
+            sm.add_virtual(&header, String::new()).unwrap();
+            assert_eq!(ask(&header), (format!("?{header}"), before + 1));
+            sm.add_virtual(absent, String::new()).unwrap();
+            assert_eq!(ask(absent).1, before + 2);
+            // A third changes nothing.
+            sm.add_virtual(&header, String::new()).unwrap();
+            assert_eq!(ask(&header), (format!("?{header}"), before + 2));
+        })
+        .unwrap();
+        ran.unwrap();
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, the lines: a finding that several
+    /// cuts carry is written once, and the folded records, keys and
+    /// instances are those of writing it again for every cut, also when a
+    /// buffer made in between takes a name its one file.
+    #[test]
+    fn a_waived_finding_is_written_once_for_all_its_cuts() {
+        use crate::openings::PlacementOptions;
+        let header = "#ifdef HIDDEN\n#define OPEN namespace hidden {\nOPEN\n}\n#endif\n\
+                      #if MODE\nint dead;\n#else\nint live;\n#endif\n\
+                      namespace legacy {\nint a;\nint b;\nint c;\nint d;\n}\n";
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-hazard-lines").unwrap();
+        let tree = Tree::new(
+            &parent,
+            "hazard-lines",
+            &[("h.h", header.as_bytes()), ("m.cpp", b"#include \"h.h\"\n")],
+        )
+        .unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let options = ParseOptions { pp_record: true, written: true, ..Default::default() };
+        let (_, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            assert_eq!(unit.errors(), 0);
+            let sm = unit.sm();
+            let path = tree.root().join("h.h").into_os_string().into_encoded_bytes();
+            let file = sm.file_ids().find(|&f| unit.real_path(f) == Some(path.as_slice())).unwrap();
+            let a8 = PlacementOptions::off().with_observed_unit_scope();
+            let (mut lines, mut again, mut asked) = (HazardLines::default(), Hazards::new(), 0);
+            let mut cut = |lines: &mut HazardLines, text: &str| {
+                let at = u32::try_from(header.find(text).unwrap()).unwrap();
+                let key = direct(unit, file, at).unwrap();
+                let record = unit.pp_record().unwrap();
+                let report = kiln_driver::placement_hazards(unit.ast(), sm, record, file, at, &a8);
+                assert!(report.verdict.is_ok(), "{:?}", report.verdict);
+                for hazard in report.waived_hazards() {
+                    asked += 1;
+                    record_hazard(lines, unit, hazard, key);
+                    let mut names = FileNames::default();
+                    names.update(sm);
+                    let text = hazard_record(unit, &mut names, Finding::of(hazard));
+                    let entry = again.entry(text.record).or_default();
+                    entry.0.insert(key);
+                    entry.1.insert(text.instance);
+                }
+                asked
+            };
+            let first = cut(&mut lines, "int a;");
+            assert!(first > 0, "the program has a waived finding");
+            assert_eq!(lines.lines.len(), first);
+            cut(&mut lines, "int b;");
+            assert_eq!(cut(&mut lines, "int c;"), 3 * first);
+            assert_eq!(lines.lines.len(), first, "each finding is written once");
+
+            sm.add_virtual(sm.file_name(file), String::new()).unwrap();
+            assert_eq!(cut(&mut lines, "int d;"), 4 * first);
+            assert_eq!(lines.lines.len(), 2 * first, "and once more under the changed name");
+
+            let mut folded = Hazards::new();
+            lines.fold(&mut folded);
+            assert_eq!(folded, again);
+            assert!(folded.values().any(|(keys, _)| keys.len() == 3), "{folded:?}");
+        })
+        .unwrap();
+        ran.unwrap();
     }
 
     /// C2: a command that does not read the cut's file, but whose record has

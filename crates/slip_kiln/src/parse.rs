@@ -157,7 +157,10 @@ pub struct PlacementDiscovery {
     pub groups: BTreeSet<crate::placement_checks::Group>,
     /// Waived finding (`placement_checks::hazard_record`) -> the keys whose
     /// admitted A8 answer carries it, and this command's instances in it.
+    /// Filled by [`Unit::take_placement_discovery`].
     pub hazards: crate::placement_checks::Hazards,
+    /// `hazards` while the unit collects them.
+    hazard_lines: crate::placement_checks::HazardLines,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
 }
@@ -522,6 +525,8 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
+    /// The files by name, for the lines of the waived findings.
+    file_names: std::sync::Mutex<crate::placement_checks::FileNames>,
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
@@ -576,6 +581,7 @@ impl<'r> Unit<'r> {
             placement_checks: None,
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
+            file_names: std::sync::Mutex::default(),
             outcome: None,
             spelling: None,
             literal_table: false,
@@ -989,7 +995,12 @@ impl<'r> Unit<'r> {
                 return None;
             }
             for hazard in report.waived_hazards() {
-                crate::placement_checks::record_hazard(&mut evidence.hazards, self, hazard, key);
+                crate::placement_checks::record_hazard(
+                    &mut evidence.hazard_lines,
+                    self,
+                    hazard,
+                    key,
+                );
             }
         }
         Some(answer)
@@ -1088,7 +1099,7 @@ impl<'r> Unit<'r> {
                     }
                     for hazard in report.waived_hazards() {
                         crate::placement_checks::record_hazard(
-                            &mut evidence.hazards,
+                            &mut evidence.hazard_lines,
                             self,
                             hazard,
                             *key,
@@ -1161,7 +1172,15 @@ impl<'r> Unit<'r> {
     pub fn take_placement_discovery(&self) -> PlacementDiscovery {
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::mem::take(&mut *evidence)
+        let mut taken = std::mem::take(&mut *evidence);
+        std::mem::take(&mut taken.hazard_lines).fold(&mut taken.hazards);
+        taken
+    }
+
+    pub(crate) fn file_names(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::placement_checks::FileNames> {
+        self.file_names.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Checks one external macro in this command under the observed-configuration
@@ -1511,6 +1530,7 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
+            file_names: std::sync::Mutex::default(),
             outcome: Some(&outcome),
             spelling: Some(&spelling),
             literal_table: options.builtin_literals && fe.ast.modules.units.len() <= 1,
