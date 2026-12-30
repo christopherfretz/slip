@@ -3694,3 +3694,6 @@ mod wp998;
 
 #[path = "rename/wp998_dependent.rs"]
 mod wp998_dependent;
+
+#[path = "rename/zz_wp998_less.rs"]
+mod zz_wp998_less;
