@@ -74,6 +74,8 @@ pub mod linker_strings;
 mod lookups;
 mod main_file;
 mod parse;
+#[cfg(test)]
+mod zz_review_850;
 pub mod ranges;
 
 /// Kiln's own crates, for the Slip crates whose subject is Kiln's AST.
