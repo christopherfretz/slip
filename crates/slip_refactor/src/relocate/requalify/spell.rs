@@ -2259,7 +2259,7 @@ impl ImageLookupError {
 
 /// Whether the site uses an entity that stays and is not local to the translation
 /// unit ([`slip_digest::query::is_tu_local`]), and found it in an unnamed namespace.
-/// Every declaration that the name found, as the front end recorded it for this
+/// One of the declarations that the name found, as the front end recorded them for this
 /// use, has to be in one: the others of the entity do not count, because another
 /// reader of the file can have them in another order. Without that record the
 /// entity's first declaration answers. A declarator is no use, it keeps its name.
@@ -2272,7 +2272,7 @@ fn uses_shared_stayer(ask: &Ask<'_>, side: Side) -> bool {
         && row.entity.is_some_and(|entity| {
             !slip_digest::query::is_tu_local(ast, entity)
                 && match found_decls(refs, ask.anchor, row) {
-                    Some(found) => found.iter().all(|&d| ast.in_anonymous_namespace(d)),
+                    Some(found) => found.iter().any(|&d| ast.in_anonymous_namespace(d)),
                     None => ast.in_anonymous_namespace(ast.first(entity)),
                 }
         })

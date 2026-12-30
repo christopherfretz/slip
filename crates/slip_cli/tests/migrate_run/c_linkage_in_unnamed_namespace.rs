@@ -81,7 +81,6 @@ const BEFORE: &[(&str, bool)] = &[
     ("dependent-call-step", true),
     ("using-declaration-step", true),
     ("kept-overload-step", true),
-    ("declared-beside-too-step", true),
 ];
 
 /// Published before, and now only with a step that someone declares
@@ -94,7 +93,6 @@ const NEEDS_A_STEP: &[&str] = &[
     "dependent-call",
     "using-declaration",
     "kept-overload",
-    "declared-beside-too",
 ];
 
 /// `before`, then `unnamed` in an unnamed namespace of `legacy::proj` that
@@ -382,6 +380,20 @@ fn uses_without_a_path_keep_their_name_after_a_global_declaration() {
     }
 }
 
+/// The header declares the function in the block and again beside it, and the use found
+/// both. One in the unnamed namespace is enough: the path reaches the function.
+#[test]
+fn use_that_found_a_second_declaration_beside_the_block_gets_the_path() {
+    let twice = format!("{BLOCK}}}\n{GLOBAL}namespace {{\n");
+    for standard in STANDARDS {
+        let files = header("", &twice, VIA, GLOBAL);
+        let ran = run_header("declared-beside-too", standard, "", &files, DEFINITION, &[]);
+        let call = "+inline int via() { return legacy::proj::ext_count_(3); }\n";
+        assert!(ran.patch.contains(call), "{standard}: {}", ran.patch);
+        ran.is_published(standard, UNITS, standard, 6);
+    }
+}
+
 /// Two sources with a block each, and one or both read the C header first. Before, the
 /// source without the header kept its block in the text that moves and had a second
 /// declaration of the entity in `acme`. Now each block stays, as the census says.
@@ -446,14 +458,12 @@ fn uses_in_a_header_that_get_no_path_need_a_declared_step() {
     let by_stay: &[_] = &[("stay", stay_via)];
     let kept = "stay legacy::proj::ext_count_(char)\n";
     let overload = "inline int ext_count_(char) { return 7; }\n";
-    let too = format!("}}\n{GLOBAL}namespace {{\n");
     let via = |help: &str, value: &str| format!("{help}inline int via() {{ return {value}; }}\n");
     let undeclared = ["spelling", "sema_undeclared_var_use"];
     for standard in STANDARDS {
-        for (name, policy, near, after, via, class, expected) in [
+        for (name, policy, near, via, class, expected) in [
             (
                 "macro-body",
-                "",
                 "",
                 "",
                 via("#define CALL(x) ext_count_(x)\n", "CALL(3)"),
@@ -464,14 +474,12 @@ fn uses_in_a_header_that_get_no_path_need_a_declared_step() {
                 "macro-argument",
                 "",
                 "",
-                "",
                 via("#define ID(x) x\n", "ID(ext_count_(3))"),
                 undeclared,
                 by_stay,
             ),
             (
                 "stringized-argument",
-                "",
                 "",
                 "",
                 via("#define AS(x) ((void)#x, (x))\n", "AS(ext_count_(3))"),
@@ -482,14 +490,12 @@ fn uses_in_a_header_that_get_no_path_need_a_declared_step() {
                 "macro-for-the-name",
                 "",
                 "",
-                "",
                 via("#define NAME ext_count_\n", "NAME(3)"),
                 undeclared,
                 by_stay,
             ),
             (
                 "dependent-call",
-                "",
                 "",
                 "",
                 via("template <class T> inline int t(T x) { return ext_count_(x); }\n", "t(3)"),
@@ -500,16 +506,14 @@ fn uses_in_a_header_that_get_no_path_need_a_declared_step() {
                 "using-declaration",
                 "",
                 "",
-                "",
                 via("namespace q { using proj::ext_count_; }\n", "q::ext_count_(3)"),
                 ["spelling", "sema_no_member"],
                 &[("stay", "stay legacy::proj::q::ext_count_")],
             ),
-            ("kept-overload", kept, overload, "", VIA.to_owned(), undeclared, by_stay),
-            ("declared-beside-too", "", "", &too, VIA.to_owned(), undeclared, by_stay),
+            ("kept-overload", kept, overload, VIA.to_owned(), undeclared, by_stay),
         ] {
             let at = format!("{name} {standard}");
-            let files = header(near, &[BLOCK, after].concat(), &via, GLOBAL);
+            let files = header(near, BLOCK, &via, GLOBAL);
             let ran = run_header(name, standard, policy, &files, DEFINITION, &[]);
             assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{at}: {}", ran.said);
             assert_eq!(ran.patch, "", "{at}");
