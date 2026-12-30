@@ -281,6 +281,45 @@ fn wp980_an_opening_is_listed_beside_a_collision() {
     }
 }
 
+/// §1: verify's records refuse a reader and its outcome digest accepts it (WP-979), so no
+/// reader is against the image. The opening still ends the run, and its line publishes.
+#[test]
+fn wp980_an_equal_digest_does_not_publish_past_an_opening() {
+    // The argument becomes `(const ::legacy::Fn &)`, and the message has its text.
+    let message = "#include \"dep.h\"
+#define TEXT(...) TEXT_I(__VA_ARGS__)
+#define TEXT_I(...) #__VA_ARGS__
+#define METHOD(R, name, args) \\
+  static_assert(true, TEXT(args) \" should be in parentheses.\"); R name args const { return R(); }
+namespace legacy { struct Ctx { METHOD(bool, blocked, (const Fn &)) }; }
+int ctx(const legacy::Fn &f) { return legacy::Ctx().blocked(f); }
+";
+    let digest = [JUDGED, &["--outcome-digest", "first"]].concat();
+    let whole = "namespace legacy { void f() {} }\n";
+    for standard in STANDARDS {
+        let files =
+            |m: &str| vec![("m.cpp", m.into()), ("b.cpp", USER.into()), ("c.cpp", message.into())];
+        let root = |tag: &str| test_root(&format!("wp980-digest-{tag}-{standard}"));
+        let overruled =
+            |run: &Ran| get_u64(&run.summary, "decided_by_digest_over_records").unwrap();
+        // Without the opening the digest publishes.
+        let alone = ran(&root("alone"), &files(whole), standard, &digest, None);
+        assert!(!alone.published().is_empty() && overruled(&alone) == 1, "{}", alone.out);
+
+        let now = root("now");
+        let args = command(&now, &files(TWO_OPENINGS), standard, &digest);
+        let first = go(&now, args.clone(), None);
+        let [item] = first.refused() else { panic!("{}", first.out) };
+        is_gap(item, ("m.cpp", 3, 1), "include_split", &["legacy::f()"]);
+        assert_eq!((first.not_written(), overruled(&first)), ((1, vec!["legacy::f()"]), 1));
+        let lines = file(&now, "steps.proposed");
+        assert_eq!(lines, "stay legacy::f()\n");
+        let second = go(&now, args, Some(&lines));
+        assert!(!second.published().is_empty(), "{}", second.out);
+        assert_eq!((second.not_written(), overruled(&second)), ((0, vec![]), 1));
+    }
+}
+
 /// §3: the lines of the steps file are asked before the rule. Where nothing is kept back
 /// the run publishes as before.
 #[test]

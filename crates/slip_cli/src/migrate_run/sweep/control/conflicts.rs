@@ -2036,8 +2036,9 @@ impl Judged<'_> {
         let mut causes = self.causes(waivers, self.overruled(agree)?)?;
         // Nobody else refuses it. A line about it would have no item.
         if causes.refused.is_empty() && !causes.over.accepted.is_empty() && waivers.is_empty() {
-            // No plan that looks past a collision is published.
-            if self.p.trace.past.plans > 0 {
+            // No plan that looks past a collision is published, and no image with stays
+            // that nobody declared (WP-980).
+            if self.p.trace.past.plans > 0 || !self.p.trace.gaps.is_empty() {
                 return Ok(Applied::Refused(self.list(&causes, &BTreeSet::new())?, causes.over));
             }
             return Ok(Applied::Accepted(waive::Accepted::default(), causes.over));
