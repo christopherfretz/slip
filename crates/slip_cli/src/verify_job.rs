@@ -48,7 +48,7 @@ use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
-use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, one_new_name};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, new_names, one_new_name};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::MigrateRule;
@@ -343,15 +343,19 @@ impl VerifyWalk<'_> {
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
-        let overlay = through.as_ref().map(|t| t.loaded.overlay());
+        let overlay = through.as_ref().map(|t| (t.loaded.overlay(), t.loaded.entries().to_vec()));
         let (mut post, verdict) =
             compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
         // Asked only of an observer that the comparison refuses.
         if verdict.kind == VerdictKind::Mismatch
-            && let Some(overlay) = overlay
+            && let Some((overlay, read)) = overlay
         {
-            post.fresh_name = fresh_name(unit, self.params.declared.rules(), overlay, &post);
+            let declared = &self.params.declared;
+            post.fresh_name = fresh_name(unit, declared.rules(), overlay, &post);
+            if post.fresh_name.is_none() {
+                post.fresh_names = fresh_names(unit, declared, overlay, &read, &post);
+            }
         }
         Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
@@ -367,24 +371,88 @@ fn fresh_name(
     post: &Post,
 ) -> Option<FreshName> {
     let (was, now) = one_new_name(rules)?;
-    let wrote = |path: &[u8], lo: u64, hi: u64| {
-        overlay.find(path).is_some_and(|index| {
-            overlay
-                .obligations_of(index)
-                .any(|i| overlay.spellings.get(i).is_some_and(|o| (o.lo, o.hi) == (lo, hi)))
-                || overlay.files[index].spans.iter().any(|s| {
-                    // An edit may keep the bytes that the two names share.
-                    (s.post_lo < hi && lo < s.post_hi)
-                        || (s.post_lo == s.post_hi && lo <= s.post_lo && s.post_lo <= hi)
-                })
-        })
-    };
+    Some(fresh_facts(unit, (was, now), overlay, post))
+}
+
+/// Whether an edit wrote `[lo, hi)` of the image's file at `path`.
+fn wrote(overlay: &Overlay, path: &[u8], lo: u64, hi: u64) -> bool {
+    overlay.find(path).is_some_and(|index| {
+        overlay
+            .obligations_of(index)
+            .any(|i| overlay.spellings.get(i).is_some_and(|o| (o.lo, o.hi) == (lo, hi)))
+            || overlay.files[index].spans.iter().any(|s| {
+                // An edit may keep the bytes that the two names share.
+                (s.post_lo < hi && lo < s.post_hi)
+                    || (s.post_lo == s.post_hi && lo <= s.post_lo && s.post_lo <= hi)
+            })
+    })
+}
+
+fn fresh_facts(
+    unit: &slip_kiln::Unit<'_>,
+    (was, now): (&str, &str),
+    overlay: &Overlay,
+    post: &Post,
+) -> FreshName {
+    let wrote = |path: &[u8], lo: u64, hi: u64| wrote(overlay, path, lo, hi);
     let rename = slip_kiln::fresh_name::Rename { was, now, wrote: &wrote };
     let mut facts = slip_kiln::fresh_name::facts(unit, &rename);
     facts.keys = post.substitutions;
     let spellings = post.spellings.as_ref().map(|(s, _)| s);
     facts.n1 = with_spelling_checks(facts.n1, spellings, now);
-    Some(facts)
+    facts
+}
+
+/// Section 72 (`spec/landed/edits/WP-1005.md` §4): the facts of each rename
+/// of a batch that has a fact in the reader (one of its rules met an entity)
+/// or an edit in a file that the reader read (`read`: those files as they
+/// are in the image). A rename that the rule for one rename does not cover,
+/// alone or beside the others, fails its last condition.
+fn fresh_names(
+    unit: &slip_kiln::Unit<'_>,
+    declared: &Declared,
+    overlay: &Overlay,
+    read: &[(&[u8], Arc<[u8]>)],
+    post: &Post,
+) -> Option<Vec<FreshName>> {
+    let names = new_names(declared.rules())?;
+    let used = |rule: usize| {
+        let uses = post.rule_use.iter().flat_map(|u| &u.uses);
+        uses.into_iter().any(|u| u.rule == rule as u64)
+    };
+    let edited = |now: &str| {
+        read.iter().any(|(path, bytes)| {
+            slip_kiln::scan::scan(bytes, now.as_bytes())
+                .iter()
+                .any(|h| !h.mention && wrote(overlay, path, h.lo, h.hi))
+        })
+    };
+    let of_reader: Vec<_> =
+        names.iter().filter(|n| n.rules.iter().any(|&r| used(r)) || edited(n.now)).collect();
+    let facts = |n: &&slip_model::fresh_name::NewName<'_>| {
+        let mut facts = fresh_facts(unit, (n.was, n.now), overlay, post);
+        let why = if !n.one_scope {
+            "the rename is of entities of several scopes"
+        } else if of_reader.iter().any(|o| o.was == n.was && o.now != n.now) {
+            // The rule says that every written A is one entity's; the names
+            // of two entities cannot be told apart once both are A again.
+            "another rename of the batch has the same old name in the reader"
+        } else if declared.tokens().iter().any(|t| {
+            // One that is no rename's is not told apart: it counts for each.
+            let others = names.iter().any(|o| o.now != n.now && t.now == o.now.as_bytes());
+            !others && read.iter().any(|(path, _)| *path == t.file)
+        }) {
+            "the reader reads a declared token of the rename"
+        } else {
+            return facts;
+        };
+        if facts.records.is_held() {
+            facts.records = FreshCondition::bare(FreshState::Fails, why, n.now);
+        }
+        facts
+    };
+    let list: Vec<FreshName> = of_reader.iter().map(facts).collect();
+    (names.len() > 1 && !list.is_empty()).then_some(list)
 }
 
 /// N1 holds only when every spelling check of the reader passed too.
@@ -951,7 +1019,9 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     options.pp_record |= !declared.rules().is_empty() || obligated;
     options.resolve_skipped_includes |= !declared.rules().is_empty();
     // Section 71 reads the names of the declarations too (WP-948).
-    options.decl_extents_only |= obligated || one_new_name(declared.rules()).is_some();
+    options.decl_extents_only |= obligated
+        || one_new_name(declared.rules()).is_some()
+        || new_names(declared.rules()).is_some_and(|names| names.len() > 1);
     options
 }
 
@@ -2058,6 +2128,8 @@ struct Post {
     one_sided_derived: Option<OneSidedDerivedSection>,
     /// Section 71 (WP-948): set after the comparison, beside a `mismatch`.
     fresh_name: Option<FreshName>,
+    /// Section 72 (WP-1005), for a batch of renames.
+    fresh_names: Option<Vec<FreshName>>,
     /// `FreshName::keys`.
     substitutions: u64,
     /// When the tier refused: what each rule did not waive (WP-279).
@@ -2352,6 +2424,7 @@ impl Post {
             outcome: None,
             one_sided_derived: None,
             fresh_name: None,
+            fresh_names: None,
             substitutions: 0,
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
@@ -2422,6 +2495,7 @@ impl Post {
             outcome,
             one_sided_derived,
             fresh_name,
+            fresh_names,
             substitutions: _,
             not_waived,
             finding_causes,
@@ -2482,6 +2556,7 @@ impl Post {
         out.blame = blame;
         out.one_sided_derived = one_sided_derived;
         out.fresh_name = fresh_name;
+        out.fresh_names = fresh_names;
         out
     }
 }

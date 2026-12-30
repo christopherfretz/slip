@@ -845,6 +845,32 @@ impl Steps {
     }
 }
 
+/// Reads the file of `slip rename --renames` (`spec/landed/edits/WP-1005.md`
+/// §1): the `rename` lines of a steps file, with comments and empty lines and
+/// nothing else, in the order of the file.
+///
+/// # Errors
+///
+/// The number of the first line that is none of these, and why.
+pub fn rename_lines(text: &str) -> Result<Vec<RenameStep>, (usize, String)> {
+    let mut out = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let line = idx + 1;
+        let written = raw.trim();
+        let end = written.find(|c: char| c.is_whitespace() || c == '#');
+        let (word, rest) = written.split_at(end.unwrap_or(written.len()));
+        match word {
+            "" => {}
+            "rename" => out.push(parse_rename(line, rest).map_err(|why| (line, why))?),
+            _ => {
+                let why = "not `rename <qualified> <identifier> [kind]`, a comment or empty";
+                return Err((line, format!("`{word}`: {why}")));
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn parse_rename(line: usize, rest: &str) -> Result<RenameStep, String> {
     let rest = rest.find('#').map_or(rest, |at| &rest[..at]);
     let words: Vec<_> = rest.split_whitespace().collect();

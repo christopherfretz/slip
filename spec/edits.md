@@ -363,7 +363,7 @@ offset.
 
 ## 3. The transform request
 
-Kind `TRFM`, version 2, 3 or 4, deterministic. One required section
+Kind `TRFM`, version 2 to 5, deterministic. One required section
 `transform` (id 1):
 
 ```
@@ -372,6 +372,7 @@ Transform := kind:        TransformKind
              indivisible: bool                every edit of the run is one atomic group (§5.5)
              rename:      opt<Rename>         present iff kind = rename
              script:      opt<Script>         present iff kind = script
+             batch:       list<Rename>        version 5 only: two or more renames, and no `rename`
 
 TransformKind := rename = 1 | script = 2
 
@@ -427,6 +428,14 @@ its bytes and its id. After the rows of `new_name`: an entry without a
 component (`the namespace has no component`), or with one that is no name
 (the messages of `target`), at `sections.transform.rename.free_in[i]`,
 then `free_in is not strictly ascending`.
+
+Version 5 (WP-1005, `spec/landed/edits/WP-1005.md`) is version 4 with
+`batch` after `script`, and `rename` absent. A writer writes version 5
+exactly when `batch` is not empty; an older reader refuses it. Each entry
+has the rows of a single rename, at `sections.transform.batch[i]`, but
+its `free_in` may be empty. Fewer than two entries are refused, as are
+two with one target or one new name, and a new name that is the last
+component of a target of the batch.
 
 Every entry of `ownership` is a canonical absolute path (§2.1); an
 entry that is not is `Malformed` at that entry, path
@@ -4163,6 +4172,11 @@ with `--candidate-patch`, writes the candidate (§8.6). It publishes one
 transform run record for all of it and prints the report (§10.5).
 `rename` without `--write`, `--patch` or `--candidate-patch` changes
 nothing outside the store.
+
+`slip rename --renames <file>` does several renames as one: one map
+phase, one image, one verify phase, and all or nothing is written
+(`spec/landed/edits/WP-1005.md`). A file with one `rename` line is the
+run of `--from`, `--to` and `--kind`.
 
 The whole run of a script as one command is M3's
 (`docs/demos/demo-3.md`); until it exists a script is run as `map`,

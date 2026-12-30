@@ -65,8 +65,8 @@ pub use plan::{
 pub use result::TransformResult;
 pub use run::{End, Job, Run, RunRecord, VerifyWork};
 pub use shard::{
-    Counter, DiagnosticPoint, Found, FoundPlace, MadeBy, MigrationDiagnostic, Outcome, Phase,
-    Shard, Status,
+    Counter, DiagnosticPoint, Found, FoundPlace, LineEdits, MadeBy, MigrationDiagnostic, Outcome,
+    Phase, Shard, Status,
 };
 pub use spellings::Spellings;
 pub use token_homes::{EntryHomes, TokenHomes};

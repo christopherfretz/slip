@@ -70,8 +70,8 @@ pub struct CheckInput<'a> {
     pub options: &'a TransformOptions,
     /// What the readers say of the places no claim covers, when the run is
     /// over every build there is (`spec/edits.md` §8.4, WP-947): the residue
-    /// then has their classes.
-    pub places: Option<&'a Places>,
+    /// then has their classes. One for each rename of the request.
+    pub places: Option<&'a [Places]>,
     /// `--report`, `--findings`, `--locate` (`spec/exec.md` §8.7).
     pub report: Option<&'a Path>,
     pub findings: u64,
@@ -367,7 +367,7 @@ fn verify(
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
     // WP-948: one rename request, with nothing exempted.
-    report.set_fresh_name_premise(one_rename(input.transform.kind, declared.1));
+    report.set_fresh_name_premise(is_fresh_name_run(input.transform, declared.1));
     crate::skipped_includes::tell_left_out(&mut report, input.plan);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
@@ -507,12 +507,26 @@ fn scan(
     let set = input.set;
     let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
     let ext = extensions(input.options.residue_ext.as_deref());
-    let mut found = commands::with_threads(input.tokens, |threads| {
-        residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
-    })
-    .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
-    if let Some(places) = input.places {
-        places.classify(&mut found);
+    let (mut found, mut names) = (Vec::new(), BTreeSet::new());
+    for (i, line) in input.transform.lines().iter().enumerate() {
+        // Two renames of a batch may have one old last name: its places are
+        // looked for once.
+        let name = line.rename.as_ref().and_then(|r| r.target.last().cloned());
+        if !names.insert(name) {
+            continue;
+        }
+        let mut of_line = commands::with_threads(input.tokens, |threads| {
+            residue(line, set, &pass.read_by_some, mains, &ext, threads)
+        })
+        .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+        if let Some(places) = input.places.and_then(|p| p.get(i)) {
+            places.classify(&mut of_line);
+        }
+        found.extend(of_line);
+    }
+    if names.len() > 1 {
+        found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
+        found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
     }
     let Some(r) = report else {
         return Ok(found);
@@ -946,6 +960,17 @@ pub(crate) fn main(
 /// The premise of the fresh-name rule (`spec/landed/verify/WP-948.md`): the
 /// run is one rename request, of an entity or an overload set, and exempts no
 /// key and no token.
+/// Of a batch of renames (WP-1005) only that no key is exempted: the worker
+/// says the rest of each rename in each reader.
+fn is_fresh_name_run(transform: &Transform, declared: &Declared) -> bool {
+    if transform.batch.is_empty() {
+        one_rename(transform.kind, declared)
+    } else {
+        declared.changed().is_empty()
+    }
+}
+
+/// [`is_fresh_name_run`] of one rename.
 fn one_rename(kind: TransformKind, declared: &Declared) -> bool {
     kind == TransformKind::Rename
         && slip_model::fresh_name::one_new_name(declared.rules()).is_some()

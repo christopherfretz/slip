@@ -740,6 +740,8 @@ fn fold_results(
             one_sided_derived: None,
             uncovered: None,
             fresh_name: None,
+            fresh_names: None,
+            line_edits: None,
             base_image: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));

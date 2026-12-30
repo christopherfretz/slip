@@ -16,8 +16,8 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
-    free_in, fresh_name, insertions, made_by, names, negatives, one_sided_derived, open,
-    outcome_digest, owned_lists, ownership, ownership_pending, pins, read_container,
+    free_in, fresh_name, insertions, line_edits, made_by, names, negatives, one_sided_derived,
+    open, outcome_digest, owned_lists, ownership, ownership_pending, pins, read_container,
     read_only_cuts, rebuilt_use, relaxed, render_container, seal, spelling_answers, spellings,
     token_homes, token_use, uncovered, verdict, watched,
 };
@@ -44,6 +44,8 @@ const TOKEN_HOMES: u64 = token_homes::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
 const FREE_IN: u64 = free_in::ID;
+const LINE_EDITS: u64 = line_edits::ID;
+const FRESH_NAMES: u64 = fresh_name::BATCH_ID;
 const FACTS: u64 = facts::ID;
 const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
@@ -123,6 +125,8 @@ enum Loc {
     ByOutcome(by_outcome::Loc),
     Causes(causes::Loc),
     FreshName,
+    FreshNames,
+    LineEdits(line_edits::Loc),
     Blame(blame::Loc),
     OneSidedDerived(one_sided_derived::Loc),
     Uncovered(uncovered::Loc),
@@ -171,6 +175,8 @@ impl Loc {
             Loc::MadeBy(l) => l.path(),
             Loc::ByOutcome(l) => l.path(),
             Loc::Causes(l) => l.path(),
+            Loc::FreshNames => fresh_name::BATCH_PATH.to_owned(),
+            Loc::LineEdits(l) => l.path(),
             Loc::FreshName => fresh_name::PATH.to_owned(),
             Loc::Blame(l) => l.path(),
             Loc::OneSidedDerived(l) => l.path(),
@@ -449,6 +455,16 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::FreshName, what));
     }
+    // `fresh_names`, id 72 (ignorable; WP-1005).
+    if let Some(f) = &s.fresh_names
+        && let Some(what) = fresh_name::batch_violation(f, phase, status, s.verdict.as_ref())
+    {
+        return Some((Loc::FreshNames, what));
+    }
+    // `line_edits`, id 62 (WP-1005).
+    if let Some((l, what)) = line_edits::violation(s) {
+        return Some((Loc::LineEdits(l), what));
+    }
     // `blame`, id 67 (ignorable; WP-287).
     if let Some((l, what)) = blame::violation(s) {
         return Some((Loc::Blame(l), what));
@@ -564,6 +580,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (OUTCOME_DIGEST, section(s.outcome_digest.as_ref(), outcome_digest::encode)),
         (FREE_IN, section(s.edits.as_ref().and_then(|e| e.free_in.as_ref()), free_in::encode)),
         (SPELLING_ANSWERS, section(s.spelling_answers.as_ref(), spelling_answers::encode)),
+        (LINE_EDITS, section(s.line_edits.as_ref(), |e, x| line_edits::encode(e, x))),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -575,6 +592,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         ),
         (UNCOVERED, section(s.uncovered.as_ref(), |e, x| uncovered::encode(e, x))),
         (FRESH_NAME, section(s.fresh_name.as_ref(), fresh_name::encode)),
+        (FRESH_NAMES, section(s.fresh_names.as_ref(), |e, x| fresh_name::encode_batch(e, x))),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -641,6 +659,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             OUTCOME_DIGEST,
             FREE_IN,
             SPELLING_ANSWERS,
+            LINE_EDITS,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -649,6 +668,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             ATTEMPT_BLAME,
             UNCOVERED,
             FRESH_NAME,
+            FRESH_NAMES,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -693,6 +713,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         outcome_digest_sec,
         free_in_sec,
         spelling_answers_sec,
+        line_edits_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -701,6 +722,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         attempt_blame_sec,
         uncovered_sec,
         fresh_name_sec,
+        fresh_names_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -1039,6 +1061,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (fresh_names, fresh_names_at) = match fresh_names_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = fresh_name::decode_batch(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (line_edits, line_edits_at) = match line_edits_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = line_edits::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (causes, causes_at) = match causes_sec {
         None => (None, None),
         Some(mut d) => {
@@ -1134,7 +1172,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         blame,
         one_sided_derived,
         uncovered,
+        line_edits,
         fresh_name,
+        fresh_names,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {
@@ -1267,6 +1307,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             ),
             Loc::FreshName => fresh_name_at
                 .unwrap_or_else(|| unreachable!("a fresh_name violation without fresh_name")),
+            Loc::FreshNames => fresh_names_at
+                .unwrap_or_else(|| unreachable!("a fresh_names violation without fresh_names")),
+            Loc::LineEdits(l) => line_edits_at.as_ref().map_or_else(
+                || unreachable!("a line_edits violation without line_edits"),
+                |o| o.of(l),
+            ),
             Loc::Causes(l) => causes_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a causes violation without causes"), |o| o.of(l)),
@@ -1291,7 +1337,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 45] = [
+const SECTION_NAMES: [SectionName; 47] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1329,6 +1375,7 @@ const SECTION_NAMES: [SectionName; 45] = [
     SectionName { id: OUTCOME_DIGEST, name: "outcome_digest", required: false },
     SectionName { id: FREE_IN, name: "free_in", required: false },
     SectionName { id: SPELLING_ANSWERS, name: "spelling_answers", required: false },
+    SectionName { id: LINE_EDITS, name: "line_edits", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1337,6 +1384,7 @@ const SECTION_NAMES: [SectionName; 45] = [
     SectionName { id: ATTEMPT_BLAME, name: "attempt_blame", required: false },
     SectionName { id: UNCOVERED, name: "uncovered", required: false },
     SectionName { id: FRESH_NAME, name: "fresh_name", required: false },
+    SectionName { id: FRESH_NAMES, name: "fresh_names", required: false },
 ];
 
 #[allow(
@@ -1473,6 +1521,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.spelling_answers {
         sections.push(("spelling_answers", spelling_answers::render(x)));
     }
+    if let Some(x) = &s.line_edits {
+        sections.push(("line_edits", line_edits::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1496,6 +1547,10 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     }
     if let Some(x) = &s.fresh_name {
         sections.push(("fresh_name", fresh_name::render(x)));
+    }
+    if let Some(x) = &s.fresh_names {
+        let list = x.iter().map(fresh_name::render).collect();
+        sections.push(("fresh_names", Value::Array(list)));
     }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
@@ -1545,6 +1600,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         outcome_digest_sec,
         free_in_sec,
         spelling_answers_sec,
+        line_edits_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1553,6 +1609,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         attempt_blame_sec,
         uncovered_sec,
         fresh_name_sec,
+        fresh_names_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1678,6 +1735,11 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let fresh_name =
         fresh_name_sec.map(|v| fresh_name::read(v, &sections.key("fresh_name"))).transpose()?;
+    let fresh_names = fresh_names_sec
+        .map(|v| read_list(v, &sections.key("fresh_names"), fresh_name::read))
+        .transpose()?;
+    let line_edits =
+        line_edits_sec.map(|v| line_edits::read(v, &sections.key("line_edits"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
     let mut blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
     if let Some(v) = attempt_blame_sec {
@@ -1740,7 +1802,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         blame,
         one_sided_derived,
         uncovered,
+        line_edits,
         fresh_name,
+        fresh_names,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {

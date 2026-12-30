@@ -705,6 +705,7 @@ the same bytes.
 | 59 | outcome_digest | no | `OutcomeDigest` (§8.16; WP-953): what the front end's outcome digests of the source and of the image say of the reader; phase `verify`, any status but `failed`. Critical: a reader that predates it refuses the shard |
 | 60 | free_in | no | `FreeIn` (`edits.md` §9.5; WP-943): `{ declared: list<uv> (strictly ascending indices in the request's `free_in`), taken: bool }`: which namespaces of a rename's `free_in` this observer declares, and whether the new name is taken there or by a macro; phase `map`, only with `edits` (32) of a run that did not fail, present exactly when the request has the list. Critical: a reader that predates it refuses the shard |
 | 61 | spelling_answers | no | `SpellingAnswers` (§8.17; WP-985): for each name that the image refutes, which spellings the front end says reach the wanted declaration there; phase `verify`, status `ok` or `diagnosed`, only in a migration that asks. With the range that they replace if it uses them (WP-987). Critical: a reader that predates it refuses the shard |
+| 62 | line_edits | no | `list<{ edits: Edits, free_in: opt<FreeIn>, uncovered: list<Uncovered> }>` (`spec/landed/edits/WP-1005.md`): the second and each later rename of a batch, in the request's order; the first one's are sections 32, 60 and 70; not empty; only with section 32, phase `map` and status `ok`; each `edits` without insertions and with section 32's `transform` |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
@@ -712,6 +713,7 @@ the same bytes.
 | 68 | one_sided_derived | no | `OneSidedDerivedSection` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3, §5.2 step 6, §7.1): `{ entries: list<{ side: OneSidedSide (only_pre = 0 \| only_post = 1), key: digest, file: bytes, name: str, site_file: bytes, line: uv, column: uv }> }`: `entries` non-empty, strictly ascending by `(side, file, key)`; each `name` at most 4096 bytes; `line` and `column` both 0 or both non-zero; count of `only_pre` entries at most `Verdict.only_pre` and count of `only_post` entries at most `Verdict.only_post`; phase `verify`, status `ok`, verdict `verified` or `mismatch`; informational (no verdict and no state reads it) |
 | 70 | uncovered | no | `list<{ input: uv, lo: uv, hi: uv, class: made_operand = 0 \| dropped_argument = 1 \| other = 2 \| received = 3 }>` (ignorable, `>= FIRST_IGNORABLE`; `edits.md` §8.4, WP-947): the places of owned files that spell a rename's old name and that no claim covers; non-empty, strictly ascending by `(input, lo)`, `input` an index of `inputs`, `lo < hi <=` its size; phase `map`, status `ok`, with `edits` (24) |
 | 71 | fresh_name | no | `FreshName` (ignorable, `>= FIRST_IGNORABLE`; `spec/landed/verify/WP-948.md`): `{ keys: uv, was: str, now: str, n1, n2, n3, records: { state: holds = 0 \| fails = 1 \| unknown = 2, why: str, name: str, file: path, line: uv, column: uv }, skipped_group: uv, unexpanded_body: uv, dropped_argument: uv, stringized: uv, pasted: uv }`: `was` and `now` not empty and not equal; `why` empty exactly when the state is `holds`, and then `name` and `file` empty too; `line` and `column` 0 exactly when `file` is empty; phase `verify`, status `ok`, verdict `mismatch` |
+| 72 | fresh_names | no | `list<FreshName>` (ignorable; `spec/landed/edits/WP-1005.md`): not empty, each as section 71 and with its phase, status and verdict, strictly ascending by `now`, `keys` equal in all: one for each rename of a batch that has an edit or a fact in the reader |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -751,17 +753,17 @@ took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
 took section 39 for `token_homes`; WP-477 took section 52 for
-`pending_sites`; WP-799 took section 56 for `differing_rows`; WP-713 took section 57 for `symbols`; WP-953 took section 59 for `outcome_digest`; WP-943 took section 60 for `free_in`; WP-985 took section 61 for `spelling_answers`; section 64 (ignorable,
-`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame`, 68 `one_sided_derived`, 69 `attempt_blame` (WP-493), 70 `uncovered` (WP-947) and 71 `fresh_name` (WP-948)).
+`pending_sites`; WP-799 took section 56 for `differing_rows`; WP-713 took section 57 for `symbols`; WP-953 took section 59 for `outcome_digest`; WP-943 took section 60 for `free_in`; WP-985 took section 61 for `spelling_answers`; WP-1005 took section 62 for `line_edits`; section 64 (ignorable,
+`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame`, 68 `one_sided_derived`, 69 `attempt_blame` (WP-493), 70 `uncovered` (WP-947), 71 `fresh_name` (WP-948) and 72 `fresh_names` (WP-1005)).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2, 54 since WP-713, 58 since WP-891),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
-follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477, 56 by WP-799, 57 by WP-713, 59 by WP-953 and 60 by WP-943 as critical sections, and 64 by the read-only includer diagnostic
+follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477, 56 by WP-799, 57 by WP-713, 59 by WP-953, 60 by WP-943 and 62 by WP-1005 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`), 67 by the blame detail of the verify report
-(`blame`, WP-287), 68 by the one-sided derived key diagnostic (`one_sided_derived`), 70 by WP-947 (`uncovered`) and 71 by WP-948 (`fresh_name`) as ignorable sections (an older reader skips one without
+(`blame`, WP-287), 68 by the one-sided derived key diagnostic (`one_sided_derived`), 70 by WP-947 (`uncovered`), 71 by WP-948 (`fresh_name`) and 72 by WP-1005 (`fresh_names`) as ignorable sections (an older reader skips one without
 refusing the shard, while a reader that knows the section validates its
 invariants as for any known section), without a change of the
 shard's version: a reader that predates a critical section refuses a shard that has it,
@@ -2192,7 +2194,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
-  (`PLAN`, `RUNR`, `RUNT`, `IMAG`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  (`PLAN`, `RUNR`, `RUNT`, `IMAG`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 to 5; `DECL`:
   1 to 6; `EDTS`: 3 to 6; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order). Its optional `"verify"` follows `"jobs"`. Each entry is either
@@ -2205,9 +2207,9 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"by_outcome"` (49), `"incomplete"` (50),
-  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"outcome_digest"` (59, §8.16), `"free_in"` (60), `"spelling_answers"` (61, §8.17), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
+  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"outcome_digest"` (59, §8.16), `"free_in"` (60), `"spelling_answers"` (61, §8.17), `"line_edits"` (62), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
   ignorable), `"causes"` (66, ignorable), `"blame"` (67, ignorable),
-  `"one_sided_derived"` (68, ignorable), `"uncovered"` (70, ignorable), `"fresh_name"` (71, ignorable). Their members are
+  `"one_sided_derived"` (68, ignorable), `"uncovered"` (70, ignorable), `"fresh_name"` (71, ignorable), `"fresh_names"` (72, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,

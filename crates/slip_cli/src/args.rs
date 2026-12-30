@@ -57,6 +57,15 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--allow-partial] [--allow-errors] [--residue-ext <list>] [--findings <n>]
                   [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
+       slip rename --renames <file> [--free-in <qualified namespace>]...
+                  [the options of rename above, without --from, --to and --kind]
+                  several renames in one run: one map, one image, one judgment; all are written or
+                  none. A line is `rename <qualified name> <identifier> [function|variable|class]`,
+                  a `#` comment or empty; a steps file of `slip migrate run` can be given as it is
+                  only if every line of it is one of these. Every name is as in the source before
+                  the run. Refused before any work: two lines with one old name or one new
+                  identifier, and a new identifier that is the last part of an old name.
+                  Namespaces are not taken.
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
                   [--report <file>] [--allow-unparsed] [--residue-ext <list>]
@@ -378,6 +387,18 @@ pub struct RenameTarget {
     pub free_in: Vec<OsString>,
 }
 
+/// What `slip rename` renames, as given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameInput {
+    One(RenameTarget),
+    /// `--renames <file>` (`spec/landed/edits/WP-1005.md`), with each
+    /// `--free-in`, for every line.
+    File {
+        file: PathBuf,
+        free_in: Vec<OsString>,
+    },
+}
+
 /// `slip map` (§8.11, `spec/edits.md` §10.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapArgs {
@@ -392,7 +413,7 @@ pub struct MapArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameArgs {
     pub source: PlanSource,
-    pub target: RenameTarget,
+    pub target: RenameInput,
     /// `--write` or `--patch <file>`; `None`: nothing outside the store.
     pub output: Option<ApplyAction>,
     /// `--candidate-patch <file>` (`spec/edits.md` §8.6): the patch of the
@@ -1438,6 +1459,18 @@ fn rename_target(values: &Values, command: &str) -> Result<RenameTarget, UsageEr
     }
 }
 
+/// `--renames`, or else [`rename_target`].
+fn rename_input(values: &Values) -> Result<RenameInput, UsageError> {
+    let Some(file) = values.one("--renames") else {
+        return rename_target(values, "rename").map(RenameInput::One);
+    };
+    if let Some(o) = ["--from", "--to", "--kind"].into_iter().find(|o| values.one(o).is_some()) {
+        return usage(format!("`--renames` cannot be given with `{o}`"));
+    }
+    let free_in = values.all("--free-in").cloned().collect();
+    Ok(RenameInput::File { file: PathBuf::from(file), free_in })
+}
+
 /// `--readonly` and `--rebuilt` (WP-118 R1.1) only with `--owned`.
 fn needs_owned_for(
     owned: &[PathBuf],
@@ -1519,6 +1552,7 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
+        "--renames",
         "--from",
         "--to",
         "--kind",
@@ -1551,7 +1585,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         &["--db", "--free-in", "--only", "--owned", "--readonly", "--rebuilt"],
     )?;
     let source = plan_or_db(&values, "rename")?;
-    let target = rename_target(&values, "rename")?;
+    let target = rename_input(&values)?;
     let output = match (values.flag("--write"), values.one("--patch")) {
         (true, Some(_)) => return usage("`--write` and `--patch` cannot both be given"),
         (true, None) => Some(ApplyAction::Write),
