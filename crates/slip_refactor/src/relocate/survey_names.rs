@@ -104,10 +104,8 @@ pub(super) fn collect(
         let kind = node.kind();
 
         // Track scopes enclosing declarations in owned files (just `(FileId, ctx)` — zero alloc!).
-        if let Some((fid, class)) = file_cache.expansion_class(sm, node.loc()) {
-            if class == FileClass::Owned {
-                owned_decl_ctxs.push((fid, node.ctx()));
-            }
+        if let Some((fid, FileClass::Owned)) = file_cache.expansion_class(sm, node.loc()) {
+            owned_decl_ctxs.push((fid, node.ctx()));
         }
 
         // Destination closure discovery.

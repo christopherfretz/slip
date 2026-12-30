@@ -1505,11 +1505,7 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
                 let control = t.store("control");
                 let _ = fs::remove_dir_all(&control);
                 copy_dir(&m.seeded, &control);
-                assert_eq!(
-                    s1_count(&t.report(&control, &[])),
-                    0,
-                    "control: the poison is reused"
-                );
+                assert_eq!(s1_count(&t.report(&control, &[])), 0, "control: the poison is reused");
                 fs::remove_dir_all(&control).unwrap();
                 assert_eq!(t.cold(), m.cold, "cold is deterministic over an unchanged tree");
             }

@@ -460,7 +460,7 @@ pub fn run_inline_case_wraps(
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
-    read_only: &[&str],
+    generated: &[&str],
 ) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -480,7 +480,7 @@ pub fn run_inline_case_wraps(
     } else {
         Vec::new()
     };
-    readonly.extend(read_only.iter().map(|path| (*path).to_owned()));
+    readonly.extend(generated.iter().map(|path| (*path).to_owned()));
     let cfg = TestConfig {
         rule,
         state: expected_state.to_owned(),
