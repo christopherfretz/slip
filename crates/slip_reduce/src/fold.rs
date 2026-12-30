@@ -382,6 +382,17 @@ pub struct PolicyBinding {
     pub units: Vec<Digest>,
 }
 
+/// WP-980. How the steps policy can name a pinned unit, by the lookup that binds the
+/// policy's own entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinNames {
+    /// The entry `stay <name>` with the unit's display name, and every unit that it binds.
+    /// `None` if the policy does not read the name back as it is, or refuses the entry.
+    pub by_name: Option<(PolicyEntry, BTreeSet<Digest>)>,
+    /// Whether `stay @<unit id>` binds this unit and no other.
+    pub by_id: bool,
+}
+
 /// Errors returned by [`fold`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoldError {
@@ -778,6 +789,9 @@ pub struct FoldOutput {
     pub work: FoldWork,
     /// What each `stay` / `moves` / `only` policy entry bound to, in policy order (`spec/migrate.md` §4.2).
     pub bindings: Vec<PolicyBinding>,
+    /// WP-980. How a `stay` line can name each unit that a judged run pins. Diagnostic, as
+    /// `stay_why` is.
+    pub pin_names: BTreeMap<Digest, PinNames>,
     /// What the fold did that the plan should say, in order: policy entries naming an
     /// entity that is no unit of its own (SF-I2, WP-175 FR9); a name target binding two
     /// or more units (`224r` §1.3); each root block kept under its old name for a unit
@@ -2025,14 +2039,18 @@ fn fold_from_summary(
     }
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
+    let judged_pins: &[Digest] =
+        if options.physical_only && options.judged_pins { &options.pins } else { &[] };
+    let (resolved, pin_names) = resolve_policy(
+        &options.policy,
+        judged_pins,
+        &entities,
+        &local_entities,
+        &blobs_without_designators,
+        &inline_root_labels,
+    )?;
     let Resolved { stay: policy_stay, moves: policy_moves, only: policy_only, bindings, mut notes } =
-        resolve_policy(
-            &options.policy,
-            &entities,
-            &local_entities,
-            &blobs_without_designators,
-            &inline_root_labels,
-        )?;
+        resolved;
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
         notes.push(format!(
@@ -3759,6 +3777,7 @@ fn fold_from_summary(
         physical_friend_links,
         work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
+        pin_names,
         notes,
         macro_block_pins,
         unkeyed_blocks,
@@ -4122,111 +4141,91 @@ fn tu_local_raw_key_hint(
     Some(lines.join("\n"))
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "policy resolution over @<hex>, wildcards, designators and interim labels"
-)]
-fn resolve_policy(
-    policy: &Policy,
-    entities: &BTreeMap<Digest, EntityInfo>,
-    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
-    blobs_without_designators: &BTreeSet<Vec<u8>>,
-    inline_root_labels: &HashSet<Digest>,
-) -> Result<Resolved, FoldError> {
-    let mut stay = BTreeSet::new();
-    let mut moves = BTreeSet::new();
-    // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
-    let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
-    let mut bindings = Vec::new();
-    let mut notes = Vec::new();
-    if policy.entries.is_empty() {
-        return Ok(Resolved { stay, moves, only, bindings, notes });
-    }
+/// What the policy's targets are looked up in: every entity that the fold observed.
+struct PolicyIndex<'a> {
+    entities: &'a BTreeMap<Digest, EntityInfo>,
+    local_entities: &'a BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+    local_by_key: HashMap<Digest, &'a EntityInfo>,
+    designators: designator::Index,
+    by_label: HashMap<String, Vec<Digest>>,
+    /// Empty unless an entry of the policy is a wildcard.
+    by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>>,
+    all_unit_ids: Vec<Digest>,
+}
 
-    // 224r §1.1: fail closed when any blob carried ownership entries without designator
-    // metadata and the policy contains a non-`@`, non-wildcard `stay`, `moves` or `only`
-    // target.
-    if let Some(old_file) = blobs_without_designators.first() {
-        let needs_designators = policy.entries.iter().any(|e| {
-            matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves | PolicyKind::Only)
-                && e.target_key_prefix().is_none()
-                && !is_wildcard_target(&e.target)
-        });
-        if needs_designators {
-            return Err(FoldError::BlobWithoutDesignators { file: old_file.clone() });
-        }
-    }
+impl<'a> PolicyIndex<'a> {
+    fn new(
+        need_ns: bool,
+        entities: &'a BTreeMap<Digest, EntityInfo>,
+        local_entities: &'a BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+        inline_root_labels: &HashSet<Digest>,
+    ) -> Self {
+        let mut designators = designator::Index::new();
+        let mut by_label: HashMap<String, Vec<Digest>> =
+            HashMap::with_capacity(entities.len() + local_entities.len());
+        let mut by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>> = HashMap::new();
+        let mut all_unit_ids: BTreeSet<Digest> = BTreeSet::new();
 
-    let need_ns =
-        policy.entries.iter().any(|e| e.kind.takes_wildcard() && is_wildcard_target(&e.target));
-
-    let mut designator_index = designator::Index::new();
-    let mut by_label: HashMap<String, Vec<Digest>> =
-        HashMap::with_capacity(entities.len() + local_entities.len());
-    let mut by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>> = HashMap::new();
-    let mut all_unit_ids: BTreeSet<Digest> = BTreeSet::new();
-
-    let mut index_one = |key: Digest, info: &EntityInfo| {
-        all_unit_ids.insert(key);
-        if let Some(d) = &info.designator {
-            designator_index.insert(key, d);
-        }
-        let lbl = label_for_entity(key, info, inline_root_labels);
-        by_label.entry(lbl).or_default().push(key);
-        if need_ns {
-            for len in 1..=info.namespace_path.len() {
-                by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
+        let mut index_one = |key: Digest, info: &EntityInfo| {
+            all_unit_ids.insert(key);
+            if let Some(d) = &info.designator {
+                designators.insert(key, d);
             }
-        }
-    };
-
-    for (&key, info) in entities {
-        index_one(key, info);
-    }
-    let mut local_by_key: HashMap<Digest, &EntityInfo> = HashMap::new();
-    for ((raw_key, file), info) in local_entities {
-        let scoped = local_unit_key(raw_key, file);
-        index_one(scoped, info);
-        local_by_key.insert(scoped, info);
-    }
-    let all_unit_ids: Vec<Digest> = all_unit_ids.into_iter().collect();
-    let info_of = |k: &Digest| entities.get(k).or_else(|| local_by_key.get(k).copied());
-
-    for entry in &policy.entries {
-        let out = match entry.kind {
-            PolicyKind::Stay => &mut stay,
-            PolicyKind::Moves => &mut moves,
-            PolicyKind::Only => only.get_or_insert_with(BTreeSet::new),
-            PolicyKind::AdlHook => {
-                // ADL hook names are identifier hooks consulted by S4, not specific entities.
-                continue;
+            let lbl = label_for_entity(key, info, inline_root_labels);
+            by_label.entry(lbl).or_default().push(key);
+            if need_ns {
+                for len in 1..=info.namespace_path.len() {
+                    by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
+                }
             }
+        };
+
+        for (&key, info) in entities {
+            index_one(key, info);
+        }
+        let mut local_by_key: HashMap<Digest, &EntityInfo> = HashMap::new();
+        for ((raw_key, file), info) in local_entities {
+            let scoped = local_unit_key(raw_key, file);
+            index_one(scoped, info);
+            local_by_key.insert(scoped, info);
+        }
+        let all_unit_ids = all_unit_ids.into_iter().collect();
+        Self { entities, local_entities, local_by_key, designators, by_label, by_ns, all_unit_ids }
+    }
+
+    fn info(&self, key: &Digest) -> Option<&'a EntityInfo> {
+        self.entities.get(key).or_else(|| self.local_by_key.get(key).copied())
+    }
+
+    /// The units that a `stay`, `moves` or `only` entry binds.
+    fn bind(
+        &self,
+        entry: &PolicyEntry,
+        notes: &mut Vec<String>,
+    ) -> Result<PolicyBinding, FoldError> {
+        let info_of = |k: &Digest| self.info(k);
+        let bound = |form, units: BTreeSet<Digest>| PolicyBinding {
+            entry: entry.clone(),
+            form,
+            units: units.into_iter().collect(),
         };
 
         // Step 1 (`224r` §1.3 & §2): `@<hex>` unit-id prefix (16..=64 lower-case hex digits).
         if let Some(hex) = entry.target_key_prefix() {
-            match unit_ref::resolve(hex, &all_unit_ids) {
+            return match unit_ref::resolve(hex, &self.all_unit_ids) {
                 Resolution::One(key) => {
-                    let units = map_to_units(&[key], &info_of);
-                    emit_sf_i2_notes(entry, &[key], &info_of, &mut notes);
-                    let unit_vec: Vec<Digest> = units.iter().copied().collect();
-                    out.extend(units);
-                    bindings.push(PolicyBinding {
-                        entry: entry.clone(),
-                        form: PolicyTargetForm::Key,
-                        units: unit_vec,
-                    });
+                    emit_sf_i2_notes(entry, &[key], &info_of, notes);
+                    Ok(bound(PolicyTargetForm::Key, map_to_units(&[key], &info_of)))
                 }
                 Resolution::Many(keys) => {
                     let units: BTreeSet<Digest> = keys.into_iter().collect();
-                    return Err(make_ambiguous(entry, units, &info_of));
+                    Err(make_ambiguous(entry, units, &info_of))
                 }
                 Resolution::None => {
-                    let hint = tu_local_raw_key_hint(hex, local_entities);
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint });
+                    let hint = tu_local_raw_key_hint(hex, self.local_entities);
+                    Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint })
                 }
-            }
-            continue;
+            };
         }
 
         // Step 2 (`224r` §1.3): `<path>::*` namespace wildcard (`stay` and `only`).
@@ -4235,26 +4234,17 @@ fn resolve_policy(
             && let Some(ns_part) = entry.target.strip_suffix("::*")
         {
             let prefix = parse_namespace_path(ns_part).map_err(FoldError::InvalidOptions)?;
-            if let Some(keys) = by_ns.get(&prefix) {
-                let units = map_to_units(keys, &info_of);
-                let unit_vec: Vec<Digest> = units.iter().copied().collect();
-                out.extend(units);
-                bindings.push(PolicyBinding {
-                    entry: entry.clone(),
-                    form: PolicyTargetForm::Wildcard,
-                    units: unit_vec,
-                });
-            } else {
+            let Some(keys) = self.by_ns.get(&prefix) else {
                 return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
-            }
-            continue;
+            };
+            return Ok(bound(PolicyTargetForm::Wildcard, map_to_units(keys, &info_of)));
         }
 
         // Steps 3 & 4 (`224r` §1.3 & §3): name target via `designator::Index`, then interim
         // label target via `by_label`. No parsing of printed names.
-        let name_hits = designator_index.lookup(entry.target.as_bytes());
+        let name_hits = self.designators.lookup(entry.target.as_bytes());
         let norm = normalise_signature(&entry.target);
-        let label_hits = by_label.get(&norm).map_or(&[][..], Vec::as_slice);
+        let label_hits = self.by_label.get(&norm).map_or(&[][..], Vec::as_slice);
 
         if !name_hits.is_empty() {
             let name_units = map_to_units(name_hits, &info_of);
@@ -4266,37 +4256,102 @@ fn resolve_policy(
                     return Err(make_ambiguous(entry, all, &info_of));
                 }
             }
-            emit_sf_i2_notes(entry, name_hits, &info_of, &mut notes);
-            let unit_vec: Vec<Digest> = name_units.iter().copied().collect();
-            if unit_vec.len() >= 2 {
-                emit_multi_unit_note(entry, &unit_vec, &info_of, &mut notes);
+            emit_sf_i2_notes(entry, name_hits, &info_of, notes);
+            let binding = bound(PolicyTargetForm::Name, name_units);
+            if binding.units.len() >= 2 {
+                emit_multi_unit_note(entry, &binding.units, &info_of, notes);
             }
-            out.extend(name_units);
-            bindings.push(PolicyBinding {
-                entry: entry.clone(),
-                form: PolicyTargetForm::Name,
-                units: unit_vec,
-            });
+            Ok(binding)
         } else if !label_hits.is_empty() {
             let label_units = map_to_units(label_hits, &info_of);
             if label_hits.len() >= 2 && label_units.len() >= 2 {
                 return Err(make_ambiguous(entry, label_units, &info_of));
             }
-            emit_sf_i2_notes(entry, label_hits, &info_of, &mut notes);
-            let unit_vec: Vec<Digest> = label_units.iter().copied().collect();
-            out.extend(label_units);
-            bindings.push(PolicyBinding {
-                entry: entry.clone(),
-                form: PolicyTargetForm::Label,
-                units: unit_vec,
-            });
+            emit_sf_i2_notes(entry, label_hits, &info_of, notes);
+            Ok(bound(PolicyTargetForm::Label, label_units))
         } else {
-            return Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None });
+            Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None })
         }
     }
 
+    /// WP-980. How a `stay` line can name the unit `key`.
+    fn names(&self, key: &Digest, old_blob: bool) -> PinNames {
+        let units = |line: &str| {
+            let read = Policy::parse(line).ok()?.entries;
+            let [entry] = &read[..] else { return None };
+            // Such an entry fails the fold (`FoldError::BlobWithoutDesignators`).
+            if entry.to_string() != line || old_blob && needs_designators(entry) {
+                return None;
+            }
+            // A refused entry binds nothing.
+            let bound = self.bind(entry, &mut Vec::new()).ok()?;
+            Some((entry.clone(), bound.units.into_iter().collect::<BTreeSet<_>>()))
+        };
+        PinNames {
+            by_name: self.info(key).and_then(|info| units(&format!("stay {}", info.name))),
+            by_id: units(&format!("stay @{key}")).is_some_and(|(_, of)| of.iter().eq([key])),
+        }
+    }
+}
+
+/// Whether an entry is looked up by the designators of the entities.
+fn needs_designators(e: &PolicyEntry) -> bool {
+    matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves | PolicyKind::Only)
+        && e.target_key_prefix().is_none()
+        && !is_wildcard_target(&e.target)
+}
+
+/// What the entries of `policy` bind, and how an entry could name each of `pins`.
+fn resolve_policy(
+    policy: &Policy,
+    pins: &[Digest],
+    entities: &BTreeMap<Digest, EntityInfo>,
+    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+    blobs_without_designators: &BTreeSet<Vec<u8>>,
+    inline_root_labels: &HashSet<Digest>,
+) -> Result<(Resolved, BTreeMap<Digest, PinNames>), FoldError> {
+    let mut stay = BTreeSet::new();
+    let mut moves = BTreeSet::new();
+    // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
+    let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
+    let mut bindings = Vec::new();
+    let mut notes = Vec::new();
+    if policy.entries.is_empty() && pins.is_empty() {
+        return Ok((Resolved { stay, moves, only, bindings, notes }, BTreeMap::new()));
+    }
+
+    // 224r §1.1: fail closed when any blob carried ownership entries without designator
+    // metadata and the policy contains a non-`@`, non-wildcard `stay`, `moves` or `only`
+    // target.
+    if let Some(old_file) = blobs_without_designators.first()
+        && policy.entries.iter().any(needs_designators)
+    {
+        return Err(FoldError::BlobWithoutDesignators { file: old_file.clone() });
+    }
+
+    let need_ns =
+        policy.entries.iter().any(|e| e.kind.takes_wildcard() && is_wildcard_target(&e.target));
+    let index = PolicyIndex::new(need_ns, entities, local_entities, inline_root_labels);
+
+    for entry in &policy.entries {
+        let out = match entry.kind {
+            PolicyKind::Stay => &mut stay,
+            PolicyKind::Moves => &mut moves,
+            PolicyKind::Only => only.get_or_insert_with(BTreeSet::new),
+            PolicyKind::AdlHook => {
+                // ADL hook names are identifier hooks consulted by S4, not specific entities.
+                continue;
+            }
+        };
+        let binding = index.bind(entry, &mut notes)?;
+        out.extend(binding.units.iter().copied());
+        bindings.push(binding);
+    }
+
     notes.dedup();
-    Ok(Resolved { stay, moves, only, bindings, notes })
+    let old_blob = !blobs_without_designators.is_empty();
+    let pins = pins.iter().map(|key| (*key, index.names(key, old_blob))).collect();
+    Ok((Resolved { stay, moves, only, bindings, notes }, pins))
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {

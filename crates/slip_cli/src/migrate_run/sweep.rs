@@ -417,6 +417,9 @@ pub(super) struct Trace {
     /// The movers that stay since their opening was not written, for each plan.
     unwritten: Vec<Value>,
     unwritten_off: bool,
+    /// The openings that they stay for, where only a line of the steps file may keep
+    /// a mover back. With one of them nothing is published.
+    gaps: unwritten::Gaps,
     /// The openings that kept a mover back in a plan before.
     refused_before: BTreeSet<(Vec<u8>, u64)>,
     /// Why each of them stays, and what each unit that stays with them is tied to,
