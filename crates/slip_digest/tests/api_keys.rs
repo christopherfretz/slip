@@ -285,7 +285,7 @@ fn only_external_linkage_makes_an_entity_of_an_unnamed_namespace_shared() {
     ];
     snippet(source, |input| {
         let ast = input.ast;
-        let keys = Keys::new(input);
+        let mut keys = Keys::new(input);
         for (name, kind, linkage, local) in cases {
             let found = decls(ast, name, kind);
             assert!(!found.is_empty(), "{name}");
@@ -293,6 +293,9 @@ fn only_external_linkage_makes_an_entity_of_an_unnamed_namespace_shared() {
                 let entity = keys.entity(d);
                 assert_eq!(ast.linkage(entity), linkage, "{name}");
                 assert_eq!(slip_digest::query::is_tu_local(ast, entity), local, "{name}");
+                // The ownership lists and the verifier's lists of names divide them alike.
+                let key_kind = keys.key(entity).unwrap().kind;
+                assert_eq!(keys.is_program_wide(entity, key_kind), !local, "{name}");
             }
         }
     });
