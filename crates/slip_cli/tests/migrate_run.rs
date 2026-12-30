@@ -101,8 +101,6 @@ fn run_slip_once(
     }
     // So is the cross-check of WP-1004.
     cmd.env_remove("SLIP_S2_LINKAGE_CHECK");
-    // So is the trial of WP-819 (`migrate_run/reach_holds.rs`).
-    cmd.env_remove("SLIP_TRIAL_REACH_HOLDS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -3253,16 +3251,16 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
-#[path = "migrate_run/reach_holds.rs"]
-mod reach_holds;
+#[path = "migrate_run/found_through_a_class.rs"]
+mod found_through_a_class;
+#[path = "migrate_run/judged_runs.rs"]
+mod judged_runs;
 #[path = "migrate_run/refused_opening_reports.rs"]
 mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
 mod refused_openings;
 #[path = "migrate_run/refused_openings_judged.rs"]
 mod refused_openings_judged;
-#[path = "migrate_run/refused_openings_reach.rs"]
-mod refused_openings_reach;
 #[path = "migrate_run/refused_openings_shared.rs"]
 mod refused_openings_shared;
 

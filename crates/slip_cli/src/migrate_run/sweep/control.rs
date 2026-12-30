@@ -9,7 +9,7 @@
 //! and the next search starts from a new plan (`stay`).
 use super::*;
 use crate::migrate_run::one_pass::NOT_WRITTEN;
-use crate::migrate_run::{protocol, reach, spelling_query, waive};
+use crate::migrate_run::{protocol, spelling_query, waive};
 use protocol::{Delta, Unit};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -506,9 +506,8 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     let stop = if nothing { "nothing to publish".into() } else { field(control, "stop") };
     let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
     if nothing
-        && let stays = rows(control, "stays")
-        && let Some((stay, why)) =
-            stays.iter().find_map(|stay| Some((stay, stay.get("unpublished")?)))
+        && let Some(stay) = rows(control, "stays").first()
+        && let Some(why) = stay.get("unpublished")
         && let Some(reader) =
             rows(why, "readers").into_iter().min_by_key(|reader| field(reader, "main"))
     {
@@ -542,10 +541,6 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
             let _ = writeln!(out, "stays {}: {}", field(&unit, "name"), field(&unit, "reason"));
         }
         files.extend(more);
-        if let Some(folds) = stay.get(reach::FOLDS).and_then(Value::as_u64) {
-            let reached = rows(&stay, "units").iter().filter(|u| u.get("from").is_some()).count();
-            let _ = writeln!(out, "found only through what stays: {reached} stay, {folds} fold(s)");
-        }
     }
     let held = |file: &Value| file.get("held").and_then(Value::as_u64).unwrap_or_default();
     files.sort_by_key(|file| (std::cmp::Reverse(held(file)), field(file, "main")));
