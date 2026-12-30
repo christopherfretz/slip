@@ -8823,11 +8823,11 @@ fn own_g_fold_unlisted_declaring_file_error_and_unlisted_readonly() {
 fn own_g_fold_longest_match_precedence_all_permutations() {
     use slip_model::transform::{FileClass, Ownership};
     let o = Ownership {
-        owned: vec![b"/a".to_vec(), b"/a/gen/hand".to_vec(), b"/build".to_vec()],
+        owned: vec![b"/a".to_vec(), b"/a/gen/hand".to_vec(), b"/out".to_vec()],
         readonly: vec![
             b"/a/gen".to_vec(),
-            b"/build/_deps".to_vec(),
-            b"/build/one.h".to_vec(),
+            b"/out/_deps".to_vec(),
+            b"/out/one.h".to_vec(),
         ],
     };
     assert_eq!(o.class(b"/a/src.cpp"), FileClass::Owned);
@@ -8836,15 +8836,15 @@ fn own_g_fold_longest_match_precedence_all_permutations() {
     assert!(o.is_listed(b"/a/gen/foo.h"));
     assert_eq!(o.class(b"/a/gen/hand/mine.h"), FileClass::Owned);
     assert!(o.is_listed(b"/a/gen/hand/mine.h"));
-    assert_eq!(o.class(b"/build/abi-breaking.h"), FileClass::Owned);
-    assert!(o.is_listed(b"/build/abi-breaking.h"));
-    assert_eq!(o.class(b"/build/_deps/third.h"), FileClass::ReadOnly);
-    assert!(o.is_listed(b"/build/_deps/third.h"));
-    assert_eq!(o.class(b"/build/one.h"), FileClass::ReadOnly);
-    assert!(o.is_listed(b"/build/one.h"));
-    // Non-prefix sibling `build2` is NOT covered by `/build` and is UNLISTED.
-    assert_eq!(o.class(b"/build2/gen.h"), FileClass::ReadOnly);
-    assert!(!o.is_listed(b"/build2/gen.h"));
+    assert_eq!(o.class(b"/out/abi-breaking.h"), FileClass::Owned);
+    assert!(o.is_listed(b"/out/abi-breaking.h"));
+    assert_eq!(o.class(b"/out/_deps/third.h"), FileClass::ReadOnly);
+    assert!(o.is_listed(b"/out/_deps/third.h"));
+    assert_eq!(o.class(b"/out/one.h"), FileClass::ReadOnly);
+    assert!(o.is_listed(b"/out/one.h"));
+    // Non-prefix sibling `out2` is NOT covered by `/out` and is UNLISTED.
+    assert_eq!(o.class(b"/out2/gen.h"), FileClass::ReadOnly);
+    assert!(!o.is_listed(b"/out2/gen.h"));
 }
 
 // ---------------------------------------------------------------------------
