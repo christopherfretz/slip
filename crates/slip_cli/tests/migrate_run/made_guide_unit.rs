@@ -82,7 +82,8 @@ fn run(name: &str, policy: &str, files: &[(&str, &str)]) -> Ran {
 fn is_published(name: &str, files: &[(&str, &str)]) -> Ran {
     let ran = run(name, "", files);
     assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{name}: {}", ran.said);
-    let units: Vec<_> = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
+    let units: Vec<_> =
+        files.iter().map(|f| f.0).filter(|f| f.strip_suffix(".cpp").is_some()).collect();
     assert_eq!(value_of(&ran.root, "src", &units, STANDARD), 0, "{name}");
     apply(&ran.root);
     assert_eq!(value_of(&ran.root, "src", &units, STANDARD), 0, "{name}");

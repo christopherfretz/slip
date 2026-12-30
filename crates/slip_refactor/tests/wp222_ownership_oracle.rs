@@ -902,9 +902,9 @@ fn unit_entries(name: &str, source: &str) -> Vec<(String, bool, Option<String>)>
         .flat_map(|fact| fact.entities.into_iter().chain(fact.local))
         .collect();
     let names: BTreeMap<_, _> = entries.iter().map(|e| (e.key, e.name.clone())).collect();
-    let named = |key: Digest| names.get(&key).cloned().unwrap_or_else(|| key.to_string());
+    let label = |key: Digest| names.get(&key).cloned().unwrap_or_else(|| key.to_string());
     let mut found: Vec<_> =
-        entries.iter().map(|e| (e.name.clone(), e.is_unit, e.unit.map(named))).collect();
+        entries.iter().map(|e| (e.name.clone(), e.is_unit, e.unit.map(label))).collect();
     found.sort();
     found.dedup();
     found
