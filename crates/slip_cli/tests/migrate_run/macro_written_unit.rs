@@ -40,7 +40,9 @@ fn run(name: &str, digest: &str, policy: &str, files: &[(&str, &str)]) -> Ran {
         fs::write(root.join(path), text).unwrap();
     }
     let sources = files.iter().filter_map(|(path, _)| path.strip_prefix("src/"));
-    let sources: Vec<_> = sources.filter(|path| path.ends_with(".cpp")).collect();
+    let sources: Vec<_> = sources
+        .filter(|path| Path::new(path).extension().is_some_and(|ext| ext == "cpp"))
+        .collect();
     let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &sources, STANDARD);
     let include = |dir: &Path| format!("\"-I{}\"", dir.display());
     let commands = fs::read_to_string(&db).unwrap().replace(&include(&src), &include(&root));
