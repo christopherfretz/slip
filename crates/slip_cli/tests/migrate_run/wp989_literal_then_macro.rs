@@ -83,8 +83,8 @@ fn wp989_a_name_that_is_no_macro_is_an_error() {
             assert!(out.contains(&format!("has errors: dep/vfmt.h:2:58: {SUFFIX}")), "{out}");
             let mut build = (compiler.build)();
             build.arg(format!("-std={standard}")).args(["-fsyntax-only", "-Idep", "m.cpp"]);
-            let built = build.current_dir(ran.root.join("src")).output().unwrap();
-            assert!(!built.status.success(), "{}", ran.at);
+            let ended = build.current_dir(ran.root.join("src")).output().unwrap();
+            assert!(!ended.status.success(), "{}", ran.at);
         }
     }
 }
