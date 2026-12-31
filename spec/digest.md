@@ -2819,7 +2819,9 @@ no `RelaxedUnit` is emitted.
     `H("slip.relaxed.call.v1", selection rows)`, and `sole`, whether the set is one such function
     and each row selects it. A `DeclRefExpr` has no rows and is `sole`. Beside `relaxed` the unit has
     `open` in memory: the same digest with no row in `sel` for its plain callees. It is `relaxed` in
-    a unit without one. `verify.md` §4 says which of the two a pair compares.
+    a unit without one. The list of a class has the `relaxed` of each assertion in `relaxed`, in the
+    order of their `open`, and has the `open` in `open`. `verify.md` §4 says which of the two a pair
+    compares.
   - Any other form is no site: a name in parentheses, whose lookup is closed without a path, a
     member of a class, a member call, an operator. `Fact::Found` has no form.
 - **S6 exclusions (KG3).** No set site is admitted inside a lambda's
