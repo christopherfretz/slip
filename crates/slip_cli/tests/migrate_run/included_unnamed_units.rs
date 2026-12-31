@@ -4,13 +4,9 @@
 //! (`spec/landed/migrate/WP-988.md`). The unit is recorded in that opening and
 //! its id is made with the header's file. The extract took this for an error,
 //! and one such translation unit ended the whole run with `fold_error`.
-use super::conflict_list::{at, items, what};
-use super::conflict_resolutions::file;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
-use super::wp571_split::listed_first;
 use super::*;
-use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 /// [`ONE_PASS`](super::one_pass::ONE_PASS) with what these programs need.
@@ -47,6 +43,19 @@ fn listed(entry: &str, around: bool) -> String {
     let (open, close) = if around { ("namespace {\n", "}\n") } else { ("", "") };
     let define = format!("#define ENTRY(NAME, CODE) namespace {{ {entry} }}\n");
     program(&format!("{open}{define}#include \"list.h\"\n#undef ENTRY\n{close}"), 3)
+}
+
+/// The patch of a [`program`] that moves whole: its first line and its last.
+fn moved_whole(main: &str) -> String {
+    let n = main.lines().count();
+    let lines = main.lines().map(|line| {
+        if line.contains("legacy") {
+            format!("-{line}\n+{}\n", line.replace("legacy", "acme"))
+        } else {
+            format!(" {line}\n")
+        }
+    });
+    format!("--- m.cpp\n+++ m.cpp\n@@ -1,{n} +1,{n} @@\n{}", lines.collect::<String>())
 }
 
 struct Ran {
@@ -88,23 +97,8 @@ fn run(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str, &st
     Ran { root, code, said, summary, patch }
 }
 
-/// The run of a list whose opening is not written. The `entries` stay for it, so the
-/// first run publishes nothing and proposes a line for each (WP-980). This is the run
-/// with these lines.
-fn declared(name: &str, standard: &str, main: &str, entries: &[&str]) -> Ran {
-    let files = [("list.h", LIST)];
-    let tag = format!("included-unnamed-{name}-{}", &standard[3..]);
-    let (_, lines) = listed_first(standard, &tag, main, &files, "", ENGINE, entries);
-    let proposed: BTreeSet<_> = lines.lines().collect();
-    let stays: Vec<_> = entries.iter().map(|entry| format!("stay {entry}")).collect();
-    assert_eq!(proposed, stays.iter().map(String::as_str).collect(), "{tag}");
-    run(name, standard, &lines, main, &files)
-}
-
 #[test]
 fn header_that_writes_an_unnamed_namespace_is_published() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
     let assertion = "namespace {\nstatic_assert(sizeof(int) >= 2, \"int has at least 16 bits\");\n\
                      int alpha_entry = reg::add(1);\n}\n";
     let inside = "using namespace reg;\nstatic_assert(sizeof(int) >= 2, \"16 bits\");\n";
@@ -134,8 +128,6 @@ fn header_that_writes_an_unnamed_namespace_is_published() {
 /// key at one span and two files, so they are two units.
 #[test]
 fn two_headers_of_one_include_write_two_units() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
     let other = "namespace {\nusing namespace reg;\nint beta_entry = add(2);\n}\n";
     let files = [
         ("all.h", "#include \"part.h\"\n#include \"other.h\"\n"),
@@ -154,8 +146,6 @@ fn two_headers_of_one_include_write_two_units() {
 /// made with the header's file.
 #[test]
 fn two_sources_of_one_header_have_one_unit() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
     let reg = "#pragma once\nnamespace legacy { namespace proj { namespace reg {\n\
                inline int registered = 0;\n\
                inline int add(int code) { registered += code; return code; }\n} } }\n";
@@ -200,115 +190,83 @@ fn copies_of_one_unit_on_two_sides_are_a_split() {
 }
 
 /// The header's namespace has a name, so its units are not local to the translation
-/// unit and their ids have no file. The run ends as it did, with the one reader split.
+/// unit and their ids have no file. They move with the opening around the include, as
+/// those of an unnamed namespace do (WP-1077). The plan held them for an opening that no
+/// edit writes, and the run ended with the one reader split.
 #[test]
-fn unit_that_is_not_local_ends_as_before() {
+fn unit_that_is_not_local_moves_too() {
     let part = "namespace named {\nusing namespace reg;\nstatic_assert(sizeof(int) >= 2, \"x\");\n\
                 int alpha_entry = add(1);\n}\n";
     for standard in STANDARDS {
         let main = program("#include \"part.h\"\n", 1);
         let ran = run("not-local", standard, "", &main, &[("part.h", part)]);
-        assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{standard}: {}", ran.said);
-        let split = "/src/m.cpp:10\nblocked by split kept_via\n";
-        assert!(ran.said.contains(split), "{standard}: {}", ran.said);
-        assert_eq!(ran.patch, "", "{standard}");
+        assert_eq!(ran.patch, moved_whole(&main), "{standard}");
+        assert_eq!(ran.kept(), [], "{standard}");
+        ran.is_published(standard, &["m.cpp"], standard);
     }
 }
 
-/// A list of macro calls in a header. The braces that a macro writes in a header
-/// are not edited (`macro_body`), so the text of each entry stays. An entry finds `reg`
-/// through its directive, so `reg` stays with it, and an assertion gets no wrap. The first
-/// run publishes nothing and lists the openings. Once what stays for them is declared, all
-/// of it stays, and the run ends without a refusal. The directive itself holds nothing
-/// (WP-1074): with one the run ended so before, without a line.
+/// A list of macro calls in a header. A macro writes the braces of each entry, and the
+/// opening that has the name is around the include, so the text of the list moves whole
+/// with it and is not edited (WP-1077). The plan refused these braces (`macro_body`), and
+/// with a line for what stays for them the run ended with no edit.
 #[test]
-fn macro_list_with_an_unnamed_unit_stays_whole() {
+fn macro_list_with_an_unnamed_unit_moves_whole() {
     let named = "#define ENTRY(NAME, CODE) namespace in { static_assert(CODE > 0, \"positive\"); \
                  int NAME##_entry = reg::add(CODE); }\n#include \"list.h\"\n#undef ENTRY\n";
     let directive = "using namespace reg; int NAME##_entry = add(CODE);";
     let assertion = "static_assert(CODE > 0, \"positive\"); int NAME##_entry = reg::add(CODE);";
-    let all_named: &[(&str, u64)] = &[("S3:policy", 4)];
-    let reg = ["legacy::proj::reg::add(int)", "legacy::proj::reg::registered"];
-    let in_list = [
-        "legacy::proj::(anonymous namespace)::alpha_entry",
-        "legacy::proj::(anonymous namespace)::beta_entry",
-    ];
-    let found_by = |entries: [&'static str; 2]| [entries, reg].concat();
-    let no_wrap: &[(&str, u64)] = &[("-:stay_not_honoured", 2), ("S3:policy", 2)];
-    let in_named = ["legacy::proj::in::alpha_entry", "legacy::proj::in::beta_entry"];
     for standard in STANDARDS {
-        for (name, main, entries, kept) in [
-            ("list-in-unnamed", listed(directive, true), found_by(IN_UNNAMED), all_named),
-            ("list", listed(directive, false), found_by(in_list), all_named),
-            ("list-assertion", listed(assertion, true), IN_UNNAMED.to_vec(), no_wrap),
-            ("list-named", program(named, 3), in_named.to_vec(), no_wrap),
+        for (name, main) in [
+            ("list-in-unnamed", listed(directive, true)),
+            ("list", listed(directive, false)),
+            ("list-assertion", listed(assertion, true)),
+            ("list-named", program(named, 3)),
         ] {
-            let at_name = format!("{name} {standard}");
-            let first = run(&format!("{name}-listed"), standard, "", &main, &[("list.h", LIST)]);
-            let list = json::parse(file(&first.root, "conflicts.json").as_bytes()).unwrap();
-            let listed: Vec<_> = items(&list).iter().map(|item| (what(item), at(item))).collect();
-            let opening = ["spelling", "opening_not_written", "gap", "refused"];
-            assert_eq!(listed, [1, 2].map(|line| (opening, ("list.h", line, 1))), "{at_name}");
-            for item in items(&list) {
-                assert_eq!(get_str(item, "message"), Some("macro_body"), "{at_name}: {item:?}");
-            }
-            let ran = declared(name, standard, &main, &entries);
-            assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{at_name}: {}", ran.said);
-            assert_eq!(ran.patch, "", "{at_name}");
-            let kept: Vec<_> = kept.iter().map(|&(rule, n)| (rule.to_owned(), n)).collect();
-            assert_eq!(ran.kept(), kept, "{at_name}");
-            assert_eq!(value_of(&ran.root, "src", &["m.cpp"], standard), 0, "{at_name}");
+            let at = format!("{name} {standard}");
+            let ran = run(name, standard, "", &main, &[("list.h", LIST)]);
+            assert_eq!(ran.patch, moved_whole(&main), "{at}");
+            assert_eq!(ran.kept(), [], "{at}");
+            ran.is_published(&at, &["m.cpp"], standard);
         }
     }
 }
 
-/// The patches of two programs with no such unit, byte for byte as they were.
+/// What a step keeps is kept whole: one entry of the list cannot stay while the other
+/// moves. With a line for each entry the run ends without an edit, as it did.
 #[test]
-fn program_with_no_included_unnamed_unit_keeps_its_patch() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
-    let moved = "--- m.cpp\n+++ m.cpp\n";
+fn macro_list_whose_entries_stay_stays_whole() {
+    let directive = "using namespace reg; int NAME##_entry = add(CODE);";
+    let main = listed(directive, true);
+    let reg = ["legacy::proj::reg::add(int)", "legacy::proj::reg::registered"];
+    let lines: String =
+        IN_UNNAMED.iter().chain(&reg).map(|entry| format!("stay {entry}\n")).collect();
     for standard in STANDARDS {
-        let main = listed("int NAME##_entry = reg::add(CODE);", true);
-        let ran = declared("same-list", standard, &main, &IN_UNNAMED);
-        assert_eq!(ran.patch, format!("{moved}{SAME_LIST}"), "{standard}");
-        ran.is_published(standard, &["m.cpp"], standard);
-        let ran = run("same-source", standard, "", &program(PART, 1), &[]);
-        assert_eq!(ran.patch, format!("{moved}{SAME_SOURCE}"), "{standard}");
-        ran.is_published(standard, &["m.cpp"], standard);
+        let ran = run("list-stays", standard, &lines, &main, &[("list.h", LIST)]);
+        assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{standard}: {}", ran.said);
+        assert_eq!(ran.patch, "", "{standard}");
+        assert_eq!(ran.kept(), [("S3:policy".to_owned(), 4)], "{standard}");
+        assert_eq!(value_of(&ran.root, "src", &["m.cpp"], standard), 0, "{standard}");
     }
 }
 
-const SAME_LIST: &str = r#"@@ -1,8 +1,16 @@
--namespace legacy { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
-+namespace acme { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
- namespace {
--#define ENTRY(NAME, CODE) namespace { int NAME##_entry = reg::add(CODE); }
-+#define ENTRY(NAME, CODE) namespace { int NAME##_entry = ::acme::proj::reg::add(CODE); }
-+
-+}}} namespace legacy { namespace proj { namespace {
-+
-+#line 4
- #include "list.h"
-+
-+}}} namespace acme { namespace proj { namespace {
-+
-+#line 5
- #undef ENTRY
- }
- } }
--int main() { return legacy::proj::reg::registered == 3 ? 0 : 1; }
-+int main() { return acme::proj::reg::registered == 3 ? 0 : 1; }
-"#;
-
-const SAME_SOURCE: &str = r"@@ -1,7 +1,7 @@
--namespace legacy { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
-+namespace acme { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
- namespace {
- using namespace reg;
- int alpha_entry = add(1);
- }
- } }
--int main() { return legacy::proj::reg::registered == 1 ? 0 : 1; }
-+int main() { return acme::proj::reg::registered == 1 ? 0 : 1; }
-";
+/// Two programs with no such unit. That of one source has the patch it had. In the list
+/// the opening around the include moves, and no cut is made around the include and no
+/// name is written in the macro any more (WP-1077).
+#[test]
+fn program_with_no_included_unnamed_unit_keeps_its_patch() {
+    for standard in STANDARDS {
+        for (name, main, files) in [
+            (
+                "same-list",
+                listed("int NAME##_entry = reg::add(CODE);", true),
+                &[("list.h", LIST)][..],
+            ),
+            ("same-source", program(PART, 1), &[]),
+        ] {
+            let ran = run(name, standard, "", &main, files);
+            assert_eq!(ran.patch, moved_whole(&main), "{name} {standard}");
+            ran.is_published(standard, &["m.cpp"], standard);
+        }
+    }
+}
