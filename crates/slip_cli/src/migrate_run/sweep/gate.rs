@@ -3,7 +3,7 @@
 //! for which `Judged::publishes` says no.
 use super::{
     BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
-    SiteAnswer, blame, publication, publishable, whole, withdraw,
+    SiteAnswer, blame, publication, whole, withdraw,
 };
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::Report;
@@ -86,16 +86,21 @@ impl Projection {
             return Judged { verdict, blame, stop, ..Judged::default() };
         }
         self.tag_diagnostics(context.table, &verdict, overlay, &evidence.diagnosed, &mut blame);
-        self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed);
+        let judged = basis.args.judged_control;
+        self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed, judged);
         let mut refuted = withdraw::Refuted::default();
         let mut bindings = BTreeMap::new();
         let found = report.migration_refuted_bindings();
+        // Which namespace a directive names is compared by the records of each reader, and
+        // where they refuse one its digest has to accept it. The key of a namespace of which
+        // only a part moves, or that is there already, is no answer to that (WP-1045).
+        let directive = |at: &Site| judged && super::control::directive(context.table, at);
         for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
             self.checked_slots.insert(at.clone(), *answer);
             if let Some(readers) = checked.base_readers.get(&candidate.location) {
                 self.base_readers.insert(at.clone(), readers.clone());
             }
-            if *answer == SiteAnswer::Refuted {
+            if *answer == SiteAnswer::Refuted && !directive(at) {
                 blame.binding(at.clone(), self.ladders.sites[at].number() != 0);
                 let mut readers = BTreeSet::new();
                 refuted.observe(at, candidate, &found, &base_readers, &self.ladders, &mut readers);
@@ -137,8 +142,9 @@ impl Projection {
         // evidence even when every candidate reader agrees. An unfit
         // C-linkage keep still does not identify a broken choice.
         let observers = basis.plan.observers.len();
-        let clean = blame.can_accept() && publishable(checked, &verdict, slots.len(), observers);
-        let whole = whole(checked, &verdict, slots.len(), observers);
+        let open = |n: usize| slots.get(n).is_some_and(directive);
+        let whole = whole(checked, &verdict, slots.len(), observers, open);
+        let clean = blame.can_accept() && verdict.accepts() && whole;
         let but_for = blame.only_readers().filter(|_| whole).map(|mut readers| {
             readers.extend(verdict.rejected.keys().chain(&verdict.unaccepted));
             readers
