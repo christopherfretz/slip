@@ -557,3 +557,103 @@ The guard did not intervene. A separate build stopped earlier at its
 own memory threshold. The post-run slot check flagged one historical
 lost token, although all 16 slots were available and no job held any.
 The run's exit and input checks were verified separately.
+
+## Turn 6
+
+**24 accepted / 6 refused / 337 not parsed** of 367. **4,888 items** = 2 conflicts + 4,886 gaps (4,679 spelling with 60 roots, 207 proof). Unattributed 0. Wall time 110.37 minutes. Coordinator peak 4.849 GiB sampled, 4.924 GiB kernel high-water mark.
+
+### What changed from turn 5
+
+All 103 binding conflicts between `clang::Module` and `llvm::Module`
+disappeared. Both remaining conflicts are second-order declaration
+collisions, at `Basic/Specifiers.h:275:8` (`CallingConv`) and
+`Basic/SyncScope.h:42:12` (`SyncScope`). Proof gaps fell from 616
+to 207. Spelling roots fell from 63 to 60, although spelling items
+rose from 4,657 to 4,679. The net reduction was 491 items.
+
+On the 356 common readers the result was **23 / 6 / 327**. All 21
+previous acceptances held. `Basic/ASTSourceDescriptor.cpp` went from
+refused to accepted and `Basic/LangOptions.cpp` from not parsed to
+accepted. No other common reader changed category. Of the 11 additional
+readers, `tools/libclang/CXLoadedDiagnostic.cpp` passed and ten images
+did not parse. Four readers report invalid `CXCursor` operands at
+`tools/libclang/CXCursor.h:284:61`.
+
+[All 267 first-order items](turn-6/causes.tsv) appear in list order.
+Reader counts overlap. There are 58 spelling roots blocking parsing,
+two opening reports and 207 proof roots (191 Changed, six Added, six
+Removed, two DerivedIndeterminate and two digest_unknown). The other
+4,621 items are later consequences. The ID column for turn 5 compares
+exact IDs only. 261 recur, including 56 spelling and 205 proof roots.
+Both surviving openings changed ID, so the comparison below uses
+source locations. For each opening the TSV gives the total holder count
+and all eight `held_by` examples returned by the tool as a JSON array.
+
+### Four openings in the saved image
+
+All four original opening tokens now introduce `llvm`. Slip wraps some
+declarations separately in `clang`. Two `stay_not_honoured` reports
+remain. The number of entities in an item and its holder count measure
+different things.
+
+| Original opening | Result and evidence |
+| --- | --- |
+| `AST/ASTFwd.h:17` | Still reported, `399beaaafd8880d8`. 74 entities, formerly 473. 555 holders. The first is `clang::IncrementalParser` at line 19, S2 through `Parse(llvm::StringRef)`. The image puts `class Decl;` back in `clang` there. |
+| `AST/Attr.h:35` | Gone. `AttributeCommonInfo` at line 37 is in `llvm`. |
+| `AST/Type.h:111` | Still reported, `915e9bdd44901483`. Two entities, formerly eight. Both `DeducedType` and `BoundsAttributedType` also appear in the ASTFwd item. 222 holders. First is `ASTContext` at line 113, S7 through `IncrementalParser`. |
+| `AST/Type.h:1678` | Gone. The old `unkeyed_unit` report disappeared. The corresponding image opening is at 1686, with `ExtQualsTypeCommonBase` wrapped in `clang` at 1691. |
+
+The old unknown `CanQualType` root at `AST/CanonicalType.h:228` is
+gone. Both aliases are in `llvm` at image lines `AST/Type.h:139` and
+`AST/CanonicalType.h:212`.
+
+### Remaining failures
+
+- **SourceLocation still stays.** The final S7 explanation now goes
+  through friend `ASTWriter` at `Basic/SourceLocation.h:90` instead of
+  `ASTReader` at 89. Both follow `ASTContext`, which follows
+  `IncrementalParser`. The class at line 88 remains in `clang`, while
+  free `operator==` and `operator<` at 189 and 199 are in `llvm`.
+  Invalid operands involving this class account for the three largest
+  roots at `AST/Decl.h:526` (239 readers), `bits/stl_algobase.h:238`
+  (207) and `Basic/SourceManager.h:1232` (145).
+- **Both using-directives remain.** `Basic/CharInfo.cpp:11` still says
+  `using namespace clang::charinfo;` beside `llvm::charinfo::InfoTable`
+  at 15. `Basic/Targets/X86.cpp:109` still says
+  `using namespace clang::targets;` beside
+  `llvm::targets::X86TargetInfo::setFPMath` at 111. Both images fail
+  to parse. This run stopped before any second-judgment edits.
+- **All four order refusals persist.** Root `97aad76a80aa5173`,
+  `NotCovered(order of declarations changed)`, still covers
+  `Basic/Attributes.cpp`, `Basic/Builtins.cpp`, `Basic/TargetInfo.cpp`
+  and `Basic/Targets/M68k.cpp`. It now also covers `Basic/Module.cpp`.
+- **CommentCommandTraits.cpp remains refused.** Root `b158cca38e0447b9`
+  identifies `StayInUnnamedNamespace` for
+  `clang::comments::(anonymous namespace)::Commands` at generated
+  `clang/AST/CommentCommandInfo.inc:11:19`.
+
+### Scope and checks
+
+Slip `3c462023248535bb10b7f61527aaab99a2f2cb76` with Kiln
+`a98f67119ddbfb93148c90370aa11a4c3443914f` used a fresh store, the
+kit flags, four workers, a 9G memory setting, digest-only judgment
+and `--judge-rounds 1`. An initial invocation rejected the obsolete
+`--max-rounds 12` before store creation. Only that option was removed.
+
+All 12 newly supported cases passed GCC 13 syntax checks.
+`AST/ParentMapContext.cpp` already counted among the 356, so restoring
+its original definition order and adding the other 11 gave 367 distinct
+readers and 1,003 owned files. Its migrated image still fails to parse.
+The four incomplete `LLJITBuilder` cases stayed out. The five renames
+include `rename clang::Module Module_clang`. Slip verified the auxiliary
+replay by outcome. The new files needed eight `TargetOptions` edits
+in three files and 29 `Module` edits in nine. All 319 dependencies of
+the extra readers matched the replay.
+
+Slip planned twice, down from three times. Judgment began at minute
+97.28 and finished at 109.77. The process exited on its own with code 1
+and `judged control: budget_exhausted, 1 judgment(s)`. The summary
+reported `conflicts`. The simultaneous process-tree peak was 7.115 GiB
+at one-second sampling. The coordinator sampled peak fell from 8.309
+to 4.849 GiB. The guard did not intervene. The database, steps and
+source inputs matched after exit. No resolutions or patch were applied.
