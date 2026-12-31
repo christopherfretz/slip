@@ -261,6 +261,39 @@ fn program_with_no_included_unnamed_unit_keeps_its_patch() {
     }
 }
 
+/// Two macros write the braces of a namespace that moves whole, inside an opening of the
+/// file (`spec/migrate.md` §4.3). Only the opening around it has the old name, so the
+/// macros keep their text and hold nothing (`macro_body`).
+#[test]
+fn braces_that_macros_write_inside_an_opening_hold_nothing() {
+    let main = "#define OPEN namespace a {\n#define CLOSE }\nnamespace legacy {\nOPEN\n\
+                int one() { return 1; }\nCLOSE\n}\n\
+                int main() { return legacy::a::one() - 1; }\n";
+    let root = test_root("included-unnamed-macro-braces");
+    let options = (&["--judged-control", "--outcome-digest", "only"][..], "c++23");
+    let (code, said, summary) = run_to_end(&root, "3", main, "", &[], options, |_| ());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let ran = Ran { root, code, said, summary, patch };
+    assert_eq!(ran.kept(), [], "{}", ran.said);
+    assert_eq!(ran.patch, MACRO_BRACES);
+    ran.is_published("macro braces", &["m.cpp"], "c++23");
+}
+
+const MACRO_BRACES: &str = r"--- m.cpp
++++ m.cpp
+@@ -1,8 +1,8 @@
+ #define OPEN namespace a {
+ #define CLOSE }
+-namespace legacy {
++namespace acme {
+ OPEN
+ int one() { return 1; }
+ CLOSE
+ }
+-int main() { return legacy::a::one() - 1; }
++int main() { return acme::a::one() - 1; }
+";
+
 const SAME_LIST: &str = r#"@@ -1,8 +1,16 @@
 -namespace legacy { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
 +namespace acme { namespace proj { namespace reg { int registered = 0; int add(int code) { registered += code; return code; } }
