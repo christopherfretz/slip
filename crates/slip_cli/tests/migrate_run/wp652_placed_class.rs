@@ -8,8 +8,12 @@ use super::wp630_known_base::both_gcc;
 use super::*;
 
 pub(super) const CXX: [&str; 3] = ["c++17", "c++20", "c++23"];
+/// The judged modes and the one pass.
 pub(super) const MODES: [(&str, &[&str]); 3] =
-    [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])];
+    [("engine", ENGINE), ("ladders", LADDERS), ("one-pass", &ONE_PASS)];
+/// The judged modes and the old loop, for the programs that end differently on the one pass.
+pub(super) const OLD_MODES: [(&str, &[&str]); 3] =
+    [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[ORDINARY])];
 
 /// What moves, in a file that names no such class. The program returns 4.
 pub(super) const MOVES: &str = "namespace legacy { int f() { return 4; } int k() { return 0; } }\n\
@@ -300,7 +304,7 @@ fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, S
     ] {
         args.extend([flag.into(), path.into()]);
     }
-    args.extend(os(options));
+    args.extend(one_pass(options));
     let (code, _, err) = run_slip_env(&args, Some("1"));
     assert!(fs::read(&patch).unwrap_or_default().is_empty(), "{tag}: {err}");
     (code, err)
@@ -348,7 +352,7 @@ fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
             "beside" => &["main()", "text()"],
             _ => &["main()"],
         };
-        for (mode, options) in MODES {
+        for (mode, options) in OLD_MODES {
             for standard in CXX {
                 if standard != "c++23" && mode != "engine" {
                     continue;
@@ -371,7 +375,7 @@ fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
                 assert_eq!(listed, expected, "{tag}: {strings:?}");
                 assert_eq!(get_u64(strings, "changed"), Some(names.len() as u64), "{tag}");
                 // The comparison lists the text once for the reader, however often it is printed.
-                if !options.is_empty() {
+                if mode != "ordinary" {
                     let after = "::acme::detail::f(::acme::detail::S{})";
                     let moved = [("detail::f(detail::S{})", after)];
                     assert_eq!(listed_texts(&run.summary), moved, "{tag}");

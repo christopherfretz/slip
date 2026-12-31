@@ -126,7 +126,7 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
                         kinds.iter().map(|k| format!("m.cpp: finding: {k}")).collect();
                     assert_eq!(first_rejection(&summary), found, "{} {std}", p.name);
                 }
-                if refused(&summary, mode) == 1 {
+                if refused(&summary) == 1 {
                     refused_for_it.push(p.name);
                 }
             }

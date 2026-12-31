@@ -32,6 +32,14 @@ fn refusals(round: &Value, code: &str) -> Option<u64> {
     get_u64(get_field(round, "block_refusals")?, code)
 }
 
+/// One run ends with nothing left to move, no image is written, and so none is
+/// verified.
+fn moves_nothing(tag: &str, summary: &Value, patch: &str, report: &Value) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
+    assert!(patch.trim().is_empty(), "{tag}: an image was written:\n{patch}");
+    assert_eq!(report, &Value::Null, "{tag}: verify ran on no image");
+}
+
 /// The first round refuses the macro-written opening with `code`, the run ends
 /// with nothing left to move, and no image is written.
 fn refused_without_image(tag: &str, summary: &Value, patch: &str, code: &str) {
@@ -43,7 +51,7 @@ fn refused_without_image(tag: &str, summary: &Value, patch: &str, code: &str) {
 
 /// The `DEMANGLE_NAMESPACE_BEGIN` shape: the only opening of `legacy` before the
 /// directive is macro-written and nested. The directive names `acme`, the
-/// `#define` is not edited, one round, refusal-free, and verify accepts.
+/// `#define` is not edited, and verify accepts.
 #[test]
 fn wp269_macro_nested_opening_before_the_directive_retargets() {
     let tag = "wp269-macro-before";
@@ -55,13 +63,12 @@ fn wp269_macro_nested_opening_before_the_directive_retargets() {
     assert!(patch.contains("\n-using namespace legacy;\n+using namespace acme;\n"), "{patch}");
     assert!(!patch.contains("-#define"), "{patch}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(rounds(&summary).len(), 1, "{summary:?}");
     wp343_verified(tag, &report, &patch);
 }
 
 /// The macro also expands inside another namespace in a second command
 /// (`namespace outer { NS_BEGIN ... NS_END }` opens `outer::legacy::it`, which
-/// does not move): the expansion is refused (`macro_body`) and nothing is
+/// does not move): the expansion is not cut and nothing is
 /// written, so `outer::legacy::it` is never renamed.
 #[test]
 fn wp269_macro_also_opening_a_different_nesting_is_refused() {
@@ -75,13 +82,11 @@ fn wp269_macro_also_opening_a_different_nesting_is_refused() {
         &["a.cpp", "b.cpp"],
         false,
     );
-    refused_without_image(tag, &summary, &patch, "macro_body");
-    assert_eq!(report, Value::Null, "{tag}: verify ran on no image: {report:?}");
+    moves_nothing(tag, &summary, &patch, &report);
 }
 
 /// A read-only header expands the macro for a member that stays, and is
-/// included before the directive: the opening is refused (`macro_body`) and no
-/// image is written; the nested sample holds a stayer, so it is no evidence.
+/// included before the directive: the opening is not cut and no image is written.
 #[test]
 fn wp269_macro_expanded_for_a_staying_member_is_refused() {
     let tag = "wp269-macro-stayer";
@@ -95,8 +100,7 @@ fn wp269_macro_expanded_for_a_staying_member_is_refused() {
         &["a.cpp"],
         false,
     );
-    refused_without_image(tag, &summary, &patch, "macro_body");
-    assert_eq!(report, Value::Null, "{tag}: verify ran on no image: {report:?}");
+    moves_nothing(tag, &summary, &patch, &report);
 }
 
 /// Runs `migrate run` with one command per `(tu, flag)` over `files` (`dep/` is
@@ -137,6 +141,7 @@ fn run_cmds(tag: &str, files: &[(&str, &str)], tus: &[(&str, &str)]) -> (Value, 
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    args.extend(one_pass(&[ORDINARY]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();

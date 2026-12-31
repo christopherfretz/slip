@@ -445,7 +445,7 @@ fn wp950_look_past_is_an_option_of_the_judged_run() {
         let (code, _, err) = run_slip_env(&args, Some("1"));
         (code, err)
     };
-    let (code, err) = said(&["--look-past", "1"]);
+    let (code, err) = said(&["--site-ladders", "--look-past", "1"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("`--look-past` requires `--judged-control`"), "{err}");
     let (code, err) = said(&["--judged-control", "--back-out", "--look-past", "1"]);

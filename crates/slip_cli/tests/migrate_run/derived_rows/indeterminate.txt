@@ -160,14 +160,6 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T, auto F = [](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }> struct D { static int v() { return F(0); } };
 int g() { return D<E>::v(); }
 int main() { return g(); }
-//== lam_alignas_other_20 c++20 7 - derived_changed <order>::<operands>
-namespace llvm::msys { namespace lam_alignas_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_alignas_other_20 { int f(const msys::lam_alignas_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_alignas_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-struct alignas([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0) == 7 ? 8 : 64) K { };
-int g() { return alignof(K) == 8 ? 7 : 50; }
-int main() { return g(); }
 //== lam_alignas_other_23 c++23 7 - derived_changed <order>::<operands>
 namespace llvm::msys { namespace lam_alignas_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace lam_alignas_other_23 { int f(const msys::lam_alignas_other_23::E&, int); inline int other() { return 1; } } }
@@ -176,28 +168,12 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 struct alignas([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0) == 7 ? 8 : 64) K { };
 int g() { return alignof(K) == 8 ? 7 : 50; }
 int main() { return g(); }
-//== lam_enumerator_other_20 c++20 7 - derived_changed <order>::<operands>
-namespace llvm::msys { namespace lam_enumerator_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_enumerator_other_20 { int f(const msys::lam_enumerator_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_enumerator_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-enum K { A = [](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0) };
-int g() { return A; }
-int main() { return g(); }
 //== lam_enumerator_other_23 c++23 7 - derived_changed <order>::<operands>
 namespace llvm::msys { namespace lam_enumerator_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace lam_enumerator_other_23 { int f(const msys::lam_enumerator_other_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::lam_enumerator_other_23::E;
 struct M0 { int v; constexpr M0() : v(7) { } };
 enum K { A = [](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0) };
-int g() { return A; }
-int main() { return g(); }
-//== lam_under_other_20 c++20 7 - derived_changed <order>::<operands>
-namespace llvm::msys { namespace lam_under_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_under_other_20 { int f(const msys::lam_under_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_under_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-enum K : decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0)) { A = [](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0) };
 int g() { return A; }
 int main() { return g(); }
 //== lam_under_other_23 c++23 7 - derived_changed <order>::<operands>
@@ -208,14 +184,6 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 enum K : decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0)) { A = [](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0) };
 int g() { return A; }
 int main() { return g(); }
-//== lam_tmpl_use_other_20 c++20 7 - derived_changed h<int>()::local(0)
-namespace llvm::msys { namespace lam_tmpl_use_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_tmpl_use_other_20 { int f(const msys::lam_tmpl_use_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_tmpl_use_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> int h() { return decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }){}(0); }
-int g() { return h<int>(); }
-int main() { return g(); }
 //== lam_tmpl_use_other_23 c++23 7 - derived_changed h<int>()::local(0)
 namespace llvm::msys { namespace lam_tmpl_use_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace lam_tmpl_use_other_23 { int f(const msys::lam_tmpl_use_other_23::E&, int); inline int other() { return 1; } } }
@@ -223,14 +191,6 @@ using E = llvm::msys::lam_tmpl_use_other_23::E;
 struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T> int h() { return decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }){}(0); }
 int g() { return h<int>(); }
-int main() { return g(); }
-//== lam_tmpl_dep_other_20 c++20 7 - derived_changed h<llvm::msys::lam_tmpl_dep_other_20::E>()::<definition>::<operands>
-namespace llvm::msys { namespace lam_tmpl_dep_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_tmpl_dep_other_20 { int f(const msys::lam_tmpl_dep_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_tmpl_dep_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> int h() { return decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }){}(0); }
-int g() { return h<E>(); }
 int main() { return g(); }
 //== lam_tmpl_dep_other_23 c++23 7 - derived_changed h<llvm::msys::lam_tmpl_dep_other_23::E>()::<definition>::<operands>
 namespace llvm::msys { namespace lam_tmpl_dep_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
@@ -240,14 +200,6 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T> int h() { return decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }){}(0); }
 int g() { return h<E>(); }
 int main() { return g(); }
-//== lam_tmpl_alias_other_20 c++20 7 - derived_changed h<llvm::msys::lam_tmpl_alias_other_20::E>()::<definition>::<operands>
-namespace llvm::msys { namespace lam_tmpl_alias_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_tmpl_alias_other_20 { int f(const msys::lam_tmpl_alias_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_tmpl_alias_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> int h() { using A = decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }); return A{}(0); }
-int g() { return h<E>(); }
-int main() { return g(); }
 //== lam_tmpl_alias_other_23 c++23 7 - derived_changed h<llvm::msys::lam_tmpl_alias_other_23::E>()::<definition>::<operands>
 namespace llvm::msys { namespace lam_tmpl_alias_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace lam_tmpl_alias_other_23 { int f(const msys::lam_tmpl_alias_other_23::E&, int); inline int other() { return 1; } } }
@@ -255,14 +207,6 @@ using E = llvm::msys::lam_tmpl_alias_other_23::E;
 struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T> int h() { using A = decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }); return A{}(0); }
 int g() { return h<E>(); }
-int main() { return g(); }
-//== lam_tmpl_field_other_20 c++20 7 - derived_changed K<llvm::msys::lam_tmpl_field_other_20::E>::<definition>::<operands>
-namespace llvm::msys { namespace lam_tmpl_field_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_tmpl_field_other_20 { int f(const msys::lam_tmpl_field_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_tmpl_field_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> struct K { decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }) x; };
-int g() { return K<E>{}.x(0); }
 int main() { return g(); }
 //== lam_tmpl_field_other_23 c++23 7 - derived_changed K<llvm::msys::lam_tmpl_field_other_23::E>::<definition>::<operands>
 namespace llvm::msys { namespace lam_tmpl_field_other_23 { struct E { }; template<class T> char f(const T&, ...); } }

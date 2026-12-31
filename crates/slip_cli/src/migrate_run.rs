@@ -703,8 +703,11 @@ fn run_steps(
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &placed, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
-                    placement_report.write_plan_hazards(&sites, &placed, out)
+                    placement_report.write_plan_hazards(&sites, out)
                 })?;
+                if let Some(line) = placement_report.hazard_cost() {
+                    let _ = writeln!(err, "{line}");
+                }
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
@@ -1058,7 +1061,7 @@ fn run_steps(
             placement_report.validate_plan(&sites_dir, &placed, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
-                    placement_report.write_plan_hazards(&sites_dir, &placed, out)
+                    placement_report.write_plan_hazards(&sites_dir, out)
                 })?;
             }
             Ok(summary)
@@ -1070,6 +1073,9 @@ fn run_steps(
                 return Err(e);
             }
         };
+        if let Some(line) = placement_report.hazard_cost() {
+            let _ = writeln!(err, "{line}");
+        }
 
         let round_peaks = WorkerPeaks::from_run(&map_summary.run);
         plan_peaks.max = plan_peaks.max.max(round_peaks.max);
