@@ -26,6 +26,7 @@ use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
 use slip_reduce::ladder::Piece;
 use slip_refactor::declared_twice::beside_namespace;
+use slip_refactor::relocate::blocks::Part;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
 use std::cell::OnceCell;
@@ -1936,7 +1937,18 @@ impl Judged<'_> {
             for wanted in clash.keys() {
                 let text = wanted.text.as_deref().map(|text| String::from_utf8_lossy(text).into());
                 let text: Option<String> = text.or_else(|| texts.spelling(site, &Rung::Base));
-                wants.push(format!("{} needs `{}`", wanted.name, text.as_deref().unwrap_or("?")));
+                let text = text.as_deref().unwrap_or("?");
+                wants.push(match wanted.part {
+                    Part::Holds => {
+                        // Most often it declares or pastes the name.
+                        format!(
+                            "{} stays `{text}`, since a reader declares or pastes it here, or \
+                             can name it in no other way",
+                            wanted.name
+                        )
+                    }
+                    Part::Compared | Part::Edits => format!("{} needs `{text}`", wanted.name),
+                });
             }
             wants.sort();
             wants.dedup();

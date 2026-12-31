@@ -5,13 +5,17 @@
 //! readings can name two entities. That is no clash: the edit is one text, and the judge
 //! compares what each reader finds in the image. It is one only where two readings want
 //! different text.
+//!
+//! An argument is read by each unit too, and one unit can declare or paste the name there,
+//! which no other text can do. Such a place is a clash with each edit
+//! (`spec/landed/migrate/WP-1089.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::wire::{Decoder, Encoder, Error};
 use slip_reduce::ladder::{Range, Site};
-use slip_refactor::relocate::blocks::PlaceReading;
+use slip_refactor::relocate::blocks::{Part, PlaceReading};
 
 pub(crate) fn encode(readings: &BTreeSet<PlaceReading>) -> Vec<u8> {
     let mut rows = Encoder::new();
@@ -20,6 +24,7 @@ pub(crate) fn encode(readings: &BTreeSet<PlaceReading>) -> Vec<u8> {
         rows.bytes(&row.path).uv(row.lo).uv(row.hi).digest(&row.unit).str(&row.name);
         rows.bool(row.text.is_some()).bytes(row.text.as_deref().unwrap_or_default());
         rows.bool(row.edits);
+        rows.bool(row.part == Part::Holds).bool(row.part == Part::Edits);
     }
     rows.into_bytes()
 }
@@ -33,6 +38,7 @@ pub(super) struct Wanted {
     pub text: Option<Vec<u8>>,
     /// The text that is there is wrong for it.
     pub edits: bool,
+    pub part: Part,
 }
 
 /// What is wanted at one place, each with its readers.
@@ -51,19 +57,33 @@ impl Readings {
             let at = Site::Range(Range { path, lo: rows.uv()?, hi: rows.uv()? });
             let (unit, name) = (rows.digest()?, rows.str()?.to_owned());
             let (written, text) = (rows.bool()?, rows.bytes()?.to_vec());
-            let wanted = Wanted { unit, name, text: written.then_some(text), edits: rows.bool()? };
+            let text = written.then_some(text);
+            let edits = rows.bool()?;
+            let part = match (rows.bool()?, rows.bool()?) {
+                (true, _) => Part::Holds,
+                (false, true) => Part::Edits,
+                (false, false) => Part::Compared,
+            };
+            let wanted = Wanted { unit, name, text, edits, part };
             self.0.entry(at).or_default().entry(wanted).or_default().insert(reader);
         }
         rows.finish()
     }
 
-    /// The places where a reading wants an edit, and another one wants other text.
-    pub fn clashes(self) -> BTreeMap<Site, Clash> {
-        let clash = |wanted: &Clash| {
+    /// The places where a reading wants an edit, and another one wants other text or
+    /// holds the place.
+    pub fn clashes(mut self) -> BTreeMap<Site, Clash> {
+        self.0.retain(|_, wanted| {
+            let held = wanted.keys().any(|w| w.part == Part::Holds);
+            if held && wanted.keys().any(|w| w.edits) {
+                return true;
+            }
+            // Two edits of an argument that differ in their root alone are no clash.
+            wanted.retain(|w, _| w.part == Part::Compared);
             let texts: BTreeSet<_> = wanted.keys().map(|w| &w.text).collect();
             texts.len() > 1 && wanted.keys().any(|w| w.edits)
-        };
-        self.0.into_iter().filter(|(_, wanted)| clash(wanted)).collect()
+        });
+        self.0
     }
 }
 
