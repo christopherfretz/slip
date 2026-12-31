@@ -237,7 +237,12 @@ pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
             .digest(&rung.file.content)
             .uv(u64::from(rung.lo))
             .uv(u64::from(rung.hi))
-            .bytes(&rung.text);
+            .bytes(&rung.text)
+            .bool(rung.late)
+            .bool(rung.call_end.is_some());
+        if let Some(end) = rung.call_end {
+            e.uv(u64::from(end));
+        }
     }
     e.into_bytes()
 }
@@ -276,7 +281,7 @@ fn decode(
     bytes: &[u8],
     files: &mut Files,
     pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
-    next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    next: &mut BTreeMap<Site, Next>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
@@ -336,7 +341,20 @@ fn decode(
         if text.is_empty() {
             return Err("empty judge replacement".into());
         }
-        next.entry(site).or_default().insert(text.to_vec());
+        let text = text.to_vec();
+        let late = d.bool().map_err(wire_error)?;
+        let call_end = if d.bool().map_err(wire_error)? {
+            let end = d.uv().map_err(wire_error)?;
+            if end < u64::from(site.hi) || end >= site.file.size {
+                return Err("invalid end of a call".into());
+            }
+            Some(end)
+        } else {
+            None
+        };
+        let row = next.entry(site).or_default();
+        if late { &mut row.late } else { &mut row.texts }.insert(text);
+        row.call_ends.extend(call_end);
     }
     while d.remaining() != 0 {
         let path = d.bytes().map_err(wire_error)?;
@@ -410,7 +428,18 @@ pub(super) struct Offers {
     /// It is not asked there, as a reader that never had a key (WP-798).
     pub unkeyed: Unkeyed,
     /// Spellings to try after a site's claim, with no binding to check.
-    next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    next: BTreeMap<Site, Next>,
+}
+
+/// What the readers say of a site with a form that has no binding to check.
+#[derive(Clone, Default)]
+struct Next {
+    texts: BTreeSet<Vec<u8>>,
+    /// Those of a name that keeps its text unless a judgment refuses it
+    /// ([`NextRung::late`]).
+    late: BTreeSet<Vec<u8>>,
+    /// [`NextRung::call_end`]. The readers of one text can parse it in two ways.
+    call_ends: BTreeSet<u64>,
 }
 
 /// What [`Offers`] holds, counted and in bytes ([`Offers::held`]). The bytes are
@@ -808,12 +837,12 @@ impl Wanted<'_> {
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
-        for (site, texts) in &self.next {
+        for (site, Next { texts, late, .. }) in &self.next {
             let rank = 1 + JudgeRung::Rooted as u32;
             let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
             proposals.add(Proposal {
                 site: site.physical(),
-                rungs: texts.iter().map(rung).collect(),
+                rungs: texts.iter().chain(late).map(rung).collect(),
                 subjects: Vec::new(),
                 unit: Vec::new(),
             });
@@ -862,6 +891,26 @@ impl Offers {
                 });
             }
         }
+    }
+
+    /// The names that keep their text until a judgment refuses it, and have a path for
+    /// then (WP-1038). A name whose path one reader has for the first form is none. A reader
+    /// without an instance says nothing here, so it changes no order, and a name without an
+    /// instance in any reader has no other form.
+    pub(super) fn names_first(&self) -> BTreeSet<slip_reduce::ladder::Site> {
+        let first = |next: &Next| next.texts.is_empty() && !next.late.is_empty();
+        self.next.iter().filter(|(_, next)| first(next)).map(|(site, _)| site.physical()).collect()
+    }
+
+    /// The callees of dependent calls, each with where its call ends. A call that
+    /// two readers end at two places is none of them.
+    pub(super) fn calls(&self) -> BTreeMap<slip_reduce::ladder::Site, u64> {
+        let calls = self.next.iter().filter_map(|(site, next)| {
+            let mut ends = next.call_ends.iter();
+            let end = ends.next().filter(|_| ends.next().is_none())?;
+            Some((site.physical(), *end))
+        });
+        calls.collect()
     }
 
     /// The place of each offer, with its file and the key of what a reader bound.
@@ -1114,6 +1163,76 @@ pub(super) mod tests {
     }
 
     const T0: u64 = tiers::T0;
+
+    /// What each of these readers says of one name: whether its path is for later, and
+    /// where its call ends. One without an instance says nothing.
+    fn nexts(readers: &[Option<(bool, u32)>]) -> Offers {
+        let mut offers = Offers::default();
+        for reader in readers {
+            let rung = reader.map(|(late, end)| NextRung {
+                file: FileRef { path: b"/a.h".to_vec(), size: 90, content: Digest([1; 32]) },
+                lo: 10,
+                hi: 14,
+                text: if late { b"::a::swab".to_vec() } else { b"swab".to_vec() },
+                late,
+                call_end: Some(end),
+            });
+            let raw = encode(&[], rung.as_slice());
+            let Offers { files, pasted, next, .. } = &mut offers;
+            assert!(decode(&raw, files, pasted, next).unwrap().is_empty());
+        }
+        offers
+    }
+
+    /// WP-1038: two readers can parse one text in two ways. A callee whose call they end at
+    /// two places has no call, so no error is put on it for its place in one.
+    #[test]
+    fn wp1038_a_call_that_two_readers_end_at_two_places_is_none() {
+        let ends = |readers: &[(bool, u32)]| -> Vec<u64> {
+            let readers: Vec<_> = readers.iter().copied().map(Some).collect();
+            nexts(&readers).calls().into_values().collect()
+        };
+        assert_eq!(ends(&[(false, 20), (false, 20)]), [20]);
+        assert_eq!(ends(&[(false, 20), (false, 30)]), []);
+        assert_eq!(ends(&[(false, 30), (false, 20)]), []);
+    }
+
+    /// WP-1038 §1: the name is first unless a reader has the path for the first form, as for
+    /// `name<...>`. A reader without an instance changes neither, and where no reader has one,
+    /// the name has no other form.
+    #[test]
+    fn wp1038_a_reader_without_an_instance_has_no_say_in_the_first_form() {
+        use slip_reduce::ladder::{Base, Proposals, Rung};
+        const NAME: Option<(bool, u32)> = Some((true, 20));
+        const PATH: Option<(bool, u32)> = Some((false, 20));
+        for (readers, name_first) in [
+            (&[NAME][..], Some(true)),
+            (&[NAME, NAME], Some(true)),
+            (&[NAME, None], Some(true)),
+            (&[None, NAME], Some(true)),
+            (&[PATH], Some(false)),
+            (&[PATH, None], Some(false)),
+            (&[None, PATH], Some(false)),
+            (&[NAME, PATH], Some(false)),
+            (&[NAME, None, PATH], Some(false)),
+            (&[None], None),
+            (&[None, None], None),
+        ] {
+            let offers = nexts(readers);
+            let names = offers.names_first();
+            assert_eq!(names.len(), usize::from(name_first == Some(true)), "{readers:?}");
+            let mut proposals = Proposals::default();
+            offers.propose(&mut proposals);
+            let rank = |at: &_| if names.contains(at) { 0 } else { u32::MAX };
+            let ladders = proposals.reduce(|at, _| Base { rank: rank(at), start: false });
+            let ladders: Vec<_> = ladders.sites.values().collect();
+            assert_eq!(ladders.len(), usize::from(name_first.is_some()), "{readers:?}");
+            for ladder in ladders {
+                assert_eq!(Some(ladder.chosen() == &Rung::Base), name_first, "{readers:?}");
+                assert_eq!(Some(ladder.goes_from_name()), name_first, "{readers:?}");
+            }
+        }
+    }
 
     /// WP-1024 ("What is held once"). Readers that offer the same hold one body, one
     /// path and one list, and every answer is that of a body for each.

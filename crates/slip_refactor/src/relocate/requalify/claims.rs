@@ -70,7 +70,8 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
@@ -1397,8 +1398,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             qualifiers: Vec::new(),
                             head: false,
                         };
-                        if let Some((path, bare)) = spell::dependent_callee(&ask, keys, side, view)
-                        {
+                        // WP-1038: where the arguments find it, the name is not edited, and
+                        // the path is for a judgment that refuses the name.
+                        let forms = spell::dependent_callee(&ask, keys, side, view);
+                        if row.name_first {
+                            if let Some(path) = forms.and_then(|(path, _)| path.bytes()) {
+                                let at = plain_at(site);
+                                let mut claim = Claim::one(row.id, at, Stance::Keep, false);
+                                claim.next_rung = Some(path);
+                                claims.push(claim);
+                                continue;
+                            }
+                        } else if let Some((path, bare)) = forms {
                             let stance = Stance::Replace {
                                 pieces: path.pieces,
                                 rung: path.rung,
@@ -1703,6 +1714,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
+    let mut calls = None;
     for c in by_site.into_values() {
         let At { file, lo, hi, tier, macro_site } = c.at;
         let (votes, claim_notes) = (c.votes, c.notes);
@@ -1738,8 +1750,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 )
         });
         // A view through an unnamed namespace is refused, and its path is an offer.
+        let late = matches!(c.stance, Stance::Keep);
         let next_rung = c.next_rung.filter(|_| match &c.stance {
             Stance::Replace { .. } => true,
+            Stance::Keep => !taken,
             Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
             _ => false,
         });
@@ -1889,7 +1903,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             && let (Some(file), Ok(lo), Ok(hi)) =
                 (files(file), u32::try_from(lo), u32::try_from(hi))
         {
-            builder.next_rungs.push(NextRung { file, lo, hi, text });
+            let calls = calls.get_or_insert_with(|| dependent_calls(unit));
+            let call_end = calls.get(&(c.at.file, lo)).copied();
+            builder.next_rungs.push(NextRung { file, lo, hi, text, late, call_end });
         }
         if let (Some(offer), Some(sites)) = (offer, &mut builder.judge_sites)
             && let (Some(file), Ok(lo), Ok(hi)) =
@@ -3029,6 +3045,27 @@ fn refusal_at(
 
 fn plain_at((file, lo, hi): Site) -> At {
     At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T0, macro_site: None }
+}
+
+/// The closing parenthesis of each dependent call in one file, by the place of the name
+/// that is its callee (WP-1038).
+fn dependent_calls(unit: &Unit<'_>) -> HashMap<(FileId, u32), u32> {
+    let (ast, sm) = (unit.ast(), unit.sm());
+    let nodes = (1..=ast.exprs.len()).filter_map(|i| u32::try_from(i).ok()).map(ExprId::new);
+    let calls = nodes.filter_map(|e| {
+        let call = ast.exprs.get(e);
+        if call.kind() != ExprKind::CallExpr || !call.deps().contains(ExprDeps::INSTANTIATION) {
+            return None;
+        }
+        let callee = ast.exprs.get(ExprId::try_new(call.a())?);
+        if callee.kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        let (file, name) = sm.offset_of(callee.loc())?;
+        let (last, end) = sm.offset_of(ast.end_loc(e))?;
+        (file == last && name < end).then_some(((file, name), end))
+    });
+    calls.collect()
 }
 
 /// The site a row is a landing of, and its claim there: its tier-1 or tier-2
@@ -4210,6 +4247,7 @@ using namespace legacy::fs;
                 past_bringer: false,
                 definition_only: None,
                 template_id: None,
+                name_first: false,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));

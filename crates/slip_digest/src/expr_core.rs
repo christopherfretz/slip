@@ -407,8 +407,9 @@ pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut 
             | bit(ExprFlags::DEPENDENT_CALLEE_LOOKUP),
         Cause::Unaccounted("ExprNode/CallExpr.bits"),
     );
-    let callee = ExprId::try_new(n.a).filter(|&c| crate::gpat::callee_form(w.ast, c).is_some());
-    out.push(match callee {
+    let open = ExprId::try_new(n.a).filter(|&c| crate::gpat::callee_form(w.ast, c).is_some());
+    let resolved = || crate::gpat::resolved_callee(w.ast, e).map(|(callee, _)| callee);
+    out.push(match open.or_else(resolved) {
         Some(callee) => Item::CallFlags(call_flags(w, e), e, callee),
         None => Item::Flags(call_flags(w, e)),
     });
