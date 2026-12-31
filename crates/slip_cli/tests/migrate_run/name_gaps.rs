@@ -3,11 +3,11 @@
 //! from its last name on stands on the line where it stood. The first program is reduced from
 //! real code.
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_switched;
 use super::wp584_compilers::{code_at, published};
 use super::*;
 
-const ENGINE: &[&str] = &["--judged-control"];
 /// Read-only. It keeps the old namespace alive.
 const LIB: &str = "#pragma once\nnamespace legacy { namespace vend { struct Key { int k; }; } }\n";
 
@@ -89,7 +89,7 @@ const CAST: &str = "namespace legacy { namespace proj {\n\
 #[test]
 fn wp904_a_name_over_a_line_break_is_respelled_and_keeps_its_line() {
     let site = ["legacy::proj::\n                 Rec", "acme::proj::\n                 Rec"];
-    moves(&case("cast", CAST, site), ENGINE);
+    moves(&case("cast", CAST, site), ONE_PASS);
 }
 
 /// White space on each side of each `::`. The image has each at its place (WP-929). A
@@ -105,7 +105,7 @@ fn wp904_white_space_at_each_place_of_a_name_stays_there() {
         ("joined-break", ["legacy::proj\r::\nRec", "acme::proj\r::\nRec"]),
         ("crlf", ["legacy::proj::\r\n Rec", "acme::proj::\r\n Rec"]),
     ] {
-        moves(&case(name, CAST, site), ENGINE);
+        moves(&case(name, CAST, site), ONE_PASS);
     }
 }
 
@@ -125,32 +125,32 @@ fn wp904_each_kind_of_name_keeps_its_line() {
         ("base", base.to_owned()),
         ("argument", argument.to_owned()),
     ] {
-        moves(&case(name, &body, site), ENGINE);
+        moves(&case(name, &body, site), ONE_PASS);
     }
     let body = "namespace legacy { namespace proj { struct In; int f(int); } }\n\
                 struct NAME { int v = 7; }; int main() { legacy::proj::In i; return i.v + __LINE__; }";
     let site = ["legacy::proj::\n  In", "acme::proj::\n  In"];
-    moves(&case("class-head", body, site), ENGINE);
+    moves(&case("class-head", body, site), ONE_PASS);
     let body = body.replace("struct NAME { int v = 7; };", "int NAME(int n) { return n; }");
     let body = body.replace("legacy::proj::In i; return i.v", "return legacy::proj::f(7)");
     let site = ["legacy::proj::\n  f", "acme::proj::\n  f"];
-    moves(&case("declarator", &body, site), ENGINE);
+    moves(&case("declarator", &body, site), ONE_PASS);
 }
 
 /// A name in a replacement list, whole and up to a qualifier. Neither can hold a line break.
 #[test]
 fn wp904_a_name_in_a_macro_body_keeps_its_white_space() {
     let body = "#define REC NAME\nint main() { REC r{7}; return r.v + __LINE__; }";
-    moves(&case("body", body, ["legacy:: proj ::Rec", "acme:: proj ::Rec"]), ENGINE);
+    moves(&case("body", body, ["legacy:: proj ::Rec", "acme:: proj ::Rec"]), ONE_PASS);
     let body = "#define MK(T) NAME::T\nint main() { MK(Rec) r{7}; return r.v + __LINE__; }";
-    moves(&case("body-head", body, ["legacy ::\tproj", "::acme ::\tproj::T"]), ENGINE);
+    moves(&case("body-head", body, ["legacy ::\tproj", "::acme ::\tproj::T"]), ONE_PASS);
 }
 
 /// A `--from` of two components renames the second. A spelling with fewer qualifiers than
 /// the name is in `slip_refactor`'s `wp904_every_rung_keeps_the_white_space`.
 #[test]
 fn wp904_a_root_of_two_components_keeps_the_line() {
-    let options = [ENGINE, &["--from", "legacy::proj", "--to", "legacy::acme"]].concat();
+    let options = [ONE_PASS, &["--from", "legacy::proj", "--to", "legacy::acme"]].concat();
     let site = ["legacy::\n proj::\n  Rec", "legacy::\n acme::\n  Rec"];
     moves(&case("inner-root", CAST, site), &options);
 }
@@ -161,7 +161,7 @@ fn wp904_a_root_of_two_components_keeps_the_line() {
 /// `It`, which has the name in it. The function beside them moves.
 #[test]
 fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for (name, written) in [
         ("comment", "legacy::proj::/*c*/\n Rec"),
         ("line-comment", "legacy::proj:: // c\n Rec"),
@@ -169,9 +169,9 @@ fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
         ("break-and-comment", "legacy::\n proj::/*c*/Rec"),
     ] {
         let case = case(name, CAST, [written, written]);
-        moves(&case, ENGINE);
+        moves(&case, ONE_PASS);
         let root = test_root(&format!("name-gaps-{name}-stays"));
-        let (_, said, summary) = run(&root, &case.source, ENGINE, "c++17", &clang());
+        let (_, said, summary) = run(&root, &case.source, ONE_PASS, "c++17", &clang());
         let census = get_field(&summary, "stayer_census").unwrap();
         let rows = get_field(census, "rows").and_then(Value::as_array).unwrap();
         let mut stay: Vec<_> = rows.iter().filter_map(|row| get_str(row, "name")).collect();
@@ -194,7 +194,7 @@ fn wp904_a_character_that_is_no_white_space_is_not_lost() {
         );
         let at = format!("name-gaps-{name}");
         let root = test_root(&at);
-        let (code, said, summary) = run(&root, &source, ENGINE, "c++17", &clang());
+        let (code, said, summary) = run(&root, &source, ONE_PASS, "c++17", &clang());
         assert_eq!(code, 0, "{at}: {said}");
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {said}");
         let file = published(&root);
@@ -210,7 +210,7 @@ fn wp904_a_character_that_is_no_white_space_is_not_lost() {
 /// component's range. The judge sees the other `__LINE__` and refuses.
 #[test]
 fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     nothing_is_published("splice-in-range", "legacy::\\\nproj::Rec");
 }
 
@@ -219,10 +219,10 @@ fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
 /// the splice the same argument is respelled.
 #[test]
 fn wp904_known_limit_a_leading_separator_behind_a_splice_in_an_argument_is_refused() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let body = "#define ID(x) x\nint main() { ID(NAME) r{7}; return r.v + __LINE__; }";
     let site = [":: legacy::proj::Rec", ":: acme::proj::Rec"];
-    moves(&case("argument-leading", body, site), ENGINE);
+    moves(&case("argument-leading", body, site), ONE_PASS);
     let held = case("", body, ["\\\n:: legacy::proj::Rec", ""]);
     stays("argument-splice", &held);
 }
@@ -234,7 +234,7 @@ fn nothing_is_published(name: &str, written: &'static str) {
 fn stays(name: &str, case: &Case) {
     let at = format!("name-gaps-{name}");
     let root = test_root(&at);
-    let (code, said, summary) = run(&root, &case.source, ENGINE, "c++17", &clang());
+    let (code, said, summary) = run(&root, &case.source, ONE_PASS, "c++17", &clang());
     assert_eq!(code, 0, "{at}: {said}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}: {said}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();

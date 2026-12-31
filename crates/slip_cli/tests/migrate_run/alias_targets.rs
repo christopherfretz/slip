@@ -5,6 +5,7 @@
 //!
 //! Every program returns 7 before and after the move, as C++20 and C++23.
 use super::built::with_linker;
+use super::one_pass::ONE_PASS;
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp584_compilers::code_at;
 use super::wp630_flipped_value::hand_image;
@@ -12,7 +13,6 @@ use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::causes;
 use super::*;
 
-const JUDGED: &[&str] = &["--judged-control"];
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 
 /// The owned part, which moves.
@@ -66,7 +66,7 @@ fn whole(tag: &str, options: &[&str], dep: &str, main: &str, lines: &[&str]) {
 #[track_caller]
 fn refused(tag: &str, dep: &str, main: &str, more: &[(&str, &str)]) {
     for standard in STANDARDS {
-        let run = run((tag, standard), JUDGED, dep, main, more);
+        let run = run((tag, standard), ONE_PASS, dep, main, more);
         let stop = get_str(&run.summary, "stop_reason");
         assert_eq!((stop, &*run.patch), (Some("base_verified"), ""), "{tag} {standard}");
     }
@@ -80,13 +80,13 @@ const MIXED_AFTER: &str = "int main() { return L::d() == 7 ? ::acme::in::f() : 1
 fn an_alias_that_reaches_only_movers_names_the_new_namespace() {
     let main = format!("namespace L = legacy::in;\n{USE}");
     let lines = ["namespace L = acme::in;"];
-    whole("movers", JUDGED, "", &main, &lines);
+    whole("movers", ONE_PASS, "", &main, &lines);
     // Also where a part of the namespace stays.
-    whole("movers-part", JUDGED, PART, &main, &lines);
+    whole("movers-part", ONE_PASS, PART, &main, &lines);
     whole("movers-part", LADDERS, PART, &main, &lines);
-    whole("unused", JUDGED, "", "namespace L = legacy::in;\nint main() { return 7; }\n", &lines);
+    whole("unused", ONE_PASS, "", "namespace L = legacy::in;\nint main() { return 7; }\n", &lines);
     let rooted = "namespace L = ::legacy::in;\nint main() { return L::g(L::A{}); }\n";
-    whole("rooted", JUDGED, "", rooted, &["namespace L = ::acme::in;"]);
+    whole("rooted", ONE_PASS, "", rooted, &["namespace L = ::acme::in;"]);
 }
 
 /// A dependency opens both the old and the new namespace, which is ordinary for a
@@ -96,7 +96,7 @@ fn an_alias_moves_into_a_namespace_that_a_dependency_opens_too() {
     let populated = format!("{PART}namespace acme::in {{ inline int z() {{ return 50; }} }}\n");
     let main = format!("namespace L = legacy::in;\n{USE}");
     let lines = ["namespace L = acme::in;"];
-    whole("movers-destination", JUDGED, &populated, &main, &lines);
+    whole("movers-destination", ONE_PASS, &populated, &main, &lines);
     whole("movers-destination", LADDERS, &populated, &main, &lines);
     // `h` is in both parts of the dependency: its use keeps the alias, so that it still
     // names the old one, and the use that moves is written in full.
@@ -105,9 +105,9 @@ namespace acme::in { inline int h() { return 50; } }
 ";
     let main = "namespace L = legacy::in;\nint main() { return L::h() + L::f(); }\n";
     let kept = "int main() { return L::h() + ::acme::in::f(); }";
-    whole("both-destination", JUDGED, both, main, &[kept]);
+    whole("both-destination", ONE_PASS, both, main, &[kept]);
     let main = "namespace L = legacy::in;\nint main() { return L::h() + 7; }\n";
-    whole("both-stayers", JUDGED, both, main, &[]);
+    whole("both-stayers", ONE_PASS, both, main, &[]);
 }
 
 /// The dependency opens both namespaces, and `h(int)` is in both of them. An alias at the new
@@ -142,7 +142,7 @@ namespace acme::in { inline int h(int) { return 4; } }
             lines.push(alias);
         }
         lines.extend(line.as_deref());
-        whole(&format!("shared-{tag}"), JUDGED, both, &program(body), &lines);
+        whole(&format!("shared-{tag}"), ONE_PASS, both, &program(body), &lines);
         whole(&format!("shared-{tag}"), LADDERS, both, &program(body), &lines);
     }
 }
@@ -198,7 +198,7 @@ fn an_alias_in_a_block_is_kept_beside_a_part_that_stays() {
         for standard in STANDARDS {
             let main = format!("{function}\n{main}\n");
             let tag = format!("block-{tag}");
-            let run = run((&tag, standard), JUDGED, &populated, &main, &[]);
+            let run = run((&tag, standard), ONE_PASS, &populated, &main, &[]);
             assert!(held(&run).is_empty(), "{tag} {standard}: {:?}", held(&run));
             assert!(run.patch.contains("+namespace acme::in {"), "{tag} {standard}: {}", run.patch);
             let kept = !written(&run).iter().any(|line| line.contains("namespace L = acme"));
@@ -227,7 +227,7 @@ fn a_template_argument_through_an_alias_selects_the_same_specialization() {
         );
         for standard in STANDARDS {
             let at = (&*format!("argument-{tag}"), standard);
-            let run = run(at, JUDGED, stays, &main, &[("types.h", types)]);
+            let run = run(at, ONE_PASS, stays, &main, &[("types.h", types)]);
             assert!(held(&run).is_empty(), "{tag} {standard}: {:?}", held(&run));
             let turned = run.patch.contains("+namespace L = ::acme;\n");
             assert_eq!(turned, target == "legacy", "{tag} {standard}: {}", run.patch);
@@ -240,11 +240,11 @@ fn a_template_argument_through_an_alias_selects_the_same_specialization() {
 #[test]
 fn an_alias_that_reaches_both_sides_is_kept() {
     let main = format!("namespace L = legacy::in;\n{MIXED}");
-    whole("mixed", JUDGED, PART, &main, &[MIXED_AFTER]);
+    whole("mixed", ONE_PASS, PART, &main, &[MIXED_AFTER]);
     whole("mixed", LADDERS, PART, &main, &[MIXED_AFTER]);
     // The destination has a namespace of the same name beside it.
     let populated = format!("{PART}namespace acme::in {{ inline int z() {{ return 50; }} }}\n");
-    whole("mixed-destination", JUDGED, &populated, &main, &[MIXED_AFTER]);
+    whole("mixed-destination", ONE_PASS, &populated, &main, &[MIXED_AFTER]);
     // `acme` finds another namespace where the use is written.
     let captured = format!("{PART}namespace app::acme::in {{ inline int f() {{ return 50; }} }}\n");
     let main = "namespace L = legacy::in;
@@ -252,13 +252,13 @@ namespace app { int t() { return L::d() == 7 ? L::f() : 1; } }
 int main() { return app::t(); }
 ";
     let line = "namespace app { int t() { return L::d() == 7 ? ::acme::in::f() : 1; } }";
-    whole("mixed-captured", JUDGED, &captured, main, &[line]);
+    whole("mixed-captured", ONE_PASS, &captured, main, &[line]);
     // The using-declaration is a use through the alias like any other.
     let main = "namespace L = legacy::in;
 using L::f; using L::d;
 int main() { return d() == 7 ? f() : 1; }
 ";
-    whole("mixed-using", JUDGED, PART, main, &["using ::acme::in::f; using L::d;"]);
+    whole("mixed-using", ONE_PASS, PART, main, &["using ::acme::in::f; using L::d;"]);
 }
 
 /// A directive through a kept alias still brings the part that stays. The same shape as
@@ -271,17 +271,17 @@ using namespace L;
 int main() { return d() == 7 ? f() : 1; }
 ";
     let line = "int main() { return d() == 7 ? ::acme::in::f() : 1; }";
-    whole("kept-directive", JUDGED, PART, main, &[line]);
+    whole("kept-directive", ONE_PASS, PART, main, &[line]);
     whole("kept-directive", LADDERS, PART, main, &[line]);
 }
 
 #[test]
 fn an_alias_that_reaches_only_stayers_is_kept() {
     let part = "namespace L = legacy::in;\nint main() { return L::d(); }\n";
-    whole("stayers", JUDGED, PART, part, &[]);
+    whole("stayers", ONE_PASS, PART, part, &[]);
     // Nothing is reached through it, and a part of the namespace stays.
     let unused = "namespace L = legacy::in;\nint main() { return legacy::in::f(); }\n";
-    whole("unused-part", JUDGED, PART, unused, &["int main() { return acme::in::f(); }"]);
+    whole("unused-part", ONE_PASS, PART, unused, &["int main() { return acme::in::f(); }"]);
 }
 
 /// The part that stays is owned here, held by the policy, and the alias is written in the
@@ -308,7 +308,7 @@ int legacy::route::f() { return 7; }
     };
     let uses = "int main() { return legacy::route::f() + legacy::vfs::moving() - 3; }\n";
     let after = "int main() { return legacy::vfs::f() + acme::vfs::moving() - 3; }";
-    for options in [JUDGED, LADDERS] {
+    for options in [ONE_PASS, LADDERS] {
         published("plain", options, uses, after);
     }
     let uses = "namespace app::acme::vfs { int moving() { return 50; } int f() { return 50; } }
@@ -317,7 +317,7 @@ int main() { return app::t(); }
 ";
     let after =
         "namespace app { int t() { return legacy::vfs::f() + ::acme::vfs::moving() - 3; } }";
-    published("hidden", JUDGED, uses, after);
+    published("hidden", ONE_PASS, uses, after);
 }
 
 /// A chain is decided by what is reached through its end.
@@ -325,9 +325,9 @@ int main() { return app::t(); }
 fn an_alias_of_an_alias_follows_it() {
     let chain = "namespace L0 = legacy::in;\nnamespace L = L0;\n";
     let lines = ["namespace L0 = acme::in;"];
-    whole("chain", JUDGED, "", &format!("{chain}{USE}"), &lines);
-    whole("chain-part", JUDGED, PART, &format!("{chain}{USE}"), &lines);
-    whole("chain-mixed", JUDGED, PART, &format!("{chain}{MIXED}"), &[MIXED_AFTER]);
+    whole("chain", ONE_PASS, "", &format!("{chain}{USE}"), &lines);
+    whole("chain-part", ONE_PASS, PART, &format!("{chain}{USE}"), &lines);
+    whole("chain-mixed", ONE_PASS, PART, &format!("{chain}{MIXED}"), &[MIXED_AFTER]);
     // The first directive stands before the alias that is turned, and finds another one.
     let main = "namespace other { int g() { return 0; } }
 namespace L = other;
@@ -339,7 +339,7 @@ int t() { return g() + f() + L::f() - 7; }
 }
 int main() { return app::t(); }
 ";
-    whole("chain-directive-ahead", JUDGED, "", main, &["namespace L = acme::in;"]);
+    whole("chain-directive-ahead", ONE_PASS, "", main, &["namespace L = acme::in;"]);
 }
 
 /// A namespace alias has no linkage: the same line in two files is two aliases.
@@ -349,7 +349,7 @@ fn two_files_decide_their_aliases_apart() {
         "namespace L = legacy::in;\nint u();\nint main() { return u() == 7 ? L::f() : 1; }\n";
     let other = "#include \"dep/d.h\"\nnamespace L = legacy::in;\nint u() { return L::d(); }\n";
     for standard in STANDARDS {
-        let run = run(("files", standard), JUDGED, PART, main, &[("u.cpp", other)]);
+        let run = run(("files", standard), ONE_PASS, PART, main, &[("u.cpp", other)]);
         assert!(held(&run).is_empty(), "{:?}", held(&run));
         assert_eq!(written(&run), ["namespace L = acme::in;"]);
         assert!(!run.patch.contains("u.cpp"), "{}", run.patch);
@@ -365,14 +365,14 @@ fn an_alias_in_a_header_has_one_target_for_all_its_readers() {
     for standard in STANDARDS {
         let one = "#include \"al.h\"\nint u() { return L::g(L::A{}); }\n";
         let files = [("al.h", header), ("u.cpp", one)];
-        let moved = run(("header", standard), JUDGED, PART, main, &files);
+        let moved = run(("header", standard), ONE_PASS, PART, main, &files);
         assert!(held(&moved).is_empty(), "{:?}", held(&moved));
         assert_eq!(written(&moved), ["namespace L = acme::in;"]);
 
         let header = header.replace("#include \"h.h\"", "#include \"dep/d.h\"\n#include \"h.h\"");
         let one = "#include \"al.h\"\nint u() { return L::d(); }\n";
         let files = [("al.h", &*header), ("u.cpp", one)];
-        let kept = run(("header-mixed", standard), JUDGED, PART, main, &files);
+        let kept = run(("header-mixed", standard), ONE_PASS, PART, main, &files);
         assert!(held(&kept).is_empty(), "{:?}", held(&kept));
         assert_eq!(written(&kept), ["int main() { return u() == 7 ? ::acme::in::f() : 1; }"]);
     }
@@ -383,11 +383,11 @@ fn an_alias_in_a_header_has_one_target_for_all_its_readers() {
 fn an_alias_declared_again_and_beside_a_directive_moves_whole() {
     let alias = "namespace L = legacy::in;\n";
     let moved = "namespace L = acme::in;";
-    whole("again", JUDGED, "", &format!("{alias}{alias}{USE}"), &[moved, moved]);
+    whole("again", ONE_PASS, "", &format!("{alias}{alias}{USE}"), &[moved, moved]);
     let again = format!("{alias}{alias}{MIXED}");
-    whole("again-mixed", JUDGED, PART, &again, &[MIXED_AFTER]);
+    whole("again-mixed", ONE_PASS, PART, &again, &[MIXED_AFTER]);
     let beside = format!("{alias}using namespace legacy::in;\nint main() {{ return f(); }}\n");
-    whole("directive", JUDGED, "", &beside, &[moved, "using namespace acme::in;"]);
+    whole("directive", ONE_PASS, "", &beside, &[moved, "using namespace acme::in;"]);
 }
 
 /// Inside a block that moves the target can stay as it is written. Where another
@@ -399,13 +399,13 @@ int main() { return legacy::t(); }
 ";
     let end = "int main() { return acme::t(); }";
     let block = "namespace acme { namespace L = acme::in; int t() { return L::f(); } }";
-    whole("block", JUDGED, "", main, &[block, end]);
+    whole("block", ONE_PASS, "", main, &[block, end]);
     let main = "namespace app { namespace L = legacy::in; int t() { return L::f(); } }
 int main() { return app::t(); }
 ";
     let captured = "namespace app::acme::in { inline int f() { return 50; } }\n";
     let line = "namespace app { namespace L = ::acme::in; int t() { return L::f(); } }";
-    whole("captured", JUDGED, captured, main, &[line]);
+    whole("captured", ONE_PASS, captured, main, &[line]);
 }
 
 /// The judge holds `f` back, because a macro that cannot be edited calls another function
@@ -468,7 +468,7 @@ namespace legacy::sys { template <class T> void swap(T &v) { v += 1; } }
         for standard in ["c++17", "c++20", "c++23"] {
             let tag = format!("alias-beside-{}-{standard}", call.len());
             let (patch, _, summary, values) =
-                migrated_with(&gcc, &tag, standard, JUDGED, &source, dep);
+                migrated_with(&gcc, &tag, standard, ONE_PASS, &source, dep);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {patch}");
             assert_eq!(values, rows, "{tag}");
             let lines = patch.lines().filter_map(|l| l.strip_prefix('+'));
@@ -483,7 +483,7 @@ namespace legacy::sys { template <class T> void swap(T &v) { v += 1; } }
 /// engine (WP-884) and the site ladders keep that function then, and move the other one.
 #[test]
 fn an_alias_through_which_one_use_changes_its_meaning_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let dep = "namespace acme::in { inline int g(int) { return 50; } }\n";
     let source = "#include \"dep/dep.h\"
 namespace legacy::in { inline int f() { return 3; } inline int g(long) { return 4; } }
@@ -494,7 +494,7 @@ int main() { return L::f() + L::g(1); }
     let row = |value| vec![value; gcc.len() + 1];
     for standard in ["c++17", "c++23"] {
         let tag = format!("alias-one-use-{standard}");
-        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode, options) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("{tag}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&gcc, &tag, standard, options, source, dep);
@@ -518,7 +518,7 @@ int main() { return L::f() + L::g(1); }
 /// another image, which is right.
 #[test]
 fn an_alias_that_makes_one_line_two_names_is_refused_by_the_judge() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let body = "inline int g() { return legacy::v; }\n";
     let source = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
 namespace other { namespace legacy = ::legacy::inner; }
@@ -547,7 +547,7 @@ int main() { return other::g() * 10 + g(); }
         fs::write(root.join("body.inc"), body.replace("legacy", "acme")).unwrap();
         assert_eq!(values(standard, &root), vec![11; gcc.len() + 1], "{standard}: the wrong image");
         for (mode, options, end) in
-            [("engine", JUDGED, "base_verified"), ("ladders", LADDERS, "refusal_free")]
+            [("engine", ONE_PASS, "base_verified"), ("ladders", LADDERS, "refusal_free")]
         {
             let tag = format!("alias-twice-{standard}-{mode}");
             let after = std::cell::RefCell::new(None);
@@ -623,7 +623,7 @@ fn one_alias_line_below_two_namespaces(
 /// run which side to leave.
 #[test]
 fn one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let header = "#pragma once
 namespace legacy { namespace in { inline int f() { return 7; } }
 namespace sub { namespace in { inline int f() { return 7; } } } }
@@ -638,7 +638,7 @@ namespace sub { namespace in { inline int f() { return 7; } } } }
             ["namespace legacy { namespace sub {", "} }", "legacy::sub::u()"],
         ),
         "stay legacy::sub::in::f()\n",
-        [(JUDGED, "refusal_free", 3, stay), (LADDERS, "refusal_free", 3, stay)],
+        [(ONE_PASS, "refusal_free", 3, stay), (LADDERS, "refusal_free", 3, stay)],
     );
 }
 
@@ -653,7 +653,7 @@ const TARGET: &str = "namespace L = legacy::in;";
 /// control and the site ladders leave `f`.
 #[test]
 fn one_alias_line_that_names_another_namespace_in_another_unit_holds_only_its_target() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let stay: &[&str] = &["legacy::in::f()"];
     one_alias_line_below_two_namespaces(
         "other-outside",
@@ -661,14 +661,14 @@ fn one_alias_line_that_names_another_namespace_in_another_unit_holds_only_its_ta
         TARGET,
         (["namespace one {", "}", "one::u()"], ["namespace app {", "}", "app::u()"]),
         "",
-        [(JUDGED, "refusal_free", 1, stay), (LADDERS, "refusal_free", 1, stay)],
+        [(ONE_PASS, "refusal_free", 1, stay), (LADDERS, "refusal_free", 1, stay)],
     );
 }
 
 /// The same with both openings in one unit, also where a dependency opens the new namespace.
 #[test]
 fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "#include \"dep/d.h\"\n#include \"h.h\"\nnamespace one {\n#include \"al.inc\"\n}\n\
                 namespace app {\n#include \"al.inc\"\n}\n\
                 int main() { return one::u() == 7 ? app::u() : 1; }\n";
@@ -676,7 +676,7 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
     let open = "#pragma once\nnamespace acme::in { struct Other {}; }\n";
     for (dep, header) in [("alone", ""), ("opened", open)] {
         for standard in STANDARDS {
-            for options in [JUDGED, LADDERS] {
+            for options in [ONE_PASS, LADDERS] {
                 let tag = format!("alias-two-openings-{dep}-{standard}{}", options.concat());
                 let files = [("dep/d.h", header), ("h.h", OTHER), ("al.inc", &*line)];
                 let run = migrate_at(standard, &tag, main, &files, "", options, None);
@@ -696,7 +696,7 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
 /// and C++23.
 #[test]
 fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "#include \"al.h\"\n#include \"m.h\"\nint t();\n\
                 int main() { return L::f() == 7 ? t() : 1; }\n";
     let more = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n";
@@ -708,7 +708,7 @@ fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
         let unit = "#include \"al.h\"\nint t() { return 7; }\n";
         let other = "namespace legacy { int o() { return 7; } }\n";
         let files = [("al.h", &*header), ("m.h", more), ("b.cpp", unit), ("o.cpp", other)];
-        for options in [JUDGED, LADDERS] {
+        for options in [ONE_PASS, LADDERS] {
             for standard in ["c++17", "c++20", "c++23"] {
                 let tag = format!("alias-unseen-{tag}-{standard}{}", options.concat());
                 let policy = "stay legacy::in::st()\n";
@@ -727,12 +727,12 @@ fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
 /// the unit that it holds.
 #[test]
 fn an_alias_before_the_owned_opening_holds_a_unit() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let header = "#pragma once\n#include \"dep/d.h\"\nnamespace L = legacy::in;\n";
     let source = "#include \"al.h\"\n#include \"h.h\"\nint main() { return L::f(); }\n";
     let files = [("dep/d.h", PART), ("h.h", OWNED), ("al.h", header)];
     for standard in STANDARDS {
-        for options in [JUDGED, LADDERS] {
+        for options in [ONE_PASS, LADDERS] {
             let tag = format!("alias-early-{standard}{}", options.concat());
             let run = migrate_at(standard, &tag, source, &files, "", options, None);
             assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
@@ -747,7 +747,7 @@ fn an_alias_before_the_owned_opening_holds_a_unit() {
 /// moves.
 #[test]
 fn an_alias_that_cannot_be_turned_holds_a_unit() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for (tag, dep, main) in [
         ("macro-target", "", &*format!("#define NS legacy::in\nnamespace L = NS;\n{USE}")),
         ("macro-body", "", &format!("#define AL namespace L = legacy::in;\nAL\n{USE}")),
@@ -759,7 +759,7 @@ fn an_alias_that_cannot_be_turned_holds_a_unit() {
         ),
     ] {
         for standard in STANDARDS {
-            let run = run((tag, standard), JUDGED, dep, main, &[]);
+            let run = run((tag, standard), ONE_PASS, dep, main, &[]);
             assert_eq!(held(&run), ["legacy::in::f()"], "{tag} {standard}");
             assert!(!run.patch.contains("m.cpp"), "{tag} {standard}: {}", run.patch);
         }
@@ -770,7 +770,7 @@ fn an_alias_that_cannot_be_turned_holds_a_unit() {
 /// dependent use names both sides.
 #[test]
 fn limit_a_dependent_use_of_both_sides_publishes_nothing() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let part = format!("{PART}namespace legacy::in {{ inline int g(D a) {{ return a.v; }} }}\n");
     let main = "namespace L = legacy::in;
 template <class T> int t(T x) { return L::g(x); }
@@ -782,12 +782,12 @@ int main() { return t(legacy::in::D{}) == 7 ? t(legacy::in::A{}) : 1; }
 /// A member of the destination has the name of a mover, which stays. The same without an alias.
 #[test]
 fn a_member_that_the_destination_has_stays_with_an_alias_as_without() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let clash = "namespace acme::in { inline int f() { return 50; } }\n";
     let alias = format!("namespace L = legacy::in;\n{USE}");
     for (tag, main) in [("clash", &*alias), ("alone", "int main() { return legacy::in::f(); }\n")] {
         for standard in STANDARDS {
-            let run = run((&format!("clash-{tag}"), standard), JUDGED, clash, main, &[]);
+            let run = run((&format!("clash-{tag}"), standard), ONE_PASS, clash, main, &[]);
             assert_eq!(held(&run), ["legacy::in::f()"], "{tag} {standard}: {}", run.patch);
         }
     }
@@ -798,7 +798,7 @@ fn a_member_that_the_destination_has_stays_with_an_alias_as_without() {
 /// the image. All that the reader of the header reads stays (WP-884). The same without an alias.
 #[test]
 fn limit_a_dependent_call_of_two_stayers_in_a_header_publishes_nothing() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let part = "#pragma once\nnamespace legacy::in { inline int k(long) { return 7; } inline int k(void *) \
                 { return 1; } }\n";
     for (tag, alias, name) in
@@ -811,7 +811,7 @@ fn limit_a_dependent_call_of_two_stayers_in_a_header_publishes_nothing() {
         let main = "#include \"t.h\"\nint main() { return t(1L); }\n";
         for standard in STANDARDS {
             let at = (&*format!("gate-{tag}"), standard);
-            let run = run(at, JUDGED, part, main, &[("t.h", &header)]);
+            let run = run(at, ONE_PASS, part, main, &[("t.h", &header)]);
             let stop = get_str(&run.summary, "stop_reason");
             assert_eq!((stop, &*run.patch), (Some("base_verified"), ""), "{tag} {standard}");
             let why = "no reader answers for a name that was written: all that m.cpp reads";
