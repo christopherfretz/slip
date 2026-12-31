@@ -1100,18 +1100,25 @@ impl Store {
     /// the greatest `started_unix_ns` (then the greatest round); `None` if
     /// there is none. Not validated.
     pub fn latest_run(&self, plan: &Digest, phase: Phase) -> Result<Option<Vec<u8>>> {
+        self.runs_newest_first(plan, phase)?.next().unwrap_or(Ok(None))
+    }
+
+    /// The bytes of each run record of `plan` and `phase`, any round, in the
+    /// order of [`Store::latest_run`], the newest first. The names are listed
+    /// at once, and a record is read when the iterator reaches it: `None` if it
+    /// is gone by then. Not validated.
+    pub fn runs_newest_first(
+        &self,
+        plan: &Digest,
+        phase: Phase,
+    ) -> Result<impl Iterator<Item = Result<Option<Vec<u8>>>> + use<>> {
         let dir = self.root().join("runs").join(plan.to_string());
-        let mut best: Option<(u64, u64, String)> = None;
-        for name in list_names(&dir)? {
-            let Some(key) = parse_run_name(&name, phase) else { continue };
-            if best.as_ref().is_none_or(|b| (key.1, key.0) > (b.1, b.0)) {
-                best = Some((key.0, key.1, name));
-            }
-        }
-        match best {
-            None => Ok(None),
-            Some((_, _, name)) => read_optional(&dir.join(name)),
-        }
+        let mut runs: Vec<(u64, u64, String)> = list_names(&dir)?
+            .into_iter()
+            .filter_map(|name| parse_run_name(&name, phase).map(|(round, ns)| (ns, round, name)))
+            .collect();
+        runs.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(runs.into_iter().map(move |(_, _, name)| read_optional(&dir.join(name))))
     }
 
     /// `runs/<plan>/transform.<round>.<started_unix_ns>.run`.

@@ -1238,11 +1238,20 @@ fn verify_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
     obs.iter().map(|o| records_of(&run, o)[0].estimate).collect()
 }
 
+/// The estimate of each of `obs` in a map phase over the records in `store`.
+fn map_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let r = run_bounded(store, obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    let run = r.result.unwrap().run;
+    obs.iter().map(|o| records_of(&run, o)[0].estimate).collect()
+}
+
 /// §6 "Estimate" rule 2: a verify without a verify record takes the peak of the
 /// newest map record times F, whatever the size of the unit's file.
 #[test]
-fn s6_estimate_from_the_other_phase() {
-    let dir = scratch("estimate-other");
+fn s6_estimate_of_a_verify_from_the_map() {
+    let dir = scratch("estimate-from-map");
     let obs = observers(&["ok", "ok"]);
     let store = open(&dir);
     publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 900 * MIB), (&obs[1], 900 * MIB)]);
@@ -1262,9 +1271,9 @@ fn s6_estimate_own_phase_wins() {
     assert_eq!(verify_estimates(store, &obs), [100 * MIB]);
 }
 
-/// §6 "Estimate": each unit takes its rule alone. One that the phase's own record
-/// lacks, or has with an unknown peak (0), takes the other phase's; one that neither
-/// has takes its file's size.
+/// §6 "Estimate": each unit takes its rule alone. One that the verify record lacks,
+/// or has with an unknown peak (0), takes the map's; one that neither has takes its
+/// file's size.
 #[test]
 fn s6_estimate_falls_back_unit_by_unit() {
     let dir = scratch("estimate-units");
@@ -1274,6 +1283,73 @@ fn s6_estimate_falls_back_unit_by_unit() {
     let map = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
     publish_peaks(&store, PLAN, Phase::Map, 2, &map);
     assert_eq!(verify_estimates(store, &obs), [100 * MIB, 140 * MIB, 140 * MIB, MIB]);
+}
+
+/// §6 "Estimate" rule 1: a map takes map records only. A unit that the newest one
+/// lacks takes its peak in the one before, not its larger and newer verify peak; a
+/// unit that only a verify has measured takes its file's size.
+#[test]
+fn s6_map_after_a_verify() {
+    let dir = scratch("map-after-verify");
+    let obs = observers(&["ok", "ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 40 * MIB), (&obs[1], 40 * MIB)]);
+    let verify = [(&obs[0], 120 * MIB), (&obs[1], 120 * MIB), (&obs[2], 120 * MIB)];
+    publish_peaks(&store, PLAN, Phase::Verify, 2, &verify);
+    publish_peaks(&store, PLAN, Phase::Map, 3, &[(&obs[0], 60 * MIB)]);
+    assert_eq!(map_estimates(store, &obs), [75 * MIB, 50 * MIB, MIB]);
+}
+
+/// §6 "Estimate" rule 1: under a budget, a map after a verify whose peaks would each
+/// fill half of it runs as wide as its jobs. The newest map record has one unit.
+#[test]
+fn s6_map_after_a_verify_is_not_narrow() {
+    let dir = scratch("map-after-verify-width");
+    let obs = observers(&["sleep:200"; 8]);
+    let store = open(&dir);
+    let verify: Vec<_> = obs.iter().map(|o| (o, GIB)).collect();
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &verify);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 300 * MIB)]);
+    let sampler = FakeSampler::new(Mode::Constant(MIB));
+    let opts = options(8, config(2048 * MIB, None));
+    let r = run_bounded(store, &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    assert_eq!(r.result.unwrap().run.run.workers_max, 8);
+}
+
+/// §6 "Estimate": the peak of a unit is that of the newest record that has one for
+/// it, in a verify's own records and in the map's. A record with a peak of 0 for the
+/// unit, or one that does not decode, is passed over.
+#[test]
+fn s6_estimate_from_the_newest_record_that_has_the_unit() {
+    let obs = observers(&["ok", "ok", "ok", "ok"]);
+    let full = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
+    let part = [(&obs[0], 80 * MIB), (&obs[1], 0)];
+    let records = |tag: &str, phase: Phase| {
+        let store = open(&scratch(tag));
+        publish_peaks(&store, PLAN, phase, 1, &full);
+        publish_peaks(&store, PLAN, phase, 2, &part);
+        fs::write(store.run_path(&PLAN, phase, 0, 3), b"not a record").unwrap();
+        store
+    };
+    let map = records("newest-map", Phase::Map);
+    assert_eq!(map_estimates(map, &obs), [100 * MIB, 50 * MIB, 50 * MIB, MIB]);
+    let own = records("newest-verify", Phase::Verify);
+    assert_eq!(verify_estimates(own, &obs), [100 * MIB, 50 * MIB, 50 * MIB, MIB]);
+    let other = records("newest-verify-from-map", Phase::Map);
+    assert_eq!(verify_estimates(other, &obs), [280 * MIB, 140 * MIB, 140 * MIB, MIB]);
+}
+
+/// §6.1 "Estimate": the newest 8 records of a phase are read, and no older one.
+#[test]
+fn s6_1_estimate_reads_eight_records() {
+    let obs = observers(&["ok", "ok", "ok"]);
+    let store = open(&scratch("estimate-bound"));
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[2], 40 * MIB)]);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[1], 40 * MIB)]);
+    for ns in 3..10 {
+        publish_peaks(&store, PLAN, Phase::Map, ns, &[(&obs[0], ns * 4 * MIB)]);
+    }
+    assert_eq!(map_estimates(store, &obs), [45 * MIB, 50 * MIB, MIB]);
 }
 
 /// §6 "Estimate": the records of another plan say nothing.

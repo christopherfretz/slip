@@ -174,7 +174,7 @@ took (§8.7).
   `plan`, `phase` and `round` compared by `selected_of_round` with
   those it was read for, a difference refused; `verify` asks only
   whether a map run record exists, and the pool's memory hints (the
-  peaks of the latest record) only size admission, which the memory
+  peaks of earlier records) only size admission, which the memory
   caps bound whatever the hint (§6); `write.journal` is
   decoded whole, its digest checked (§2.1 "The journal"), and compared
   with the write of its overlay by `apply --recover`; the lock is parsed
@@ -188,7 +188,7 @@ took (§8.7).
   names the observer, phase and round given; `publish_run` a valid `RUNR`
   whose `plan`, `phase`, `round` and `started_unix_ns` are the ones given.
   Anything else is `Invalid` and nothing is written. The `read_*`
-  methods and `latest_run` return the bytes unvalidated; `None` when the
+  methods, `latest_run` and `runs_newest_first` return the bytes unvalidated; `None` when the
   file does not exist. Files are not `fsync`ed, except the lock and
   the journal (below).
 - **The lock** holds `<pid> <nonce>\n`: the holder's process id and the
@@ -333,7 +333,9 @@ took (§8.7).
   lower-case hexadecimal matches nothing; the empty prefix matches all.
 - **`latest_run`** considers `runs/<plan>/<phase>.<round>.<ns>.run` names
   with canonical decimal `round` and `ns` only; the greatest `ns` wins, then
-  the greatest `round`.
+  the greatest `round`. `runs_newest_first` gives all of them in that order. It
+  lists the names once and reads a record when it is reached; one that is gone
+  by then is `None`.
 - **Logs.** `log_path` creates the parent directories, not the file.
   `remove_log` of an absent log succeeds.
 
@@ -366,6 +368,7 @@ impl Store {
     pub fn read_shard(&self, plan: &Digest, phase: Phase, round: u64, observer: &Digest) -> Result<Option<Vec<u8>>, StoreError>;
     pub fn publish_run(&self, plan: &Digest, phase: Phase, round: u64, started_unix_ns: u64, bytes: &[u8]) -> Result<PathBuf, StoreError>;
     pub fn latest_run(&self, plan: &Digest, phase: Phase) -> Result<Option<Vec<u8>>, StoreError>;
+    pub fn runs_newest_first(&self, plan: &Digest, phase: Phase) -> Result<impl Iterator<Item = Result<Option<Vec<u8>>, StoreError>>, StoreError>;
     pub fn log_path(&self, plan: &Digest, phase: Phase, round: u64, observer: &Digest, attempt: u64) -> Result<PathBuf, StoreError>;
     pub fn remove_log(&self, plan: &Digest, phase: Phase, round: u64, observer: &Digest, attempt: u64) -> Result<(), StoreError>;
 }
@@ -1032,7 +1035,7 @@ record, with its attempt number.
   already reads to check a `Done`; for one the coordinator writes, from
   the message it writes (clipped as written). `statuses` counts the same
   statuses.
-- **Errors.** A store error reading the previous run record is returned
+- **Errors.** A store error reading an earlier run record is returned
   before anything starts. A store or I/O error later (a log or shard that
   cannot be written, a child that cannot be waited for) ends the run: the
   workers are killed and reaped (at most 10 s), every job not finished is
@@ -1112,12 +1115,16 @@ number) and the machine's total memory, minus a reserve of the larger of
 
 **Estimate.** Each job has an estimate `e`, in bytes:
 
-1. the peak recorded for the same observer by the most recent run record in
-   the store for this plan and phase, times 1.25; else
-2. the peak recorded for it by the most recent run record of the plan's other
-   phase, times `F` = 3.5; else
+1. its newest recorded peak in this phase of the plan, times 1.25; else
+2. in a `verify`, its newest recorded peak in the plan's map phase, times
+   `F` = 3.5 (a map takes map records only, because `F` holds for no other
+   direction); else
 3. `--estimate-base` (default 512 MiB) plus `--estimate-per-byte` (default
    64) times the main file's size.
+
+The newest recorded peak of an observer is the one in the most recent run
+record that has a peak for it. That need not be the most recent record of the
+phase: a migrate run maps a few of its units again, also just before a `verify`.
 
 Rule 2 is for the first `verify` of a run: the maps before it have measured
 every unit, and the file's size says little about what a unit includes.
@@ -1168,15 +1175,18 @@ queue of pending jobs, so a requeue at the head is its own act.
   `read_system` takes the smallest `memory.max` number along the process's
   cgroup v2 directory (`/proc/self/cgroup` `0::` line, under
   `/sys/fs/cgroup`) and its ancestors, and `MemTotal` of `/proc/meminfo`.
-- **Estimate.** Rule 1 uses the largest `peak_rss` of any job of the
-  observer in the most recent run record of the phase, any round
-  (`Store::latest_run`), and rule 2 the same of the other phase; 0 counts as
-  unknown and falls to the next rule. Each observer falls alone: one that a
-  record lacks does not change the rule of the others. The pool chooses the
-  peak (`slip_exec::pool`); `estimate` gets one map, in which a peak of the
-  other phase is already multiplied by 14/5, and adds the quarter to
-  either: `× 1.25` is `p + p / 4`. A record that does not decode is ignored.
-  All arithmetic saturates.
+- **Estimate.** The records of a phase, any round, are read from the newest
+  back (`Store::runs_newest_first`) until every observer of the pool has a
+  peak, and at most 8 of them. An observer's peak is the largest `peak_rss` of
+  its jobs in the first record where that is not 0; 0 counts as unknown.
+  Rule 2 reads the map's records in the same way, and only for the observers
+  that rule 1 left. Each observer falls alone: one that a record lacks does not
+  change the rule of the others. An observer whose newest peak is older than
+  the 8 records falls to the next rule. The pool chooses the peak
+  (`slip_exec::pool`); `estimate` gets one map, in which a map's peak is
+  already multiplied by 14/5 for a `verify`, and adds the quarter to either:
+  `× 1.25` is `p + p / 4`. A record that does not decode has no peak, and
+  counts as one of the 8. All arithmetic saturates.
 - **Pick.** With `B = 0`: the head of the queue (no admission, no caps, no
   decisions). Otherwise nothing while a running job runs alone; then the
   queue is scanned in order: a job that must run alone is admitted only

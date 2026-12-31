@@ -26,7 +26,7 @@
 //! entries and [`Summary::outcomes`] included, are `spec/exec.md` §5.6 and
 //! §7.1; the interface is §5.7.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
@@ -520,7 +520,7 @@ pub fn run_with(
     let started_unix_ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
-    let previous = previous_peaks(store, plan_id, phase)?;
+    let previous = previous_peaks(store, plan_id, observers, phase)?;
     let (tx, rx) = mpsc::channel();
     let active = ActiveGuard::register(tx.clone(), crate::store::tmp_dir_of(store));
     let mut c = Coordinator {
@@ -563,47 +563,59 @@ pub fn run_with(
     }
 }
 
-/// What a peak measured in the other phase is multiplied by before
+/// What a map's peak is multiplied by for a verify before
 /// [`admission::estimate`] adds its quarter, as a fraction: together the factor
 /// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
-const OTHER_PHASE: (u64, u64) = (14, 5);
+const VERIFY_FROM_MAP: (u64, u64) = (14, 5);
 
-/// The peak resident size to expect of each observer in `phase` (§6 "Estimate"):
-/// its peak in the most recent run record of `phase`, else its peak in the most
-/// recent one of the other phase of the plan times [`OTHER_PHASE`]. An observer
-/// that neither measured is absent.
+/// How many run records of a phase are read for the peaks, the newest first
+/// (`spec/exec.md` §6.1 "Estimate").
+const PEAK_RECORDS: usize = 8;
+
+/// The peak resident size to expect of each of `observers` in `phase` (§6
+/// "Estimate"): its newest peak in the plan's records of `phase`; for a verify,
+/// else its newest peak in those of the map times [`VERIFY_FROM_MAP`]. An
+/// observer without either is absent.
 fn previous_peaks(
     store: &Store,
     plan: &Digest,
+    observers: &[Observer],
     phase: Phase,
 ) -> Result<HashMap<Digest, u64>, PoolError> {
-    let other = match phase {
-        Phase::Map => Phase::Verify,
-        Phase::Verify => Phase::Map,
-    };
-    let (times, over) = OTHER_PHASE;
-    let mut out = recorded_peaks(store, plan, other)?;
-    for peak in out.values_mut() {
-        *peak = peak.saturating_mul(times) / over;
+    let mut lacking: HashSet<Digest> = observers.iter().map(|o| o.id).collect();
+    let mut out = recorded_peaks(store, plan, phase, &mut lacking)?;
+    if phase == Phase::Verify {
+        let (times, over) = VERIFY_FROM_MAP;
+        let map = recorded_peaks(store, plan, Phase::Map, &mut lacking)?;
+        out.extend(map.into_iter().map(|(o, peak)| (o, peak.saturating_mul(times) / over)));
     }
-    out.extend(recorded_peaks(store, plan, phase)?);
     Ok(out)
 }
 
-/// The largest peak of each observer in the most recent run record of `phase`,
-/// without those that are 0 (unknown); empty if there is no record or it is not
-/// valid.
+/// The peak of each observer of `lacking` in the newest run record of `phase` that
+/// has one for it, which takes the observer out of `lacking`: the largest of its
+/// jobs there, where 0 is unknown. It reads the newest [`PEAK_RECORDS`] records, and
+/// none once `lacking` is empty. A record that is not valid has no peak.
 fn recorded_peaks(
     store: &Store,
     plan: &Digest,
     phase: Phase,
+    lacking: &mut HashSet<Digest>,
 ) -> Result<HashMap<Digest, u64>, PoolError> {
     let mut out = HashMap::new();
-    let Some(bytes) = store.latest_run(plan, phase)? else { return Ok(out) };
-    let Ok(record) = RunRecord::from_bytes(&bytes) else { return Ok(out) };
-    for j in record.jobs.iter().filter(|j| j.peak_rss != 0) {
-        let e = out.entry(j.observer).or_insert(0);
-        *e = (*e).max(j.peak_rss);
+    if lacking.is_empty() {
+        return Ok(out);
+    }
+    for bytes in store.runs_newest_first(plan, phase)?.take(PEAK_RECORDS) {
+        let Some(Ok(record)) = bytes?.map(|b| RunRecord::from_bytes(&b)) else { continue };
+        for j in record.jobs.iter().filter(|j| j.peak_rss != 0 && lacking.contains(&j.observer)) {
+            let e = out.entry(j.observer).or_insert(0);
+            *e = (*e).max(j.peak_rss);
+        }
+        lacking.retain(|o| !out.contains_key(o));
+        if lacking.is_empty() {
+            break;
+        }
     }
     Ok(out)
 }
