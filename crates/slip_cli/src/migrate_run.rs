@@ -96,6 +96,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 }
 pub(crate) mod command_files;
 mod outside;
+pub(crate) mod readings;
 mod repairs;
 mod requal_chains;
 pub(crate) mod reread;
@@ -1170,6 +1171,10 @@ fn run_steps(
                         let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
                         let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
                         pass.refused_names(&raw).map_err(|e| failed(e.to_string()))?;
+                        let path = sites_dir.join(format!("{}.readings", obs.id));
+                        let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
+                        let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
+                        pass.readings.add(obs.id, &raw).map_err(|e| failed(e.to_string()))?;
                     }
                 }
                 tally.add(&sites);

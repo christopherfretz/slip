@@ -144,6 +144,14 @@ impl Proposals {
         }
     }
 
+    /// No text can be written at `at`: it keeps its own, whatever was proposed.
+    pub fn withhold(&mut self, at: &Site) {
+        if let Some(entry) = self.entries.get_mut(at) {
+            entry.candidates.clear();
+            entry.late.clear();
+        }
+    }
+
     /// A comparison-only name consumes no bytes. Attribute it to the
     /// shared write without inventing a replacement or an unwritable rung.
     /// Real writes in this same replacement list move as one unit.

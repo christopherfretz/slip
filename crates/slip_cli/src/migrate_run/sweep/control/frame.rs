@@ -137,6 +137,7 @@ impl Frame {
             // Set once, from the published comparison.
             placement: _,
             last_round: _,
+            clashes: _,
         } = p;
         let rest = ladders.without_sites();
         let (sites, rest, checked_slots, base_readers) = match other {

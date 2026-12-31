@@ -119,3 +119,129 @@ int main() { return CALL(pick, 'c') + CALL(pick, 1L) - 3; }\n";
         assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
     });
 }
+
+/// The place of `item` in the sources: file, line and column.
+fn place(ended: &Ended, item: &Value) -> String {
+    let at = get_field(item, "place").unwrap();
+    let src = ended.ran.root.join("src").display().to_string() + "/";
+    let file = get_str(at, "file").unwrap_or_else(|| panic!("no place: {item:?}"));
+    let number = |key| get_u64(at, key).unwrap_or_else(|| panic!("no {key}: {item:?}"));
+    format!("{}:{}:{}", file.strip_prefix(&src).unwrap(), number("line"), number("column"))
+}
+
+/// What an item says of a place that is read as two entities.
+struct Clash<'a> {
+    at: &'a str,
+    /// Each entity with the text that it needs and whether that is an edit.
+    texts: [(&'a str, &'a str, bool); 2],
+    /// The readers that are refused, accepted, and that read the place.
+    readers: [u64; 3],
+    /// The `stay` line that lifts it.
+    step: &'a str,
+}
+
+/// The run ends with its list. The first item is the place, the root of all that its
+/// readers say. The place keeps its text.
+fn clash(run: &Run, want: &Clash) {
+    ends(run, |ended, _, _| {
+        assert_eq!(ended.code, 1, "{}", ended.out);
+        assert!(ended.out.contains("(conflicts)"), "{}", ended.out);
+        assert!(!ended.out.contains("pass_abandoned"), "{}", ended.out);
+        let list = ended.conflicts.as_ref().unwrap();
+        let all = rows(list, "items");
+        let [item, after @ ..] = all else { panic!("{list:?}") };
+        let said = ["class", "kind", "label"].map(|key| get_str(item, key).unwrap());
+        assert_eq!(said, ["spelling", "place_read_two_ways", "gap"]);
+        assert_eq!(place(ended, item), want.at);
+        let mut texts: Vec<_> = rows(item, "texts")
+            .iter()
+            .map(|of| {
+                let edit = matches!(get_field(of, "edit"), Some(Value::Bool(true)));
+                (get_str(of, "entity").unwrap(), get_str(of, "text").unwrap(), edit)
+            })
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(texts, want.texts);
+        let entities = rows(item, "entities").iter();
+        let mut entities: Vec<_> = entities.map(|of| get_str(of, "name").unwrap()).collect();
+        entities.sort_unstable();
+        assert_eq!(entities, want.texts.map(|(name, ..)| name));
+        let refused = get_u64(get_field(item, "readers").unwrap(), "count").unwrap();
+        let accepted = get_u64(get_field(list, "readers").unwrap(), "accepted").unwrap();
+        assert_eq!([refused, accepted, get_u64(item, "read_by").unwrap()], want.readers);
+        let steps: Vec<_> =
+            rows(item, "resolutions").iter().map(|step| get_str(step, "line").unwrap()).collect();
+        assert_eq!(steps, [want.step]);
+        assert!(!after.is_empty(), "{list:?}");
+        for other in after {
+            assert_eq!(get_str(other, "after"), get_str(item, "id"), "{other:?}");
+        }
+    });
+}
+
+/// §2, program c: the name that stays is in a file that the run does not own.
+#[test]
+fn wp1055_a_place_read_as_a_name_of_a_read_only_file_is_a_list_item() {
+    let dep = "namespace acme { struct There {}; }
+namespace legacy { inline int b() { return 2; } }\n";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { inline int a() { return 1; } }
+#define CALL(name) ::legacy::name()
+int main() { return CALL(a) + CALL(b) - 3; }\n";
+    let run = Run { tag: "wp1055-read-only", dep, main, policy: "", more: &[] };
+    let texts = [("legacy::a()", "::acme", true), ("legacy::b()", "::legacy", false)];
+    clash(&run, &Clash { at: "m.cpp:3:20", texts, readers: [1, 0, 1], step: "stay legacy::a()" });
+}
+
+/// §2: one of two overloads stays. The planner has no text for it but the one that is
+/// there.
+#[test]
+fn wp1055_an_overload_that_stays_is_a_list_item() {
+    let main = "int main() { return OV(pick, 0)(1) + OV(pick, 1)(1L) - 3; }\n";
+    let main = format!("{OVERLOAD}{main}");
+    let policy = "stay legacy::m::pick(long)\n";
+    let run = Run { tag: "wp1055-stays", dep: "", main: &main, policy, more: &[("m.h", PICK)] };
+    let texts = [
+        ("legacy::m::pick(int)", "::acme::m", true),
+        ("legacy::m::pick(long)", "::legacy::m", false),
+    ];
+    clash(
+        &run,
+        &Clash { at: "m.cpp:2:64", texts, readers: [1, 0, 1], step: "stay legacy::m::pick(int)" },
+    );
+}
+
+/// §2, program f: each unit reads the place once. The one whose name stays is accepted.
+#[test]
+fn wp1055_two_units_that_need_different_text_are_a_list_item() {
+    let main = "#include \"c.h\"
+namespace legacy { inline int pick(int) { return 0; } }
+int main() { return CALL(pick, 1); }\n";
+    let other = "#include \"c.h\"
+namespace legacy { inline int pick(long) { return 2; } }
+int other() { return CALL(pick, 1L); }\n";
+    let more = [("c.h", CALLS), ("b.cpp", other)];
+    let policy = "stay legacy::pick(long)\n";
+    let run = Run { tag: "wp1055-two-units", dep: "", main, policy, more: &more };
+    let texts = [("legacy::pick(int)", "::acme", true), ("legacy::pick(long)", "::legacy", false)];
+    let step = "stay legacy::pick(int)";
+    clash(&run, &Clash { at: "c.h:3:23", texts, readers: [1, 1, 2], step });
+}
+
+/// §2: the whole name is in an argument that the macro uses twice.
+#[test]
+fn wp1055_an_argument_read_as_two_entities_is_a_list_item() {
+    let main = "#include \"m.h\"
+#define TWO(name) static_cast<int (*)(int)>(name)(1) + static_cast<int (*)(long)>(name)(1L)
+int main() { return TWO(::legacy::m::pick) - 3; }\n";
+    let policy = "stay legacy::m::pick(long)\n";
+    let run = Run { tag: "wp1055-argument", dep: "", main, policy, more: &[("m.h", PICK)] };
+    let texts = [
+        ("legacy::m::pick(int)", "::acme::m::pick", true),
+        ("legacy::m::pick(long)", "::legacy::m::pick", false),
+    ];
+    clash(
+        &run,
+        &Clash { at: "m.cpp:3:25", texts, readers: [1, 0, 1], step: "stay legacy::m::pick(int)" },
+    );
+}

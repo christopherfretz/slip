@@ -210,18 +210,23 @@ pub(super) struct Replacement {
 impl Replacement {
     /// The exact bytes sent to the splice check and to the D-1 site join.
     pub(super) fn bytes(&self) -> Option<Vec<u8>> {
-        let mut text = Vec::new();
-        for piece in &self.pieces {
-            match piece {
-                Piece::Literal(bytes) => text.extend_from_slice(bytes),
-                Piece::Spelled { text: t, .. }
-                | Piece::Identifier { text: t, .. }
-                | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
-                Piece::Copy(_) => return None,
-            }
-        }
-        Some(text)
+        text_of(&self.pieces)
     }
+}
+
+/// The bytes of `pieces`. None if one is a copy of source text.
+pub(super) fn text_of(pieces: &[Piece]) -> Option<Vec<u8>> {
+    let mut text = Vec::new();
+    for piece in pieces {
+        match piece {
+            Piece::Literal(bytes) => text.extend_from_slice(bytes),
+            Piece::Spelled { text: t, .. }
+            | Piece::Identifier { text: t, .. }
+            | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
+            Piece::Copy(_) => return None,
+        }
+    }
+    Some(text)
 }
 
 /// One namespace of a view's path, outermost first.
