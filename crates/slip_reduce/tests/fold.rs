@@ -8336,6 +8336,19 @@ fn wp1077_macro_braces_refuse_unless_every_view_has_its_root_in_an_includer() {
     for (a, b) in [(there, here), (here, there)] {
         assert!(refused(a, b).contains(&braces), "{:?}", refused(a, b));
     }
+
+    // With a stayer in the braces too the block is refused as before: a cut would be
+    // needed in the text that each includer reads.
+    let stay = d(2);
+    let mut mixed = written(&["legacy", "shop", "(anonymous)"], true);
+    mixed.members.push(MemberUnit { lo: 80, hi: 100, key: stay });
+    let mixed = x_reading_blob(&mut store, vec![mixed], vec![inst(&[], &[0])]);
+    let mut options = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
+    options.pins = vec![stay];
+    let out = fold(&two_observers(mixed, mixed), &store, &files, &mut options).unwrap();
+    let kinds: Vec<_> = root_refusals(&out).into_iter().map(|(.., kind, _)| kind).collect();
+    assert!(kinds.contains(&BlockRefusalKind::MacroBody), "{kinds:?}");
+    assert!(kinds.contains(&BlockRefusalKind::IncludeSplit), "{kinds:?}");
 }
 
 /// One writer writes both rows: a block row whose blob has no complete role row

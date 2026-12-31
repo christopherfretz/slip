@@ -127,6 +127,13 @@ fn wp1077_a_list_without_braces_has_the_patch_it_had() {
     moves_whole("no-braces", &listed("int NAME##_price = prices::post(CODE);"), &[LIST]);
 }
 
+/// Control, with the patch it had. The same calls are in the file that opens the root.
+#[test]
+fn wp1077_calls_in_the_includer_itself_have_the_patch_they_had() {
+    let calls = format!("#define PRICE(NAME, CODE) {ENTRY}\n{}", LIST.1);
+    moves_whole("no-list", &calls, &[]);
+}
+
 /// The braces are the text of the list. No refusal fired here, and the second rule alone
 /// held the two entries: the front end was told that they stay, and it refuses a stay in
 /// an unnamed namespace (`digest_unknown`, `StayInUnnamedNamespace`).
@@ -263,6 +270,21 @@ fn wp1077_an_includer_whose_root_is_not_written_holds_the_list() {
     for entry in [TEA, SALT] {
         assert!(names.contains(&format!("{entry}: stays")), "{names:?}");
     }
+}
+
+/// Control. Both sources include the list inside the root, but the macro of the second
+/// writes another namespace. The two do not read one opening there, so it is refused as
+/// it was, now with `include_split` alone.
+#[test]
+fn wp1077_a_list_that_two_sources_read_differently_is_refused() {
+    let b = source("int of_b() { return own::tea_price + own::salt_price; }")
+        .replace("CODE) namespace {", "CODE) namespace own {");
+    let files = [("prices.h", PRICES_H), LIST, ("b.cpp", &*b)];
+    let found = conflicts("differently", &first_of_two(6), &files, "");
+    let found: Vec<_> = found.into_iter().map(|(item, _)| item).collect();
+    let line = |n| item(NOT_WRITTEN, ("prices.inc", n, 1), "include_split");
+    let of_b = item(NOT_WRITTEN, ("b.cpp", 2, 11), "stay_not_honoured");
+    assert_eq!(found, [of_b, line(1), line(2)]);
 }
 
 /// Control. One source includes the list inside the root, and in the other its macro
