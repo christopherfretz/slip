@@ -2705,6 +2705,43 @@ mod tests {
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("cut_not_closed"));
     }
 
+    /// C5: the cuts of a group can be in different files, and a command that
+    /// reads only one of them is asked too, whichever file that is.
+    #[test]
+    fn wp1026_close_groups_asks_the_readers_of_every_file() {
+        let observers = [dummy_observer(1), dummy_observer(2)];
+        let at = |path: &[u8], offset| Cut { path: path.to_vec(), ..cut(offset) };
+        let (lo, hi) = (at(b"/src/a.h", 40), at(b"/src/b.h", 80));
+        let both = BTreeSet::from([lo.clone(), hi.clone()]);
+        let group = Group::from([lo.key(), hi.key()]);
+        let cuts = BTreeMap::from([(lo.key(), lo.clone()), (hi.key(), hi.clone())]);
+        let mut first = Evidence::default();
+        first.groups.insert(group.clone());
+        let discovered = BTreeMap::from([(observers[0].id, first)]);
+        let observed =
+            BTreeMap::from([(lo.key(), witness(&["legacy"])), (hi.key(), witness(&["legacy"]))]);
+        // Which key is the first of the group depends on the digests.
+        for only in [&lo, &hi] {
+            let one = Answers::of(&both, |_| read(1));
+            let two =
+                Answers::of(&both, |cut| if cut == only { read(1) } else { Liveness::Unread });
+            let checked = [one, two].map(|liveness| Evidence { liveness, ..Evidence::default() });
+            let checked: BTreeMap<_, _> = observers.iter().map(|ob| ob.id).zip(checked).collect();
+            let mut report =
+                Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
+            let closed = report.close_groups(
+                &discovered,
+                &checked,
+                &observers,
+                &cuts,
+                &observed,
+                &Readers::new(&checked, &observers),
+            );
+            assert!(closed.is_empty(), "the second command reads only {only:?}");
+            assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
+        }
+    }
+
     /// The commands of [`close_all`] and what the check asks them about.
     /// `/src/a.h` has two cuts of one edit, `/src/b.h` one cut, and
     /// `/src/own.h` one that only its proposer reads.
@@ -2918,6 +2955,32 @@ mod tests {
         // The same file for a check that asked about one cut more.
         found.expect(5);
         assert_eq!((found.get(&a), found.get(&c)), (Some(&read(1)), None));
+    }
+
+    /// Three commands and four cuts: the first reads the files of all, the
+    /// second that of one, the third none.
+    #[test]
+    fn wp1026_the_count_line_has_the_numbers_of_the_check() {
+        let asked = BTreeSet::from(four_cuts());
+        let all = four_cuts().map(|at| (at, read(1))).to_vec();
+        let said = [Said::All(all.clone()), Said::All(all[..1].to_vec()), Said::All(Vec::new())];
+        let checked: BTreeMap<_, _> = [1, 2, 3]
+            .map(|tag| dummy_observer(tag).id)
+            .into_iter()
+            .zip(said.iter().map(|said| check_job(&asked, said).unwrap()))
+            .collect();
+        let paths = |answers: &[(Cut, Liveness)]| -> usize {
+            answers.iter().map(|(at, _)| at.path.len()).sum()
+        };
+        // Each answer has one instance.
+        let bytes = 5 * (size_of::<(Cut, Liveness)>() + 1) + paths(&all) + paths(&all[..1]);
+        assert_eq!(
+            answers_line(4, &checked, Duration::from_millis(12)),
+            format!(
+                "check: 4 cuts asked, 3 units, 12 answers received, 5 held, 7 not read, \
+                 {bytes} bytes held, close_observed 0.012 s"
+            )
+        );
     }
 
     #[test]
