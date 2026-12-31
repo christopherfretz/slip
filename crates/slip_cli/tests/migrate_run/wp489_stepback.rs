@@ -308,7 +308,7 @@ fn pair_with_readers(
             source,
             policy,
             files,
-            &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
+            &["--site-ladders", "--no-old-spelling-aliases"],
         );
         capture(root, summary, direct)
     };
@@ -357,7 +357,7 @@ fn directive_pair(root: &Path, source: &str, files: &[(&str, &str)]) -> Image {
             source,
             policy,
             files,
-            &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
+            &["--site-ladders", "--no-old-spelling-aliases"],
         );
         capture(root, summary, &[])
     };
@@ -465,7 +465,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
         MACRO_SPECIALIZATION,
         PICK,
         &[],
-        &["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"],
+        &["--site-ladders", "--no-old-spelling-aliases"],
     );
     let initial = capture(&root, first, &[]);
     assert!(rows(report(&initial.summary), "pins").is_empty());
@@ -798,7 +798,7 @@ fn wp502_split_declaration_matches_the_pre_pinned_entity() {
     // `y` stays before a judgment, since one of its openings is not written
     // (WP-726).
     let run = |policy: &str| {
-        let options = ["--site-ladders", "--no-old-spelling-aliases", "--max-rounds", "1"];
+        let options = ["--site-ladders", "--no-old-spelling-aliases"];
         capture(&root, run_with_options(&root, "5", source, policy, &[], &options), &[])
     };
     let after = run("stay legacy::x\n");

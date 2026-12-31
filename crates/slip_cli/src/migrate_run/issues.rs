@@ -53,13 +53,6 @@ pub(super) fn unplaced(classes: &BTreeSet<&'static str>) -> Option<&'static str>
     }
 }
 
-/// The stop of a publication gate which has no repair for `issues`. One
-/// with an entity is a refutation whose pin did not help.
-pub(super) fn gate_stop(issues: &[Issue]) -> &'static str {
-    let open = issues.iter().filter(|i| i.entity.is_none());
-    unplaced(&open.map(Issue::class).collect()).unwrap_or("unresolved_refutation")
-}
-
 fn digest(key: &Digest) -> Value {
     Value::Str(key.to_string())
 }
@@ -104,46 +97,6 @@ impl Issue {
             fields.extend(rows.iter().cloned());
         }
         Value::Object(fields)
-    }
-
-    /// A declaration which is not itself a namespace unit may name its
-    /// unique recorded owner. Never take every subject of an opening.
-    pub fn attribute(&mut self, fold: &FoldOutput, overlay: &Overlay, set: &super::EditSet) {
-        let mover = |key: Digest, file: &[u8]| {
-            let candidates = [key, local_unit_key(&key, file)];
-            candidates.into_iter().find_map(|k| {
-                let u = fold.member_owners.get(&k).copied().unwrap_or(k);
-                fold.mover_units.binary_search(&u).ok().map(|_| u)
-            })
-        };
-        self.entity = match &self.source {
-            Source::Missing => None,
-            Source::Unit(key) => Some(*key),
-            Source::Made { file, key } => mover(*key, file),
-            Source::Pending { file, lo, hi } => {
-                let path = &overlay.files[*file].path;
-                let points = [(*file, *lo), (*file, *hi - 1)];
-                let mut units = super::publication::edits_at(set, overlay, &points)
-                    .flatten()
-                    .filter_map(|s| mover(*s, path));
-                units.next().filter(|first| units.all(|unit| unit == *first))
-            }
-            Source::Spelling { file, lo, hi, key } => {
-                let path = &overlay.files[*file].path;
-                let expected = mover(*key, path);
-                // A retained spelling can have no edit. For a written
-                // spelling of a stationary target the edit itself may
-                // instead have a single moving subject.
-                let points = [(*file, *lo), (*file, *hi - 1)];
-                let mut subjects = super::publication::edits_at(set, overlay, &points)
-                    .flatten()
-                    .filter_map(|s| mover(*s, path));
-                expected.or_else(|| {
-                    let first = subjects.next()?;
-                    subjects.all(|u| u == first).then_some(first)
-                })
-            }
-        }
     }
 }
 
@@ -464,8 +417,8 @@ pub(super) mod tests {
         }
     }
 
-    // Only the mover and member tables are used by attribution. Start
-    // with an empty real fold so the other tables cannot supply an owner.
+    // Start with an empty real fold, so that no other table of it can
+    // supply an owner.
     pub(in super::super) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
         use slip_model::migrate::MigrateRule;
         use slip_model::transform::Ownership;
@@ -494,97 +447,15 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn wp477_pending_span_with_two_movers_is_unattributed() {
-        use super::super::publication::tests::{golden_set, image};
-        let mut set = golden_set();
-        let overlay = image(&set);
-        let span = &overlay.files[0].spans[0];
-        let (lo, hi) = (span.post_lo, span.post_hi);
-        let [one, two] = [1, 2].map(|n| Digest([n; 32]));
-        let fold = fold_with_movers(&[one, two]);
-        let mut attribute = |subjects: &[Digest]| {
-            set.edits[0].subjects = subjects.to_vec();
-            let mut issue =
-                Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
-            issue.attribute(&fold, &overlay, &set);
-            issue.entity
-        };
-        assert_eq!(attribute(&[one]), Some(one));
-        assert_eq!(attribute(&[one, two]), None, "two movers at one new pending span");
-    }
-
-    #[test]
-    fn wp477_spelling_prefers_the_expected_mover_or_one_unambiguous_writer() {
-        use super::super::publication::tests::{golden_set, image};
-        let mut set = golden_set();
-        let overlay = image(&set);
-        let span = &overlay.files[0].spans[0];
-        let [one, two, expected, member, stationary] = [1, 2, 3, 4, 5].map(|n| Digest([n; 32]));
-        let mut fold = fold_with_movers(&[one, two, expected]);
-        fold.member_owners.insert(member, expected);
-        let mut attribute = |key, subjects: &[Digest], lo, hi| {
-            set.edits[0].subjects = subjects.to_vec();
-            let source = Source::Spelling { file: 0, lo, hi, key };
-            let mut issue = Issue::new("spelling", source, vec![]);
-            issue.attribute(&fold, &overlay, &set);
-            issue.entity
-        };
-        let (lo, hi) = (span.post_lo, span.post_hi);
-        assert_eq!(attribute(expected, &[one, two], lo, hi), Some(expected));
-        assert_eq!(attribute(member, &[one], lo, hi), Some(expected));
-        assert_eq!(attribute(stationary, &[one, two], lo, hi), None);
-        assert_eq!(attribute(stationary, &[one, stationary], lo, hi), Some(one));
-        assert_eq!(attribute(stationary, &[member, expected], lo, hi), Some(expected));
-        assert_eq!(attribute(stationary, &[stationary], lo, hi), None);
-        // Keep the old and new bytes adjacent. A half-open span may charge
-        // the last byte, never its right neighbour.
-        assert_eq!(attribute(stationary, &[two], hi - 1, hi + 1), Some(two));
-        assert_eq!(attribute(stationary, &[two], hi, hi + 1), None);
-        assert_eq!(attribute(expected, &[two], hi, hi + 1), Some(expected));
-    }
-
-    #[test]
-    fn wp477_missing_made_place_stops_before_any_other_pin() {
-        use super::super::publication::{
-            self, Decision, Verdict,
-            tests::{golden_set, image},
-        };
-        use std::collections::{BTreeMap, BTreeSet};
-        let set = golden_set();
-        let overlay = image(&set);
-        let fold = fold_with_movers(&[PRE]);
-        let mut verdict = Verdict {
-            checked: true,
-            verify_round: 1,
-            issues: join(FixedAs::M, true, Some(POST)),
-            ..Verdict::default()
-        };
-        let repair = |v: &Verdict| {
-            publication::repairs(
-                &set,
-                &overlay,
-                v,
-                (&BTreeSet::new(), &fold.stay_set, &publication::Trials::new()),
-                &BTreeMap::new(),
-                (&BTreeMap::new(), &BTreeMap::new()),
-                (1, false),
-            )
-        };
-        verdict.attribute(&fold, &overlay, &set);
-        assert_eq!(repair(&verdict).pins, BTreeSet::from([PRE]));
-        // The second join has a key but no location. Do not pin the
-        // placed declaration and replan before stopping on that row.
-        verdict.issues.extend(join(FixedAs::T, false, Some(POST)));
-        verdict.attribute(&fold, &overlay, &set);
-        let missing = &verdict.issues[1];
-        assert_eq!(missing.entity, None);
+    fn wp477_a_made_place_without_a_location_names_no_unit() {
+        let mut issues = join(FixedAs::M, true, Some(POST));
+        // The second join has a key but no location.
+        issues.extend(join(FixedAs::T, false, Some(POST)));
+        assert!(matches!(issues[0].source, Source::Made { key: PRE, .. }));
+        let missing = &issues[1];
+        assert!(matches!(missing.source, Source::Missing));
         assert_eq!(missing.json(1, false).get("pin"), Some(&Value::Null));
         assert_eq!(unplaced(&BTreeSet::from([missing.class()])), Some("unattributed_ownership"));
-        assert_eq!(
-            publication::decide(&BTreeSet::new(), &BTreeSet::new(), Some(&verdict)),
-            Decision::Repair
-        );
-        assert!(repair(&verdict).is_empty());
     }
 
     const LOCAL: Digest = Digest([3; 32]);
@@ -623,16 +494,6 @@ pub(super) mod tests {
         assert_eq!(pins(&[row(How::Direct, POST)], 0), Some(vec![]), "a stayer");
         let unkeyed = Named { keyed: false, ..row(How::Direct, PRE) };
         assert_eq!(pins(&[unkeyed], 0), Some(vec![]));
-    }
-
-    #[test]
-    fn wp571_a_split_the_pin_did_not_repair_is_unresolved() {
-        let mut split = Issue::new(SPLIT, Source::Unit(PRE), vec![]);
-        assert_eq!(gate_stop(std::slice::from_ref(&split)), "unattributed_split");
-        split.entity = Some(PRE);
-        assert_eq!(gate_stop(std::slice::from_ref(&split)), "unresolved_refutation");
-        let open = Issue::new(SPLIT, Source::Missing, vec![]);
-        assert_eq!(gate_stop(&[split, open]), "unattributed_split");
     }
 
     #[test]

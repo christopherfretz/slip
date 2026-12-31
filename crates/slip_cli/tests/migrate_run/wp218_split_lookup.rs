@@ -353,24 +353,11 @@ fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
     }
 }
 
-/// WP-585 (C++20 and C++23): in these positions the front end does not prove the
-/// call (most are exclusions of its rule R1), and the ordinary run keeps the argument.
-/// Each has a program of its own, because in this fixture one kept argument keeps
-/// the others of its file too.
-#[test]
-fn wp585_positions_the_front_end_does_not_prove_keep_the_argument() {
-    wp585_unproved_positions("", 1, &[ORDINARY]);
-}
-
 /// The same positions in one pass that the outcome digest decides: the argument is
 /// respelled, and a callee that reads the text at run time returns another value. A
 /// stated limit (`spec/landed/migrate/WP-982.md` §3); the report names the text.
 #[test]
 fn limit_an_argument_in_a_position_that_is_not_proved_is_respelled_in_one_pass() {
-    wp585_unproved_positions("-one-pass", 6, &ONE_PASS);
-}
-
-fn wp585_unproved_positions(tag: &str, after: i32, options: &[&str]) {
     let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
     for (name, statement) in [
         ("range_for_init", "int a[1] = {0}; for (int r = @; int x : a) return r + x; return 0;"),
@@ -387,14 +374,14 @@ fn wp585_unproved_positions(tag: &str, after: i32, options: &[&str]) {
         ("static_local", "static int r = @; return r;"),
         ("compound_assignment", "int g = 0; g += @; return g;"),
     ] {
-        wp585_one_use(&format!("{name}{tag}"), callee, statement, (1, after), options);
+        wp585_one_use(name, callee, statement, (1, 6), &ONE_PASS);
     }
     wp585_one_use(
-        &format!("constexpr_callee{tag}"),
+        "constexpr_callee",
         &format!("constexpr {callee}"),
         "int r = @; return r;",
-        (1, after),
-        options,
+        (1, 6),
+        &ONE_PASS,
     );
 }
 

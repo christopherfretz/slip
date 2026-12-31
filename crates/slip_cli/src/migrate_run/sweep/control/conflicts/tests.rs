@@ -557,6 +557,24 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
     assert_eq!(row.said.as_deref(), Some("library mismatch"));
 }
 
+/// The fields of the one item of `rows` in the list.
+fn fields(judged: &Judged<'_>, rows: Vec<Row>) -> Value {
+    let told = all_told(&rows);
+    let items = group(rows, &name);
+    let [item] = &items[..] else { panic!("{items:?}") };
+    let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+    let names = Names::default();
+    let rules = Rules {
+        args: judged.basis.args,
+        kept: BTreeMap::new(),
+        names: &names,
+        root: "old",
+        cxx20: false,
+    };
+    let of = (item, false, &LeftOut::default(), false);
+    judged.item(of, &name, &told, &mut texts, &rules).0
+}
+
 /// The item of a reader that the comparison refuses for these symbols, and its fields.
 fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
     let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
@@ -644,11 +662,9 @@ fn wp968_only_what_is_known_to_differ_is_counted() {
     assert_eq!(fields.get("symbols_differing"), None);
 }
 
-/// A refused move that names no two declarations which collide is a gap. The item is of
-/// what it names, and the plan here has no key of it.
-#[test]
-fn wp1047_a_refused_move_that_is_no_collision_is_a_gap() {
-    let named = |name: &str, offset| OutcomeRow {
+/// A declaration of `/src/t.h` that a refused move names.
+fn named(name: &str, offset: u64) -> OutcomeRow {
+    OutcomeRow {
         kind: RowKind::Declared,
         verdict: RowVerdict::Unknown,
         components: Components::default(),
@@ -657,11 +673,19 @@ fn wp1047_a_refused_move_that_is_no_collision_is_a_gap() {
         file: b"/src/t.h".to_vec(),
         offset,
         key: None,
-    };
-    let said = |error: &str, rows: Vec<OutcomeRow>| {
-        let why = format!("source: the front end refuses the move of the plan: {error}");
-        Digested::of(&OutcomeDigest::refused(&why, rows), false).beside().unwrap()
-    };
+    }
+}
+
+/// What a digest says of a move that the front end refuses for `error`, which names `rows`.
+fn said(error: &str, rows: Vec<OutcomeRow>) -> Digested {
+    let why = format!("source: the front end refuses the move of the plan: {error}");
+    Digested::of(&OutcomeDigest::refused(&why, rows), false).beside().unwrap()
+}
+
+/// A refused move that names no two declarations which collide is a gap. The item is of
+/// what it names, and the plan here has no key of it.
+#[test]
+fn wp1047_a_refused_move_that_is_no_collision_is_a_gap() {
     let two = vec![named("old::v1", 7), named("new::v1", 9)];
     let rows = of(&nothing(), &Physical::default(), |judged| {
         let row = |said: &Digested| {
@@ -692,6 +716,41 @@ fn wp1047_a_refused_move_that_is_no_collision_is_a_gap() {
     // Another declaration is another item, and so is another refusal of the same one.
     let ids: BTreeSet<_> = rows.iter().map(Row::id).collect();
     assert_eq!(ids.len(), 4);
+}
+
+/// `spec/landed/migrate/WP-1047.md` §2: the key of a declaration that moves is found by its
+/// place. Two overloads of one name move here, and a name that two have leads to no key.
+#[test]
+fn wp1057_a_refused_overload_that_moves_has_its_own_key() {
+    let table = Physical::default();
+    assert_eq!(table.named("old::f", b"/src/t.h"), None);
+    let units = [(&b"/src/t.h"[..], MOVER), (b"/src/u.h", OTHER)];
+    let survey = blame::Survey::with_members(&units);
+    let p = Projection { survey, ..Projection::default() };
+    for (file, key) in units {
+        let item = with(&nothing(), &table, &p, |judged| {
+            let mut row = Row::new(Some(reader(1)), Class::Proof, "compiled");
+            let of = OutcomeRow { file: file.to_vec(), ..named("old::f", 0) };
+            judged.by_digest(&mut row, &said("Unkeyable: `old::f`", vec![of]));
+            fields(judged, vec![row])
+        });
+        let entities = item.get("entities").and_then(Value::as_array).unwrap();
+        let [entity] = entities else { panic!("{item:?}") };
+        assert_eq!(get(entity, "name"), "old::f");
+        assert_eq!(get(entity, "key"), key.to_string());
+    }
+}
+
+/// §2: a refusal that names no declaration gives the item no place. What the comparison of
+/// the compiled code named first is not its cause.
+#[test]
+fn wp1057_a_refusal_that_names_nothing_leaves_no_place() {
+    let digest = said("InvalidNamespacePath", vec![]);
+    let (item, _) = of_symbols(symbols(1, true), None);
+    assert_eq!(item.row.at, Some(At::Symbol("_Z1fv".into())));
+    let (item, _) = of_symbols(symbols(1, true), Some(digest));
+    assert_eq!((item.row.class.label(), &*item.row.kind), ("gap", "digest_unknown"));
+    assert_eq!(item.row.at, None, "{item:?}");
 }
 
 /// The symbols are in neither the id nor the evidence of an item.

@@ -2,8 +2,7 @@
 //! overload set is respelled with no key. Which members the set has depends
 //! on what each reader included, so a key (the target one reader saw) would
 //! fail its spelling obligation in another reader; the digest comparison
-//! carries what the set denotes instead. A using-declaration whose set really
-//! changes is still refused and pinned, and the final verify holds.
+//! carries what the set denotes instead, and the final verify holds.
 use super::*;
 
 struct HarnessRun {
@@ -14,14 +13,6 @@ struct HarnessRun {
 }
 
 impl HarnessRun {
-    fn rounds(&self) -> &[Value] {
-        get_field(&self.summary, "rounds").and_then(Value::as_array).unwrap()
-    }
-
-    fn pins_added(&self) -> u64 {
-        self.rounds().iter().filter_map(|r| get_u64(r, "pins_added")).sum()
-    }
-
     /// The final verify verified every observer, nothing failed the run and
     /// no spelling obligation failed.
     fn assert_final_verified(&self, tag: &str) {
@@ -182,29 +173,6 @@ fn wp469_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
     assert!(moved, "{tag}: {}", run.patch);
     assert_eq!(run.obligations_in("hashing.h", "using ::acme::hash_value;"), 0, "{tag}");
     run.assert_final_verified(tag);
-}
-
-/// The twin whose set really changes: the `APInt` overload is declared in a
-/// read-only header, so it stays in `legacy` while the template moves. The
-/// using-declarator's found declarations are on two sides (a split), so the
-/// site is refused and its movers pinned (`found_split`),
-/// `using ::legacy::hash_value;` is never respelled to the new root, and the
-/// final image verifies.
-#[test]
-fn wp469_a_using_declaration_whose_set_changes_is_still_refused() {
-    let a = "#include \"apint.h\"\n#include \"hashing.h\"\nunsigned long use_a() {\n\
-             legacy::APInt x{1};\n  return legacy::hash_combine(x);\n}\n";
-    let files = [("apint.h", APINT), ("hashing.h", HASHING), ("a.cpp", a), ("b.cpp", HASHING_B)];
-    let tag = "wp469-set-changes";
-    let run = harness_run(tag, &files, &["apint.h"], &["a.cpp", "b.cpp"], &[ORDINARY]);
-    assert!(run.pins_added() > 0, "{tag}: {:?}", run.summary);
-    let census = get_field(&run.summary, "stayer_census").unwrap();
-    let split = get_field(census, "pinned_by_class").and_then(|m| get_u64(m, "found_split"));
-    assert!(split.is_some_and(|n| n >= 1), "{tag}: {census:?}");
-    assert!(!run.patch.contains("using ::acme::hash_value;"), "{tag}: {}", run.patch);
-    if run.report != Value::Null {
-        run.assert_final_verified(tag);
-    }
 }
 
 /// A using-declaration of one class keeps its keyed anchor: the respelled

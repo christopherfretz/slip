@@ -1291,12 +1291,11 @@ fn migration_harness_uses_the_product_plan() {
     plan.unwrap();
 }
 
-/// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
-/// pins. The subsequent clean set no longer reports those refusals. The stayer
+/// §6.6, MF-1. The reduced set has its refusal and pins. The subsequent clean set no longer reports those refusals. The stayer
 /// `anchor` needs a wrap through an inline namespace, which P-open refuses.
 #[test]
 fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
-    use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
+    use slip_refactor::relocate::harness::count_edit_set_refusals;
     let files = [
         ("dep/keep.h", "namespace legacy { inline namespace sub { int anchor(); } }"),
         (
@@ -1312,14 +1311,12 @@ fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
             .unwrap()
     };
     let first = run("harness-pin-source", "");
-    let pins = collect_refusal_pins(&first);
     let counts = count_edit_set_refusals(&first);
-    assert!(pins.has_blocking_refusal && !pins.has_pin_none);
-    assert_eq!(pins.pin_keys.len(), 1);
+    let pins: Vec<_> = first.pins.iter().map(|entry| entry.pins.len()).collect();
+    assert_eq!(pins, [1]);
     assert_eq!(counts.stay_not_honoured, 1);
     assert_eq!(counts.block_refusals.get("stay_not_honoured"), Some(&1));
     let pinned = run("harness-pinned-set", "stay legacy::mover()\n");
-    assert!(!collect_refusal_pins(&pinned).has_blocking_refusal);
     assert!(count_edit_set_refusals(&pinned).block_refusals.is_empty());
 }
 
