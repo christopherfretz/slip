@@ -457,6 +457,9 @@ struct Index<'a> {
     /// The callees that keep their name and have a path for the next form
     /// (`Ladder::goes_from_name`).
     names: BTreeSet<&'a Site>,
+    /// The callees that a path is written for, before their name or after it
+    /// (`Ladder::goes_to_name`, `Ladder::came_from_name`).
+    paths: BTreeSet<&'a Site>,
 }
 
 impl<'a> Index<'a> {
@@ -475,10 +478,14 @@ impl<'a> Index<'a> {
             movers,
             callees: BTreeMap::new(),
             names: BTreeSet::new(),
+            paths: BTreeSet::new(),
         };
         for (site, ladder) in &ladders.sites {
             if ladder.goes_from_name() {
                 this.names.insert(site);
+            }
+            if ladder.goes_to_name() || ladder.came_from_name() {
+                this.paths.insert(site);
             }
             if ladder.goes_to_name() {
                 for &unit in &ladder.subjects {
@@ -671,13 +678,12 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
-    /// WP-1038: the callee of the call around `at`, a place of the image, if it has a path and can
-    /// go back to its name. The path may have taken away the function that an instantiation
-    /// needs. The front end says so at the argument that the function of the path cannot take, not
-    /// at the name.
+    /// WP-1038: the callee of the call around `at`, a place of the image, if it is written with
+    /// a path. The path may have taken away the function that an instantiation needs. The front
+    /// end says so at the argument that the function of the path cannot take, not at the name.
     fn callee_around(&self, at: Address<'_>) -> Option<&'a Site> {
         let callee = self.survey.call_around(at.path, before(self.image, at.path, at.lo))?;
-        self.callees.values().find_map(|callees| callees.get(callee).copied())
+        self.paths.get(callee).copied()
     }
 
     /// WP-898: the places without an edit that begin, in the image, exactly
@@ -1274,7 +1280,7 @@ mod tests {
     use slip_model::overlay::{OverlayFile, OverlaySpan};
     use slip_model::verdict::SourcePoint;
     use slip_model::verdict::{FindingKind, Where};
-    use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
+    use slip_reduce::ladder::{Base, Insertion, Ladder, Piece, Proposal, Proposals, Range, Rung};
 
     const PATH: &[u8] = b"/src/pattern.h";
     const KEY: Digest = Digest([2; 32]);
@@ -1674,6 +1680,19 @@ mod tests {
         (survey, image, ladders, BTreeSet::from([KEY, OUTER, INNER]))
     }
 
+    /// The ladder of a callee whose path is tried after its name, which is chosen.
+    fn name_before_path(site: Site) -> Ladder {
+        let mut proposals = Proposals::default();
+        let path = Rung::replace(vec![Piece::Literal(b"::a::f".to_vec())]);
+        proposals.add(Proposal {
+            site: site.clone(),
+            rungs: vec![(3, path)],
+            subjects: vec![],
+            unit: vec![],
+        });
+        proposals.reduce(|_, _| Base { rank: 0, start: false }).sites.remove(&site).unwrap()
+    }
+
     /// WP-973 §4: a finding of either unit leads to the callee, and one of a unit
     /// without a callee does not.
     #[test]
@@ -1686,9 +1705,9 @@ mod tests {
         assert_eq!(callees(KEY), BTreeSet::new());
     }
 
-    /// WP-1038: an error at an argument leads to the callee that can go back to its name, before
-    /// the instantiation around it. One behind the call does not, nor one of a callee whose call
-    /// no reader has an end for.
+    /// WP-1038: an error at an argument leads to the callee that has a path, before the
+    /// instantiation around it, whether its name is the next form or was refused before. One
+    /// behind the call does not, nor one of a callee whose call no reader has an end for.
     #[test]
     fn wp1038_an_error_at_an_argument_is_put_on_the_callee() {
         let (mut survey, image, ladders, movers) = callee_of_two();
@@ -1701,11 +1720,18 @@ mod tests {
         assert_eq!(target(&survey, 9), Target::Edited(range(4)));
         assert_eq!(target(&survey, 10), Target::Edited(range(0)));
         assert_eq!(target(&survey, 5), Target::Edited(range(0)));
-        // The callee has no other form.
+        // The callee never had its name as a form.
         let (_, _, ladders, _) = fixture();
-        let index = Index::new(&survey, &image, &ladders, &movers);
         let error = diag(&[(Kind::Caret, 9), (Kind::Frame, 2)]);
-        assert_eq!(index.diagnostic(&error), Target::Edited(range(0)));
+        let target =
+            |ladders: &Ladders| Index::new(&survey, &image, ladders, &movers).diagnostic(&error);
+        assert_eq!(target(&ladders), Target::Edited(range(0)));
+        // The name is before the path.
+        let (_, _, mut ladders, _) = fixture();
+        ladders.sites.insert(range(4), name_before_path(range(4)));
+        assert_eq!(target(&ladders), Target::Edited(range(0)));
+        assert!(ladders.advance(&range(4)));
+        assert_eq!(target(&ladders), Target::Edited(range(4)));
     }
 
     /// WP-1038: an error at a callee that kept its name leads to the name if it has another form,

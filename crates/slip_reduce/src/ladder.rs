@@ -464,6 +464,11 @@ impl Ladder {
         self.chosen() == &Rung::Base && self.current + 1 < self.proposed
     }
 
+    /// WP-1038: whether a proposed form is chosen that comes after the text of the source.
+    pub fn came_from_name(&self) -> bool {
+        (self.base() + 1..self.proposed).contains(&self.current)
+    }
+
     pub fn chosen(&self) -> &Rung {
         &self.rungs[self.current].1
     }

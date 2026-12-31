@@ -1005,9 +1005,9 @@ impl Offers {
     }
 
     /// The names that keep their text until a judgment refuses it, and have a path for
-    /// then (WP-1038). An instance in one reader that needs the path puts it first for all
-    /// readers. A reader without an instance says nothing here, so it changes no order, and
-    /// a name without an instance in any reader has no other form.
+    /// then (WP-1038). A name whose path one reader has for the first form is none. A reader
+    /// without an instance says nothing here, so it changes no order, and a name without an
+    /// instance in any reader has no other form.
     pub(super) fn names_first(&self) -> BTreeSet<slip_reduce::ladder::Site> {
         let first = |next: &Next| next.texts.is_empty() && !next.late.is_empty();
         self.next.iter().filter(|(_, next)| first(next)).map(|(site, _)| site.physical()).collect()
@@ -1350,9 +1350,9 @@ pub(super) mod tests {
         assert_eq!(ends(&[(false, 30), (false, 20)]), []);
     }
 
-    /// WP-1038 §1: the path is first where an instance of one reader needs it, and else the
-    /// name. A reader without an instance changes neither, and where no reader has one, the
-    /// name has no other form.
+    /// WP-1038 §1: the name is first unless a reader has the path for the first form, as for
+    /// `name<...>`. A reader without an instance changes neither, and where no reader has one,
+    /// the name has no other form.
     #[test]
     fn wp1038_a_reader_without_an_instance_has_no_say_in_the_first_form() {
         use slip_reduce::ladder::{Base, Proposals, Rung};

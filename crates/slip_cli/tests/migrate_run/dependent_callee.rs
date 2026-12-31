@@ -5,7 +5,7 @@
 //! The programs are reduced from real code. Each compiler reads them in turn, and builds the
 //! sources and the image.
 use super::conflict_list::{at, items, strings, what};
-use super::could_find_rows::judged;
+use super::could_find_rows::{judged, last_judged};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, moved, value};
 use super::one_pass::{ONE_PASS, by_compiler};
@@ -119,7 +119,7 @@ impl Ended<'_> {
     /// Only the template differs, and verify marks its row and does not accept it.
     #[track_caller]
     fn marked(&self) {
-        let (counters, findings) = judged(&self.ran, "/m.cpp");
+        let (counters, findings) = last_judged(&self.ran, "/m.cpp");
         assert_eq!(counters.get("sets_only"), Some(&1), "{}: {counters:?}", self.ran.at);
         assert!(
             matches!(&findings[..], [(FindingKind::Changed, _)]),
@@ -169,7 +169,7 @@ impl Ended<'_> {
             let tried = rows(item, "tried");
             assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
             let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
-            assert_eq!(tried, ["::legacy::swab", "swab"], "{}", self.ran.at);
+            assert_eq!(tried, ["swab", "::legacy::swab"], "{}", self.ran.at);
         }
     }
 
@@ -983,7 +983,7 @@ fn wp1038_a_reader_without_an_instance_does_not_ask_for_the_path() {
 /// WP-1038 §1: of three readers one needs the path, one can keep the name, and one has no
 /// instance. The path is right for all, and each call of the template has it.
 #[test]
-fn wp1038_one_reader_that_needs_the_path_puts_it_first_for_all() {
+fn wp1038_one_reader_that_needs_the_path_gets_it_for_all() {
     let user = format!("int other() {{ return {OF_TAG} - 6; }}");
     let main = "int other();\nint main() { return other() + legacy::proj::rank(2) - 4; }";
     let readers = [("a.cpp", &*user), ("c.cpp", "int third() { return 0; }"), ("m.cpp", main)];
@@ -991,6 +991,34 @@ fn wp1038_one_reader_that_needs_the_path_puts_it_first_for_all() {
         let by = (&compiler, "gnu++23");
         let ended = run_header("three-readers", TAGS[1].1, SUM, &readers, by);
         ended.writes("return ::legacy::swab(v) + ::legacy::swab(v);", 0);
+    }
+}
+
+/// WP-1038 §1: the definition alone found the function, and the name finds it after the move as
+/// well, by a directive or a declaration that is no part of the moved code. So the name stays,
+/// also where the declarations of a member are in two files and one of them has no instance.
+#[test]
+fn wp1038_a_name_that_is_found_after_the_move_too_stays() {
+    let of_int = "int main() { return legacy::proj::rank(3) - 6; }";
+    let member = "template <class T> struct S { int f(T v) noexcept(noexcept(swab(v))); };";
+    let behind = "namespace legacy::proj {\ntemplate <class T> int S<T>::f(T v) \
+                  noexcept(noexcept(swab(v))) { return swab(v); }\n}";
+    let asks = "int main() { return noexcept(legacy::proj::S<int>{}.f(3)) ? 1 : 0; }";
+    for compiler in compilers() {
+        for (tag, more) in [
+            ("directive", "using namespace legacy;"),
+            ("declaration", "using legacy::swab;"),
+            ("in-acme", "namespace acme { using legacy::swab; }"),
+        ] {
+            let lib = format!("{}\n{more}\n", SWABS[0].1);
+            for (what, text, readers) in [
+                ("sum", SUM, &[("a.cpp", NO_INSTANCE), ("m.cpp", of_int)][..]),
+                ("split", member, &[("a.cpp", behind), ("m.cpp", asks)]),
+            ] {
+                let tag = format!("found-{tag}-{what}");
+                run_header(&tag, &lib, text, readers, (&compiler, "gnu++23")).keeps_swab();
+            }
+        }
     }
 }
 
