@@ -494,3 +494,66 @@ with zero compiler readers.
 | compiled comparison 2 | 14.551 | 11,503 |
 | reduce 6 | 23.398 | 11,504 |
 | definition sets, re-read 4 | 30.172 | 11,504 |
+
+## Turn 5
+
+The run **ended on its own** at 115.67 minutes (6,940.30 s), exit 1.
+The stop line was `judged control: budget_exhausted, 1 judgment(s)`.
+The summary recorded `conflicts`. Slip wrote the list and published
+no changes. The first judgment began at 107.70 minutes and finished
+at 114.91. The list took 21.0 s. No resolution was applied.
+
+Turn 4's Slip binary, database, steps, four workers and guards were
+unchanged. The only added option was `--judge-rounds 1`. An unchanged
+copy of turn 4's store supplied all 356 initial survey shards in 0.5 s.
+Fresh run records show that Slip repeated placement discovery, checks
+and rediscovery, the survey with placements, all three plan maps,
+the plain map and verification. It read the same plain map three times
+within turn 5. The database, steps and source tree matched after exit.
+
+### Readers and causes
+
+Of 356 readers, **21 were accepted, 7 refused and 328 not parsed**.
+Every reader had a verdict. The outcome digest decided all 21 acceptances.
+The [blocked reader counts](turn-5/blocked.tsv) assign each of the other
+335 readers to one reason. For the 328 parse failures the table uses
+the first diagnostic in that reader's unpublished rows. The most frequent
+was undeclared `cast` in 111 readers.
+
+- Two refused readers had both binding and finding rows, `Module.cpp`
+  and `ASTSourceDescriptor.cpp`. The latter had an equal digest.
+- Four lacked coverage for declaration order in the image,
+  `Attributes.cpp`, `Builtins.cpp`, `TargetInfo.cpp` and `Targets/M68k.cpp`.
+- The source of `CommentCommandTraits.cpp` had `StayInUnnamedNamespace`.
+
+The log also printed `blocked by spelling denotes_other` five times.
+Those lines do not increase the reader count.
+
+| Item | Class | Total | Roots | Later items |
+|---|---|---:|---:|---:|
+| Conflict | Binding collision | 103 | 103 | 0 |
+| Conflict | Declaration collision | 3 | 0 | 3 |
+| Gap | Spelling | 4,657 | 63 | 4,594 |
+| Gap | Proof | 616 | 616 | 0 |
+| **All** | **106 conflicts and 5,273 gaps** | **5,379** | **782** | **4,597** |
+
+[All 782 roots](turn-5/causes.tsv) are in list order, one per
+`order = 1` item. Each has its ID, affected reader count, class, kind,
+location, diagnostic or reason and witness. The two `digest_unknown`
+items had no source location. Four `opening_not_written` items concerned
+the image itself and each had zero readers. Counts overlap across roots.
+
+The largest roots were invalid operands involving `SourceLocation`
+in `Decl.h:526` (229), unknown `CanQualType` in `CanonicalType.h:228`
+(212), and invalid `SourceLocation` operands in `stl_algobase.h:238`
+(197) and `SourceManager.h:1232` (135).
+
+### Memory and completion checks
+
+At one-second sampling, both the coordinator peak and the simultaneous
+sum across the process tree were 8.309 GiB, at 6,905.4 s during the
+comparison step. The coordinator's kernel high-water mark was 8.678 GiB.
+The guard did not intervene. A separate build stopped earlier at its
+own memory threshold. The post-run slot check flagged one historical
+lost token, although all 16 slots were available and no job held any.
+The run's exit and input checks were verified separately.

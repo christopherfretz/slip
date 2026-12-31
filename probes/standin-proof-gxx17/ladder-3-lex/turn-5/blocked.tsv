@@ -1,0 +1,27 @@
+verdict	readers	first_diagnostic_or_reason
+not_parsed	111	use of undeclared identifier 'cast'
+not_parsed	51	expected namespace name
+not_parsed	39	invalid operands to binary expression ('SourceLocation' and 'SourceLocation')
+not_parsed	36	use of undeclared identifier 'OMPDeviceClause'
+not_parsed	23	use of undeclared identifier 'ObjCImplementationDecl'
+not_parsed	23	expected ')'
+not_parsed	13	use of undeclared identifier 'isa'
+not_parsed	8	no member named 'detail' in namespace 'clang'
+not_parsed	7	expected unqualified-id
+not_parsed	2	invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+not_parsed	2	call to function 'cast' that is neither visible in the template definition nor found by argument-dependent lookup
+not_parsed	2	use of undeclared identifier 'clang'
+not_parsed	1	no matching function for call to object of type '__gnu_cxx::__ops::_Iter_less_iter'
+not_parsed	1	use of undeclared identifier 'OCL_C_30'
+not_parsed	1	use of undeclared identifier 'ObjCTypeParamTypeLoc'
+not_parsed	1	no matching member function for call to 'castAs'
+not_parsed	1	use of undeclared identifier 'SanitizerKind'
+not_parsed	1	unknown type name 'DependentSizedExtVectorType'
+not_parsed	1	use of undeclared identifier 'tok'
+not_parsed	1	invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+not_parsed	1	out-of-line definition of 'VisitOMPFilterClause' does not match any declaration in 'llvm::OMPClausePrinter'
+not_parsed	1	invalid operands to binary expression ('::clang::SourceLocation' and 'SourceLocation')
+not_parsed	1	no member named 'ast_matchers' in namespace 'clang'
+refused	4	NotCovered(order of declarations changed)
+refused	2	binding and finding
+refused	1	StayInUnnamedNamespace
