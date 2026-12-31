@@ -23,7 +23,7 @@ watcher=$!
 rc=0
 tm_build /usr/bin/time -v -o rename.time "$S" rename --from "$OLD" --to "$NEW" --kind "$KIND" \
   --free-in llvm --write --candidate-patch "$OUT/candidate.patch" --relative-to "$ROOT" \
-  --plan "$plan" --store "$OUT/store" "${owned[@]}" --memory 72G --report "$OUT/report.json" "$@" \
+  --plan "$plan" --store "$OUT/store" "${owned[@]}" --memory "${RENAME_MEMORY:-72G}" --report "$OUT/report.json" "$@" \
   > rename.out 2> rename.err || rc=$?
 echo "exit $rc" | tee exit.txt
 wait "$watcher" || true

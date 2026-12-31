@@ -52,7 +52,11 @@ for x in held:
         if q and q[c]['state'] != 'holds':
             held_by.append('%s %s: %s, `%s` at %s:%s' % (
                 c, q[c]['state'], q[c].get('why'), q[c].get('name'), short(q[c].get('file') or '?'), q[c].get('line')))
-    for h in held_by or ['no fresh-name record']:
+    if q and not held_by:
+        held_by = ['all four conditions hold, but the rule decided %s keys: it takes a reader only when every '
+                   'finding is a substitution; other reasons here: %s' % (d['fresh_name']['keys'] or 'no', ', '.join(
+                       '`%s`' % k for k in sorted(here) if not k.startswith('unaccounted.substitution')) or 'none')]
+    for h in held_by or ['the shard has no fresh-name record']:
         why[h] += 1
     rows.append('| `%s` | %d | %s | %s |' % (
         short(x['main']).replace('src/clang/', ''), x['findings'],
