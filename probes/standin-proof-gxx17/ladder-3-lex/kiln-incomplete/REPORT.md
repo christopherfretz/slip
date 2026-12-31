@@ -727,3 +727,45 @@ The trace marked these defaults unused.
 - `clang/lib/Interpreter/IncrementalParser.cpp`
 - `clang/lib/Interpreter/Value.cpp`
 - `clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp`
+
+## Part 1 again (WP-6967 rework)
+
+Kiln `2172ccad633e23e0a0232fa088dc25e1bb528b3f` was compared with
+`60cbf58e9be4cb9ad4a82b07219b06ce325ab222` using Slip `97592faf4dd4770f1376b76501fbe1a0dba4e119`.
+The rework used snapshot format 418, fresh stores and no saved preamble.
+The saved base survey contains 168 successful units. The 16 original
+refusals are separate from all 168 and stayed outside the survey.
+
+**Survey.** All 168 outcomes matched the base byte for byte after
+excluding only the build-specific configuration digest. This includes
+`order.sequence` and all 3,480,606 entity rows, including the three
+non-live constructors in `HTMLRewrite.cpp`. The configuration digest
+changed in all 168 headers.
+
+**Single-unit parses.** 12/16 previously refused units parsed.
+All three controls passed. The assertion build reproduced each result.
+
+| Unit | First diagnostic |
+|---|---|
+| `clang/lib/Interpreter/CodeCompletion.cpp` | `bits/unique_ptr.h:97:16: invalid application of 'sizeof' to an incomplete type 'llvm::orc::LLJITBuilder'` |
+| `clang/lib/Interpreter/IncrementalParser.cpp` | `bits/unique_ptr.h:97:16: invalid application of 'sizeof' to an incomplete type 'llvm::orc::LLJITBuilder'` |
+| `clang/lib/Interpreter/Value.cpp` | `bits/unique_ptr.h:97:16: invalid application of 'sizeof' to an incomplete type 'llvm::orc::LLJITBuilder'` |
+| `clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp` | `bits/unique_ptr.h:97:16: invalid application of 'sizeof' to an incomplete type 'llvm::orc::LLJITBuilder'` |
+
+**Comparison with Kiln main.** The same 16 cases and three controls
+also ran with Kiln `81c9d17ead5e353773b2c8ccfa14ce7b51549afc`.
+Main refused all 16 and accepted the three controls. The four remaining
+diagnostics were identical to those from main. No unit accepted by main
+was rejected by the rework. All 168 survey units succeeded.
+
+**Held bodies.** With debug assertions and `KILN_TRACE_HELD_CONSTEXPR=1`,
+the 168 survey captures matched the release captures including headers.
+The table counts queued bodies by qualified name across those units,
+the 16 separate cases and the three controls. Every definition logged
+at the end matched a queued ID in the same unit.
+
+| Qualified name | Survey | Separate cases | Controls | Example unit |
+|---|---:|---:|---:|---|
+| `std::default_delete<clang::CXDiagnosticImpl>::operator()` | 0 | 8 | 0 | `clang/tools/libclang/CIndex.cpp` |
+| `std::default_delete<clang::ParentMapContext::ParentMap>::operator()` | 0 | 1 | 0 | `clang/lib/AST/ParentMapContext.cpp` |
+| `std::default_delete<llvm::orc::LLJITBuilder>::operator()` | 0 | 7 | 0 | `clang/lib/Interpreter/CodeCompletion.cpp` |
