@@ -2,15 +2,19 @@
 //! under `--to`, read from the fold's decision ([`AliasMoves`]). Such an alias
 //! denotes the movers' view in the rows' walks, and its target's claim carries the
 //! decision's subjects: an image that refutes the respelling turns the alias back.
+//! And the aliases that the fold found with two targets ([`SplitAliases`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_model::Digest;
-use slip_model::migrate::{AliasMoves, BASIS_EXT_ALIASES, BasisLookup, BasisPartLoader};
+use slip_model::migrate::{
+    AliasMoves, BASIS_EXT_ALIASES, BASIS_FILE_EXT_SPLIT_ALIASES, BasisLookup, BasisPartLoader,
+    SplitAliases,
+};
 use slip_model::transform::FileClass;
 
 use crate::relocate::survey_directives::alias_span_offsets;
@@ -28,7 +32,8 @@ pub(in crate::relocate) struct MovedAlias {
 /// Each alias at the movers' view.
 pub(in crate::relocate) type MovedAliases = HashMap<DeclId, MovedAlias>;
 
-/// The aliases of `unit` at the movers' view.
+/// The aliases of `unit` at the movers' view, and those whose text every reader keeps because
+/// two readers of the line find two targets (WP-1036).
 ///
 /// # Errors
 ///
@@ -38,11 +43,12 @@ pub(super) fn moved_aliases<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     file_cache: &mut FileCache<'_>,
     ns_cache: &mut NsCache<'_>,
-) -> Result<MovedAliases, String> {
+) -> Result<(MovedAliases, HashSet<DeclId>), String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut out = MovedAliases::new();
-    let mut by_file: HashMap<Vec<u8>, Option<AliasMoves>> = HashMap::new();
+    let mut split = HashSet::new();
+    let mut by_file: HashMap<Vec<u8>, (Option<AliasMoves>, Option<SplitAliases>)> = HashMap::new();
     // The guards are for safety: the survey writes a row only for an owned alias of a
     // namespace under `--from`, and the row is found by its file and offset.
     for d in ast.decls.ids() {
@@ -65,15 +71,24 @@ pub(super) fn moved_aliases<L: BasisPartLoader>(
                 .map(|bytes| AliasMoves::from_bytes(&bytes))
                 .transpose()
                 .map_err(|e| format!("basis extension 24 of a file: {e}"))?;
-            by_file.insert(path.clone(), moves);
+            let split = basis
+                .file_extension(&path, BASIS_FILE_EXT_SPLIT_ALIASES)?
+                .map(|bytes| SplitAliases::from_bytes(&bytes))
+                .transpose()
+                .map_err(|e| format!("basis extension 43 of a file: {e}"))?;
+            by_file.insert(path.clone(), (moves, split));
         }
         let mut name = String::new();
         ast.write_decl_name(d, false, &mut name);
         let (lo, _) = alias_span_offsets(ast, sm, d, name.len() as u64);
-        if let Some(subjects) = by_file[&path].as_ref().and_then(|moves| moves.at(lo)) {
+        let (moves, two_targets) = &by_file[&path];
+        if two_targets.as_ref().is_some_and(|all| all.0.binary_search(&lo).is_ok()) {
+            split.insert(d);
+        }
+        if let Some(subjects) = moves.as_ref().and_then(|moves| moves.at(lo)) {
             let view = ast.primary_context(nominee);
             out.insert(d, MovedAlias { view, subjects: subjects.to_vec() });
         }
     }
-    Ok(out)
+    Ok((out, split))
 }

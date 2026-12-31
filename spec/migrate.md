@@ -832,7 +832,8 @@ before a disjoint refusing opening.
 
 The U3 decision is per-file basis extension 24: the aliases of the file at
 the movers' view, `list<{ lo: uv, subjects: list<{ unit: digest, name: str }> }>`,
-strictly ascending by `lo`. An alias that is not listed keeps its text. A
+strictly ascending by `lo`. An alias that is not listed keeps its text, except
+where its target as written no longer finds the namespace (WP-1036, below). A
 listed one denotes the movers' view in the rows' walks: its target is a site
 like any other name, spelled toward the namespace it names, and a use through
 it whose referent moves is not touched. An entry's subject is the least
@@ -847,6 +848,34 @@ movers' view only if no part of its target stays. Its target is in its
 function's digest, which `verify.md` §4 step 5 R1 does not clear, and that
 target is another one where a dependency opens the new namespace too. Kept,
 the alias is the same, and each use that moves is written in full.
+
+**The target of an alias that is not listed (WP-1036).** It is written by the
+rule for the target of a block using-directive
+(`spec/landed/migrate/WP-343.md`, "A kept directive's target whose lookup
+moves"), at any scope: where the walk of the target meets a namespace under
+the root that the image does not declare on the walk's side, the target is
+spelled toward the one side that declares its nominee. `namespace V = vend;`
+in a block that moves becomes `namespace V = ::legacy::vend;` when
+`legacy::vend` stays, and in a function that stays `namespace V = inst;`
+becomes `namespace V = ::acme::proj::inst;` when `legacy::proj::inst` moves. The
+alias then denotes that side in the walks of the names through it, so those
+names and an alias of the alias keep their text. A nominee that both sides
+declare, or neither, is not written: `alias_dead`. A target that is itself an
+alias, and that the walk no longer finds, is dead as written, and so is each
+name through it (RQ-20). The judge's candidates for it are paths of the
+namespace that holds that alias, which keeps its name: `namespace V = L;`
+becomes `namespace V = legacy::L;`. A target whose every component is found on
+its side keeps its text. The facts are Kiln's
+`ns-alias` row of the target and the routes of its components.
+
+One line can name two namespaces: `namespace L = in;` in a file that is
+included in `legacy` and in `legacy::sub`, each with an `in`. No spelling is
+right for both readers. Per-file basis extension 43 is the aliases whose
+readers recorded two targets, with the re-declarations of each in the file,
+`list<uv>` of their `lo`, strictly ascending and never empty; each reader keeps
+the text of such an alias. A reader that names a namespace outside the root
+records no target, so it is not counted here: the image's check refuses a
+spelling that is wrong for it.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
