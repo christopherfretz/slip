@@ -742,3 +742,5 @@ mod wp1047;
 
 #[path = "outcome_digest/wp1055.rs"]
 mod wp1055;
+#[path = "outcome_digest/zz_wp1055_body.rs"]
+mod zz_wp1055_body;
