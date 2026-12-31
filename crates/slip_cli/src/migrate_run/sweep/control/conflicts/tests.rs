@@ -710,7 +710,7 @@ fn wp1057_a_refused_overload_that_moves_has_its_own_key() {
             fields(judged, vec![row])
         });
         let entities = item.get("entities").and_then(Value::as_array).unwrap();
-        let [entity] = &entities[..] else { panic!("{item:?}") };
+        let [entity] = entities else { panic!("{item:?}") };
         assert_eq!(get(entity, "name"), "old::f");
         assert_eq!(get(entity, "key"), key.to_string());
     }
