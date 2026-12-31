@@ -191,25 +191,42 @@ fn wp1037_an_asm_in_the_namespace_that_makes_a_name_is_refused() {
     }
 }
 
+/// `legacy::f` moves in `source` and is published, and the image does not link: the `asm`
+/// still makes the old symbol. The program returned 4.
+fn publishes_what_does_not_link(tag: &str, source: &str) {
+    let root = test_root(&format!("stay-list-unseen-{tag}"));
+    let (code, said) = wp343_migrate(&root, "c++20", &[("a.cpp", source)], &["a.cpp"], &[]);
+    assert_eq!(code, 0, "{tag}: {said}");
+    let (main, program) = (root.join("src/a.cpp"), root.join("program"));
+    assert_eq!(clang_runs_standard("c++20", &main, &program, None), 4, "{tag}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("\n+namespace acme { int f() { return 4; }"), "{tag}: {patch}");
+    let mut link = oracle::oracle().link();
+    link.arg("-std=c++20").arg("-ivfsoverlay").arg(root.join("vfs.json"));
+    let linked = link.arg(&main).arg("-o").arg(&program).output().unwrap();
+    let message = String::from_utf8_lossy(&linked.stderr);
+    assert!(!linked.status.success() && message.contains("legacy::f()"), "{tag}: {message}");
+}
+
 /// A name that the assembler composes is not seen by the text check at global scope. The
 /// failure is loud, at link: decided a stated limit (§1).
 #[test]
 fn known_limit_asm_composed_name_at_global_scope() {
     for (tag, text) in MAKES_THE_SYMBOL {
         let source = format!("namespace legacy {{ int f() {{ return 4; }} }}\n{text}\n{CALLS_AL}");
-        let root = test_root(&format!("stay-list-global-{tag}"));
-        let (code, said) = wp343_migrate(&root, "c++20", &[("a.cpp", &source)], &["a.cpp"], &[]);
-        assert_eq!(code, 0, "{tag}: {said}");
-        let (main, program) = (root.join("src/a.cpp"), root.join("program"));
-        assert_eq!(clang_runs_standard("c++20", &main, &program, None), 4, "{tag}");
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-        assert!(patch.contains("\n+namespace acme { int f() { return 4; } }\n"), "{tag}: {patch}");
-        let mut link = oracle::oracle().link();
-        link.arg("-std=c++20").arg("-ivfsoverlay").arg(root.join("vfs.json"));
-        let linked = link.arg(&main).arg("-o").arg(&program).output().unwrap();
-        let message = String::from_utf8_lossy(&linked.stderr);
-        assert!(!linked.status.success() && message.contains("legacy::f()"), "{tag}: {message}");
+        publishes_what_does_not_link(tag, &source);
     }
+}
+
+/// The `asm` in the namespace only uses a macro that one at global scope defines, so its own
+/// text makes no name. The failure is loud, at link: decided a stated limit (§1).
+#[test]
+fn known_limit_asm_in_the_namespace_uses_a_macro_of_global_scope() {
+    let defines = r#"asm(".macro bind ns, len\n.globl al\n.set al, _ZN\\len\\ns\\()1fEv\n.endm");"#;
+    let source = format!(
+        "{defines}\nnamespace legacy {{ int f() {{ return 4; }} asm(\"bind legacy, 6\"); }}\n{CALLS_AL}"
+    );
+    publishes_what_does_not_link("macro-of-global", &source);
 }
 
 /// `app::f` tells whether `legacy::cf` can be called with one argument.
