@@ -483,6 +483,9 @@ pub struct Ladders {
     /// A judge-created nomination has one contributing input. Its
     /// directive is not a declaration to withdraw with a namespace.
     pub nominations: BTreeMap<Range, Digest>,
+    /// Names of directives that a step of the judge writes, with a reader that asks for it: the
+    /// survey of no reader need claim the place (WP-1045).
+    pub renamed: BTreeMap<Range, Digest>,
     /// Insertion slots added by a judge repair. These are run through
     /// ordinary insertion reduction and geometry on each application.
     pub(crate) repairs: BTreeSet<Insertion>,
@@ -499,10 +502,12 @@ impl Ladders {
     /// All but [`Ladders::sites`], for who keeps those in another form.
     #[must_use]
     pub fn without_sites(&self) -> Self {
-        let Self { bodies, nominations, repairs, sites: _, units, unwritable, dropped } = self;
+        let Self { bodies, nominations, renamed, repairs, sites: _, units, unwritable, dropped } =
+            self;
         Self {
             bodies: bodies.clone(),
             nominations: nominations.clone(),
+            renamed: renamed.clone(),
             repairs: repairs.clone(),
             sites: BTreeMap::new(),
             units: units.clone(),

@@ -92,7 +92,10 @@ impl Engine<'_, '_> {
             let ladders = &mut self.p.ladders;
             let chosen = if self.front_end.steps.contains(delta) {
                 ladders.choose_late(at, rung)
-            } else if self.alone.contains(delta) {
+            } else if let Some(reader) = self.alone.get(delta) {
+                if let (Site::Range(name), &Some(reader)) = (at, reader) {
+                    ladders.renamed.insert(name.clone(), reader);
+                }
                 ladders.choose_next(at, rung)
             } else {
                 ladders.retry(at, rung)
@@ -156,13 +159,15 @@ impl Engine<'_, '_> {
             let new = Rung::replace(vec![Piece::Literal(name.to_vec())]);
             let steps = [(at, new), (&second, Rung::Base)];
             let steps = steps.map(|(at, rung)| (step(ladders, at, &rung), at.clone(), rung));
+            let reader = m.requests.get(at).and_then(|readers| readers.keys().next());
+            let reader = reader.copied().map(Digest);
             if steps.iter().all(|(delta, ..)| ledger.available(delta)) {
+                self.alone.extend(steps.iter().map(|(delta, ..)| (delta.clone(), reader)));
                 out.push(steps.to_vec());
             }
         }
         for (delta, at, rung) in out.iter().flatten() {
             self.steps.insert(delta.clone(), (at.clone(), rung.clone()));
-            self.alone.insert(delta.clone());
         }
         out
     }

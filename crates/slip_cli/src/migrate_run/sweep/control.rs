@@ -52,8 +52,9 @@ struct Engine<'a, 'b> {
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
-    /// Those of them that write the new name of a pair alone ([`Engine::alone`]).
-    alone: BTreeSet<Delta>,
+    /// Those of them that write the new name of a pair alone ([`Engine::alone`]), with a reader
+    /// that asks for it.
+    alone: BTreeMap<Delta, Option<Digest>>,
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
@@ -239,7 +240,7 @@ pub(super) fn run(
         err,
         movers,
         steps: BTreeMap::new(),
-        alone: BTreeSet::new(),
+        alone: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
