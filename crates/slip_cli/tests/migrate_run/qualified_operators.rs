@@ -16,13 +16,12 @@ use std::path::Path;
 
 use super::built::with_linker;
 use super::emitted_texts::listed_texts;
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_compilers::published;
 use super::wp636_stays::{causes, same_value};
 use super::*;
-
-const JUDGED: &[&str] = &["--judged-control"];
 
 fn gcc_major(major: &str) -> Option<oracle::Subject> {
     let versioned = format!("g++-{major}");
@@ -162,7 +161,7 @@ fn wp766_explicit_qualified_operator_forms_publish_without_forwarder() {
     let expected = 82;
 
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp766-forms-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", ALL_FORMS_SOURCE, "", &[], mode, standard);
@@ -242,7 +241,7 @@ int main() {
 }
 ";
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp766-braced-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", braced_src, "", &[], mode, standard);
@@ -295,7 +294,7 @@ int main() {
 ";
     // r1=4, r2=0, r3=3 => 7.
     for standard in ["c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp766-cxx20-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", cxx20_src, "", &[], mode, standard);
@@ -332,7 +331,7 @@ int main() {
 }
 
 fn check_wrong_twin(case_name: &str, dep: &str, src: &str, standard: &str) {
-    for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+    for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
         let tag = format!("wp766-wrong-{case_name}-{standard}-{mode_name}");
         let root = test_root(&tag);
         let extra: &[(&str, &str)] = if dep.is_empty() { &[] } else { &[("dep/ro.h", dep)] };
@@ -373,7 +372,7 @@ fn check_wrong_twin(case_name: &str, dep: &str, src: &str, standard: &str) {
 /// changed value or build error across C++17, C++20, and C++23.
 #[test]
 fn wp766_wrong_twins_with_destination_operator_never_change_value() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let better_dep = "struct Tag { int v; };\nnamespace acme { inline int operator+(Tag, int) { return 99; } }\n";
     let better_src = r#"#include "dep/ro.h"
 namespace legacy {
@@ -502,7 +501,7 @@ int main() { return go(Tag{3}); }
         ("macro-tmpl-args", macro_tmpl_args_src, 11, "I(acme::operator+<long>(t, 4))"),
     ] {
         for standard in ["c++17", "c++20", "c++23"] {
-            for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+            for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
                 let tag = format!("wp766-dep-{name}-{standard}-{mode_name}");
                 let root = test_root(&tag);
                 let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
@@ -567,7 +566,7 @@ int main() {
 "#;
     // (34-30) + (34-30) + 7 + 6 + (34-30) + 1 = 4 + 4 + 7 + 6 + 4 + 1 = 26.
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp766-spellings-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
@@ -619,7 +618,7 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 "#;
     // 6 + 5 = 11.
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp766-litop-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
@@ -661,7 +660,7 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 /// C++23.
 #[test]
 fn wp766_an_operator_in_a_printed_argument_read_at_run_time_is_published_stated_limit() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let g_str_src = r"#define T(E) (sum(#E) + (E))
 inline int sum(const char *s) { int n = 0; while (*s) n += *s++; return n % 97; }
 namespace legacy {
@@ -681,7 +680,7 @@ int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
 ";
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp766-g-str-engine-{standard}"));
-        let summary = run_with_standard(&root, "40", g_str_src, "", &[], JUDGED, standard);
+        let summary = run_with_standard(&root, "40", g_str_src, "", &[], ONE_PASS, standard);
         assert_eq!(
             get_str(&summary, "stop_reason"),
             Some("refusal_free"),
@@ -693,7 +692,7 @@ int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
         assert_eq!(listed_texts(&summary), moved, "{standard}");
 
         let root2 = test_root(&format!("wp766-g-str-sizeof-{standard}"));
-        let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, standard);
+        let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], ONE_PASS, standard);
         let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
         let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
         assert_eq!(causes(&root2, &summary2), [kept], "{standard}");
@@ -720,7 +719,7 @@ int main() {
 }
 "#;
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp766-ro-stay-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary =
@@ -767,7 +766,7 @@ int main() {
 /// modes run at C++17, C++20 and C++23.
 #[test]
 fn wp766_unqualified_operator_call_stays_unadmitted() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let ro_h = "struct Tag { int v; };\n\
                 namespace legacy { inline int operator+(Tag a, int b) { return a.v + b; } }\n";
     let plain_src = r#"#include "dep/ro.h"
@@ -784,7 +783,7 @@ int main() { return legacy::go(); }
 
     for standard in ["c++17", "c++20", "c++23"] {
         for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
-            for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
+            for (mode_name, mode) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
                 let tag = format!("wp766-unqual-op-{variant}-{standard}-{mode_name}");
                 let root = test_root(&tag);
                 let summary =
@@ -871,7 +870,7 @@ fn check_macro_written_name(case: &str, form: &str, caller: Option<fn(&str) -> S
     for standard in ["c++17", "c++20", "c++23"] {
         let tag = format!("wp814-{case}-{standard}");
         let root = test_root(&tag);
-        let summary = run_with_standard(&root, "40", &src, "", &[], JUDGED, standard);
+        let summary = run_with_standard(&root, "40", &src, "", &[], ONE_PASS, standard);
         let stop = get_str(&summary, "stop_reason");
         let census = summary.get("stayer_census").expect("stayer_census");
         let movers = get_u64(census, "movers");
@@ -904,7 +903,7 @@ fn call_through_ns2(namespace: &str) -> String {
 /// (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check_macro_written_name(
         "using-object-macro",
         "namespace ns2 { using legacy::OPER +; }",
@@ -916,7 +915,7 @@ fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
 /// argument (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check_macro_written_name(
         "using-macro-argument",
         "namespace ns2 { using legacy::ID(operator) +; }",
@@ -929,7 +928,7 @@ fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
 /// the site does (`operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check_macro_written_name(
         "call-macro-argument",
         "int main() { legacy::C a{3}, b{4}; return I(legacy::ID(operator+)(a, b)); }",
@@ -942,7 +941,7 @@ fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
 /// `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_keyword_in_a_call_is_refused() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check_macro_written_name(
         "call-object-macro",
         "int main() { legacy::C a{3}, b{4}; return legacy::OPER +(a, b); }",
@@ -963,7 +962,7 @@ fn check_using_declarator_publishes(
     for standard in ["c++17", "c++20", "c++23"] {
         let tag = format!("wp814-{case}-{standard}");
         let root = test_root(&tag);
-        let summary = run_with_standard(&root, "40", src, "", &[], JUDGED, standard);
+        let summary = run_with_standard(&root, "40", src, "", &[], ONE_PASS, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
         let census = summary.get("stayer_census").expect("stayer_census");
         assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {summary:?}");
