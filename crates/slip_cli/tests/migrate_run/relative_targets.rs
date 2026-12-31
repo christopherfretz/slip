@@ -5,7 +5,7 @@
 use super::conflict_list::{at, items, readers, strings, what};
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
-use super::wp463_ladders::rows;
+use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
 use super::*;
 
@@ -89,7 +89,7 @@ fn published(
     (before, inside): (&str, &str),
     new: (&str, &str),
     value: &str,
-) {
+) -> Run {
     let tag = format!("wp1045-{name}");
     let source = header("inst.h", before, inside);
     let b = format!("#include \"{}\"\n{B}", dep.0);
@@ -98,6 +98,7 @@ fn published(
     assert_eq!((run.stop(), run.code), ("refusal_free", 0), "{tag}: {:?}", run.summary);
     let image = moved(&header("inst.h", new.0, new.1)).replace("real_id", value);
     applied(&run, &tag, &[("u.h", image), ("b.cpp", moved(&b)), ("m.cpp", moved(MAIN))]);
+    run
 }
 
 /// Only `b.cpp` has the read-only part, so `m.cpp` cannot read the old name, and nothing of the
@@ -112,12 +113,15 @@ fn wp1036_a_directive_is_published_where_one_reader_has_a_part_that_stays() {
 }
 
 /// Only `b.cpp` has a part of the namespace under the new root already. No component of the name
-/// is written twice, and which of its parts the name finds is no reason against the image.
+/// is written twice, so the first image is right, and which of its parts the name finds is no
+/// reason against it.
 #[test]
 fn wp1045_a_directive_is_published_where_one_reader_has_the_new_namespace() {
     let there = "#pragma once\nnamespace acme::proj::inst { inline int there() { return 6; } }\n";
     let new = "using namespace acme;\nusing namespace proj::inst;\n";
-    published("there", ("dep/there.h", there), (BOTH, ""), (new, ""), "real_id");
+    let run = published("there", ("dep/there.h", there), (BOTH, ""), (new, ""), "real_id");
+    let control = report(&run.summary).get("judged_control").unwrap();
+    assert_eq!(get_u64(control, "judgments"), Some(1), "{control:?}");
 }
 
 /// Nothing is published, and one cause is at the directive in line 4 of `u.h`, for this reader.
@@ -162,15 +166,15 @@ fn left(
         .collect();
     assert_eq!(tried, forms, "{name}");
     // What a person files with the owner of the tool names them too.
-    let report = get_str(item, "report");
-    assert_eq!(report.is_some(), class == "spelling", "{name}: {item:?}");
-    let Some(report) = report else { return };
+    let filed = get_str(item, "report");
+    assert_eq!(filed.is_some(), class == "spelling", "{name}: {item:?}");
+    let Some(filed) = filed else { return };
     for (form, by, of) in &forms {
         let said = format!("\ntried: `{form}`, refuted by {} in ", by.join(", "));
-        let line = report.split_once(&said).unwrap_or_else(|| panic!("{name}: {report}")).1;
+        let line = filed.split_once(&said).unwrap_or_else(|| panic!("{name}: {filed}")).1;
         let line = line.lines().next().unwrap();
         let named: Vec<_> = line.split(", ").map(|r| r.rsplit('/').next().unwrap()).collect();
-        assert_eq!(named, *of, "{name}: {report}");
+        assert_eq!(named, *of, "{name}: {filed}");
     }
 }
 

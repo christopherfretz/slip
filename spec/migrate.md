@@ -824,6 +824,25 @@ written tier-0 nomination vetoes a different reader's retarget over the
 same text. A macro-spelled nomination or an unwritable sole reading takes
 the per-use fallback.
 
+**Where the readers of a directive disagree (WP-1045).** One header can be read
+by a unit that has a part of the nominee which stays and by one that has not, or
+its directive can name another namespace in each. The decision above then has no
+one text: it is `refuse_visibility`, `keep`, or a pair whose old name some reader
+does not declare. In the one judged pass that is no refusal. The directive gets
+forms, and the judge takes the first that every reader of the file accepts:
+
+1. the new name alone;
+2. the old name, and the new one in a second directive after it;
+3. what each reader's own records give.
+
+Where the plan has written a pair already, that pair is judged first, and if a
+reader refutes its old name and none its new one, the new name alone is next. The
+records name a directive by its namespace, so they differ for a reader that has
+another part of it. That holds no form back where nothing else is against the
+reader and its outcome digest is equal. If no form passes, nothing is published
+and one item at the name of the directive has the forms and who refused each.
+The rule is in `spec/landed/migrate/WP-1045.md`.
+
 For a single-component root, P0 may replace the pair with a new-only
 nomination when Kiln's projected lookup certifies that both the written and
 canonical old paths are absent at the directive. Kiln must also certify
