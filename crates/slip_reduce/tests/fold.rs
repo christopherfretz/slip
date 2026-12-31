@@ -4656,6 +4656,36 @@ fn wp1054_the_holders_are_the_keyless_units_or_else_what_stays() {
     assert_eq!(holders(vec![], vec![stays]), one(beside));
 }
 
+/// WP-1074, `spec/landed/migrate/WP-1074.md`: a using-directive is no unit without a key any
+/// more. A unit that truly has none still refuses its root, in the plan of the one pass as
+/// in the full fold. The cause is one that the extract writes for such a unit.
+#[test]
+fn wp1074_a_unit_that_has_no_key_still_refuses_its_root() {
+    let moves = d(1);
+    let unit = UnkeyedUnit {
+        lo: 44,
+        hi: 50,
+        name: "legacy::rf".to_owned(),
+        cause: "indeterminate: unaccounted key/cycle".to_owned(),
+    };
+    for physical_only in [false, true] {
+        let refused = |unkeyed: Vec<UnkeyedUnit>| {
+            let opening = opening_at(&["legacy"], 0, 18, 110, &[(20, 28, moves)], false);
+            let mut store = BTreeMap::new();
+            let blob = x_blob(&mut store, vec![NamespaceOpening { unkeyed, ..opening }]);
+            let items = vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))];
+            let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
+            (opts.physical_only, opts.judged_pins) = (physical_only, physical_only);
+            let out = fold(&VecShards { items }, &store, &blank_x(120), &mut opts).unwrap();
+            let refusals = &out.file_parts[b"/src/x.h".as_slice()].blocks[0].refusals;
+            refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect::<Vec<_>>()
+        };
+        let whole = (0, 111, BlockRefusalKind::UnkeyedUnit, vec![moves]);
+        assert_eq!(refused(vec![unit.clone()]), [whole], "{physical_only}");
+        assert_eq!(refused(vec![]), [], "{physical_only}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // WP-224 & 224r: designators, single-unit label/prefix ambiguity, `@<hex>` prefixes
 
