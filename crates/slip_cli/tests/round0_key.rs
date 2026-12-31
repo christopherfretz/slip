@@ -1907,3 +1907,133 @@ fn wp1031_a_changed_main_file_is_another_plan_and_maps_all() {
     let maps = maps(&store);
     assert_ne!(maps[0].0, maps[1].0, "another plan");
 }
+
+/// Makes `link` a symbolic link to `target`, whatever was there.
+fn relink(target: &str, link: &Path) {
+    let _ = fs::remove_file(link);
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// Four units, of which `a.cpp` reads `dep/<path>`. `dep/v1` and `dep/v2` each have a
+/// `cfg.h`, and what `a.cpp` declares depends on which of the two it reads.
+fn configured(tag: &str, path: &str) -> KeyTree {
+    let t = KeyTree::new(tag, &FOUR);
+    for (version, value) in [("v1", 0), ("v2", 1)] {
+        let dir = t.root.join("dep").join(version);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("cfg.h"), format!("#define HAVE_X {value}\n")).unwrap();
+    }
+    let text = "#if HAVE_X\nnamespace legacy { int only() { return 2; } }\n\
+        int u = legacy::only();\n#endif\n";
+    t.append("a.cpp", &format!("#include \"dep/{path}\"\n{text}"));
+    t
+}
+
+/// `link` in `dep` led to `first` and then leads to `second`, both unchanged. The unit
+/// that reads through it is mapped: beside another stale one, and alone.
+#[track_caller]
+fn a_retarget_maps_the_reader(tag: &str, path: &str, link: &str, first: &str, second: &str) {
+    for beside in [true, false] {
+        let t = configured(&format!("{tag}-{beside}"), path);
+        let link = t.root.join("dep").join(link);
+        relink(first, &link);
+        let store = t.store("store");
+        let (before, err) = t.run_to(&store, "acme");
+        assert_eq!(before.code, 0, "{err}");
+        relink(second, &link);
+        let mut mapped = vec!["a.cpp"];
+        if beside {
+            t.append("b.h", "namespace legacy { int added(); }\n");
+            mapped.push("b.cpp");
+        }
+        let (then, err) = t.maps_only(&store, "acme", &mapped);
+        assert_eq!(then.code, 0, "{err}");
+        assert!(then.patch().unwrap().contains("+int u = acme::only();"), "{then:?}");
+        let dep = t.root.join("dep");
+        let why = format!(
+            "{} now leads to {}, not to {}; {} of 4 units are mapped again\n",
+            dep.join(path).display(),
+            dep.join("v2/cfg.h").display(),
+            dep.join("v1/cfg.h").display(),
+            mapped.len()
+        );
+        assert!(err.contains(&why), "{err}");
+        // The new shard is of this survey.
+        t.maps_only(&store, "acme", &[]);
+    }
+}
+
+/// `spec/landed/migrate/WP-1031.md` §1: a link to a header leads to another file.
+#[test]
+fn wp1031_a_retargeted_header_link_maps_its_reader() {
+    a_retarget_maps_the_reader("file-link", "cfg.h", "cfg.h", "v1/cfg.h", "v2/cfg.h");
+}
+
+/// The same with a link to the directory of the header.
+#[test]
+fn wp1031_a_retargeted_directory_link_maps_its_reader() {
+    a_retarget_maps_the_reader("dir-link", "cur/cfg.h", "cur", "v1", "v2");
+}
+
+/// The control: a link that is written again and leads to the same file makes nothing
+/// stale, also if its text is another.
+#[test]
+fn wp1031_a_link_that_leads_to_the_same_file_maps_none() {
+    let t = configured("same-target", "cur/cfg.h");
+    let link = t.root.join("dep/cur");
+    relink("v2", &link);
+    let store = t.store("store");
+    t.run_to(&store, "acme");
+    for target in ["v2", "../dep/v2"] {
+        relink(target, &link);
+        let (_, err) = t.maps_only(&store, "acme", &[]);
+        assert!(!err.contains("mapped again"), "{err}");
+    }
+}
+
+/// The bytes of every file read are the same, and yet a map reads other files: a header
+/// becomes a link to its copy, a link leads to a hard link of its old target, and two
+/// headers become one file.
+#[test]
+fn wp1031_the_same_bytes_in_another_file_map_the_reader() {
+    let text = "#pragma once\nnamespace legacy { int same(); }\n";
+    type Change = fn(&Path);
+    let cases: [(&str, Change, &str); 3] = [
+        ("copy", |src| relink("two.h", &src.join("one.h")), "one.h now leads to"),
+        (
+            "hard-link",
+            |src| {
+                fs::hard_link(src.join("one.h"), src.join("three.h")).unwrap();
+                relink("three.h", &src.join("link.h"));
+            },
+            "link.h now leads to",
+        ),
+        (
+            "merged",
+            |src| {
+                fs::remove_file(src.join("two.h")).unwrap();
+                fs::hard_link(src.join("one.h"), src.join("two.h")).unwrap();
+            },
+            "two.h are one file now, and were two",
+        ),
+    ];
+    for (tag, change, why) in cases {
+        let t = KeyTree::new(&format!("same-bytes-{tag}"), &FOUR);
+        for header in ["one.h", "two.h"] {
+            fs::write(t.src.join(header), text).unwrap();
+        }
+        relink("one.h", &t.src.join("link.h"));
+        let reads = match tag {
+            "copy" => "#include \"src/one.h\"\n",
+            "hard-link" => "#include \"src/link.h\"\n",
+            _ => "#include \"src/one.h\"\n#include \"src/two.h\"\n",
+        };
+        t.append("a.h", reads);
+        let store = t.store("store");
+        let (first, err) = t.run_to(&store, "acme");
+        assert_eq!(first.code, 0, "{tag}: {err}");
+        change(&t.src);
+        let (_, err) = t.maps_only(&store, "acme", &["a.cpp"]);
+        assert!(err.contains(why), "{tag}: {err}");
+    }
+}

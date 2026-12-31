@@ -234,14 +234,6 @@ pub fn found_moved(
             show_path(&to.path)
         ));
     }
-    let mut class_of: Vec<Option<usize>> = vec![None; inputs.len()];
-    for (j, c) in found.classes.iter().enumerate() {
-        for &x in c {
-            if let Some(slot) = usize::try_from(x).ok().and_then(|x| class_of.get_mut(x)) {
-                *slot = Some(j);
-            }
-        }
-    }
     // Each input's identity at its recorded path (the subject as the map
     // phase read it, the outside now) and where the post parse reads it
     // (a subject input at its post counterpart; an outside input is the
@@ -258,48 +250,13 @@ pub fn found_moved(
             resolver.post_counterpart(&f.path).and_then(|at| identity(&at))
         });
     }
-    let mut first: Option<(usize, usize, bool)> = None;
-    let mut consider = |a: usize, b: usize, merged: bool| {
-        let (a, b) = (a.min(b), a.max(b));
-        if first.is_none_or(|(x, y, _)| (a, b) < (x, y)) {
-            first = Some((a, b, merged));
-        }
-    };
     // Every pair, in both: is the map shard what a map parse would give
     // now? And is the post tree as verified the post tree as delivered (a
     // delivery that copies bytes makes two files of one again)?
-    for ids in [&at_pre, &at_post] {
-        // One class then, two files now.
-        for c in &found.classes {
-            let c: Vec<usize> = c.iter().filter_map(|&x| usize::try_from(x).ok()).collect();
-            for (k, &a) in c.iter().enumerate() {
-                for &b in &c[k + 1..] {
-                    let (Some(Some(ia)), Some(Some(ib))) = (ids.get(a), ids.get(b)) else {
-                        continue;
-                    };
-                    if ia != ib {
-                        consider(a, b, false);
-                    }
-                }
-            }
-        }
-        // One file now, two then.
-        let mut now: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
-        for (i, id) in ids.iter().enumerate() {
-            if let Some(id) = id {
-                now.entry(*id).or_default().push(i);
-            }
-        }
-        for group in now.values() {
-            for (k, &a) in group.iter().enumerate() {
-                for &b in &group[k + 1..] {
-                    if class_of[a].is_none() || class_of[a] != class_of[b] {
-                        consider(a, b, true);
-                    }
-                }
-            }
-        }
-    }
+    let first = [&at_pre, &at_post]
+        .into_iter()
+        .filter_map(|ids| regrouped(&found.classes, ids))
+        .min_by_key(|&(a, b, _)| (a, b));
     first.map(|(a, b, merged)| {
         let (a, b) = (show_path(&inputs[a].path), show_path(&inputs[b].path));
         if merged {
@@ -310,6 +267,123 @@ pub fn found_moved(
             format!(
                 "pre-image: {a} and {b} were one file at the map phase, two now (run `slip parse` again)"
             )
+        }
+    })
+}
+
+/// The first pair `a < b` of inputs, by index, that is one file by `ids` and in no class
+/// of `classes` together (`true`: merged since), or in one class and two files by `ids`
+/// (`false`). An input without an identity is in no pair.
+fn regrouped(classes: &[Vec<u64>], ids: &[Option<(u64, u64)>]) -> Option<(usize, usize, bool)> {
+    let mut class_of: Vec<Option<usize>> = vec![None; ids.len()];
+    for (j, c) in classes.iter().enumerate() {
+        for &x in c {
+            if let Some(slot) = usize::try_from(x).ok().and_then(|x| class_of.get_mut(x)) {
+                *slot = Some(j);
+            }
+        }
+    }
+    let mut first: Option<(usize, usize, bool)> = None;
+    let mut consider = |a: usize, b: usize, merged: bool| {
+        let (a, b) = (a.min(b), a.max(b));
+        if first.is_none_or(|(x, y, _)| (a, b) < (x, y)) {
+            first = Some((a, b, merged));
+        }
+    };
+    // One class then, two files now.
+    for c in classes {
+        let c: Vec<usize> = c.iter().filter_map(|&x| usize::try_from(x).ok()).collect();
+        for (k, &a) in c.iter().enumerate() {
+            for &b in &c[k + 1..] {
+                let (Some(Some(ia)), Some(Some(ib))) = (ids.get(a), ids.get(b)) else {
+                    continue;
+                };
+                if ia != ib {
+                    consider(a, b, false);
+                }
+            }
+        }
+    }
+    // One file now, two then.
+    let mut now: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
+    for (i, id) in ids.iter().enumerate() {
+        if let Some(id) = id {
+            now.entry(*id).or_default().push(i);
+        }
+    }
+    for group in now.values() {
+        for (k, &a) in group.iter().enumerate() {
+            for &b in &group[k + 1..] {
+                if class_of[a].is_none() || class_of[a] != class_of[b] {
+                    consider(a, b, true);
+                }
+            }
+        }
+    }
+    first
+}
+
+/// Where paths lead and which file they are, each looked up once for all the shards of a
+/// run (rule R of `spec/migrate.md` §10.1).
+#[derive(Debug, Default)]
+pub struct Leads {
+    real: HashMap<Vec<u8>, Option<Vec<u8>>>,
+    ids: HashMap<Vec<u8>, Option<(u64, u64)>>,
+}
+
+impl Leads {
+    fn real(&mut self, path: &[u8]) -> Option<&[u8]> {
+        if !self.real.contains_key(path) {
+            let real = slip_spelling::real_path(Path::new(OsStr::from_bytes(path))).ok();
+            self.real.insert(path.to_vec(), real.map(|r| r.into_os_string().into_vec()));
+        }
+        self.real[path].as_deref()
+    }
+
+    fn identity(&mut self, path: &[u8]) -> Option<(u64, u64)> {
+        if let Some(id) = self.ids.get(path) {
+            return *id;
+        }
+        let id = identity(path);
+        self.ids.insert(path.to_vec(), id);
+        id
+    }
+}
+
+/// Why a map parse now might not read the files that `found` and `inputs` record
+/// (WP-1031), or `None`. It is guard N2 for the tree as the map phase reads it, so
+/// without a post tree, and stricter in two ways, since what it refuses is only mapped
+/// again:
+///
+/// - each input is still at its own real path, as O2 (ii) asks: a file replaced by a link
+///   to another with the same bytes is another file, which the lists may own otherwise;
+/// - each place leads to the path of its input. N2 also takes the same file under another
+///   name, but a link that now leads to a hard link of the input gives the map parse
+///   another path. So a unit that reads one file by two hard links is mapped each time.
+pub fn relocated(leads: &mut Leads, found: &Found, inputs: &[FileRef]) -> Option<String> {
+    let each = inputs.iter().map(|f| (&f.path, Some(f)));
+    let places = found
+        .places
+        .iter()
+        .map(|p| (&p.path, usize::try_from(p.input).ok().and_then(|i| inputs.get(i))));
+    for (path, to) in each.chain(places) {
+        let Some(to) = to else {
+            return Some(format!("the found place {} names no input", show_path(path)));
+        };
+        let now = leads.real(path);
+        if now != Some(to.path.as_slice()) {
+            let now = now.map_or_else(|| "no file".to_owned(), show_path);
+            let to = show_path(&to.path);
+            return Some(format!("{} now leads to {now}, not to {to}", show_path(path)));
+        }
+    }
+    let ids: Vec<_> = inputs.iter().map(|f| leads.identity(&f.path)).collect();
+    regrouped(&found.classes, &ids).map(|(a, b, merged)| {
+        let (a, b) = (show_path(&inputs[a].path), show_path(&inputs[b].path));
+        if merged {
+            format!("{a} and {b} are one file now, and were two")
+        } else {
+            format!("{a} and {b} are two files now, and were one")
         }
     })
 }
