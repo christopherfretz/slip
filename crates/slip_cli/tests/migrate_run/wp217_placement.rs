@@ -819,11 +819,12 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         );
     };
 
-    let run_case = |label: &str,
-                    requested: bool,
-                    only: Option<&str>,
-                    expect_code: i32,
-                    entries: Vec<(&Path, Vec<&str>)>| {
+    let run_by = |search: &[&str],
+                  label: &str,
+                  requested: bool,
+                  only: Option<&str>,
+                  expect_code: i32,
+                  entries: Vec<(&Path, Vec<&str>)>| {
         write_db(entries);
         let store = root.join(format!("{label}-store"));
         let summary = root.join(format!("{label}-summary.json"));
@@ -863,12 +864,15 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         if let Some(sub) = only {
             args.extend(os(&["--only", sub]));
         }
-        args.extend(one_pass(&COMPILED));
+        args.extend(one_pass(search));
         let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(code, expect_code, "{label}: {stdout}\n{stderr}");
         let doc = json::parse(&fs::read(&summary).unwrap()).unwrap();
         let patch_text = fs::read_to_string(&patch).unwrap_or_default();
         (stdout, stderr, doc, patch_text, vfs)
+    };
+    let run_case = |label: &str, requested, only, code, entries| {
+        run_by(&COMPILED, label, requested, only, code, entries)
     };
 
     let base_entries = || {
@@ -927,7 +931,8 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     // (c) Plus an unparsable `.cpp` entry: disabled, named as round0_failed.
     let mut entries_c = base_entries();
     entries_c.push((broken_cpp.as_path(), vec!["-std=c++20"]));
-    let (out_c, err_c, doc_c, _, _) = run_case("c-broken", true, None, 1, entries_c);
+    let (out_c, err_c, doc_c, _, _) =
+        run_by(&["--site-ladders"], "c-broken", true, None, 1, entries_c.clone());
     assert!(out_c.contains("assumptions=off(0 excluded, 0 unselected, 1 failed)"), "{out_c}");
     assert!(
         err_c.contains("placement assumptions requested but disabled")
@@ -942,6 +947,14 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     assert_eq!(disabled_c.len(), 1, "{disabled_c:?}");
     assert_eq!(get_str(&disabled_c[0], "kind"), Some("round0_failed"));
     assert!(get_str(&disabled_c[0], "path").unwrap().ends_with("broken.cpp"));
+
+    // A judged run lists that entry and plans without it (WP-1028): the assumptions are
+    // those of the others, and nothing is published.
+    let (out_l, err_l, doc_l, patch_l, _) = run_case("c-listed", true, None, 1, entries_c);
+    assert!(out_l.contains("assumptions=on"), "{out_l}");
+    assert!(!err_l.contains("placement assumptions requested but disabled"), "{err_l}");
+    assert_eq!(get_field(&doc_l, "units_not_parsed"), Some(&Value::Int(1)));
+    assert_eq!(patch_l, "");
 
     // (d) `--only` leaving an observer unselected: disabled, named as unselected, and
     // nothing is published (no whole verification).

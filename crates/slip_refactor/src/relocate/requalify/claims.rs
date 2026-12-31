@@ -98,7 +98,7 @@ use super::spell::{self, Ask, PostReason};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{
-    MigrateClaimBuilder, invocation_macro_site, invocation_range, tied_movers,
+    MigrateClaimBuilder, Wanted, invocation_macro_site, invocation_range, tied_movers,
 };
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
@@ -1921,17 +1921,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         builder,
         files,
     )?;
-    super::s2_linkage::check(
-        unit,
-        rule,
-        &mut world,
-        basis,
-        keys,
-        &mut file_cache,
-        files,
-        builder,
-        &mut counters,
-    )?;
+    // It only adds refusals, and asks for no placement.
+    if builder.wanted == Wanted::Claims {
+        super::s2_linkage::check(
+            unit,
+            rule,
+            &mut world,
+            basis,
+            keys,
+            &mut file_cache,
+            files,
+            builder,
+            &mut counters,
+        )?;
+    }
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }

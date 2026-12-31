@@ -1595,6 +1595,21 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
 }
 
+/// `spec/migrate.md` §2.2, the U3 decision (WP-1036).
+#[test]
+fn basis_ext_43_split_aliases_round_trip_and_guards() {
+    use slip_model::migrate::{BASIS_FILE_EXT_SPLIT_ALIASES, SplitAliases};
+    let split = SplitAliases(vec![3, 40]);
+    let row = split.into_row();
+    assert_eq!(row.kind, BASIS_FILE_EXT_SPLIT_ALIASES);
+    assert_eq!(SplitAliases::from_bytes(&row.payload).unwrap(), split);
+    for bad in [&[][..], &[5, 5], &[5, 3]] {
+        let row = SplitAliases(bad.to_vec()).into_row();
+        let error = SplitAliases::from_bytes(&row.payload).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{bad:?}");
+    }
+}
+
 #[test]
 fn basis_ext_24_alias_moves_round_trip_and_guards() {
     use slip_model::migrate::{AliasMove, AliasMoves};

@@ -71,29 +71,13 @@ fn ran(tag: &str, mode: &[&str], declarations: &str, result: &str, policy: &str)
 
 /// The causes for which the one pass refuses the program of [`ran`] and writes nothing.
 fn refused(tag: &str, declarations: &str, result: &str, policy: &str) -> Vec<String> {
-    refused_at(tag, "c++20", declarations, result, policy)
-}
-
-/// [`refused`] at `standard`.
-fn refused_at(
-    tag: &str,
-    standard: &str,
-    declarations: &str,
-    result: &str,
-    policy: &str,
-) -> Vec<String> {
     let source = format!("{declarations}\nint main() {{ return static_cast<int>({result}); }}\n");
     let policies = test_root(&format!("wp580-policy-{tag}"));
     let kept = policies.join("policy");
     fs::write(&kept, policy).unwrap();
     let options = ["--policy", kept.to_str().unwrap()];
-    refused_whole(&format!("wp580-{tag}"), standard, &[("a.cpp", &source)], &options, Some(4))
+    refused_whole(&format!("wp580-{tag}"), "c++20", &[("a.cpp", &source)], &options, Some(4))
 }
-
-/// The cause of a program with a namespace-scope `using enum` that moves: the outcome
-/// digest of its unit is unknown ("no key says whether `legacy::E` moves"). It has no
-/// place. The image with everything moved is right, so this is a known limit.
-const DIGEST: &str = "digest_unknown";
 
 /// [`ran`] at `standard`, with `dependency` as the text of the read-only
 /// `dep/dep.h`, which `declarations` can include.
@@ -500,18 +484,25 @@ fn wp580_limit_a_name_that_cannot_be_edited_is_refused() {
     }
 }
 
-/// Known limit (`using_enum_unkept`, `spec/migrate.md` §5.2): the text of a
-/// `using enum` that stays in the root, here with the `f` that the policy keeps, is in no
-/// kept list. The image with the enumeration moved is right, and the one pass ends
-/// `conflicts` ([`DIGEST`]).
+/// The declaration stays in the root, with the `f` that the policy keeps, and its
+/// enumeration moves (`spec/landed/migrate/WP-1037.md` §1). It names the enumeration where
+/// that is now, and `legacy::a` finds the enumerator through it as before. The text of such
+/// a declaration is in no kept list (`using_enum_unkept`, `spec/migrate.md` §5.2), so
+/// `slip verify` does not verify the image.
 #[test]
-fn wp580_limit_a_using_enum_that_stays_in_the_root_is_refused() {
+fn wp580_a_using_enum_that_stays_in_the_root_names_the_moved_enumeration() {
     let source = format!(
         "namespace legacy {{ enum class E {{ a = 4 }}; }}\n{APART}\
          namespace legacy {{ using enum E; int f() {{ return 0; }} }}"
     );
-    let causes = refused("kept", &source, "legacy::a) + legacy::f(", "stay legacy::f\n");
-    assert_eq!(causes, [DIGEST]);
+    let run = ran("kept", &[], &source, "legacy::a) + legacy::f(", "stay legacy::f\n");
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(get_str(&run.report, "verdict"), Some("not_verified"), "{:?}", run.report);
+    let moved = [
+        "namespace acme { enum class E { a = 4 }; }",
+        "namespace legacy { using enum ::acme::E; int f() { return 0; } }",
+    ];
+    assert_eq!(run.added(), moved);
 }
 
 /// Known limit, the two before it with a second function in the root. The enumeration is in
@@ -580,12 +571,10 @@ fn wp580_limit_a_refused_name_stops_the_other_translation_units() {
     }
 }
 
-/// Seven places of a `using enum`, at C++20 and C++23, each with a right image in which
-/// everything moves. The one pass publishes it for a declaration in a class or a function
-/// and for a using-declaration. At namespace scope it ends `conflicts` ([`DIGEST`]), used
-/// or not: a known limit.
+/// Six places of a `using enum`, and a using-declaration, at C++20 and C++23. Everything
+/// moves in each, at namespace scope too, used or not (`spec/landed/migrate/WP-1037.md` §1).
 #[test]
-fn wp580_a_using_enum_moves_but_at_namespace_scope() {
+fn wp580_a_using_enum_moves_in_each_place() {
     let scoped = "namespace legacy { enum class E { a = 4 }; }\n";
     let use_a = "int f() { return int(a); }";
     for (tag, before, declarations, result) in [
@@ -610,11 +599,6 @@ fn wp580_a_using_enum_moves_but_at_namespace_scope() {
         let source = format!("{before}namespace legacy {{ {declarations} }}");
         for standard in ["c++20", "c++23"] {
             let tag = format!("place-{tag}-{standard}");
-            if declarations.starts_with("using enum") || declarations.starts_with("enum class") {
-                let causes = refused_at(&tag, standard, &source, result, "");
-                assert_eq!(causes, [DIGEST], "{tag}");
-                continue;
-            }
             let run = ran_with(&tag, standard, &[], "", &source, result, "");
             assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
             wp343_verified(&tag, &run.report, &run.patch);
