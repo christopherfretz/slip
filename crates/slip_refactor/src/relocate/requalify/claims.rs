@@ -4691,6 +4691,7 @@ using namespace legacy::fs;
                 guard: Some(Guard { reason: Reason::Pasted, cause: "pasted" }),
                 also: vec!["use_unrecorded"],
                 notes: BTreeSet::new(),
+                joined: false,
             };
             let cases = [
                 ([landing(edit()), landing(edit())], Reason::Pasted),
@@ -4746,6 +4747,7 @@ using namespace legacy::fs;
                 guard: Some(Guard { reason: Reason::MacroBody, cause }),
                 also: also.to_vec(),
                 notes: BTreeSet::new(),
+                joined: false,
             };
             let combine = |landings: &[Landing], site: &SiteFates, stage, judged| {
                 let mut counters = BTreeMap::new();
