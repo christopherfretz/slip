@@ -429,7 +429,7 @@ whole file. The order of checks is:
 4. The format's invariants, the first violation in section and element
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
    (§8.2), then those of `verdict` (§8.3), then those of `binding`,
-   `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
+   `spellings`, `names`, `rule_use`, `existing_use`,
    `negatives`, `found`, `edits`, `ownership`, `token_use`, `watched_rows`,
    `insertions`, `facts`, `consulted`, `relaxed`, `owned_lists` and `pins` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
@@ -510,8 +510,8 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
 - `Shard` has, besides the fields of §8, `digests: Option<Digests>`
   (`slip_model::digests`), `verdict: Option<Verdict>`
   (`slip_model::verdict`), `edits: Option<Edits>` (`slip_model::edits`),
-  `binding: Option<Binding>`, `rule_use: Option<RuleUse>`,
-  `rebuilt_use: Option<RebuiltUse>` and `existing_use: Option<ExistingUse>`
+  `binding: Option<Binding>`, `rule_use: Option<RuleUse>`
+  and `existing_use: Option<ExistingUse>`
   (`slip_model::agreement`), `spellings: Option<Spellings>`
   (`slip_model::spellings`), `names: Option<Names>` (`slip_model::names`),
   `negatives: Option<Vec<Vec<u8>>>` (§8.6), `found: Option<Found>`
@@ -679,7 +679,7 @@ the same bytes.
 | 29 | — | — | retired (WP-220 fix round 2): `rule_use` with `kept` as a list of indices; no writer writes it |
 | 31 | found | no | `Found` (§8.8): each place where the map parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map` |
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
-| 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
+| 33 | — | — | retired: it was `rebuilt_use` (WP-118 to WP-1021) |
 | 34 | existing_use | no | `ExistingUse` (`verify.md` §9.1): indices into `Declared.existing` and `Declared.existing_local` that some entity matched (WP-144); phase `verify`, status `ok`, non-empty |
 | 35 | ownership | no | `list<digest>` (§8.9): the content ids of the observer's ownership list blobs, strictly ascending (WP-150); phase `verify`, status `ok` |
 | 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
@@ -706,7 +706,7 @@ the same bytes.
 | 60 | free_in | no | `FreeIn` (`edits.md` §9.5; WP-943): `{ declared: list<uv> (strictly ascending indices in the request's `free_in`), taken: bool }`: which namespaces of a rename's `free_in` this observer declares, and whether the new name is taken there or by a macro; phase `map`, only with `edits` (32) of a run that did not fail, present exactly when the request has the list. Critical: a reader that predates it refuses the shard |
 | 61 | spelling_answers | no | `SpellingAnswers` (§8.17; WP-985): for each name that the image refutes, which spellings the front end says reach the wanted declaration there; phase `verify`, status `ok` or `diagnosed`, only in a migration that asks. With the range that they replace if it uses them (WP-987). Critical: a reader that predates it refuses the shard |
 | 62 | line_edits | no | `list<{ edits: Edits, free_in: opt<FreeIn>, uncovered: list<Uncovered> }>` (`spec/landed/edits/WP-1005.md`): the second and each later rename of a batch, in the request's order; the first one's are sections 32, 60 and 70; not empty; only with section 32, phase `map` and status `ok`; each `edits` without insertions and with section 32's `transform` |
-| 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
+| 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
 | 67 | blame | no | `Blame` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3 "Why an attempt is unproven", §4 step 5 "Blame", §7.1): `{ names: list<str>, fields: list<{ finding: uv, name: uv }>, reasons: list<{ finding: uv, name: uv }>, classes: list<{ class: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `fields` or `reasons`; `fields` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is determinate (not `indeterminate` or `derived_indeterminate`) with a key, its `name` an index of `names`; `reasons` the same, each finding `derived_changed`; `classes` not empty, strictly ascending by `class`, each `class` 1 to 4096 bytes and `keys` not 0; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
@@ -756,7 +756,7 @@ took section 39 for `token_homes`; WP-477 took section 52 for
 `pending_sites`; WP-799 took section 56 for `differing_rows`; WP-713 took section 57 for `symbols`; WP-953 took section 59 for `outcome_digest`; WP-943 took section 60 for `free_in`; WP-985 took section 61 for `spelling_answers`; WP-1005 took section 62 for `line_edits`; section 64 (ignorable,
 `>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame`, 68 `one_sided_derived`, 69 `attempt_blame` (WP-493), 70 `uncovered` (WP-947), 71 `fresh_name` (WP-948) and 72 `fresh_names` (WP-1005)).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
-package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
+package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118 (retired by WP-1021),
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2, 54 since WP-713, 58 since WP-891),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
@@ -785,16 +785,16 @@ cross-section presence semantics such as WP-112's required `names`), and
 shard of the old `digests` payload is already refused by retired id 19).
 An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending`, `cmdline_skipped`, `differing_rows`, `outcome_digest` or `spelling_answers` section in a shard of phase
+`existing_use`, `ownership`, `token_use`, `token_homes`, `relaxed`, `ownership_pending`, `cmdline_skipped`, `differing_rows`, `outcome_digest` or `spelling_answers` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
-So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
+So are `edits`, `surplus`, `rule_use`, `spellings`, `existing_use`,
 `ownership`, `token_use`, `token_homes`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins`, `cmdline_skipped`, `pending_sites` and `differing_rows` in a shard whose status is not `ok`,
 `facts` and `spelling_answers` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` and `outcome_digest` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
 `verify.md` §9.1, §9.3 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3, §6.2 and §8.2, checked after those of §8.1 to
-§8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
+§8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `token_homes` (39, §8.14),
 `watched_rows` (37, §8.10), `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
@@ -805,7 +805,7 @@ byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 46, 47, 48, 49, 50, 52, 54 and 56 (the sections of `formats/shard.rs` above 26; retired 29, 42 and 45 are not), and a version-1 shard, which predates `names`, is
+have 27, 28, 31, 32, 34, 35, 36, 37, 38, 40, 41, 43, 44, 46, 47, 48, 49, 50, 52, 54 and 56 (the sections of `formats/shard.rs` above 26; retired 29, 33, 42 and 45 are not), and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (48) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -813,7 +813,7 @@ is: a shard with `digests` and without `names` is `Malformed` at the
 first byte of the `digests` payload, JSON path `sections.names` (a pre
 shard of an older build fails closed, not as "no note"); its own rows
 (§8.7) are checked after those of `spellings`, before `rule_use`'s and
-`negatives`'s. Those of `rebuilt_use` (33, `verify.md` §9.1) and
+`negatives`'s. Those of
 `existing_use` (34, `verify.md` §9.1: `existing` strictly ascending,
 `local` strictly ascending, non-empty, phase `verify`, status `ok`, at
 `sections.existing_use` / `.existing[i]` / `.local[i]`) are checked after
@@ -1403,7 +1403,10 @@ NameNote  := key: digest, file: bytes, name: str
 key with several units that have one `H("slip.names.key.v1", count,
 digests)` in the units' order. A note is a key whose names digest differs
 between the pre shard and the post-image (`verify.md` §4.4), with the
-file and name of the post-image's first unit of the key that has one.
+file and name of the post-image's first unit of the key that has one. The
+key says which unit it is and the name is for people, so the writer cuts a
+name that is longer than 4096 bytes to at most that, at a character
+boundary (WP-1027). Two notes may then have one name.
 JSON: `{"units": [{"key", "names"}], "notes": [{"key", "file", "name"}]}`
 (digests as hex, `file` as `bytes` in §2's JSON form).
 
@@ -2203,7 +2206,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
 - The shard's optional sections appear in ascending id order after
   `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
   `"binding"`, `"spellings"`, `"names"`, `"negatives"`,
-  `"found"`, `"edits"`, `"rebuilt_use"`, `"existing_use"`, `"ownership"`,
+  `"found"`, `"edits"`, `"existing_use"`, `"ownership"`,
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"by_outcome"` (49), `"incomplete"` (50),

@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 row 31 (inclusion-chain-left with a generated header): gen.h is unedited, declares legacy::f(int), and this observer includes it only through read-only dep.h. With gen.h read-only by its own path f is the dependency's own and is counted for nothing; with every file owned it is left in legacy, direct (spec/verify.md §9.2). With gen.h owned beside read-only dep.h: inclusion-chain-left.

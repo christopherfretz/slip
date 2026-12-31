@@ -373,11 +373,7 @@ namespace b { using a::f; int u() { return f(1) + c::f(2); } }
         let mut opts = ParseOptions::default();
         opts.written = true;
         opts.pp_record = true;
-        let ownership = Ownership {
-            owned: vec![root.as_bytes().to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        };
+        let ownership = Ownership { owned: vec![root.as_bytes().to_vec()], readonly: Vec::new() };
         let request = Rename {
             target: vec![b"a".to_vec(), b"f".to_vec()],
             kind: TargetKind::Function,

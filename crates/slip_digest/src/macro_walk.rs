@@ -135,7 +135,7 @@ pub(crate) struct WalkResult {
 
 /// What the walk is told of the translation unit's files and instances.
 pub(crate) struct Classes<'a> {
-    /// Whether a file is not read-only by its own path (owned or rebuilt).
+    /// Whether a file is not read-only by its own path.
     pub file_nonro: &'a mut dyn FnMut(FileId) -> bool,
     /// Whether row `i`'s instance is in a read-only context (a read-only
     /// file, an instance whose site is on a read-only chain, or a

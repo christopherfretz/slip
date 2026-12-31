@@ -24,8 +24,7 @@ fn run(tag: &str, files: &[(&str, &str)]) -> (Given, Value) {
     let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
     let tag = format!("wp569-limits-{tag}");
-    let (patch, report, summary) =
-        wp343_run_image(&tag, &all, &tus, false, None, &LADDERS, &|_, _| ());
+    let (patch, report, summary) = wp343_run_image(&tag, &all, &tus, false, &LADDERS, &|_, _| ());
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
@@ -226,7 +225,7 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide_are_refused() {
         let guide = format!("{class} template <class T> Dg(T *, Arg<{lambda}>) -> Dg<T>;");
         let root = test_root(&format!("wp569-limits-{tag}"));
         let files = [("a.cpp", &*source(argument, &guide)), OTHER, ("dep/dep.h", DEP)];
-        let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "b.cpp"], None, &[]);
+        let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "b.cpp"], &[]);
         assert_eq!(code, 1, "{tag}: {said}");
         let error = "unit_unknown: ownership_unkeyed: made entity legacy::<deduction guide for Dg>";
         assert!(said.contains(error), "{tag}: {said}");

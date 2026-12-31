@@ -116,9 +116,6 @@ pub struct EntityInfo {
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
     pub ever_owned: bool,
-    /// True if any observer/file saw this entity declared in a root opening
-    /// written in a `--rebuilt` file (OWN-G3, `S1g` while derived edits are unwired).
-    pub ever_rebuilt_opening: bool,
     /// True if any observer/file saw this entity as its own namespace-scope unit
     /// (`OwnershipEntry::is_unit`; WP-175 fix round 7, SF-G2).
     pub ever_unit: bool,
@@ -203,21 +200,6 @@ pub trait FoldRule {
 // ---------------------------------------------------------------------------
 // Options, errors and output
 
-/// Whether derived edits for `--rebuilt` files are wired (`docs/design/notes/195ka-h-at-fold-names-macros.md` §5, OWN-G3).
-///
-/// Intentionally has no `Default`: every caller of [`FoldOptions::new`] chooses
-/// explicitly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Derived {
-    /// Derived edits (M4-G1) are not wired: a unit with a declaration that is a
-    /// member of a root opening written in a `--rebuilt` file stays with
-    /// [`StayReason::S1gGenerated`].
-    Unwired,
-    /// Derived edits are wired: rebuilt root openings are planned and no `S1g`
-    /// hold is applied.
-    Wired,
-}
-
 /// Whether the plan writes wraps around stayer runs (design 195-Ka §2.2, rule H-F).
 ///
 /// There is no default: every caller says which. Production passes [`Wraps::Wired`]
@@ -267,10 +249,8 @@ pub struct FoldOptions {
     /// Whether stayer runs are wrapped (rule H-F, `spec/migrate.md` §4.4; WP-252). No
     /// default: production passes [`Wraps::Wired`].
     pub wraps: Wraps,
-    /// Whether derived edits for `--rebuilt` files are wired (OWN-G3, no default).
-    pub derived: Derived,
     /// OWN-G2: when `false` (the default), a file covered by none of `ownership`'s
-    /// three lists (`owned`, `readonly`, `rebuilt`) that declares an entity under
+    /// lists (`owned`, `readonly`) that declares an entity under
     /// `--from` fails the fold with [`FoldError::UnlistedDeclaringFiles`]. Setting
     /// `true` (`--unlisted-readonly`) restores the old read-only default and records
     /// those files in [`FoldOutput::unlisted_root_files`].
@@ -301,7 +281,6 @@ impl fmt::Debug for FoldOptions {
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
             .field("wraps", &self.wraps)
-            .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
             .field("closed_world", &self.closed_world)
             .field("list_plan_gaps", &self.list_plan_gaps)
@@ -310,11 +289,11 @@ impl fmt::Debug for FoldOptions {
 }
 
 impl FoldOptions {
-    /// Creates options for the run's `rule`, `ownership`, `wraps` mode and `derived` mode,
+    /// Creates options for the run's `rule`, `ownership` and `wraps` mode,
     /// with no policy, no pins or frozen observers, strict unlisted-file checking
     /// (`unlisted_readonly: false`)
     /// and the default built-in rules ([`S4Adl`], [`U1Directives`], [`U3Aliases`]).
-    pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
+    pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps) -> Self {
         FoldOptions {
             physical_only: false,
             judged_pins: false,
@@ -332,7 +311,6 @@ impl FoldOptions {
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,
-            derived,
             unlisted_readonly: false,
             closed_world: false,
             list_plan_gaps: false,
@@ -481,8 +459,8 @@ pub enum FoldError {
     /// a namespace opening and no `ReadingFact` (`observer` `None`). A missing row would
     /// read as "did not read the file", so the fold fails closed.
     MissingReading { observer: Option<Digest>, file: Vec<u8>, why: &'static str },
-    /// WP-254 (OWN-G2, `spec/migrate.md` §10): one or more files covered by none
-    /// of `--owned`, `--readonly` or `--rebuilt` declared an entity under `--from`
+    /// WP-254 (OWN-G2, `spec/migrate.md` §10): one or more files covered by neither
+    /// `--owned` nor `--readonly` declared an entity under `--from`
     /// while `FoldOptions::unlisted_readonly` is `false`. Lists the canonical
     /// paths of every such file, sorted ascending.
     UnlistedDeclaringFiles { files: Vec<Vec<u8>> },
@@ -627,9 +605,9 @@ impl fmt::Display for FoldError {
                 let list: Vec<_> = files.iter().map(|p| String::from_utf8_lossy(p)).collect();
                 write!(
                     f,
-                    "fold: unlisted_declaring_file: {} not in --owned, --readonly or --rebuilt \
-                     declares an entity under `--from` (list under --owned, --readonly or \
-                     --rebuilt, or pass --unlisted-readonly)",
+                    "fold: unlisted_declaring_file: {} not in --owned or --readonly \
+                     declares an entity under `--from` (list under --owned or --readonly, \
+                     or pass --unlisted-readonly)",
                     list.join(", ")
                 )
             }
@@ -669,7 +647,7 @@ pub struct StayWhy {
     pub name: String,
     /// The entry's first (lowest) reason.
     pub rule: Option<StayReason>,
-    /// The arm: `dependency` (S1); `rebuilt_opening` (S1g); `declared_only` (S2, a
+    /// The arm: `dependency` (S1); `unwritable_opening` (S1g); `declared_only` (S2, a
     /// namespace-scope unit); `member[virtual=…,used=…,incomplete=…]` (S2, the class
     /// held by its declared-only members, counted by the first arm that holds each:
     /// virtual, used by some observer, or counted as used by an observer whose use
@@ -813,8 +791,8 @@ pub struct FoldOutput {
     /// (`spec/migrate.md` §10); whoever applies an accepted round can raise the error from
     /// them (SF-1).
     pub provisional_collisions: Vec<ContentKeyCollision>,
-    /// WP-254 (OWN-G2): canonical paths of files covered by none of `--owned`,
-    /// `--readonly` or `--rebuilt` that declared an entity under `--from`,
+    /// WP-254 (OWN-G2): canonical paths of files covered by neither `--owned`
+    /// nor `--readonly` that declared an entity under `--from`,
     /// sorted ascending (non-empty only when `FoldOptions::unlisted_readonly` is
     /// `true`; otherwise [`fold`] returns [`FoldError::UnlistedDeclaringFiles`]).
     pub unlisted_root_files: Vec<Vec<u8>>,
@@ -824,7 +802,7 @@ pub struct FoldOutput {
     /// `m4.fold.macro_name`; WP-252: `m4.fold.stay_not_honoured` (root openings refused
     /// by rule H-F) and `m4.fold.mixed_roots` (root openings whose disposition is
     /// `Mixed`; under `Wraps::Unwired` the two are equal); WP-254:
-    /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
+    /// `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
     /// and `m4.fold.stayers` (owned units under `--from` the stay set does not, resp. does,
     /// hold).
     pub counters: Vec<Counter>,
@@ -1354,8 +1332,8 @@ fn fold_from_summary(
     let mut shared_text = BTreeSet::new();
     let mut macro_opening_facts = macro_openings::Facts::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
-    // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
-    // `--rebuilt` that carry an ownership row declaring an entity under `--from`.
+    // WP-254 (OWN-G2): canonical paths of files in neither `--owned` nor
+    // `--readonly` that carry an ownership row declaring an entity under `--from`.
     let mut unlisted_root_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut blob_decodes: u64 = 0;
     let mut row_visits: u64 = 0;
@@ -1463,7 +1441,6 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
-                                cur.ever_rebuilt_opening |= ent.rebuilt_opening;
                                 cur.ever_unit |= ent.is_unit;
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
@@ -1500,7 +1477,6 @@ fn fold_from_summary(
                                     designator: ent.designator,
                                     ever_dependency: ent.dependency,
                                     ever_owned: !ent.dependency,
-                                    ever_rebuilt_opening: ent.rebuilt_opening,
                                     ever_unit: ent.is_unit,
                                     units: ent.unit.into_iter().collect(),
                                 }
@@ -1524,7 +1500,6 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
-                                cur.ever_rebuilt_opening |= ent.rebuilt_opening;
                                 cur.ever_unit |= ent.is_unit;
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
@@ -1561,7 +1536,6 @@ fn fold_from_summary(
                                     designator: ent.designator,
                                     ever_dependency: ent.dependency,
                                     ever_owned: !ent.dependency,
-                                    ever_rebuilt_opening: ent.rebuilt_opening,
                                     ever_unit: ent.is_unit,
                                     units: ent.unit.into_iter().collect(),
                                 }
@@ -2033,7 +2007,7 @@ fn fold_from_summary(
     drop(blob_doms);
     drop(incomplete_blob_ids);
 
-    // WP-254 (OWN-G2): a file in none of `--owned`, `--readonly` or `--rebuilt` that
+    // WP-254 (OWN-G2): a file in neither `--owned` nor `--readonly` that
     // declares an entity under `--from` is an input error naming every such file,
     // unless `--unlisted-readonly` (`options.unlisted_readonly`) restores the old
     // read-only default.
@@ -2091,12 +2065,8 @@ fn fold_from_summary(
         let locals =
             local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
         let all = entities.iter().map(|(key, info)| (*key, info)).chain(locals);
-        // An opening of a rebuilt file has no members fact, and is held by S1g.
         let unknown = all.filter(|(key, info)| {
-            info.ever_owned
-                && info.ever_unit
-                && !info.ever_rebuilt_opening
-                && !all_member_units.contains(key)
+            info.ever_owned && info.ever_unit && !all_member_units.contains(key)
         });
         unplaced.extend(unknown.map(|(key, _)| key));
     }
@@ -2116,9 +2086,7 @@ fn fold_from_summary(
                 if !info.ever_unit {
                     return false;
                 }
-                if (info.ever_dependency && !info.ever_owned)
-                    || (options.derived == Derived::Unwired && info.ever_rebuilt_opening)
-                {
+                if info.ever_dependency && !info.ever_owned {
                     return true;
                 }
                 all_member_units.contains(k)
@@ -2184,59 +2152,8 @@ fn fold_from_summary(
                 .insert(StayReason::S1Dependency);
         }
     }
-    // S1g (WP-254, OWN-G3): while derived edits are unwired, any unit with a declaration
-    // that is a member of a root opening written in a `--rebuilt` file stays, fixed in
-    // every observer like S1 (never overridden by policy `moves`). A non-unit member
-    // (`!info.ever_unit`, such as a class method `KS::m()`) is never itself a stay-set
-    // unit; its enclosing namespace-scope unit(s) in `info.units` stay instead (N2).
-    let mut generated_held: u64 = 0;
-    if options.derived == Derived::Unwired {
-        for (key, info) in &entities {
-            if !info.ever_rebuilt_opening {
-                continue;
-            }
-            if info.ever_unit {
-                if stay_set.entry(*key).or_default().insert(StayReason::S1gGenerated) {
-                    generated_held += 1;
-                }
-            } else {
-                for &u in &info.units {
-                    if stay_set.entry(u).or_default().insert(StayReason::S1gGenerated) {
-                        generated_held += 1;
-                    }
-                }
-            }
-        }
-        for ((raw_key, file), info) in &local_entities {
-            if !info.ever_rebuilt_opening {
-                continue;
-            }
-            if info.ever_unit {
-                if stay_set
-                    .entry(local_unit_key(raw_key, file))
-                    .or_default()
-                    .insert(StayReason::S1gGenerated)
-                {
-                    generated_held += 1;
-                }
-            } else {
-                for &u in &info.units {
-                    if stay_set.entry(u).or_default().insert(StayReason::S1gGenerated) {
-                        generated_held += 1;
-                    }
-                }
-            }
-        }
-    }
-    for (key, reasons) in &stay_set {
-        for (r, arm) in [
-            (StayReason::S1Dependency, "dependency"),
-            (StayReason::S1gGenerated, "rebuilt_opening"),
-        ] {
-            if reasons.contains(&r) {
-                prov.entry((*key, r)).or_insert_with(|| Prov::arm(arm));
-            }
-        }
+    for key in stay_set.keys() {
+        prov.entry((*key, StayReason::S1Dependency)).or_insert_with(|| Prov::arm("dependency"));
     }
     // S2 joins the ODR-use and definition evidence across observers.
     let t2_entities = odr_used
@@ -2356,8 +2273,8 @@ fn fold_from_summary(
             &entities,
             &all_lookup_holds,
         ) {
-            stay_set.entry(key).or_default().insert(StayReason::S1gGenerated);
-            prov.entry((key, StayReason::S1gGenerated))
+            stay_set.entry(key).or_default().insert(StayReason::S1gUnwritable);
+            prov.entry((key, StayReason::S1gUnwritable))
                 .or_insert(Prov { at: Some(at), ..Prov::arm("unwritable_opening") });
         }
         table.name_locals(local_entities.iter().map(|((raw, file), info)| {
@@ -2550,15 +2467,7 @@ fn fold_from_summary(
     if !options.physical_only {
         check_holds(&all_lookup_holds, &|k| stay_set.contains_key(k))?;
     }
-    // The units check below takes such an entity through its units (including enclosing
-    // namespace-scope units held by S1g in a rebuilt root opening).
-    let is_held_rebuilt_unit = |k: &Digest| {
-        options.derived == Derived::Unwired
-            && entities
-                .get(k)
-                .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
-                .is_some_and(|i| i.ever_rebuilt_opening && i.ever_unit)
-    };
+    // The units check below takes such an entity through its units.
     let units_known = |k: &Digest| {
         let info = entities
             .get(k)
@@ -2566,7 +2475,7 @@ fn fold_from_summary(
         info.is_some_and(|i| {
             !i.ever_unit
                 && !i.units.is_empty()
-                && i.units.iter().all(|u| all_member_units.contains(u) || is_held_rebuilt_unit(u))
+                && i.units.iter().all(|u| all_member_units.contains(u))
         })
     };
 
@@ -2586,20 +2495,12 @@ fn fold_from_summary(
             entities.get(key).or_else(|| local_pair.and_then(|lp| local_entities.get(lp)));
         let dep_in_every_observer =
             entity_info.is_some_and(|info| info.ever_dependency && !info.ever_owned);
-        // N2: the `held_in_rebuilt_opening` bypass of WA3 is for real namespace-scope
-        // units (`info.ever_unit`, `is_held_rebuilt_unit`).
-        let held_in_rebuilt_opening = is_held_rebuilt_unit(key);
         if unplaced.contains(key) {
             // WP-992: listed. The kept export names only what a members fact holds.
         } else if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
-            // fail-closed error (`unit_unknown`), never a silent move. Units held by S1g
-            // in an unedited `--rebuilt` root opening have no owned `MembersFact` row
-            // (rebuilt files are not in `MembersFact`), and MUST still be exported into
-            // `kept` / `local_kept` so `slip verify` treats them as kept stayers and
-            // guard RB stays quiet.
-            let unknown =
-                !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening;
+            // fail-closed error (`unit_unknown`), never a silent move.
+            let unknown = !all_member_units.contains(key) && !units_known(key);
             if unknown && options.list_plan_gaps {
                 unplaced.insert(*key);
                 entries_map.insert(*key, reasons_list);
@@ -2612,7 +2513,7 @@ fn fold_from_summary(
                 });
             }
             // Design 254r §3.2 (class C): the claimant decides nothing about a key. Every
-            // owned stayer is exported, a rebuilt root's as an owned block's; what a
+            // owned stayer is exported; what a
             // non-unit key means is `cover()`'s answer and verify's (verify §9.2).
             if let Some((raw_key, file)) = local_pair {
                 local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
@@ -3828,7 +3729,6 @@ fn fold_from_summary(
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
             Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
-            Counter { name: "m4.fold.generated_held".to_owned(), value: generated_held },
             Counter {
                 name: "m4.fold.unlisted_root_files".to_owned(),
                 value: unlisted_root_files_count,

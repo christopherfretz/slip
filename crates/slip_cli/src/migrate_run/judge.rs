@@ -1492,11 +1492,11 @@ pub(super) mod tests {
     #[test]
     fn wp438_only_defers_a_sibling_while_another_pass_remains() {
         let site = |lo| Site {
-            file: slip_model::FileRef {
+            file: Arc::new(slip_model::FileRef {
                 path: b"/case.cpp".to_vec(),
                 size: 20,
                 content: Digest([1; 32]),
-            },
+            }),
             lo,
             hi: lo + 1,
         };

@@ -1352,7 +1352,7 @@ fn wp336_refused(name: &str, source: &str, policy: &str) -> Vec<String> {
     let policy = root.join("src/policy");
     let paths = ["--rounds-dir", rounds.to_str().unwrap(), "--policy", policy.to_str().unwrap()];
     let options = [&ONE_PASS[..], &paths].concat();
-    causes_of(&root, &wp343_migrate(&root, "c++20", &files, &["value.cpp"], None, &options))
+    causes_of(&root, &wp343_migrate(&root, "c++20", &files, &["value.cpp"], &options))
 }
 
 /// The destructor name `~Alias` is a typedef in the moved namespace; only the
@@ -2266,6 +2266,8 @@ mod wp584_readers;
 #[path = "migrate_run/wp603_proposals.rs"]
 mod wp603_proposals;
 
+#[path = "migrate_run/generated_files.rs"]
+mod generated_files;
 #[path = "migrate_run/skipped_includes.rs"]
 mod skipped_includes;
 #[path = "migrate_run/wp438_diagnostics.rs"]
@@ -2313,7 +2315,7 @@ fn wp343_run_edited(
     tus: &[&str],
     every_edited: bool,
 ) -> (String, Value, Value) {
-    wp343_run_rebuilt(tag, files, tus, every_edited, None)
+    wp343_run_image(tag, files, tus, every_edited, &[], &|_, _| ())
 }
 
 /// Clang accepts each of `tus` on the image `vfs` overlays on `src`.
@@ -2347,32 +2349,18 @@ fn wp343_compile_image_standard(
     }
 }
 
-/// [`wp343_run_edited`], with `rebuilt` (a subdirectory of the sources) passed to
-/// `migrate run` as `--rebuilt` (WP-379): the build writes its files, so no edit
-/// may touch them.
-fn wp343_run_rebuilt(
-    tag: &str,
-    files: &[(&str, &str)],
-    tus: &[&str],
-    every_edited: bool,
-    rebuilt: Option<&str>,
-) -> (String, Value, Value) {
-    wp343_run_image(tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
-}
-
-/// [`wp343_run_rebuilt`] with further `migrate run` options, and `on_image`
+/// [`wp343_run_edited`] with further `migrate run` options, and `on_image`
 /// called with the sources and the overlay of the compiled post image.
 fn wp343_run_image(
     tag: &str,
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
     options: &[&str],
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
-    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, "c++20", on_image)
+    wp343_run_in(&root, tag, files, tus, every_edited, options, "c++20", on_image)
 }
 
 /// Keep the migrate store available to tests that inspect the map decisions.
@@ -2382,9 +2370,8 @@ fn wp343_run_at(
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
-    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], "c++20", &|_, _| ())
+    wp343_run_in(root, tag, files, tus, every_edited, &[], "c++20", &|_, _| ())
 }
 
 /// The body of [`wp343_run_image`] and [`wp343_run_at`]: the run in `root`, with
@@ -2396,12 +2383,11 @@ fn wp343_run_in(
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
     options: &[&str],
     standard: &str,
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
-    wp343_run_standard(root, tag, standard, files, tus, every_edited, rebuilt, options, on_image)
+    wp343_run_standard(root, tag, standard, files, tus, every_edited, options, on_image)
 }
 
 /// The sources, the units and `migrate run` of [`wp343_run_standard`]: the exit
@@ -2411,15 +2397,11 @@ fn wp343_migrate(
     standard: &str,
     files: &[(&str, &str)],
     tus: &[&str],
-    rebuilt: Option<&str>,
     options: &[&str],
 ) -> (i32, String) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
-    if let Some(r) = rebuilt {
-        fs::create_dir_all(src.join(r)).unwrap();
-    }
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
@@ -2438,9 +2420,6 @@ fn wp343_migrate(
     ] {
         args.extend([flag.into(), path.into()]);
     }
-    if let Some(r) = rebuilt {
-        args.extend([OsString::from("--rebuilt"), src.join(r).into()]);
-    }
     args.extend(one_pass(options));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     (code, format!("{out}\n{err}"))
@@ -2451,7 +2430,7 @@ fn wp343_refused(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> Vec<String>
     let root = test_root(&format!("wp343-{tag}"));
     let rounds = root.join("rounds");
     let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
-    let ended = wp343_migrate(&root, "c++20", files, tus, None, &options);
+    let ended = wp343_migrate(&root, "c++20", files, tus, &options);
     causes_of(&root, &ended)
 }
 
@@ -2493,11 +2472,10 @@ fn wp343_run_standard(
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
-    rebuilt: Option<&str>,
     options: &[&str],
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
-    let (code, said) = wp343_migrate(root, standard, files, tus, rebuilt, options);
+    let (code, said) = wp343_migrate(root, standard, files, tus, options);
     assert_eq!(code, 0, "{tag}: migrate run: {said}");
     let src = root.join("src");
     let dep = src.join("dep");
@@ -2884,9 +2862,6 @@ mod wp366_tier1_gstr;
 
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
-
-#[path = "migrate_run/wp379_rebuilt_pair.rs"]
-mod wp379_rebuilt_pair;
 
 #[path = "migrate_run/wp382_macro_line.rs"]
 mod wp382_macro_line;
@@ -3555,6 +3530,8 @@ mod included_unnamed_units;
 mod item_symbols;
 #[path = "migrate_run/list_equal_rows.rs"]
 mod list_equal_rows;
+#[path = "migrate_run/long_note_name.rs"]
+mod long_note_name;
 #[path = "migrate_run/look_past.rs"]
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]

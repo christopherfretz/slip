@@ -11,6 +11,7 @@
 //! first part clang 19 has none after the move, because it still picks the
 //! constrained constructor's guide and rejects them; `three-classes` it rejects
 //! as written too.
+use super::lost_calls::one_pass_refuses;
 use super::trait_builtin_constrained::{assert_gcc13_exits, run_and_check_value};
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
@@ -380,18 +381,19 @@ fn earlier(shape: &str, uses: &str) -> (String, String) {
 const BOTH: [Option<i32>; 2] = [Some(7), Some(50)];
 const ORDER: &str = "the initialisers run in another order";
 
-/// The judged engine and the site ladders publish none of the six. With
-/// `START` verify has nothing but undecided rows, so the comparison of the
+/// The judged engine, the site ladders and the one pass publish none of the six.
+/// With `START` verify has nothing but undecided rows, so the comparison of the
 /// compiled code decides (WP-799), and the initialisers run in another order.
+/// The one pass asks no compiler: the outcome digest of these three is unknown.
 #[test]
 fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
-    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         for (programs, ladders, starts) in
             [(START, "reader_not_accepted", true), (KEPT, "base_verified", false)]
         {
             for (name, shape, uses) in programs {
                 let (header, owned) = earlier(shape, uses);
+                let back_out = back_out::back_out();
                 for (mode, options, stop) in
                     [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, ladders)]
                 {
@@ -408,6 +410,16 @@ fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
                         assert_eq!(refused.iter().any(order), starts, "{tag}: {refused:?}");
                         assert_eq!(refused.iter().any(changed), !starts, "{tag}: {refused:?}");
                     }
+                }
+                drop(back_out);
+                let tag = format!("guide-rows-earlier-{name}-one-pass-{standard}");
+                let main = format!("#include \"dep/shape.h\"\n{owned}");
+                let causes = one_pass_refuses(&tag, standard, &main, ("dep/shape.h", &header));
+                if starts {
+                    assert_eq!(causes, ["digest_unknown"], "{tag}");
+                } else {
+                    let changed = |cause: &String| cause.starts_with("DerivedChanged ");
+                    assert!(causes.iter().any(changed), "{tag}: {causes:?}");
                 }
             }
         }

@@ -41,7 +41,7 @@ impl Loc {
 
 /// The first violation, in order: `existing` strictly ascending; `local`
 /// strictly ascending; not empty; phase `verify`; status `ok`
-/// (`spec/model.md` §8, as for `rule_use` and `rebuilt_use`).
+/// (`spec/model.md` §8, as for `rule_use`).
 pub(super) fn violation(
     e: &ExistingUse,
     phase: Phase,

@@ -81,7 +81,7 @@ pub(crate) fn tell_left_out(report: &mut slip_verify::run::Report, plan: &slip_m
     }
 }
 
-/// The owned and rebuilt files on disk, by their last path component.
+/// The owned files on disk, by their last path component.
 #[derive(Debug, Default)]
 struct OwnedNames {
     by_name: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
@@ -93,7 +93,7 @@ struct OwnedNames {
 impl OwnedNames {
     fn list(files: &Ownership, image: &Image) -> OwnedNames {
         let mut out = OwnedNames::default();
-        for entry in files.owned.iter().chain(&files.rebuilt) {
+        for entry in &files.owned {
             // The entry itself: the build may not have made it yet.
             out.add(entry.clone());
             out.walk(entry, files, image);
@@ -115,7 +115,7 @@ impl OwnedNames {
         }
     }
 
-    /// Every file under `dir` the run owns or rebuilds, under its own name
+    /// Every file under `dir` the run owns, under its own name
     /// (a symbolic link to a file under the link's). `.git` holds no source;
     /// links to directories are not followed.
     fn walk(&mut self, path: &[u8], files: &Ownership, image: &Image) {
@@ -214,8 +214,8 @@ mod tests {
         assert_eq!(names.named("a/p/own/api/config.h"), None);
     }
 
-    // The entries on disk: read-only parts are left out, a rebuilt entry
-    // and one not made yet are in, a link counts under its own name, and a
+    // The entries on disk: read-only parts are left out, an entry
+    // not made yet is in, a link counts under its own name, and a
     // directory that cannot be read may hold anything.
     #[test]
     fn the_owned_files_on_disk_are_listed_once_with_their_names() {
@@ -230,9 +230,8 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("own/sub/a.h"), dir.join("own/link.h")).unwrap();
         let at = |rel: &str| dir.join(rel).as_os_str().as_bytes().to_vec();
         let files = Ownership {
-            owned: vec![at("own")],
+            owned: vec![at("gen"), at("made/later.h"), at("own")],
             readonly: vec![at("own/ro")],
-            rebuilt: vec![at("gen"), at("made/later.h")],
         };
         let names = OwnedNames::list(&files, &Image::identity());
         assert_eq!(names.named("a.h"), Some(at("own/sub/a.h")));
@@ -252,7 +251,7 @@ mod tests {
         let dir = dir.canonicalized().unwrap();
         let listed = |entry: &str| {
             let owned = dir.join(entry).as_os_str().as_bytes().to_vec();
-            let files = Ownership { owned: vec![owned], readonly: vec![], rebuilt: vec![] };
+            let files = Ownership { owned: vec![owned], readonly: vec![] };
             OwnedNames::list(&files, &Image::identity())
         };
         for sub in ["sealed/in", "long", "tail"] {

@@ -10,8 +10,9 @@
 
 use super::built::{gcc, with_linker};
 use super::emitted_ends::{ORDER, refused};
+use super::emitted_images::{compiled_by, gccs};
 use super::guide_constraint_rows::refusals_at;
-use super::wp438_judge::{run_configured, run_with_standard};
+use super::wp438_judge::{run_configured, run_fixture, run_text, run_with_standard};
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
@@ -400,6 +401,57 @@ fn published_value_changes_with_gcc(
     }
 }
 
+/// The one pass publishes the image, and says that a row stayed undecided. The
+/// program returns 7 as written. As published it returns 7 with Clang and 50 with
+/// each GCC. The database names Clang, or `compiler`.
+pub(super) fn one_pass_changes_the_value_with_gcc(
+    tag: &str,
+    dep: &str,
+    main: &str,
+    compiler: Option<&oracle::Subject>,
+) {
+    let gccs = gccs(&format!("a limit of the one pass ({tag})"));
+    for standard in ["c++20", "c++23"] {
+        let at = format!("{tag}-one-pass-{standard}");
+        let root = test_root(&at);
+        let extra = [("dep/dep.h", dep)];
+        let summary = run_fixture(&root, "40", main, "", &extra, (&ONE_PASS, standard), |db| {
+            if let Some(compiler) = compiler {
+                compiled_by(db, compiler.path().to_str().unwrap());
+            }
+        });
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
+        let said = fs::read_to_string(root.join("stdout")).unwrap();
+        let undecided = "1 reader(s): 1 decided by the records, 1 of them although a row \
+            stayed undecided; 0 accepted by the compiled comparison; 0 refused";
+        assert!(said.lines().any(|line| line == undecided), "{at}: {said}");
+        assert!(!said.contains("records overruled"), "{at}: {said}");
+        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (published(&root), 50)] {
+            let value = code_at(standard, &root, oracle::oracle().link(), &file);
+            assert_eq!(value, Some(7), "{at}, Clang");
+            for gcc in &gccs {
+                let value = code_at(standard, &root, (gcc.build)(), &file);
+                assert_eq!(value, Some(by_gcc), "{at}, {}", gcc.name);
+            }
+        }
+    }
+}
+
+/// The one pass ends with `conflicts` and publishes nothing. The result is its
+/// causes ([`causes_of`]).
+pub(super) fn one_pass_refuses(
+    at: &str,
+    standard: &str,
+    main: &str,
+    dep: (&str, &str),
+) -> Vec<String> {
+    let root = test_root(at);
+    let rounds = root.join("rounds");
+    let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let ended = run_text(&root, "40", main, "", &[dep], (&options, standard), |_| {});
+    causes_of(&root, &ended)
+}
+
 /// Both modes compile the image and publish nothing. The database names
 /// Clang, or `compiler`.
 fn refused_after_a_compile(
@@ -631,7 +683,28 @@ int main() { return __start_regset[0]; }
 #[test]
 fn known_wrong_a_requirement_that_only_gcc_accepts_hides_a_later_one() {
     let _back_out = back_out::back_out();
-    let dep = "#pragma once
+    let (dep, main) = (ONLY_BY_GCC, USES_ONLY_BY_GCC);
+    wrong_value_with_gcc("alignof-function", dep, main, false);
+    if let Some(gcc) = gcc("a requirement in a database of GCC") {
+        for standard in ["c++20", "c++23"] {
+            let names = &["__static_init"];
+            refused_after_a_compile("alignof-function", dep, main, standard, Some(&gcc), names);
+        }
+    }
+}
+
+/// The same program in one pass, with a database that names GCC 14. A stated limit
+/// (`spec/landed/migrate/WP-1018.md` §3): the one pass asks no compiler, and judges by
+/// the front end's reading.
+#[test]
+fn limit_other_compiler_a_requirement_that_only_gcc_accepts_is_published() {
+    if let Some(gcc) = gcc("a requirement in one pass with a database of GCC") {
+        let (dep, main) = (ONLY_BY_GCC, USES_ONLY_BY_GCC);
+        one_pass_changes_the_value_with_gcc("alignof-function-by-gcc", dep, main, Some(&gcc));
+    }
+}
+
+const ONLY_BY_GCC: &str = "#pragma once
 inline int n = 7;
 template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
@@ -641,21 +714,13 @@ namespace acme { int hit(const K<int> &); }
 template <class T>
 concept C = requires (T t) { alignof(typename Id<int(T)>::type); hit(t); };
 ";
-    let main = "#include \"dep/dep.h\"
+const USES_ONLY_BY_GCC: &str = "#include \"dep/dep.h\"
 namespace legacy { struct E { int v; }; }
 bool asked = C<legacy::E>;
 int *first = &St<long>::v;
 int *second = &St<int>::v;
 int main() { return n; }
 ";
-    wrong_value_with_gcc("alignof-function", dep, main, false);
-    if let Some(gcc) = gcc("a requirement in a database of GCC") {
-        for standard in ["c++20", "c++23"] {
-            let names = &["__static_init"];
-            refused_after_a_compile("alignof-function", dep, main, standard, Some(&gcc), names);
-        }
-    }
-}
 
 /// Here `W<T>` itself asks `hit`, and g++ completes it for a pointer to its
 /// member.
@@ -683,10 +748,10 @@ int main() { return n; }
 /// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
 /// the front end stop at `foo`, so no row says that something changed. Of the
 /// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The judged
-/// engine and the site ladders publish none of the four.
+/// engine and the site ladders publish none of the four. The one pass publishes
+/// the last, which the next test has, and no other.
 #[test]
 fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
-    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; }
 int asked = hit(legacy::E{});
@@ -717,6 +782,7 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
         ("pointer-to-member", TO_MEMBER.to_owned(), USES_TO_MEMBER),
     ] {
         for standard in ["c++20", "c++23"] {
+            let back_out = back_out::back_out();
             for (mode, stop) in [
                 (&["--judged-control"][..], "base_verified"),
                 (&["--site-ladders"], "reader_not_accepted"),
@@ -743,8 +809,22 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                     assert!(rows.iter().any(unresolved), "{at}: {rows:?}");
                 }
             }
+            drop(back_out);
+            if name != "pointer-to-member" {
+                let at = format!("member-call-{name}-one-pass-{standard}");
+                let causes = one_pass_refuses(&at, standard, main, ("dep/dep.h", &dep));
+                assert_eq!(causes, ["DerivedIndeterminate"; 2], "{at}");
+            }
         }
     }
+}
+
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1018.md` §3): the front
+/// end reads the call as Clang does, and completes no argument of it.
+#[test]
+fn limit_other_compiler_a_failed_member_call_with_a_pointer_to_member_is_published() {
+    let tag = "member-call-pointer-to-member";
+    one_pass_changes_the_value_with_gcc(tag, TO_MEMBER, USES_TO_MEMBER, None);
 }
 
 /// Names in strings the toolchain resolves (`spec/verify.md` section 8): 7

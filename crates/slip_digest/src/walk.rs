@@ -45,7 +45,7 @@ pub(crate) const NODE_LIMIT: u32 = 10_000;
 /// The stack `crate::digest` needs, in bytes (`lib.rs` "What bounds the
 /// stack"): [`NODE_LIMIT`] levels of statement or expression recursion
 /// and [`DEPTH_LIMIT`] levels of types, keys and declarations at the
-/// frame sizes `expr::tests::frames_fit_the_stack` measures (about 9.0 MB
+/// frame sizes `expr::tests::frames_fit_the_stack` measures (about 5.6 MB
 /// in the test profile), with a margin of more than four, which that test
 /// checks.
 pub const STACK_SIZE: usize = 64 << 20;
@@ -2231,12 +2231,11 @@ fn run_decided<R>(
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
-    let rebuilt = crate::rule_use::rebuilt(
-        counting.as_ref(),
-        &w.owned_state.cutters,
-        &w.owned_state.cut_details,
-        w.subject_path,
-    );
+    let read_only_cuts = if counting.is_some() {
+        crate::rule_use::read_only_cuts(&w.owned_state.cut_details, w.subject_path)
+    } else {
+        Vec::new()
+    };
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
     let imports = crate::rule_use::imports(counting.as_ref(), &w, pp);
@@ -2293,7 +2292,7 @@ fn run_decided<R>(
         namespace_surplus,
         made,
         fixed,
-        rebuilt,
+        read_only_cuts,
         existing_use,
         token_homes,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),

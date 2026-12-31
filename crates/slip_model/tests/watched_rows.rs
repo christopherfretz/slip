@@ -46,7 +46,6 @@ fn shard_with(phase: Phase, status: Status, watched_rows: Option<WatchedRows>) -
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
