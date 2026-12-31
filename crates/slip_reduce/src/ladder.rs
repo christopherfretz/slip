@@ -85,7 +85,7 @@ impl Rung {
     }
 
     /// What it writes, if no byte of that is copied.
-    fn text(&self) -> Option<Vec<u8>> {
+    pub fn text(&self) -> Option<Vec<u8>> {
         let atoms = self.spelling().into_iter();
         let bytes = atoms.map(|atom| if let Atom::Byte(b) = atom { Some(b) } else { None });
         bytes.collect()
@@ -600,6 +600,23 @@ impl Ladders {
         ladder.current = ladder.rungs.len();
         ladder.rungs.push((rank, rung.clone()));
         ladder.chosen_late += 1;
+        true
+    }
+
+    /// [`Ladders::retry`] of a rung that the ladder need not have (WP-1045). A new one goes
+    /// right after the chosen one, so what was to come after that comes after the new one.
+    pub fn choose_next(&mut self, site: &Site, rung: &Rung) -> bool {
+        if self.retry(site, rung) {
+            return true;
+        }
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if self.dropped.contains_key(site) || ladder.unit.is_some() || ladder.is_kept() {
+            return false;
+        }
+        let rank = ladder.rungs[ladder.current].0;
+        ladder.current += 1;
+        ladder.proposed += 1;
+        ladder.rungs.insert(ladder.current, (rank, rung.clone()));
         true
     }
 

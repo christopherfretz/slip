@@ -2,7 +2,7 @@
 use super::*;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
-use slip_reduce::ladder::Insertion;
+use slip_reduce::ladder::{Insertion, Piece};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
 use std::collections::VecDeque;
 
@@ -49,15 +49,19 @@ pub(super) fn form<'a>(
     ladder: impl Fn(&Site) -> Option<&'a Ladder>,
     at: &Site,
 ) -> Option<Form> {
-    let Site::Range(name) = at else { return None };
     let chosen = ladder(at)?.chosen().clone();
+    let companion = ladder(&companion(table, at)?).map(|l| l.chosen().clone());
+    Some((chosen, companion.filter(|rung| *rung != Rung::Base)))
+}
+
+/// Where a pair writes the second directive, for the directive whose name is at `at`.
+fn companion(table: &Physical, at: &Site) -> Option<Site> {
+    let Site::Range(name) = at else { return None };
     let mut rows = table.directives.get(&name.path)?.iter();
     let (&(_, end), _) =
         rows.find(|(_, owners)| owners.iter().any(|o| (o.0, o.1) == (name.lo, name.hi)))?;
     let (side, rank) = PAIR_ORDER;
-    let slot = Site::Insert(Insertion { path: name.path.clone(), at: end, side, rank });
-    let companion = ladder(&slot).map(|l| l.chosen().clone());
-    Some((chosen, companion.filter(|rung| *rung != Rung::Base)))
+    Some(Site::Insert(Insertion { path: name.path.clone(), at: end, side, rank }))
 }
 
 /// Whether the text that a site had before is an answer. The original spelling
@@ -88,6 +92,8 @@ impl Engine<'_, '_> {
             let ladders = &mut self.p.ladders;
             let chosen = if self.front_end.steps.contains(delta) {
                 ladders.choose_late(at, rung)
+            } else if self.alone.contains(delta) {
+                ladders.choose_next(at, rung)
             } else {
                 ladders.retry(at, rung)
             };
@@ -126,6 +132,41 @@ impl Engine<'_, '_> {
         wanted
     }
 
+    /// WP-1045: for each pair whose old name a reader refutes and whose new one none does, the
+    /// new name alone. The reader has no part that stays, and the others may not need it. It is
+    /// one step of the two sites, and goes before what is left for the old name.
+    fn alone(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Step>> {
+        let (table, ladders) = (self.context.table, &self.p.ladders);
+        let refuted = refuted(m);
+        let free = |at: &Site| {
+            let l = ladders.sites.get(at)?;
+            let bound = l.is_kept() || l.unit.is_some() || ladders.dropped.contains_key(at);
+            (!bound).then_some(l)
+        };
+        let mut out = Vec::new();
+        for at in &refuted {
+            let Some(second) = companion(table, at).filter(|at| !refuted.contains(at)) else {
+                continue;
+            };
+            let Some((_, l)) = free(at).zip(free(&second)) else { continue };
+            let text = l.chosen().text();
+            // Behind an empty opening the new name is declared by nothing else.
+            let name = text.as_ref().and_then(|text| text.strip_prefix(b"using namespace "));
+            let Some(name) = name.and_then(|name| name.strip_suffix(b";")) else { continue };
+            let new = Rung::replace(vec![Piece::Literal(name.to_vec())]);
+            let steps = [(at, new), (&second, Rung::Base)];
+            let steps = steps.map(|(at, rung)| (step(ladders, at, &rung), at.clone(), rung));
+            if steps.iter().all(|(delta, ..)| ledger.available(delta)) {
+                out.push(steps.to_vec());
+            }
+        }
+        for (delta, at, rung) in out.iter().flatten() {
+            self.steps.insert(delta.clone(), (at.clone(), rung.clone()));
+            self.alone.insert(delta.clone());
+        }
+        out
+    }
+
     /// The texts of the front end come first (`front_end`).
     ///
     /// The next step of each refuted site. A step that no image can take is
@@ -140,7 +181,18 @@ impl Engine<'_, '_> {
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
         let texts = self.next_of_front_end(m, ledger)?;
-        let wanted = self.wanted(m, ledger);
+        let wanted = self.wanted(m, ledger).into_iter();
+        let mut wanted: Vec<VecDeque<_>> =
+            wanted.map(|steps| steps.into_iter().map(|step| vec![step]).collect()).collect();
+        for steps in self.alone(m, ledger) {
+            let same = |site: &&mut VecDeque<Vec<Step>>| {
+                site.front().is_some_and(|first| first[0].1 == steps[0].1)
+            };
+            match wanted.iter_mut().find(same) {
+                Some(site) => site.push_front(steps),
+                None => wanted.push([steps].into()),
+            }
+        }
         if !texts.steps.is_empty() {
             let others = wanted.iter().any(|steps| !steps.is_empty());
             let units = self.propose_texts(m, texts, others)?;
@@ -149,12 +201,14 @@ impl Engine<'_, '_> {
             }
         }
         let (taken, left) = fit(wanted, |steps| {
-            self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
+            self.apply(&m.frame, steps.iter().flatten().map(|(delta, ..)| delta));
             Ok(self.prepare(None)?.err().map(|refused| refused.why))
         })?;
-        self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
+        for (steps, why) in left {
+            self.unavailable.extend(steps.into_iter().map(|(delta, ..)| (delta, why.clone())));
+        }
         if !taken.is_empty() {
-            return Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect());
+            return Ok(taken.into_iter().map(|steps| unit_of(m, steps)).collect());
         }
         let unit = match self.next_late(m)? {
             None => self.back(m, ledger)?,
@@ -162,6 +216,14 @@ impl Engine<'_, '_> {
         };
         Ok(unit.into_iter().collect())
     }
+}
+
+/// These steps as one, for the readers that ask for a step at the first of their sites.
+fn unit_of(m: &Measured, steps: Vec<Step>) -> Unit {
+    let mut steps = steps.into_iter();
+    let mut unit = steps.next().map(|(delta, at, _)| m.unit(delta, &at)).unwrap_or_default();
+    unit.deltas.extend(steps.map(|(delta, ..)| delta));
+    unit
 }
 
 /// The sites that the comparison of the control refuted, or that a row names. Not one that
