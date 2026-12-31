@@ -180,7 +180,10 @@ fn unusable_jobserver_leaves_the_implicit_token() {
     let plain = dir.join("plain");
     std::fs::write(&plain, "++").unwrap();
     let missing = dir.join("missing");
-    let socket = dir.join("socket");
+    // The path of a socket has a limit of about 107 bytes, and the test root can
+    // be as long as that.
+    let short = case_scratch::Scratch::in_temp("js").unwrap();
+    let socket = short.join("socket");
     let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     for (path, reason) in [
         (plain.as_path(), "it is a regular file, neither a fifo nor a character device"),

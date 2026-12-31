@@ -1485,6 +1485,70 @@ int main() { return legacy::frag_val(); }
     clang_syntax_only(&root, &tu);
 }
 
+/// The same fragment in a read-only folder: what it declares stays (S1), and the block is
+/// split round the line that includes it. What the block declares itself moves.
+#[test]
+fn own_g_read_only_fragment_in_owned_block_stays() {
+    let root = test_root("own-g-fragment-readonly");
+    let [src, gen_dir] = ["src", "gen"].map(|dir| root.join(dir));
+    for dir in [&src, &gen_dir] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(gen_dir.join("frag.inc"), "inline int frag_val() { return 42; }\n").unwrap();
+    let tu = src.join("a.cpp");
+    let text = "namespace legacy {
+#include \"gen/frag.inc\"
+int moved() { return 1; }
+}
+int main() { return legacy::frag_val() + legacy::moved(); }
+";
+    fs::write(&tu, text).unwrap();
+    clang_syntax_only(&root, &tu);
+    let db = write_cdb(&root, &["src/a.cpp"]);
+    let store = root.join("store");
+    let lists = ["--readonly", gen_dir.to_str().unwrap()];
+    let patch = published(&one_pass(&root, &db, &src, &store, &lists), &store);
+    assert_eq!(stayers(&store), ["S1 legacy::frag_val()"]);
+    assert_eq!(
+        patch,
+        "--- src/a.cpp
++++ src/a.cpp
+@@ -1,5 +1,13 @@
+-namespace legacy {
++namespace acme {
++
++} namespace legacy {
++
++#line 2
+ #include \"gen/frag.inc\"
++
++} namespace acme {
++
++#line 3
+ int moved() { return 1; }
+ }
+-int main() { return legacy::frag_val() + legacy::moved(); }
++int main() { return legacy::frag_val() + acme::moved(); }
+"
+    );
+    let post = "namespace acme {
+
+} namespace legacy {
+
+#line 2
+#include \"gen/frag.inc\"
+
+} namespace acme {
+
+#line 3
+int moved() { return 1; }
+}
+int main() { return legacy::frag_val() + acme::moved(); }
+";
+    fs::write(&tu, post).unwrap();
+    clang_syntax_only(&root, &tu);
+}
+
 /// The longest entry wins, also if it is given as a symbolic link into another entry: a
 /// read-only directory inside the owned one gives S1, the rest of that one moves.
 #[test]

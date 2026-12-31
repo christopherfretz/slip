@@ -1,7 +1,7 @@
 # Namespace migration: raw facts, fact blobs, the fold engine and the basis
 
 > Status: draft. Introduced by work package WP-175 (M4-F2); extended by WP-193 (M4-M1a);
-> survey raw facts and report added by WP-192 (M4-S0); its command removed by WP-1022.
+> survey raw facts added by WP-192 (M4-S0); its report removed by WP-1022 and WP-1039.
 > Design rationale: `docs/design/09-namespace-migration.md` §3.1–§3.5, §4, §5.1–§5.2, §5.5, §8, §9.1–§9.4, §11.1–§11.3 and §14.
 
 This specification defines the on-disk formats, fold semantics, staleness
@@ -539,18 +539,14 @@ block refusal applies nothing, and its sides are provisional (for example, a
 unit in a refused span or a refused block reads as moving, although its
 refusal's pins keep it in place next round; and a pin reaches other blocks
 through the stay fixed point), so the check waits for the first round with no
-block refusal, where a collision still fails the fold. A round with a block
-refusal computes its collisions by the same logic and records them, without an
-error, in `FoldOutput::provisional_collisions` (in id order, each with its
-first staying and first moving copy, as the error names them); no run reports
-them today (§10.1). A round the map refuses (any refusal the map writes,
+block refusal, where a collision still fails the fold. The error names the first
+staying and the first moving copy of the smallest colliding id. A round the map refuses (any refusal the map writes,
 for example `inline_mismatch`, W3 `include_split` for an
 opening with no basis decision, or a tier-1 site reason; the fold, running
 first, does not see them) is still read,
 which fails closed: its collision is an error although the round is never
 applied (review 243 SF-1, a known limit). The full fix is for whoever applies
-an accepted round to raise the error from the fold's collision data, and the
-provisional collisions are a step toward that. Refusing the minimum is design
+an accepted round to raise the error from the fold's collision data. Refusing the minimum is design
 work (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
 and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
@@ -1463,7 +1459,7 @@ SignatureEntry := key:              digest
 #### Kind 17 — `adl_uses` (`FACT_KIND_ADL_USES`)
 
 ADL-only calls and non-member operator uses in an owned file with their
-associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges). For operator uses,
+associated sets (`09` §3.3, §4 S4(b)). For operator uses,
 the associated set is computed from the expression's **operand types** per use
 (`09` §6.2 R6b; WA1), memoised by the operand-type tuple, walking only rows whose
 callee or associated set touches `from`; an operator use whose set is not
@@ -1884,9 +1880,6 @@ entry takes the target forms of `stay` and is resolved by the same steps:
      specialisation and deduction guide of those templates, and TU-local
      entities of that name in every file. There is no ambiguity guard on name
      targets.
-   - Whenever `units(N)` contains two or more distinct units, the fold appends a
-     note to `FoldOutput::notes` listing them with their `unit_ref::short_labels`
-     unit ids (`policy: <directive> <target> binds <n> units: …`).
 5. **Label target (interim, ledger row 73; replaced by Kiln KQ2 / WP-3872).**
    Consulted for binding only when `N` is empty. `L` is the set of observed
    entities whose normalised label equals `normalise_signature(<target>)`. An
@@ -1925,8 +1918,8 @@ entry takes the target forms of `stay` and is resolved by the same steps:
 **SF-I2 unit mapping.** A matched entity that no observer saw as its own unit
 (`!ever_unit`) and whose ownership entries record its enclosing unit(s)
 (`!units.is_empty()`, e.g. an anonymous union's member or a member
-specialisation) maps to those enclosing units, and (for non-wildcard entries)
-`FoldOutput::notes` records that the policy applies to the unit.
+specialisation) maps to those enclosing units, which are what
+`FoldOutput::bindings` records.
 
 **Specialisations.** Pinning a template specialisation (by `@<hex>` or label) is
 allowed and stays with reason `S3Policy`; S7 and `check_ties` keep its primary
@@ -1991,11 +1984,8 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    `policy`. A member that is no unit of its own is never seeded; it follows its
    unit (step 7). A unit an `only` entry binds is seeded by nothing here, and
    S1, S1g, S2, S4, S6, S7, S8 and the physical-friend ties still apply to it:
-   it can end as a stayer. Every such unit has a line in `FoldOutput::notes`
-   after the fixed point, in policy order
-   then unit-id order: `policy: only <target>: <name> (@<id>) stays (<first
-   reason>; arm <arm>)`, the reason and arm being the stay explanation's
-   (`StayWhy`). The counter `m4.fold.outside_only` (present only when the policy
+   it can end as a stayer, and the stay explanation (`StayWhy`) has its first reason and
+   arm. The counter `m4.fold.outside_only` (present only when the policy
    has an `only` entry) counts the units the arm seeds, whatever else holds them.
 5. **S6 (`S6Pin`)**: every entity in `pins` stays.
 6. **S8 (`S8Frozen`, Design 11 §1)**: the fold takes a frozen set of selected
@@ -2081,16 +2071,14 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
        units is added with `StayReason::S4Adl` and iterated with S7 to a fixed
        point. The stay set only grows and adding stays can always repair any
        validated row, so `S4Adl` terminates with no refusal.
-     - **Canonical witness and fold report:** ingested rows are sorted and
+     - **Canonical witness:** ingested rows are sorted and
        deduplicated by `(file, site, class, routes, holder)`. In the first
        fixed-point step in which `S4Adl` chooses a key `k` (not yet in
        `stay_set`), its **canonical witness** is the lexicographically least
        `(file, site, class, routes, holder)` row among the rows violated in that
        step whose chosen repair contains `k`; once recorded, `k`'s witness is
-       never overwritten. After convergence, `FoldOutput::notes` lists each key
-       in `stay_set` carrying `StayReason::S4Adl`, in ascending `key` order,
-       with its canonical witness: `s4_adl: \`<name>\` (<key>) stays via <class>
-       at <file>@<site>` (or without `<name>` if not in `ownership`).
+       never overwritten. After convergence the stay explanation (`StayWhy`) of a
+       unit held by S4 first has the arm `adl:<class>` and the witness's file and site.
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
@@ -2306,9 +2294,7 @@ included inside another namespace) is not a block of the migration and has no
   reading and spelled in another, makes the block **unaccounted**: it
   refuses `include_split` on its root opening, pinning the root's subtree
   movers, and no block of the subtree has runs; with no mover the root is
-  kept whole. The note names the reading and the reason or the first field
-  that differs. An **opaque** reading refuses the same way, with cause
-  `kiln/per-inclusion-reading` in the note. When the lists agree but the row
+  kept whole. An **opaque** reading refuses the same way. When the lists agree but the row
   of `--from` is not spelled in the file in any reading (a macro writes the
   name), the fold uses the same Rule M cut when the root has kind 42.
   Otherwise it records `macro_body` on the root with the same pins. Kind 36
@@ -2357,11 +2343,8 @@ included inside another namespace) is not a block of the migration and has no
   per root block, whatever its disposition (`AllMovers` or `Mixed`): the
   extract does not fail, and the other units of the block follow the
   pinned-block rules (their uses requalify to `legacy::…`; a tie or policy
-  that cannot then hold fails as it would for any pin). In every fold, for
-  each such root, the output's `notes` hold one line per unit: `block
-  {file}@{open_offset}..{close_offset}: refuse(unkeyed_unit): `{name}` at
-  {lo}..{hi} has no unit key ({cause}); the block keeps its name`, and
-  `unkeyed_blocks` counts the roots (the plan's count; nothing writes it to
+  that cannot then hold fails as it would for any pin). In every fold
+  `unkeyed_blocks` counts these roots (the plan's count; nothing writes it to
   a shard counter).
 - **Empty pin sets.** A block-level refusal (at the block's `(open_offset,
   close_offset)`) whose pin set is empty cannot be met by pinning. It is
@@ -2528,7 +2511,6 @@ pub trait FoldRule {
     fn reset(&mut self) {}
     fn ingest(&mut self, file: &[u8], kind: u64, payload: &[u8], multiplicity: u64) -> Result<(), String>;
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
-    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> { Vec::new() }
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
     fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
 }
@@ -2583,10 +2565,7 @@ exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
   `Reason::ToAmbiguous = 28`) at `(open_offset, close_offset)`, pinning the
   movers of its subtree across every observer; every block of its root is
   marked refused. With no mover anywhere the empty-pin rule of §4.4 keeps the
-  root whole. The fold output's `notes` name the least row by `(depth, file,
-  offset, what)`: `to_ambiguous: a new `<prefix>` would be found together
-  with, or hide, `<component>` (<what>) at <file>@<offset>: every opening of
-  `<from>` that would be renamed refuses`. Unlike `to_not_namespace` it is a
+  root whole. Unlike `to_not_namespace` it is a
   refusal, not an input error: staying the root's movers cures it (nothing is
   renamed, so nothing new is declared).
 - **WC3, `nested_opening` (fix round 3):** an opening that some observer
@@ -3778,8 +3757,9 @@ the refusal too (§9.1):
 
 The survey is round 0 of `slip migrate run`: it reads the raw facts of every
 selected observer, which the first fold needs, and writes no claim. It had a command
-of its own, `slip migrate survey`, which printed the report of §10.2; WP-1022 removed
-the command, and `slip migrate run --judged-control` is what is run in its place.
+of its own, `slip migrate survey`, which printed a report; WP-1022 removed the command
+and WP-1039 the code of the report. `slip migrate run --judged-control` is what is run in
+its place.
 
 ### 10.1 The round and its reuse key
 
@@ -3840,38 +3820,10 @@ the command, and `slip migrate run --judged-control` is what is run in its place
    `slip: migrate run: policy: <directive> <target> names no entity` if any policy
    entry matches nothing. It records
    `m4.fold.unlisted_root_files` (count of unlisted declaring files).
-4. Content-key collisions (§2.2 kind 3, review 243 SF-2). When the round has no
-   block refusal, a collision fails the fold (`content_key_split: …`). When it has
-   one (as on any large tree), the fold records the collisions it reads there as
-   provisional (`FoldOutput::provisional_collisions`). A provisional collision may
-   vanish once the refusals' pins are added, or remain and fail the first round
-   with no block refusal; design 232r §5.4's CS-1 trigger counts them.
-
-### 10.2 Report sections and JSON format (`slip.survey.v1`)
-
-`slip_reduce::survey` builds this report and the census record `slip.census.v1` from
-round-0 shards. Since WP-1022 no command calls it: its tests alone do.
-
-The report has 12 sections in fixed order and headings (`09` §11.1):
-
-| # | Heading | JSON key | Status in M4-S0 |
-|---|---|---|---|
-| 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
-| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
-| 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
-| 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
-| 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with `estimated_vote` status in text and JSON — SF5, crossing macros, read-only macros naming owned entities) |
-| 6 | `## 6. unlisted files` | `unlisted_root_files` | complete (the unlisted declaring files under `--from` when `--unlisted-readonly` is set, else `none`; WP-254) |
-| 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
-| 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
-| 9 | `## 9. operator bridges` | `operator_bridges` | complete (owned `--from` enums used with staying dependency operators + suggested `using` bridge; lists both movers [`enum <name>: <ops>`, JSON `held_by_adl: false`] and enums whose **only** fold stay reason is `StayReason::S4Adl` [`enum <name> (held by ADL): <ops>`, JSON `held_by_adl: true`], since a pre-image bridge would let an `S4Adl`-only enum move, while enums with `S4Adl` plus any other stay reason are omitted because a bridge alone would not free them [WP-234 Ruling #3]; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
-| 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
-| 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
-| 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
-
-The JSON form is a single deterministic object with `"format": "slip.survey.v1"`,
-`"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
-keys above.
+4. Content-key collisions (§2.2 kind 3). When the round has no block refusal, a
+   collision fails the fold (`content_key_split: …`). When it has one (as on any large
+   tree), they are not read: a collision may vanish once the refusals' pins are added, or
+   remain and fail the first round with no block refusal.
 
 ## 11. Requalification (design 195-K)
 
@@ -5357,17 +5309,13 @@ requalifier is to call.
   pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
   negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
   benchmark plus lazy per-file part loading verification.
-- `crates/slip_reduce/tests/survey.rs` — 12-section report unit tests (text and
-  `slip.survey.v1` JSON), census aggregation (`slip.census.v1`), closure mover
-  filtering, cross-observer S2 exclusion, uncovered intersection, and content
-  digest rejection for WP-192 blobs.
 - `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set join in
   `reduce`, absorbing `pin none` in both observer orders, absent vs empty
   distinction, unselected-subject refusal/pin dropping, and EDTS 3 omission.
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
-- `crates/slip_refactor/tests/relocate_survey.rs` — 13 tests covering raw-fact
+- `crates/slip_refactor/tests/relocate_survey.rs` — raw-fact
   invariance across all 13 survey fact kinds (`16..=28`) under differing
   policies/stay sets, `survey_directive_table_one_pass`
   (`m4.s0.directive_table_passes == 1`), row-level checks for every kind
