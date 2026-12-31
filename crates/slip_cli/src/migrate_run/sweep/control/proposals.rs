@@ -1,6 +1,7 @@
 //! The next rung of each site that the control's comparison refuted.
 use super::*;
 use slip_model::hash::tagged_digest;
+use slip_model::migrate::MigrateRule;
 use slip_model::wire::Encoder;
 use slip_reduce::ladder::{Insertion, Piece};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
@@ -172,6 +173,51 @@ impl Engine<'_, '_> {
         out
     }
 
+    /// WP-1045: for each directive that says the new name alone while the reader that asked for
+    /// that is still refused, the old name in full with the new one after it. What the reader
+    /// says now is at the names it does not find, so no row asks at the directive.
+    fn whole(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Unit> {
+        let (table, ladders) = (self.context.table, &self.p.ladders);
+        let mut out = Vec::new();
+        for (delta, &reader) in &self.alone {
+            let Some((at @ Site::Range(name), new)) = self.steps.get(delta) else { continue };
+            let Some(reader) = reader.filter(|id| !m.overruled.contains(&id.0)) else { continue };
+            if ladders.sites.get(at).is_none_or(|l| l.chosen() != new || l.unit.is_some()) {
+                continue;
+            }
+            let asked = m.requests.values().filter_map(|readers| readers.get(&reader.0));
+            let rows: protocol::Readers = asked.flatten().copied().collect();
+            let mut written = table.directives.get(&name.path).into_iter().flatten();
+            let of_name = |owner: &(u64, u64, _, _)| (owner.0, owner.1) == (name.lo, name.hi);
+            let Some((&(lo, _), _)) = written.find(|(_, owners)| owners.iter().any(of_name)) else {
+                continue;
+            };
+            let old = self.p.survey.directives.get(&(name.path.clone(), lo));
+            let Some(old) = old.filter(|names| names.len() == 1).and_then(|n| n.first()) else {
+                continue;
+            };
+            let Some(new) = new.text().filter(|text| !text.contains(&b';') && !rows.is_empty())
+            else {
+                continue;
+            };
+            let mut both = format!("::{}; using namespace ", MigrateRule::format_path(old));
+            both.push_str(&String::from_utf8_lossy(&new));
+            let both = Rung::replace(vec![Piece::Literal(both.into_bytes())]);
+            let next = step(ladders, at, &both);
+            if ledger.available(&next) {
+                out.push((next, at.clone(), both, reader, rows));
+            }
+        }
+        let mut units = Vec::new();
+        for (delta, at, rung, reader, rows) in out {
+            self.steps.insert(delta.clone(), (at, rung));
+            self.alone.insert(delta.clone(), Some(reader));
+            let requesters = BTreeMap::from([(reader.0, rows)]);
+            units.push(Unit { deltas: BTreeSet::from([delta]), requesters, ..Unit::default() });
+        }
+        units
+    }
+
     /// The texts of the front end come first (`front_end`).
     ///
     /// The next step of each refuted site. A step that no image can take is
@@ -185,6 +231,10 @@ impl Engine<'_, '_> {
         m: &Measured,
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
+        let whole = self.whole(m, ledger);
+        if !whole.is_empty() {
+            return Ok(whole);
+        }
         let texts = self.next_of_front_end(m, ledger)?;
         let wanted = self.wanted(m, ledger).into_iter();
         let mut wanted: Vec<VecDeque<_>> =
