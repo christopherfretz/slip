@@ -865,12 +865,12 @@ pub(super) fn directive_reader_files() -> Vec<(&'static str, String)> {
 /// published, as before.
 #[test]
 fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
-    let better = directive("directive-better", &format!("using acme::isa;\n{TOKEN}{CLOSER}"));
-    let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
-    let hides = directive("directive-hides", &nested);
     const BY_THE_LOOKUP: &[&str] = &["denotes_other a.h:4"];
     // `d::isa` names another function too.
     const BY_BOTH: &[&str] = &["Added t.h:5", "Removed t.h:5", "denotes_other a.h:4"];
+    let better = directive("directive-better", &format!("using acme::isa;\n{TOKEN}{CLOSER}"));
+    let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
+    let hides = directive("directive-hides", &nested);
     better.value(7).refused_by(6, BY_THE_LOOKUP);
     hides.value(7).refused_by(6, BY_BOTH);
     let reader = directive_reader();
