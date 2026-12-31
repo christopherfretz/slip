@@ -1460,7 +1460,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "macro-reopens-both",
@@ -1485,7 +1485,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::L0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace ::mason::yaml;"]),
     },
     Case {
         name: "outer-namespace-split",
@@ -1510,7 +1510,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::L0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
     },
     Case {
         name: "macro-declares-the-stayer",
@@ -1650,7 +1650,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "companion-would-steal-a-call",
@@ -1734,7 +1734,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "global-namespace-in-a-kept-function",
@@ -1764,7 +1764,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
         judged: 2,
-        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "nothing-to-find",
@@ -1793,7 +1793,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["m.cpp: diagnostic: expected namespace name"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
 ];
 
@@ -2197,14 +2197,22 @@ fn wp603_tries_a_directives_original_text_last() {
     check("directive", DIRECTIVE);
 }
 
+/// The original text finds `::yaml` or nothing in the image. The new name in full is right
+/// (WP-1045).
 #[test]
-fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
-    let _back_out = one_pass::back_out_by_compiler();
-    check("directive-taken", DIRECTIVE_TAKEN);
+fn wp603_a_directive_whose_original_text_finds_another_namespace_gets_the_new_name() {
+    // `migrate` compares the values.
+    for Case { name, main, extra, policy, judged, end } in DIRECTIVE_TAKEN {
+        let Published(lines) = end else { panic!("{name}") };
+        let run = migrate(&format!("wp603-taken-{name}"), main, extra, policy, JUDGED, None);
+        assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
+        assert_eq!(judgments(&run), *judged, "{name}");
+        assert_eq!(added(&run.patch), *lines, "{name}");
+    }
 }
 
-/// WP-884. The name holds what it names. The directive holds nothing for what is found
-/// through it: the next step holds the file, as where there is no such name.
+/// WP-884. The name holds what it names, and nothing else stays: the directive gets the new
+/// name in full (WP-1045).
 #[test]
 fn wp884_a_refuted_name_beside_a_refuted_directive_holds_what_it_names() {
     let _back_out = one_pass::back_out_by_compiler();

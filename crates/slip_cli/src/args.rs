@@ -41,12 +41,12 @@ usage: slip plan --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <
        slip units --plan <id> --fields --diff <KeyId> --round <verify round>
                   [--store <dir>] [--observer <id> | --only <substring>... [--limit <n>]]
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
-                  (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
+                  (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace|enum]
                    [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
                   --owned <path>... [--readonly <path>]...
                   [the store, selection, memory, timeout and worker options of parse]
-       slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
+       slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace|enum]
                   [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]...
@@ -59,7 +59,7 @@ usage: slip plan --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <
        slip rename --renames <file> [--free-in <qualified namespace>]...
                   [the options of rename above, without --from, --to and --kind]
                   several renames in one run: one map, one image, one judgment; all are written or
-                  none. A line is `rename <qualified name> <identifier> [function|variable|class]`,
+                  none. A line is `rename <qualified name> <identifier> [function|variable|class|enum]`,
                   a `#` comment or empty. Every name is as in the source before the run. Refused
                   before any work: two lines with one old name or one new identifier, and a new
                   identifier that is the last part of an old name. Namespaces are not taken.
@@ -360,7 +360,7 @@ pub enum MapTransform {
 pub struct RenameTarget {
     pub from: OsString,
     pub to: OsString,
-    /// `--kind function|variable|class|namespace`; `None`: any of the first three.
+    /// `--kind function|variable|class|namespace|enum`; `None`: any of the first three.
     pub kind: Option<slip_model::transform::TargetKind>,
     /// Each `--free-in`, as given (`spec/edits.md` §9.5; WP-943).
     pub free_in: Vec<OsString>,
@@ -1367,7 +1367,7 @@ fn plan_or_db(values: &Values, command: &str) -> Result<PlanSource, UsageError> 
     }
 }
 
-/// `--kind function|variable|class|namespace` (`spec/edits.md` §3).
+/// `--kind function|variable|class|namespace|enum` (`spec/edits.md` §3).
 fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKind>, UsageError> {
     use slip_model::transform::TargetKind;
     match values.one("--kind").map(|v| v.to_str()) {
@@ -1376,8 +1376,9 @@ fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKi
         Some(Some("variable")) => Ok(Some(TargetKind::Variable)),
         Some(Some("class")) => Ok(Some(TargetKind::Class)),
         Some(Some("namespace")) => Ok(Some(TargetKind::Namespace)),
+        Some(Some("enum")) => Ok(Some(TargetKind::Enumeration)),
         Some(v) => usage(format!(
-            "`--kind`: `{}` is not `function`, `variable`, `class` or `namespace`",
+            "`--kind`: `{}` is not `function`, `variable`, `class`, `namespace` or `enum`",
             v.unwrap_or("<not UTF-8>")
         )),
     }
