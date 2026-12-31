@@ -9,17 +9,18 @@ Counted from the shards, over every reader that did not come out unchanged:
 | `03-format` | 0 of 34 | 0 of 42 |
 | `04-TargetOptions` | 0 of 545 | 22 of 22 |
 | `05-isASCII` | 0 of 733 | 130 of 130 |
+| `06-Module` | 0 of 788 | 130 of 130 |
 
-So no accepted reader shows the tier waiving it. The refused readers do: **the tier by outcome waives it in all 152.** The
-"not waived" list of a reader has every key that fails a rule of the tier, and in all 152 it names only
-`substitution/row-unresolved` (1,381 and 7,786 keys, which are all the findings of that reason). The rule that lets
+So no accepted reader shows the tier waiving it. The refused readers do: **the tier by outcome waives it in all of them.** The
+"not waived" list of a reader has every key that fails a rule of the tier, and in all of them it names only
+`substitution/row-unresolved` (1,381, 7,786 and 7,786 keys, which are all the findings of that reason). The rule that lets
 the miss pass is R3 with `WAIVABLE_OPERANDS` (`waivable_set` in `crates/slip_verify/src/outcome.rs`, WP-350): an operand unit
 alone, whose miss the front end places in a discarded substitution. The two `ParamData/flags-default-arg-pending`
 findings in three readers of each rename are not in the list either; the rule for paired pending defaults
 (`paired_defaults`, same file) lets them pass.
 
 By that reading a rule that takes the undecided substitutions by the fresh-name rule and the other findings by the
-tier's own rules takes all 22 and all 130. No tool with such a rule was run.
+tier's own rules takes all of these readers. They are 130 different ones: `06-Module` has the 130 of `05-isASCII`, and the 22 are among them. No tool with such a rule was run.
 
 ## One finding in full
 
@@ -43,4 +44,4 @@ The four reasons in this reader: `substitution/unaccounted` 14,844, `substitutio
 
 `_S_test` is what `std::invoke_result` and `std::is_invocable` ask, and its return type fails for whatever cannot be called.
 That fits a discarded substitution. Not shown: which use in `CheckerContext.h` or below it starts it, and that the key is
-the same one in the other 151 readers.
+the same one in the other 129 readers.
