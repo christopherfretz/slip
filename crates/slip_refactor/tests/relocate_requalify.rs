@@ -8120,8 +8120,9 @@ int main() { return client::h(); }
 }
 
 /// WP-973 (`spec/landed/migrate/WP-973.md` §1) and WP-1038: the bare callee of a dependent call,
-/// with template arguments or without, has a path when it stands in text that moves, and what its definition found needs one and is in one
-/// namespace on one side. No other call has it, and the row stays class A without a site.
+/// with template arguments or without, has a path when it stands in text that moves, and what its
+/// definition found needs one and is in one namespace on one side. No other call has it, and the
+/// row stays class A without a site.
 #[test]
 fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let lib = "namespace legacy {\n\
@@ -8179,7 +8180,7 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let lines: Vec<_> = paths.map(|r| r.line).collect();
     // A plain name has one only where an instance needs it: `idle` has none.
     assert_eq!(lines, [6, 7], "{d}");
-    let row = s.row(24, "same");
+    let row = s.row(23, "same");
     assert_eq!((row.class, row.template_id), (RowClass::A, false), "{d}");
     // The text that stays has a path into the new namespace, and keeps the name.
     let row = s.row(22, "goes");

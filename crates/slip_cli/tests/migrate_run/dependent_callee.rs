@@ -856,8 +856,8 @@ fn wp1038_a_plain_callee_in_an_assertion_of_a_class_gets_its_path() {
     }
 }
 
-/// WP-1038: both lookups find the function, but the new namespace has a function that the bare name would find too.
-/// The judged image refuses the name, and its path is the next form.
+/// WP-1038: both lookups find the function, but the new namespace has a function that the bare
+/// name would find too. The judged image refuses the name, and its path is the next form.
 #[test]
 fn wp1038_a_name_that_the_image_refuses_gets_its_path() {
     let value = "legacy::proj::rank(legacy::Tag{3}) - 3";
