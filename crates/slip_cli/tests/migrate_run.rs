@@ -3123,3 +3123,6 @@ mod wp1074_directive_not_pinned;
 
 #[path = "migrate_run/wp1077_braces_in_a_fragment.rs"]
 mod wp1077_braces_in_a_fragment;
+
+#[path = "migrate_run/zz_wp1077_nested_braces.rs"]
+mod zz_wp1077_nested_braces;
