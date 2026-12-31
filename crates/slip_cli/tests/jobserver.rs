@@ -535,7 +535,7 @@ finally:
 /// slots. A reduce has work for one thread per 64 units, so for 3 here, and
 /// gets 3: its own and one for each slot, though `-j` allows 8. That is the
 /// run's own record (`SLIP_REDUCE_THREADS`). Every slot is back, and the patch
-/// is the one of a run without `-j`, which reduces on one thread. That second
+/// is the one of a run with `-j 1`, which reduces on one thread. That second
 /// run has the store of the first, so it finds the shards of the old program
 /// there and only reduces them again.
 #[test]
@@ -588,7 +588,7 @@ fn reduce_threads_of_a_migration_hold_slots() {
         std::fs::read(patch).unwrap()
     };
     let patch = migrate("jobs", &["-j", "8"], "3");
-    let plain = migrate("plain", &[], "1");
+    let plain = migrate("plain", &["-j", "1"], "1");
     assert_eq!(server.drain(0), server.all());
     assert!(patch.starts_with(b"--- "), "nothing moved");
     assert!(patch == plain, "the patch depends on `-j`");

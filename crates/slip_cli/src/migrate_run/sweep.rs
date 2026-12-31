@@ -53,9 +53,14 @@ use crate::image::Image;
 use crate::transform::reduce::{JudgeClaims, Reduced, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
+/// The subjects of the names of a file, by range.
+type Names = BTreeMap<(u64, u64), BTreeSet<Digest>>;
+
 #[derive(Default)]
 pub(super) struct Sweep {
     proposals: Proposals,
+    /// The comparison points of the names, by file and range, until [`Sweep::join_names`].
+    names: BTreeMap<Vec<u8>, Names>,
     readers: BTreeMap<Vec<u8>, Digest>,
     bodies: BTreeMap<Range, Digest>,
     tokens: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
@@ -108,7 +113,7 @@ impl Sweep {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
         }
-        self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+        self.proposals.add_shard(shard, 0);
         self.refusals.observe(shard);
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
@@ -156,7 +161,20 @@ impl Sweep {
         } else {
             s.concerns().filter_map(|key| self.survey.unit(key)).collect()
         };
-        self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &subjects, Reason::None);
+        if !self.names.contains_key(&s.path) {
+            self.names.insert(s.path.clone(), BTreeMap::new());
+        }
+        let names = self.names.get_mut(&s.path).expect("just held");
+        names.entry((s.lo.into(), s.hi.into())).or_default().extend(subjects);
+    }
+
+    fn join_names(&mut self) {
+        for (path, names) in std::mem::take(&mut self.names) {
+            for ((lo, hi), subjects) in names {
+                let subjects: Vec<_> = subjects.into_iter().collect();
+                self.proposals.observe(site(&path, lo, hi), &subjects, Reason::None);
+            }
+        }
     }
 
     /// The units that a write of a macro body moves: [`Sweep::bodies`] adds the site.
@@ -174,6 +192,7 @@ impl Sweep {
     ) -> Result<()> {
         use slip_model::migrate::body::Delivery;
         use slip_reduce::ladder::{Piece, Proposal, Rung};
+        self.join_names();
         let text = |v: &[u8]| Value::Str(String::from_utf8_lossy(v).into_owned());
         let mut by_primary = BTreeMap::<Digest, Vec<Site>>::new();
         for (range, body) in &table.bodies.sites {
@@ -271,6 +290,7 @@ impl Sweep {
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
+        self.join_names();
         offers.propose(&mut self.proposals);
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {

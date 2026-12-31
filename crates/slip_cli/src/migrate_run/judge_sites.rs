@@ -1,6 +1,7 @@
 //! Map-worker offers for one D-1 basis. The ordinary claims retain their
 //! refusal and pins until the reducer has a usable candidate.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -29,12 +30,27 @@ pub(super) struct Candidate {
     pub certified: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Site {
     /// One for all sites of a file ([`Files`]).
     pub file: Arc<FileRef>,
     pub lo: u32,
     pub hi: u32,
+}
+
+impl Ord for Site {
+    /// By file, then range. Most sites compared are of one file, and share it.
+    fn cmp(&self, other: &Self) -> Ordering {
+        let one = Arc::ptr_eq(&self.file, &other.file);
+        let files = if one { Ordering::Equal } else { self.file.cmp(&other.file) };
+        files.then_with(|| (self.lo, self.hi).cmp(&(other.lo, other.hi)))
+    }
+}
+
+impl PartialOrd for Site {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// What a reader offers at a site. Equal ones are held once ([`Bodies`]), whoever
@@ -70,9 +86,15 @@ impl Bodies {
             return Arc::clone(held);
         }
         body.candidates.shrink_to_fit();
-        let body = Arc::new(body);
-        self.0.insert(Arc::clone(&body));
-        body
+        self.hold(&Arc::new(body))
+    }
+
+    /// The one that is held of those equal to `body`.
+    fn hold(&mut self, body: &Arc<Body>) -> Arc<Body> {
+        if !self.0.contains(body) {
+            self.0.insert(Arc::clone(body));
+        }
+        Arc::clone(self.0.get(body).expect("just held"))
     }
 }
 
@@ -85,9 +107,15 @@ impl Files {
         if let Some(held) = self.0.get(&file) {
             return Arc::clone(held);
         }
-        let file = Arc::new(file);
-        self.0.insert(Arc::clone(&file));
-        file
+        self.hold(&Arc::new(file))
+    }
+
+    /// The one that is held of those equal to `file`.
+    fn hold(&mut self, file: &Arc<FileRef>) -> Arc<FileRef> {
+        if !self.0.contains(file) {
+            self.0.insert(Arc::clone(file));
+        }
+        Arc::clone(self.0.get(file).expect("just held"))
     }
 }
 
@@ -152,6 +180,16 @@ impl Readings {
 
     pub fn iter(&self) -> impl Iterator<Item = (Digest, &Body)> {
         self.readers.iter().enumerate().map(|(at, &reader)| (reader, &**self.body(at)))
+    }
+
+    /// Each body once, with the first reader that offers it.
+    fn distinct(&self) -> impl Iterator<Item = (Digest, &Body)> {
+        let mut seen = HashSet::new();
+        let one = matches!(self.bodies, Given::One(_));
+        let most = if one { 1 } else { self.readers.len() };
+        self.iter()
+            .take(most)
+            .filter(move |(_, body)| one || seen.insert(std::ptr::from_ref(*body)))
     }
 
     pub fn values(&self) -> impl Iterator<Item = &Body> {
@@ -566,6 +604,40 @@ impl Offers {
         Ok(())
     }
 
+    /// Adds what `part` holds, the offers of readers that have none here.
+    pub fn absorb(&mut self, part: &Self) {
+        let mut files = HashMap::new();
+        let mut shared = |site: &Site| {
+            let file = files.entry(Arc::as_ptr(&site.file));
+            let file = file.or_insert_with(|| self.files.hold(&site.file));
+            Site { file: Arc::clone(file), ..*site }
+        };
+        for (path, offsets) in &part.pasted {
+            self.pasted.entry(path.clone()).or_default().extend(offsets);
+        }
+        self.arguments.extend(part.arguments.iter().map(|(site, id)| (shared(site), *id)));
+        for (path, readers) in &part.readers {
+            match self.readers.get_mut(path) {
+                Some(held) => held.extend(readers),
+                None => drop(self.readers.insert(path.clone(), readers.clone())),
+            }
+        }
+        self.shards.extend(&part.shards);
+        for (site, texts) in &part.next {
+            self.next.entry(shared(site)).or_default().extend(texts.iter().cloned());
+        }
+        let (mut bodies, mut joins) = (HashMap::new(), BTreeMap::<_, Change>::new());
+        for (site, given) in &part.by_site {
+            let readings = self.by_site.entry(shared(site)).or_default();
+            for (at, &reader) in given.readers.iter().enumerate() {
+                let body = given.body(at);
+                let body =
+                    bodies.entry(Arc::as_ptr(body)).or_insert_with(|| self.bodies.hold(body));
+                readings.insert(reader, Arc::clone(body), joins.entry(reader).or_default());
+            }
+        }
+    }
+
     pub fn choices(
         &self,
         observed: &BTreeSet<Digest>,
@@ -936,10 +1008,16 @@ impl Offers {
                 .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
             // A path names one entity, so it is no cure where two readers bound two.
             let mut keys =
-                readers.values().filter_map(|o| Some(o.candidates.first()?.expected.key));
+                readers.distinct().filter_map(|(_, o)| Some(o.candidates.first()?.expected.key));
             let first = keys.next();
             let agreed = keys.all(|key| Some(key) == first);
-            for (reader, offer) in readers.iter() {
+            // Equal offers propose the same. Only a paste asks who the reader is.
+            let (each, once) = if pasted {
+                (Some(readers.iter()), None)
+            } else {
+                (None, Some(readers.distinct()))
+            };
+            for (reader, offer) in each.into_iter().flatten().chain(once.into_iter().flatten()) {
                 // Exclude only the additional T1 offer. An existing mapped
                 // write or a file spelling still goes to the full judge.
                 if pasted && self.arguments.contains(&(site.clone(), reader)) {
@@ -1226,7 +1304,7 @@ pub(super) mod tests {
     fn read(stance: Stance, readers: &[(&[u8], bool, u64)]) -> (Offers, Site) {
         use slip_refactor::relocate::requalify::{JudgeCandidate, PostReason};
         let (map, site) = one_claim(stance);
-        let mut offers = Offers::default();
+        let (mut offers, mut absorbed) = (Offers::default(), Offers::default());
         for (id, &(text, certified, tier)) in (1..).zip(readers) {
             let mut shard = map.clone();
             shard.observer = Digest([id; 32]);
@@ -1257,8 +1335,16 @@ pub(super) mod tests {
                 &[],
             );
             offers.add(&shard, Digest([id + 100; 32]), &raw).unwrap();
+            let mut alone = Offers::default();
+            alone.add(&shard, Digest([id + 100; 32]), &raw).unwrap();
+            absorbed.absorb(&alone);
         }
-        (offers, site)
+        // Readers read apart and then joined hold what readers read in turn do.
+        assert_eq!(absorbed.held(), offers.held());
+        assert_eq!((&absorbed.readers, &absorbed.shards), (&offers.readers, &offers.shards));
+        assert_eq!(absorbed.arguments, offers.arguments);
+        assert!(absorbed.by_site[&site].iter().eq(offers.by_site[&site].iter()));
+        (absorbed, site)
     }
 
     fn ordinary() -> EditSet {

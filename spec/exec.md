@@ -457,8 +457,8 @@ section says.
   several threads itself (hashing main files, reading map shards, reduce) takes
   the tokens that can be had without waiting, at most `-j` of them, and
   uses one thread for each, at least one. They go back when that work ends.
-  `migrate run` without `-j` reduces on one thread. No result depends on the
-  number of threads. A measuring aid, not an option: when
+  `migrate run` reads the shards of a round and of its judge on at most 16.
+  No result depends on the number of threads. A measuring aid, not an option: when
   `SLIP_REDUCE_THREADS` names a directory, `migrate run` appends the number of
   threads of each reduce to a file there; what cannot be written is dropped.
 - **Release** is by `Drop`, on every path: normal completion, error, panic,
@@ -2274,8 +2274,8 @@ to standard output, exiting with status 0.
   slots are held; a server that ends during a run; an unusable jobserver,
   plain and strict; other character devices; the controlling terminal, and
   the `SIGTTIN` of a background process group; the reduce threads and the
-  jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with and
-  without `-j`.
+  jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with that
+  and with `-j 1`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero

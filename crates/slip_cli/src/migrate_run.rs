@@ -47,7 +47,7 @@ use slip_reduce::fold::{
     BasisCheckOutcome, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain, FrozenMapFailure,
     PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
 };
-use slip_reduce::{ResidueOptions, ResidueRange};
+use slip_reduce::{ResidueOptions, ResidueRange, ordered};
 use slip_refactor::relocate::harness::{
     PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
     directive_contests, lookup_retries, macro_edits_by_tier, pins_by_class_deferring,
@@ -310,20 +310,17 @@ impl UnitTrack {
     /// The map shard of `round` and its content id, from one decode (WP-1013). A run that
     /// is `judged` names a file without an id as such.
     fn decode_plan_shard(
-        &mut self,
+        observer: Digest,
         round: u64,
         shard: Option<Vec<u8>>,
         judged: bool,
     ) -> Result<Option<(Shard, Digest)>> {
-        let Some(bytes) = shard else {
-            self.map_failed("map_missing", "missing map shard".to_owned());
-            return Ok(None);
-        };
+        let Some(bytes) = shard else { return Ok(None) };
         Shard::from_bytes_with_id(&bytes).map(Some).map_err(|e| {
             let no_id = judged.then(|| slip_model::formats::content_id(&bytes).err()).flatten();
             Failure::Input(match no_id {
                 Some(e) => format!("migrate run: map shard id: {e}"),
-                None => format!("migrate run: shard {} round {round}: {e}", self.observer),
+                None => format!("migrate run: shard {observer} round {round}: {e}"),
             })
         })
     }
@@ -349,6 +346,10 @@ impl UnitTrack {
         if let Some(round) = self.rounds.last_mut() {
             round.refusal_reasons.insert(reason);
         }
+    }
+
+    fn map_missing(&mut self) {
+        self.map_failed("map_missing", "missing map shard".to_owned());
     }
 
     fn map_failed(&mut self, cause: &str, message: String) {
@@ -1109,18 +1110,56 @@ fn run_steps(
 
         progress::begin("plan #, read", selected.len(), "readers");
         let read = progress::counter();
-        for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
+        let judged = judge_offers.is_some();
+        let beside = |id: Digest, kind: &str| sites_dir.join(format!("{id}.{kind}"));
+        let unread =
+            |path: &Path, e: std::io::Error| Failure::Input(format!("{}: {e}", path.display()));
+        // A reader's plan, on whichever thread is free.
+        let decode = |at: usize| -> Result<Option<ReaderPlan>> {
+            let id = selected[at].id;
+            let bytes = store
+                .read_shard(&plan_id, Phase::Map, round, &id)
+                .map_err(|e| commands::store_failure(store.root(), &e))?;
+            let Some((shard, shard_id)) = UnitTrack::decode_plan_shard(id, round, bytes, judged)?
+            else {
+                return Ok(None);
+            };
+            let mut plan = ReaderPlan { shard, sites: Vec::new(), kept: Vec::new(), offers: None };
+            if refused_surveys.contains(&id) || plan.shard.outcome.status != Status::Ok {
+                return Ok(Some(plan));
+            }
+            let path = beside(id, "sites");
+            let raw = fs::read(&path).map_err(|e| unread(&path, e))?;
+            (plan.sites, plan.kept) =
+                crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
+            if judged {
+                let path = beside(id, "judge");
+                match fs::read(&path) {
+                    Ok(raw) => {
+                        let offers = plan.offers.insert(judge_sites::Offers::default());
+                        offers.add(&plan.shard, shard_id, &raw).map_err(Failure::Input)?;
+                    }
+                    // This reader remains in the input set but offers no rung.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(unread(&path, e)),
+                }
+            }
+            Ok(Some(plan))
+        };
+        // The readers' plans in their order. `apart`: each table on a thread of its own.
+        let mut join = |at: usize, plan: &mut Result<Option<ReaderPlan>>, apart| -> Result<()> {
+            let (obs, track) = (&selected[at], &mut tracks[at]);
             read.add();
             track.proposed_edits_last_round = false;
-            let shard_bytes = store
-                .read_shard(&plan_id, Phase::Map, round, &obs.id)
-                .map_err(|e| commands::store_failure(store.root(), &e))?;
-            let judged = judge_offers.is_some();
-            let Some((shard, shard_id)) = track.decode_plan_shard(round, shard_bytes, judged)?
-            else {
+            if plan.is_err() {
+                std::mem::replace(plan, Ok(None))?;
+            }
+            let Ok(Some(ReaderPlan { shard, sites, kept, offers })) = plan else {
+                track.map_missing();
                 unparsed += 1;
-                continue;
+                return Ok(());
             };
+            let (shard, sites) = (&*shard, &**sites);
             if refused_surveys.contains(&obs.id) {
                 // Without facts its own text is not edited, though it may have a map.
                 unparsed += 1;
@@ -1135,61 +1174,69 @@ fn run_steps(
                     )));
                 }
                 planned += 1;
-                let sites_file = sites_dir.join(format!("{}.sites", obs.id));
-                let raw = fs::read(&sites_file)
-                    .map_err(|e| Failure::Input(format!("{}: {e}", sites_file.display())))?;
-                let (sites, kept_past) =
-                    crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
-                if let Some(offers) = &mut judge_offers {
-                    let path = sites_dir.join(format!("{}.judge", obs.id));
-                    match fs::read(&path) {
-                        Ok(raw) => offers.add(&shard, shard_id, &raw).map_err(Failure::Input)?,
-                        // This reader remains in the input set but offers no rung.
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
-                    }
-                }
                 if let Some(chains) = &mut chains {
-                    let path = sites_dir.join(format!("{}.chains", obs.id));
+                    let path = beside(obs.id, "chains");
                     match fs::read(&path) {
                         Ok(raw) => chains.add(&raw).map_err(Failure::Input)?,
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                         Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
                     }
                 }
-                if let Some(pass) = &mut sweep {
-                    pass.observe(&shard, &sites)?;
-                    let path = sites_dir.join(format!("{}.written", obs.id));
-                    let raw = fs::read(&path)
-                        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-                    if let Some(table) = &mut fold_out.physical {
+                let (table, mut swept) = (&mut fold_out.physical, Ok(()));
+                let mut sweep = || -> Result<()> {
+                    let Some(pass) = &mut sweep else { return Ok(()) };
+                    pass.observe(shard, sites)?;
+                    let path = beside(obs.id, "written");
+                    let raw = fs::read(&path).map_err(|e| unread(&path, e))?;
+                    if let Some(table) = table {
                         table.add_written(&raw).map_err(|e| Failure::Input(e.to_string()))?;
                     }
                     if a.judged_control {
-                        let path = sites_dir.join(format!("{}.refused", obs.id));
+                        let path = beside(obs.id, "refused");
+                        let raw = fs::read(&path).map_err(|e| unread(&path, e))?;
                         let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
-                        let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
-                        pass.refused_names(&raw).map_err(|e| failed(e.to_string()))?;
+                        pass.refused_names(&raw).map_err(failed)?;
                     }
-                }
-                tally.add(&sites);
-                unwritten.observe(&sites, shard.edits.as_ref());
+                    Ok(())
+                };
+                ordered::all(
+                    apart,
+                    [
+                        Box::new(|| {
+                            if let (Some(all), Some(offers)) = (&mut judge_offers, &*offers) {
+                                all.absorb(offers);
+                            }
+                        }),
+                        Box::new(|| swept = sweep()),
+                        Box::new(|| {
+                            tally.add(sites);
+                            unwritten.observe(sites, shard.edits.as_ref());
+                        }),
+                        Box::new(|| {
+                            if let Some(evidence) = track.rounds.last_mut() {
+                                record_proposals(
+                                    sites,
+                                    shard.edits.as_ref(),
+                                    evidence,
+                                    &mut retained,
+                                    &mut heads,
+                                    residue_proposals
+                                        .as_mut()
+                                        .filter(|_| !rollback.readers.contains(&obs.id)),
+                                );
+                            }
+                        }),
+                    ],
+                );
+                swept?;
                 // A bringer holder keeps no name past a bringer; the filter
                 // only makes the set's growth plain.
                 let keeps: BTreeSet<Digest> =
-                    kept_past.into_iter().filter(|u| !bringer_holders.contains(u)).collect();
+                    kept.iter().copied().filter(|u| !bringer_holders.contains(u)).collect();
                 if !keeps.is_empty() {
                     brought.insert(obs.id, keeps);
                 }
                 if let Some(evidence) = track.rounds.last_mut() {
-                    record_proposals(
-                        &sites,
-                        shard.edits.as_ref(),
-                        evidence,
-                        &mut retained,
-                        &mut heads,
-                        residue_proposals.as_mut().filter(|_| !rollback.readers.contains(&obs.id)),
-                    );
                     let dropped = evidence.rq_dropped.values().sum::<u64>();
                     if dropped != 0 && !rollback.readers.contains(&obs.id) {
                         *requalify_refusals.entry("rq_unemitted".to_owned()).or_insert(0) +=
@@ -1264,7 +1311,13 @@ fn run_steps(
                     }
                 }
             }
-        }
+            Ok(())
+        };
+        commands::with_readers(&a.run, |threads| {
+            ordered::in_order(threads, selected.len(), decode, |at, plan| {
+                join(at, plan, threads > 3)
+            })
+        })?;
         if let Some(offers) = &judge_offers {
             progress::note(|| format!("{} offers", offers.offered_readings()));
         }
@@ -1313,14 +1366,20 @@ fn run_steps(
             .collect();
         let newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
         let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
-        match verify_basis_with_surveys(
-            &fold_out.basis,
-            &part_loader,
-            &round_shards,
-            FailedMapSurveys { shards: survey_shards, round: survey_round, failed: &failed },
-            &blob_store,
-            &mut fold_opts,
-        ) {
+        let of_failed =
+            FailedMapSurveys { shards: survey_shards, round: survey_round, failed: &failed };
+        let (basis, opts) = (&fold_out.basis, &mut fold_opts);
+        match commands::with_readers(&a.run, |threads| {
+            opts.threads = threads;
+            verify_basis_with_surveys(
+                basis,
+                &part_loader,
+                &round_shards,
+                of_failed,
+                &blob_store,
+                opts,
+            )
+        }) {
             Ok(BasisCheckOutcome::Fresh(_)) => {}
             Ok(BasisCheckOutcome::Stale(detail)) => {
                 return Err(Failure::Input(format!(
@@ -4426,6 +4485,15 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
     }
 }
 
+/// What a reader's plan holds, read from the store and from beside it.
+struct ReaderPlan {
+    shard: Shard,
+    sites: Vec<SiteProposal>,
+    /// The units that it keeps past a bringer.
+    kept: Vec<Digest>,
+    offers: Option<judge_sites::Offers>,
+}
+
 fn record_proposals(
     sites: &[SiteProposal],
     edits: Option<&slip_model::edits::Edits>,
@@ -5688,7 +5756,9 @@ mod tests {
     #[test]
     fn missing_plan_shard_records_a_final_map_failure() {
         let mut missing = track();
-        assert!(missing.decode_plan_shard(1, None, true).unwrap().is_none());
+        let none = UnitTrack::decode_plan_shard(missing.observer, 1, None, true);
+        assert!(none.unwrap().is_none());
+        missing.map_missing();
         let report = unit_summary_json(&missing, false, None);
         assert_eq!(report.get("final_map_failed"), Some(&Value::Bool(true)));
         let reasons = Value::Array(vec![Value::Str("map_missing".to_owned())]);
@@ -5699,7 +5769,7 @@ mod tests {
         };
         assert_eq!(rounds[0].get("map_failure"), Some(&Value::Str("missing map shard".to_owned())));
 
-        let mut malformed = track();
+        let malformed = track();
         // A file without an id, and one of another kind that has one.
         let other = Declared::new(vec![], vec![], vec![], vec![]).unwrap();
         let at = format!("migrate run: shard {} round 1: ", malformed.observer);
@@ -5708,7 +5778,8 @@ mod tests {
             (Vec::new(), false, at.as_str()),
             (other.to_bytes(), true, at.as_str()),
         ] {
-            let Err(Failure::Input(message)) = malformed.decode_plan_shard(1, Some(bytes), judged)
+            let Err(Failure::Input(message)) =
+                UnitTrack::decode_plan_shard(malformed.observer, 1, Some(bytes), judged)
             else {
                 panic!("{words}: not refused");
             };

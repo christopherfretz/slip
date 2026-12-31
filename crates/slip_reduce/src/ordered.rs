@@ -1,0 +1,176 @@
+//! Items made on several threads and used on the caller's, in order.
+
+use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+
+/// What the threads of [`in_order`] share.
+struct Shared<T> {
+    /// The next item to make: `..started` have been handed out.
+    started: usize,
+    /// The items before this one have been used.
+    used: usize,
+    ready: BTreeMap<usize, T>,
+    /// Used items: a maker drops them, for that is much of an item's cost.
+    spent: Vec<T>,
+    stop: bool,
+}
+
+struct Desk<T> {
+    shared: Mutex<Shared<T>>,
+    wake: Condvar,
+}
+
+impl<T> Desk<T> {
+    fn lock(&self) -> MutexGuard<'_, Shared<T>> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait<'a>(&self, held: MutexGuard<'a, Shared<T>>) -> MutexGuard<'a, Shared<T>> {
+        self.wake.wait(held).unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Ends the hand-out when the caller leaves, and when a maker panics, so that no thread
+/// waits for one that is gone.
+struct Leave<'a, T> {
+    desk: &'a Desk<T>,
+    maker: bool,
+}
+
+impl<T> Drop for Leave<'_, T> {
+    fn drop(&mut self) {
+        if !self.maker || std::thread::panicking() {
+            self.desk.lock().stop = true;
+            self.desk.wake.notify_all();
+        }
+    }
+}
+
+/// `each(i, make(i))` for each `i` below `count`, in that order and on the caller's thread,
+/// up to the first error. `make` runs on up to `threads` threads of their own, at most
+/// `2 * threads` items ahead; with one it runs on the caller's, just before the item's use.
+///
+/// # Errors
+///
+/// The first error of `each`. What was made after that item is dropped unused.
+pub fn in_order<T: Send, E>(
+    threads: usize,
+    count: usize,
+    make: impl Fn(usize) -> T + Sync,
+    mut each: impl FnMut(usize, &mut T) -> Result<(), E>,
+) -> Result<(), E> {
+    let threads = threads.min(count);
+    if threads <= 1 {
+        return (0..count).try_for_each(|i| each(i, &mut make(i)));
+    }
+    let shared =
+        Shared { started: 0, used: 0, ready: BTreeMap::new(), spent: Vec::new(), stop: false };
+    let desk = Desk { shared: Mutex::new(shared), wake: Condvar::new() };
+    let work = || {
+        let _leave = Leave { desk: &desk, maker: true };
+        let mut held = desk.lock();
+        while !held.stop {
+            let spent = std::mem::take(&mut held.spent);
+            let i = held.started;
+            let free = i < count && i < held.used + 2 * threads;
+            if !free && spent.is_empty() {
+                held = desk.wait(held);
+                continue;
+            }
+            held.started += usize::from(free);
+            drop(held);
+            drop(spent);
+            let item = free.then(|| make(i));
+            held = desk.lock();
+            if let Some(item) = item {
+                held.ready.insert(i, item);
+                desk.wake.notify_all();
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        let _leave = Leave { desk: &desk, maker: false };
+        for _ in 0..threads {
+            super::spawn(scope, work);
+        }
+        for i in 0..count {
+            let mut held = desk.lock();
+            let mut item = loop {
+                if let Some(item) = held.ready.remove(&i) {
+                    break item;
+                }
+                // Only a maker's panic stops the hand-out here. The scope raises it.
+                if held.stop {
+                    return Ok(());
+                }
+                held = desk.wait(held);
+            };
+            drop(held);
+            each(i, &mut item)?;
+            let mut held = desk.lock();
+            held.used = i + 1;
+            held.spent.push(item);
+            desk.wake.notify_all();
+        }
+        Ok(())
+    })
+}
+
+/// Runs `jobs`, each on a thread of its own when `apart`, else one after the other.
+pub fn all<const N: usize>(apart: bool, jobs: [Box<dyn FnOnce() + Send + '_>; N]) {
+    if !apart {
+        return jobs.into_iter().for_each(|job| job());
+    }
+    std::thread::scope(|scope| jobs.into_iter().for_each(|job| super::spawn(scope, job)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_order;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn items_are_used_in_order_and_few_wait() {
+        for threads in [0, 1, 2, 7, 64] {
+            for count in [0, 1, 2, 50] {
+                let (begun, used) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                let mut seen = Vec::new();
+                let make = |i| {
+                    let ahead = begun.fetch_add(1, Ordering::SeqCst) - used.load(Ordering::SeqCst);
+                    assert!(ahead <= 2 * threads.max(1), "{ahead} of {threads}");
+                    i * i
+                };
+                let done = in_order(threads, count, make, |i, item| {
+                    seen.push((i, *item));
+                    used.fetch_add(1, Ordering::SeqCst);
+                    Ok::<_, ()>(())
+                });
+                assert_eq!(done, Ok(()));
+                assert_eq!(seen, (0..count).map(|i| (i, i * i)).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_error_ends_it_and_a_panic_reaches_the_caller() {
+        for threads in [1, 4] {
+            let mut last = 0;
+            let done = in_order(
+                threads,
+                100,
+                |i| i,
+                |i, _| {
+                    last = i;
+                    if i >= 5 { Err(i) } else { Ok(()) }
+                },
+            );
+            assert_eq!((done, last), (Err(5), 5));
+            let make = |i| assert_ne!(i, 7);
+            let ended = catch_unwind(AssertUnwindSafe(|| {
+                in_order(threads, 100, make, |_, ()| Ok::<_, ()>(()))
+            }));
+            assert!(ended.is_err());
+        }
+    }
+}

@@ -42,6 +42,7 @@ use slip_model::{Counter, Phase, Shard, Status};
 use crate::Shards;
 use crate::aliases::U3Aliases;
 use crate::directives::U1Directives;
+use crate::ordered::in_order;
 
 mod body;
 mod frozen;
@@ -215,6 +216,8 @@ pub enum Wraps {
 pub struct FoldOptions {
     /// Ladder pass. Lookup rows are consulted only after a judge refutation.
     pub physical_only: bool,
+    /// The threads that read shards for [`verify_basis`]. No result depends on it.
+    pub threads: usize,
     /// The replan passes only pins already established by the judge.
     pub judged_pins: bool,
     /// The migration rule (`--from`, `--to`).
@@ -264,6 +267,7 @@ impl fmt::Debug for FoldOptions {
         let names: Vec<&str> = self.rules.iter().map(|r| r.name()).collect();
         f.debug_struct("FoldOptions")
             .field("physical_only", &self.physical_only)
+            .field("threads", &self.threads)
             .field("judged_pins", &self.judged_pins)
             .field("rule", &self.rule)
             .field("policy", &self.policy)
@@ -290,6 +294,7 @@ impl FoldOptions {
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps) -> Self {
         FoldOptions {
             physical_only: false,
+            threads: 1,
             judged_pins: false,
             rule,
             policy: Policy::empty(),
@@ -5155,9 +5160,10 @@ fn verify_basis_evidence(
     let mut consulted_mismatch: Option<(Digest, Digest)> = None;
     let mut prior_diff_cache: HashMap<Digest, BTreeSet<Digest>> = HashMap::new();
 
-    for i in 0..shards.len() {
+    let surveyed = |obs: &Digest| surveys.filter(|s| s.failed.contains(obs));
+    let read = |i: usize| -> Result<Option<Shard>, FoldError> {
         let obs = shards.observer(i);
-        let survey = surveys.filter(|s| s.failed.contains(&obs));
+        let survey = surveyed(&obs);
         let source = if let Some(survey) = survey {
             if i >= survey.shards.len() || survey.shards.observer(i) != obs {
                 return Err(FoldError::BadShard {
@@ -5170,19 +5176,32 @@ fn verify_basis_evidence(
         } else {
             shards
         };
-        shard_opens += 1;
         let raw = source.open(i).map_err(|detail| FoldError::BadShard { observer: obs, detail })?;
-        let Some(bytes) = raw else {
+        raw.map(|bytes| Shard::from_bytes(&bytes))
+            .transpose()
+            .map_err(|e| FoldError::BadShard { observer: obs, detail: e.to_string() })
+    };
+    let mut missing: Option<Digest> = None;
+    in_order(options.threads, shards.len(), read, |i, read| -> Result<(), FoldError> {
+        if missing.is_some() {
+            return Ok(());
+        }
+        let obs = shards.observer(i);
+        let survey = surveyed(&obs);
+        shard_opens += 1;
+        if read.is_err() {
+            std::mem::replace(read, Ok(None))?;
+        }
+        let Ok(Some(shard)) = read else {
             if expected.observers.binary_search(&obs).is_ok() {
-                return Ok(BasisCheckOutcome::Stale(BasisStale::ObserverMissing { observer: obs }));
+                missing = Some(obs);
+                return Ok(());
             }
             return Err(FoldError::MissingObserver {
                 observer: obs,
                 detail: "no shard present".to_owned(),
             });
         };
-        let shard = Shard::from_bytes(&bytes)
-            .map_err(|e| FoldError::BadShard { observer: obs, detail: e.to_string() })?;
         if shard.observer != obs {
             return Err(FoldError::BadShard {
                 observer: obs,
@@ -5202,23 +5221,24 @@ fn verify_basis_evidence(
             });
         }
         // The plan was made without it too, so it is no observer of the basis.
-        if PlanGap::of_observer(options, shards, i, &shard).is_some() {
+        if PlanGap::of_observer(options, shards, i, shard).is_some() {
             refused = true;
-            continue;
+            return Ok(());
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
-            let file = observer_error_file(shards, i, &shard, obs);
+            let file = observer_error_file(shards, i, shard, obs);
             errored_observers.push(ObserverError {
                 observer: obs,
                 file,
                 errors: shard.outcome.errors,
                 first_error: refused_unit::words(&shard.outcome.message).to_owned(),
             });
-            continue;
+            return Ok(());
         }
-        let Some(facts) = shard.facts else {
+        let Some(facts) = &shard.facts else {
             if expected.observers.binary_search(&obs).is_ok() {
-                return Ok(BasisCheckOutcome::Stale(BasisStale::ObserverMissing { observer: obs }));
+                missing = Some(obs);
+                return Ok(());
             }
             return Err(FoldError::MissingObserver {
                 observer: obs,
@@ -5238,7 +5258,7 @@ fn verify_basis_evidence(
             incomplete_observers.insert(obs);
         } else if survey.is_none() {
             // Check section 41 (`consulted`) and `consulted.basis` (SF5).
-            match shard.consulted {
+            match &shard.consulted {
                 None => {
                     if consulted_missing.is_none() {
                         consulted_missing = Some(obs);
@@ -5273,7 +5293,7 @@ fn verify_basis_evidence(
             }
         }
         let mut obs_ids = Vec::with_capacity(facts.blobs.len());
-        for b in facts.blobs {
+        for &b in &facts.blobs {
             let entry = blob_counts.entry(b).or_insert_with(|| {
                 let id = next_blob_idx;
                 next_blob_idx = next_blob_idx.saturating_add(1);
@@ -5285,7 +5305,10 @@ fn verify_basis_evidence(
         }
         observer_blobs.push(obs_ids);
         observer_ids.push(obs);
-        note_owned_inputs(options, shard.inputs.as_ref(), obs, &mut owned_inputs)?;
+        note_owned_inputs(options, shard.inputs.as_ref(), obs, &mut owned_inputs)
+    })?;
+    if let Some(observer) = missing {
+        return Ok(BasisCheckOutcome::Stale(BasisStale::ObserverMissing { observer }));
     }
 
     if !errored_observers.is_empty() {

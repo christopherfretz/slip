@@ -214,16 +214,25 @@ pub(crate) fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
     f(held.len().max(1))
 }
 
+/// The most threads that read shards ahead of the one that folds them.
+const READERS: usize = 16;
+
+/// [`with_threads`] for reading a round's shards, at most [`READERS`].
+pub(crate) fn with_readers<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
+    let tokens = token_pool(run.jobs);
+    let most = tokens.jobs().min(READERS);
+    with_threads(&tokens.with_jobs(most), f)
+}
+
 /// The environment variable that names a directory where `migrate run`
 /// appends one line per reduce: the number of threads it was given. Unset or
 /// empty: nothing is written. A measuring aid for tests, which can see
 /// threads that live for milliseconds only by chance; no result depends on it.
 const REDUCE_THREADS_ENV: &str = "SLIP_REDUCE_THREADS";
 
-/// [`with_threads`] for a reduce of `migrate run`, which without `-j` uses
-/// one thread.
+/// [`with_threads`] for a reduce of `migrate run`.
 pub(crate) fn with_reduce_threads<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
-    with_threads(&token_pool(Some(run.jobs.unwrap_or(1))), |threads| {
+    with_threads(&token_pool(run.jobs), |threads| {
         if let Some(dir) = std::env::var_os(REDUCE_THREADS_ENV).filter(|d| !d.is_empty()) {
             record_reduce_threads(Path::new(&dir), threads);
         }
