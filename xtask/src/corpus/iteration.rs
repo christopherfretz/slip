@@ -321,7 +321,6 @@ pub fn read_tool_judge_report(
             &mut ownership_lists,
             &mut folded_observers,
         )?;
-        report.directory_at(pos, &obs.command.directory);
     }
     if report.has_rules() {
         finish_ownership_fold(&mut report, plan, ownership_lists, folded_observers);

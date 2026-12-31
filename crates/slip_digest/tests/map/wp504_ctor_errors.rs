@@ -25,7 +25,7 @@ fn inspect(src: &str, diagnosed: bool, expected: &[Entry]) {
     let f = super::Fixture::new("wp504");
     f.write("r.cpp", src);
     let observer = f.observer(&["c++", "-std=c++17", "r.cpp"]);
-    let owned = Ownership { owned: vec![super::bytes(&f.root)], readonly: vec![], rebuilt: vec![] };
+    let owned = Ownership { owned: vec![super::bytes(&f.root)], readonly: vec![] };
     let mut parse = super::written();
     parse.pp_record = true;
     let (_, ran) = parse_observer_with(&observer, Phase::Map, 0, parse, |unit| {

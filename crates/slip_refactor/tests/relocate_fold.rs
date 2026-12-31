@@ -23,7 +23,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    Derived, FoldError, FoldOptions, FoldOutput, PolicyTargetForm, Wraps, check_ties, fold,
+    FoldError, FoldOptions, FoldOutput, PolicyTargetForm, Wraps, check_ties, fold,
 };
 use slip_refactor::relocate::{
     BlobSink, ObserverFacts, digest_options, extract_facts, extract_facts_from_digest,
@@ -155,8 +155,7 @@ fn try_extract_as(
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &bytes).expect("create tree");
     let root = tree.root().to_string_lossy().into_owned();
-    let ownership =
-        Ownership { owned: vec![root.into_bytes()], readonly: Vec::new(), rebuilt: Vec::new() };
+    let ownership = Ownership { owned: vec![root.into_bytes()], readonly: Vec::new() };
     let obs = tree.observer(main, "c++20", &[]);
     let facts = extract_observer_as(&obs, &rule(), &ownership, main_as_stdin).1;
     (tree_parent, tree, facts)
@@ -173,7 +172,6 @@ impl Fixture {
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
             readonly: vec![format!("{root_str}/dep").into_bytes()],
-            rebuilt: Vec::new(),
         };
         let mut files_map = BTreeMap::new();
         for &(rel, src) in files {
@@ -211,7 +209,7 @@ impl Fixture {
     /// Fold options for this fixture: the rule and the ownership its map ran
     /// with (WP-193 K3: completeness is not optional).
     fn opts(&self) -> FoldOptions {
-        FoldOptions::new(rule(), self.ownership.clone(), Wraps::Wired, Derived::Unwired)
+        FoldOptions::new(rule(), self.ownership.clone(), Wraps::Wired)
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -2665,7 +2663,6 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
             readonly: vec![b"/usr".to_vec()],
-            rebuilt: Vec::new(),
         };
         let mut extra: Vec<&str> = sys_includes.iter().map(String::as_str).collect();
         if label.starts_with("bits_") {
@@ -3678,11 +3675,8 @@ impl GrowthWorker {
             case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
         let tree = Tree::new(&tree_parent, tag, &[("a.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
-        let ownership = Ownership {
-            owned: vec![root_str.as_bytes().to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        };
+        let ownership =
+            Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
         let obs = tree.observer("a.cpp", "c++20", &[]);
         let r = rule();
         let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
@@ -7108,7 +7102,7 @@ fn beside_hf(b: &BlockDecision, hf_pins: &[Digest]) -> Vec<BlockRefusal> {
 }
 
 // ===========================================================================
-// WP-254 (195-Ka A3, OWN-G): generated headers, unlisted declaring files, S1g
+// WP-254 (195-Ka A3, OWN-G): generated headers, unlisted declaring files
 // ===========================================================================
 
 fn own_g_counter(out: &FoldOutput, name: &str) -> Option<u64> {
@@ -7126,7 +7120,6 @@ impl Fixture {
         observers: &[(&str, &[&str])],
         owned_dirs: &[&str],
         readonly_dirs: &[&str],
-        rebuilt_dirs: &[&str],
     ) -> Fixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
@@ -7149,11 +7142,7 @@ impl Fixture {
             v.dedup();
             v
         };
-        let ownership = Ownership {
-            owned: resolve(owned_dirs),
-            readonly: resolve(readonly_dirs),
-            rebuilt: resolve(rebuilt_dirs),
-        };
+        let ownership = Ownership { owned: resolve(owned_dirs), readonly: resolve(readonly_dirs) };
         let mut files_map = BTreeMap::new();
         for &(rel, src) in files {
             files_map.insert(format!("{root_str}/{rel}").into_bytes(), src.as_bytes().to_vec());
@@ -7224,7 +7213,7 @@ impl Fixture {
     }
 }
 
-/// Design 195-Ka §11 A3: a file in none of `--owned`, `--readonly`, `--rebuilt` that declares
+/// Design 195-Ka §11 A3: a file in neither of `--owned`, `--readonly` that declares
 /// an entity under `--from` is an input error naming the file.
 #[test]
 fn own_g_unlisted_file_declaring_under_root_is_input_error() {
@@ -7239,7 +7228,6 @@ fn own_g_unlisted_file_declaring_under_root_is_input_error() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &[],
     );
     let err = fx.fold_with(&mut fx.opts()).unwrap_err();
@@ -7267,7 +7255,6 @@ fn own_g_unlisted_readonly_flag_restores() {
         &[("src/a.cpp", &[])],
         &["src"],
         &[],
-        &[],
     );
     let mut opts = fx.opts();
     opts.unlisted_readonly = true;
@@ -7279,7 +7266,7 @@ fn own_g_unlisted_readonly_flag_restores() {
 }
 
 /// Design 195-Ka §11 A3: a file explicitly listed in `--readonly` declaring under `--from`
-/// succeeds with `unlisted_root_files` empty and S1 dependency stay reasons (not S1g).
+/// succeeds with `unlisted_root_files` empty and S1 dependency stay reasons.
 #[test]
 fn own_g_listed_readonly_is_s1() {
     let fx = Fixture::build_with_ownership(
@@ -7291,23 +7278,21 @@ fn own_g_listed_readonly_is_s1() {
         &[("src/a.cpp", &[])],
         &["src"],
         &["dep"],
-        &[],
     );
     let out = fx.fold_default();
     assert!(out.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
-    assert_eq!(own_g_counter(&out, "m4.fold.generated_held"), Some(0));
     let k = fx.key_named("legacy::ThirdParty");
     assert_eq!(own_g_reasons(&out, &k), Some(&[StayReason::S1Dependency][..]));
 }
 
-/// Design 195-Ka §11 A3: the `abi-breaking.h` shape — rebuilt root opening units stay as `S1g`
-/// (not `S1`), exported to `kept`, `ABIBreak.cpp`'s root opening is `AllStayers` (unchanged),
-/// and `plan_unit` emits zero edits and zero H-M violations.
+/// Design 195-Ka §11 A3: the `abi-breaking.h` shape, the generated header read-only: its root
+/// opening's units stay (`S1`, not in `kept`: `09` §4), `ABIBreak.cpp`'s root opening is
+/// `AllStayers` (unchanged), and `plan_unit` emits zero edits.
 #[test]
-fn own_g_rebuilt_opening_units_stay_s1g() {
+fn own_g_generated_opening_units_are_s1() {
     let fx = Fixture::build_with_ownership(
-        "own_g_s1g_abi",
+        "own_g_generated_abi",
         &[
             (
                 "build/abi-breaking.h",
@@ -7326,29 +7311,22 @@ fn own_g_rebuilt_opening_units_stay_s1g() {
         ],
         &[("src/ABIBreak.cpp", &[])],
         &["src"],
-        &[],
         &["build"],
     );
     let out = fx.fold_default();
     assert!(out.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
-    assert_eq!(own_g_counter(&out, "m4.fold.generated_held"), Some(2));
     let k_disable = fx.key_named("legacy::DisableABIBreakingChecks");
     let k_verify = fx.key_named("legacy::VerifyDisableABIBreakingChecks");
-    assert_eq!(own_g_reasons(&out, &k_disable), Some(&[StayReason::S1gGenerated][..]));
-    assert_eq!(own_g_reasons(&out, &k_verify), Some(&[StayReason::S1gGenerated][..]));
-    assert!(
-        !out.stay_set.entries.iter().any(|e| e.reasons.contains(&StayReason::S1Dependency)),
-        "expected S1 == 0, got: {:?}",
-        out.stay_set.entries
-    );
-    assert!(out.stay_set.kept.contains(&k_disable), "S1g must be exported in kept");
-    assert!(out.stay_set.kept.contains(&k_verify), "S1g must be exported in kept");
+    assert_eq!(own_g_reasons(&out, &k_disable), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(own_g_reasons(&out, &k_verify), Some(&[StayReason::S1Dependency][..]));
+    // `kept` leaves out what every observer sees as a unit of a read-only file.
+    assert!(!out.stay_set.kept.contains(&k_disable) && !out.stay_set.kept.contains(&k_verify));
 
     // `src/ABIBreak.cpp`'s opening is `AllStayers` (kept unchanged: only `Keep` claims, no edits).
     let plan = fx
         .plan_observer("src/ABIBreak.cpp", &[], &out.basis, &out.parts_bytes)
-        .expect("plan_unit must accept S1g rebuilt root");
+        .expect("plan_unit accepts the read-only root opening");
     assert!(
         plan.edits.claims.iter().all(|c| c.stance == slip_model::edits::Stance::Keep),
         "expected unchanged post-image (Keep claims only), got: {:?}",
@@ -7357,12 +7335,12 @@ fn own_g_rebuilt_opening_units_stay_s1g() {
     assert!(plan.pins.as_deref().unwrap_or(&[]).is_empty());
 }
 
-/// Design 195-Ka §11 A3: a rebuilt fragment included inside an owned `--from` opening is NOT
-/// held by `S1g` and MOVES with its enclosing owned block (`09` §10 row 1).
+/// Design 195-Ka §11 A3: a generated, read-only fragment included inside an owned `--from`
+/// opening: its unit stays (`S1`), so the opening holds only stayers and is not edited.
 #[test]
-fn own_g_rebuilt_fragment_in_owned_block_moves() {
+fn own_g_generated_fragment_in_owned_block() {
     let fx = Fixture::build_with_ownership(
-        "own_g_rebuilt_frag",
+        "own_g_generated_frag",
         &[
             ("gen/frag.inc", "inline int frag_val() { return 42; }\n"),
             (
@@ -7372,81 +7350,32 @@ fn own_g_rebuilt_fragment_in_owned_block_moves() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &["gen"],
     );
     let out = fx.fold_default();
     assert!(out.unlisted_root_files.is_empty());
-    assert_eq!(own_g_counter(&out, "m4.fold.generated_held"), Some(0));
     let k = fx.key_named("legacy::frag_val");
     assert_eq!(
         own_g_reasons(&out, &k),
-        None,
-        "rebuilt fragment inside owned block must move (not stay as S1g or S1)"
+        Some(&[StayReason::S1Dependency][..]),
+        "a unit of a read-only fragment inside an owned block must stay as S1"
     );
-    // `plan_unit` renames `namespace legacy` in `src/a.cpp` to `acme`.
     let plan = fx
         .plan_observer("src/a.cpp", &[], &out.basis, &out.parts_bytes)
         .expect("plan_unit succeeds");
-    assert_eq!(plan.edits.claims.len(), 1, "owned opening must be renamed: {:?}", plan.edits);
+    assert!(
+        plan.edits.claims.iter().all(|c| c.stance == slip_model::edits::Stance::Keep),
+        "the owned opening is not edited: {:?}",
+        plan.edits
+    );
     assert!(plan.pins.as_deref().unwrap_or(&[]).is_empty());
 }
 
-/// Design 195-Ka §11 A3: H-M checks rebuilt root openings too — a moving unit left in an
-/// unedited rebuilt root opening fails `plan_unit` with `h_violation`, whereas holding it as
-/// `S1g` passes, and an `extern "C"` declaration in a rebuilt root opening does not false-positive.
+/// Design 195-Ka §11 A3: longest matching entry wins across `--owned` and `--readonly`:
+/// `--owned src --owned build --readonly build/_deps` lets `build/gen.h`'s unit move and
+/// makes `build/_deps/dep.h`'s `S1`.
 #[test]
-fn own_g_h_m_checks_rebuilt_roots() {
-    let fx = Fixture::build_with_ownership(
-        "own_g_hm_rebuilt",
-        &[
-            (
-                "build/gen.h",
-                "namespace legacy {\n\
-                 int gen_mover();\n\
-                 extern \"C\" void c_hook();\n\
-                 }\n",
-            ),
-            (
-                "src/a.cpp",
-                "#include \"build/gen.h\"\n\
-                 namespace legacy {\n\
-                 int gen_mover() { return 1; }\n\
-                 }\n",
-            ),
-        ],
-        &[("src/a.cpp", &[])],
-        &["src"],
-        &[],
-        &["build"],
-    );
-    // 1. Under Derived::Unwired (S1g): `gen_mover` stays as S1g, so H-M passes.
-    let out_unwired = fx.fold_default();
-    let k = fx.key_named("legacy::gen_mover");
-    assert_eq!(own_g_reasons(&out_unwired, &k), Some(&[StayReason::S1gGenerated][..]));
-    fx.plan_observer("src/a.cpp", &[], &out_unwired.basis, &out_unwired.parts_bytes).expect(
-        "S1g satisfies H-M on rebuilt root opening (and extern \"C\" does not false-positive)",
-    );
-
-    // 2. Under Derived::Wired: `gen_mover` is NOT held by S1g, so `gen_mover` is a mover in an
-    //    unedited rebuilt root opening -> `plan_unit` MUST fail closed with `h_violation`.
-    let mut opts_wired =
-        FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
-    let out_wired = fx.fold_with(&mut opts_wired).expect("fold under Derived::Wired");
-    assert_eq!(own_g_reasons(&out_wired, &k), None, "Wired must not hold gen_mover as S1g");
-    let err =
-        fx.plan_observer("src/a.cpp", &[], &out_wired.basis, &out_wired.parts_bytes).unwrap_err();
-    assert!(
-        err.contains("h_violation") && err.contains("rebuilt root opening"),
-        "expected H-M h_violation on rebuilt root opening, got: {err}"
-    );
-}
-
-/// Design 195-Ka §11 A3: longest matching entry wins across `--owned`, `--rebuilt`, `--readonly`:
-/// `--owned src --rebuilt build --readonly build/_deps` makes `build/gen.h` `S1g` and
-/// `build/_deps/dep.h` `S1`.
-#[test]
-fn own_g_longest_entry_readonly_inside_rebuilt() {
+fn own_g_longest_entry_readonly_inside_owned() {
     let fx = Fixture::build_with_ownership(
         "own_g_longest_match",
         &[
@@ -7460,16 +7389,14 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
             ),
         ],
         &[("src/a.cpp", &[])],
-        &["src"],
+        &["src", "build"],
         &["build/_deps"],
-        &["build"],
     );
     let out = fx.fold_default();
     assert!(out.unlisted_root_files.is_empty());
-    assert_eq!(own_g_counter(&out, "m4.fold.generated_held"), Some(1));
     let k_gen = fx.key_named("legacy::GenVal");
     let k_dep = fx.key_named("legacy::DepVal");
-    assert_eq!(own_g_reasons(&out, &k_gen), Some(&[StayReason::S1gGenerated][..]));
+    assert_eq!(own_g_reasons(&out, &k_gen), None, "a mover of an owned file");
     assert_eq!(own_g_reasons(&out, &k_dep), Some(&[StayReason::S1Dependency][..]));
 }
 
@@ -7492,7 +7419,6 @@ fn own_g_probe_unlisted_outside_from_and_ref_only_allowed() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &[],
     );
     let out = fx.fold_default();
@@ -7520,7 +7446,6 @@ fn own_g_probe_unlisted_redecl_after_listed_readonly_still_caught() {
         &[("src/a.cpp", &[])],
         &["src"],
         &["dep"],
-        &[],
     );
     let err = fx.fold_with(&mut fx.opts()).unwrap_err();
     let expected = fx.path("extra/second.h");
@@ -7530,7 +7455,7 @@ fn own_g_probe_unlisted_redecl_after_listed_readonly_still_caught() {
     );
 }
 
-/// Variant probe (bug class): sibling directory `build2` is NOT covered by `--rebuilt build`
+/// Variant probe (bug class): sibling directory `build2` is NOT covered by `--readonly build`
 /// (path component boundary check), so `build2/gen.h` is unlisted -> input error.
 #[test]
 fn own_g_probe_unlisted_sibling_prefix_build2_is_unlisted() {
@@ -7548,7 +7473,6 @@ fn own_g_probe_unlisted_sibling_prefix_build2_is_unlisted() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &["build"],
     );
     let err = fx.fold_with(&mut fx.opts()).unwrap_err();
@@ -7559,13 +7483,13 @@ fn own_g_probe_unlisted_sibling_prefix_build2_is_unlisted() {
     );
 }
 
-/// Variant probe (bug class): dual-declared entity in both `--rebuilt` root opening and `--owned`
-/// opening stays as `S1g` regardless of which file declares it first.
+/// Variant probe (bug class): an entity declared in both a generated, read-only root opening
+/// and an owned opening stays (`S1`) regardless of which file declares it first.
 #[test]
-fn own_g_probe_dual_declared_rebuilt_and_owned_both_orders_stays_s1g() {
+fn own_g_probe_dual_declared_generated_and_owned_both_orders_is_s1() {
     for (tag, main_src) in [
         (
-            "rebuilt_first",
+            "generated_first",
             "#include \"build/gen.h\"\n#include \"src/own.h\"\nint f() { return legacy::dual(); }\n",
         ),
         (
@@ -7582,25 +7506,24 @@ fn own_g_probe_dual_declared_rebuilt_and_owned_both_orders_stays_s1g() {
             ],
             &[("src/a.cpp", &[])],
             &["src"],
-            &[],
             &["build"],
         );
         let out = fx.fold_default();
         let k = fx.key_named("legacy::dual");
         assert_eq!(
             own_g_reasons(&out, &k),
-            Some(&[StayReason::S1gGenerated][..]),
-            "order {tag}: dual-declared entity must stay as S1g"
+            Some(&[StayReason::S1Dependency][..]),
+            "order {tag}: dual-declared entity must stay as S1"
         );
-        assert!(out.stay_set.kept.contains(&k), "order {tag}: must be exported in kept");
+        assert!(!out.stay_set.kept.contains(&k), "order {tag}: a read-only unit is not in kept");
     }
 }
 
-/// Variant probe (bug class): nested `namespace inner` inside a rebuilt fragment included in an
-/// owned root opening STILL MOVES; TU-local `static` function in a rebuilt root opening stays as
-/// `S1g` and is exported in `local_kept`.
+/// Variant probe (bug class): nested `namespace inner` inside a generated, read-only fragment
+/// included in an owned root opening, and a TU-local `static` function in a read-only root
+/// opening, stay (`S1`); `local_kept` leaves the latter out (`09` §4).
 #[test]
-fn own_g_probe_nested_rebuilt_fragment_and_tu_local_rebuilt_root() {
+fn own_g_probe_nested_generated_fragment_and_tu_local_generated_root() {
     let fx = Fixture::build_with_ownership(
         "own_g_probe_nested_and_local",
         &[
@@ -7615,7 +7538,6 @@ fn own_g_probe_nested_rebuilt_fragment_and_tu_local_rebuilt_root() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &["gen"],
     );
     let out = fx.fold_default();
@@ -7623,39 +7545,38 @@ fn own_g_probe_nested_rebuilt_fragment_and_tu_local_rebuilt_root() {
     let k_local = fx.key_named("legacy::gen_local");
     assert_eq!(
         own_g_reasons(&out, &k_nested),
-        None,
-        "nested namespace in rebuilt fragment inside owned block must move"
+        Some(&[StayReason::S1Dependency][..]),
+        "nested namespace in a read-only fragment inside an owned block must stay as S1"
     );
     assert_eq!(
         own_g_reasons(&out, &k_local),
-        Some(&[StayReason::S1gGenerated][..]),
-        "TU-local entity in rebuilt root opening must stay as S1g"
+        Some(&[StayReason::S1Dependency][..]),
+        "TU-local entity in a read-only root opening must stay as S1"
     );
     assert!(
-        out.stay_set.local_kept.iter().any(|l| {
+        !out.stay_set.local_kept.iter().any(|l| {
             local_unit_key(&l.key, &l.file) == k_local && l.file == fx.path("gen/local_root.h")
         }),
-        "TU-local S1g must be exported in local_kept"
+        "a TU-local unit of a read-only file is not in local_kept"
     );
 }
 
 /// Variant probe (SF2): `slip_kiln::sites::Sites` classifies a reference written in a
-/// `--rebuilt` file as `Reason::Rebuilt` (non-claim on rebuilt references; the class-X
-/// refusal with pins belongs to Design 195-Ka K2 / WP-249, not WP-254).
+/// generated, read-only file as `Reason::NotOwned` (no claim there; the class-X refusal with
+/// pins belongs to Design 195-Ka K2 / WP-249, not WP-254).
 #[test]
-fn own_g_probe_sites_classifies_rebuilt_reference_file() {
+fn own_g_probe_sites_classifies_read_only_reference_file() {
     let files: Vec<(&str, &[u8])> = vec![
         ("src/api.h", b"namespace legacy { int target(); }\n"),
         ("gen/req.inc", b"inline int call_target() { return legacy::target(); }\n"),
         ("src/a.cpp", b"#include \"src/api.h\"\n#include \"gen/req.inc\"\n"),
     ];
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
-    let tree = Tree::new(&tree_parent, "own_g_probe_rebuilt_site", &files).unwrap();
+    let tree = Tree::new(&tree_parent, "own_g_probe_generated_site", &files).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![format!("{root_str}/src").into_bytes()],
-        readonly: Vec::new(),
-        rebuilt: vec![format!("{root_str}/gen").into_bytes()],
+        readonly: vec![format!("{root_str}/gen").into_bytes()],
     };
     let obs = tree.observer("src/a.cpp", "c++20", &[]);
     let (_, reason) = std::thread::Builder::new()
@@ -7686,15 +7607,14 @@ fn own_g_probe_sites_classifies_rebuilt_reference_file() {
         .unwrap()
         .unwrap();
     let reason = reason.expect("callback").expect("gen/req.inc site");
-    assert_eq!(reason, slip_kiln::sites::Reason::Rebuilt);
+    assert_eq!(reason, slip_kiln::sites::Reason::NotOwned);
 }
 
-/// WP-254 FR1 (MF2 / kills M9): a qualified TU-scope definition written directly in a
-/// `--rebuilt` file (no enclosing `--from` opening: the binding is the qualifier tokens,
-/// design 254r B-qual, `Bindings::qualifier_tokens`) must stay as `S1gGenerated` and be exported in `kept`,
-/// while unrelated owned entities still move.
+/// WP-254 FR1 (MF2 / kills M9): the entity of a qualified TU-scope definition written directly
+/// in a generated, read-only file (no enclosing `--from` opening) stays (`S1`, and
+/// `S2`: no owned file defines it), while unrelated owned entities still move.
 #[test]
-fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
+fn own_g_generated_qualified_definition_at_tu_scope_is_s1() {
     let fx = Fixture::build_with_ownership(
         "own_g_mf2_qualdef",
         &[
@@ -7709,7 +7629,6 @@ fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &["gen"],
     );
     let out = fx.fold_default();
@@ -7717,65 +7636,23 @@ fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
     let k_other = fx.key_named("legacy::other");
     assert_eq!(
         own_g_reasons(&out, &k_q),
-        Some(&[StayReason::S1gGenerated][..]),
-        "qualified TU-scope def in rebuilt file must stay as S1g"
+        Some(&[StayReason::S1Dependency, StayReason::S2DeclaredOnly][..]),
+        "qualified TU-scope def in a read-only file must stay as S1"
     );
-    assert!(out.stay_set.kept.contains(&k_q), "legacy::q must be exported in kept");
+    assert!(!out.stay_set.kept.contains(&k_q), "a read-only unit is not in kept");
     assert_eq!(own_g_reasons(&out, &k_other), None, "legacy::other must still move");
-    assert_eq!(out.counters.iter().find(|c| c.name == "m4.fold.generated_held").unwrap().value, 1);
 }
 
-/// WP-254 FR1 (N2), re-decided by design 254r §3.2 (class C, F3): a non-unit entry
-/// recorded in `OwnershipFact` (`is_unit == false`, `unit == Some(enclosing_unit)`)
-/// inside a `--rebuilt` root opening (here a member template explicit specialisation
-/// `KS<int>::mt<int>`) follows its enclosing unit (`KS<int>`, held by `S1g`) by SF-I2's
-/// `S7Primary`, and is exported into `StaySetPart.kept` exactly as an owned stayer's
-/// non-unit key is: the fold decides nothing about a key; what a non-unit key means is
-/// `cover()`'s answer and verify's (`spec/migrate.md` §2.2 bit 5). Kills M15 (a unit-ness
-/// gate in the kept export).
+/// WP-254 FR1 (N2), re-decided by design 254r §3.2 (class C, F3): a non-unit entry recorded in
+/// `OwnershipFact` (`is_unit == false`, `unit == Some(enclosing_unit)`; here a member template
+/// explicit specialisation `KS<int>::mt<int>`) of a pinned unit (`KS<int>`) is exported into
+/// `StaySetPart.kept` beside it: the fold decides nothing about a key; what a non-unit key
+/// means is `cover()`'s answer and verify's (`spec/migrate.md` §2.2 bit 5). Kills M15 (a
+/// unit-ness gate in the kept export).
 #[test]
-fn own_g_non_unit_member_in_rebuilt_root_exported_as_owned() {
+fn own_g_non_unit_member_of_a_pinned_unit_is_exported() {
     let fx = Fixture::build_with_ownership(
         "own_g_n2_non_unit",
-        &[
-            (
-                "gen/ks.h",
-                "#pragma once\nnamespace legacy {\n\
-                 template <class T> struct KS { template <class U> int mt(U); };\n\
-                 template <> struct KS<int> { template <class U> int mt(U); };\n\
-                 template <> inline int KS<int>::mt<int>(int) { return 2; }\n\
-                 }\n",
-            ),
-            (
-                "src/a.cpp",
-                "#include \"gen/ks.h\"\nnamespace legacy { int mv() { return 1; } }\n\
-                 int main() { return legacy::KS<int>{}.mt(0) + legacy::mv(); }\n",
-            ),
-        ],
-        &[("src/a.cpp", &[])],
-        &["src"],
-        &[],
-        &["gen"],
-    );
-    let out = fx.fold_default();
-    let k_ks_spec = fx.key_named("legacy::KS<int>");
-    let k_mt = fx.key_named("legacy::KS<int>::mt<int>(int)");
-    assert_eq!(own_g_reasons(&out, &k_ks_spec), Some(&[StayReason::S1gGenerated][..]));
-    assert!(out.stay_set.kept.contains(&k_ks_spec), "enclosing unit KS<int> must be in kept");
-    assert_eq!(
-        own_g_reasons(&out, &k_mt),
-        Some(&[StayReason::S7Primary][..]),
-        "non-unit member specialisation KS<int>::mt<int> follows KS<int> via SF-I2 S7Primary (never S1g directly)"
-    );
-    assert!(
-        out.stay_set.kept.contains(&k_mt),
-        "a stayer's non-unit key is exported as on the owned path (254r §3.2)"
-    );
-
-    // The owned twin: the same text in an owned header whose `KS<int>` is pinned exports
-    // the non-unit key the same way.
-    let fx = Fixture::build_with_ownership(
-        "own_g_n2_non_unit_owned",
         &[
             (
                 "src/ks.h",
@@ -7794,7 +7671,6 @@ fn own_g_non_unit_member_in_rebuilt_root_exported_as_owned() {
         &[("src/a.cpp", &[])],
         &["src"],
         &[],
-        &[],
     );
     let k_ks = fx.key_named("legacy::KS");
     let k_ks_spec = fx.key_named("legacy::KS<int>");
@@ -7802,20 +7678,17 @@ fn own_g_non_unit_member_in_rebuilt_root_exported_as_owned() {
     let mut opts = fx.opts();
     opts.policy = Policy::parse(&format!("stay @{k_ks}\nstay @{k_ks_spec}\n")).unwrap();
     let out = fx.fold_with(&mut opts).expect("fold");
-    assert!(out.stay_set.kept.contains(&k_ks_spec), "owned twin: KS<int> pinned and kept");
-    assert!(out.stay_set.kept.contains(&k_mt), "owned twin: the non-unit key is exported");
+    assert!(out.stay_set.kept.contains(&k_ks_spec), "KS<int> pinned and kept");
+    assert!(out.stay_set.kept.contains(&k_mt), "the non-unit key is exported");
 }
 
-/// Design 254r §7.1 (class A; round 2 WA-A, `254r-cxx/c01`): the whole qualified
-/// definition `int legacy::q() {…}` is spelled in a rebuilt macro body and expanded in
-/// owned code. Its binding tokens (the qualifier) are spelled in the rebuilt file, so
-/// `q` is `S1gGenerated` and in `kept`; `mv` moves; the plan of the observer passes H.
-/// Under `Derived::Wired` nothing is held. Kills M16 (the binding read at the expansion
-/// location, which is owned). From WP-300 the plan wraps `q` in `api.h`. The render (`api.h` split, `gen/m.h` byte-identical) and
-/// the verify verdict are `relocate_render`'s
-/// `own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g_render`.
+/// Design 254r §7.1 (class A; round 2 WA-A, `254r-cxx/c01`): the whole qualified definition
+/// `int legacy::q() {…}` is spelled in the macro body of a generated, read-only file and
+/// expanded in owned code. `q` is `S1`; `mv` moves; the plan wraps `q` in
+/// `api.h`. The render and the verify verdict are `relocate_render`'s
+/// `own_g_readonly_macro_spelled_qualified_definition_is_s1`.
 #[test]
-fn own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g() {
+fn own_g_generated_macro_spelled_qualified_definition_is_s1() {
     let fx = Fixture::build_with_ownership(
         "own_g_c01",
         &[
@@ -7830,69 +7703,20 @@ fn own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g() {
         ],
         &[("a.cpp", &[])],
         &["."],
-        &[],
         &["gen"],
     );
     let out = fx.fold_default();
     let k_q = fx.key_named("legacy::q()");
     let k_mv = fx.key_named("legacy::mv()");
-    assert_eq!(own_g_reasons(&out, &k_q), Some(&[StayReason::S1gGenerated][..]));
-    assert!(out.stay_set.kept.contains(&k_q), "legacy::q() must be exported in kept");
+    assert_eq!(own_g_reasons(&out, &k_q), Some(&[StayReason::S1Dependency][..]));
+    assert!(!out.stay_set.kept.contains(&k_q), "a read-only unit is not in kept");
     assert_eq!(own_g_reasons(&out, &k_mv), None, "legacy::mv() must move");
-    assert_eq!(out.counters.iter().find(|c| c.name == "m4.fold.generated_held").unwrap().value, 1);
     // `api.h`'s opening is `Mixed`: `q` stays, `mv` moves. Until WP-300 the map
     // renamed it whole, moving `q`'s declaration against its stay, and the
     // requalifier's world failed it closed as a broken basis (RQ-1). From WP-300
     // (194r §2.4) the map wraps `q`'s run: one leading and one trailing half.
     let plan = fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("plan");
     assert_eq!(plan.edits.insertions.len(), 2, "the run of `q` is wrapped");
-
-    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
-    let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");
-    assert_eq!(own_g_reasons(&out, &k_q), None, "Wired releases legacy::q()");
-}
-
-/// Design 254r §1.4, §7.1 (class A, c11): an opening whose name token is spelled in a
-/// rebuilt macro body (`GEN_DECLS`, expanded in owned `a.h`) is a rebuilt root for
-/// `plan_blocks`' H-M check as for the ownership fact (one binding function). Under
-/// `Unwired` `g` is `S1g` and the plan passes; under `Wired` nothing holds `g`, so the
-/// unedited rebuilt root holds a mover and the plan fails closed with `h_violation`
-/// naming the rebuilt root opening. (Reading the opening's expansion location, which is
-/// owned, would let that mover pass.)
-#[test]
-fn own_g_rebuilt_macro_spelled_opening_h_check_sees_root() {
-    let fx = Fixture::build_with_ownership(
-        "own_g_c11_h",
-        &[
-            (
-                "gen/m.h",
-                "#pragma once\n#define GEN_DECLS namespace legacy { inline int g() { return 1; } }\n",
-            ),
-            (
-                "a.cpp",
-                "#include \"gen/m.h\"\nGEN_DECLS\n\
-                 namespace legacy { int mv() { return g(); } }\n\
-                 int main() { return legacy::mv(); }\n",
-            ),
-        ],
-        &[("a.cpp", &[])],
-        &["."],
-        &[],
-        &["gen"],
-    );
-    let out = fx.fold_default();
-    let k_g = fx.key_named("legacy::g()");
-    assert_eq!(own_g_reasons(&out, &k_g), Some(&[StayReason::S1gGenerated][..]));
-    fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("S1g satisfies H-M");
-
-    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
-    let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");
-    assert_eq!(own_g_reasons(&out, &k_g), None, "Wired must not hold g");
-    let err = fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).unwrap_err();
-    assert!(
-        err.contains("h_violation") && err.contains("rebuilt root opening"),
-        "expected H-M h_violation on the macro-spelled rebuilt root, got: {err}"
-    );
 }
 
 /// WP-254 FR1 (N4): a declaration under `--from` in an unlisted file that cannot be keyed
@@ -7915,7 +7739,6 @@ fn own_g_unlisted_unkeyed_counter_increments() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &[],
     );
     assert!(
@@ -7947,7 +7770,6 @@ fn own_g_unlisted_macro_made_decl_names_spelling_file() {
         ],
         &[("src/a.cpp", &[])],
         &["src"],
-        &[],
         &[],
     );
     let mut opts = fx.opts();

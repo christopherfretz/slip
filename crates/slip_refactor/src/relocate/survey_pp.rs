@@ -285,7 +285,7 @@ fn collect_uncovered(
     let ast = unit.ast();
     let main_path = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
 
-    // Track every owned file read by this TU and whether it was entered via an owned/rebuilt file.
+    // Track every owned file read by this TU and whether it was entered via an owned file.
     let mut owned_files: BTreeMap<Vec<u8>, bool /* entered_only_via_readonly */> = BTreeMap::new();
     for inp in unit.inputs() {
         if file_cache.ownership.class(&inp.path) == FileClass::Owned {

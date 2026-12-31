@@ -64,7 +64,6 @@ impl Enumeration for Reason {
         (Reason::MixedInstances, 9, "mixed_instances"),
         (Reason::Directive, 10, "directive"),
         (Reason::Instantiated, 11, "instantiated"),
-        (Reason::Rebuilt, 13, "rebuilt"),
         (Reason::CapturedAtInstance, 14, "captured_at_instance"),
         (Reason::UnsupportedRole, 15, "unsupported_role"),
         (Reason::OutcomeOnly, 16, "outcome_only"),
@@ -91,7 +90,7 @@ impl Enumeration for Reason {
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
-         \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
+         \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
          \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
          \"stay_not_honoured\", \"route_unseen\", \"found_split\", \

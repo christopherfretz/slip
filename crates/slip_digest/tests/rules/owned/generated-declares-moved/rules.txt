@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 R6.1: gen.h is generated in the build directory and is written again with the new namespace. With gen.h owned G's key maps, equal; read-only, G keeps its key and the correct migration differs.

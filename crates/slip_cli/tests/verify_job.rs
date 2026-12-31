@@ -129,7 +129,7 @@ impl Tree {
     /// read-only; or, with `readonly`, these files of it read-only.
     fn files(&self, readonly: &[&str]) -> Ownership {
         let readonly = readonly.iter().map(|r| bytes(&self.subject.join(r))).collect();
-        Ownership { owned: vec![bytes(&self.subject)], readonly, rebuilt: Vec::new() }
+        Ownership { owned: vec![bytes(&self.subject)], readonly }
     }
 
     fn params(&self, declared: Declared) -> Params {
@@ -5337,7 +5337,6 @@ fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
             tree.subject.join("b.cpp").to_str().unwrap().as_bytes().to_vec(),
         ],
         readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
-        rebuilt: vec![],
     };
     let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
         .unwrap()
@@ -5462,7 +5461,6 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
                 tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
             ],
             readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
-            rebuilt: vec![],
         };
         let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
             .unwrap()
@@ -5503,7 +5501,6 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
                 tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
             ],
             readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
-            rebuilt: vec![],
         };
         let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
             .unwrap()
@@ -5542,7 +5539,6 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
                 tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
             ],
             readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
-            rebuilt: vec![],
         };
         let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
             .unwrap()
@@ -5589,7 +5585,6 @@ fn wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e() {
     let owned = Ownership {
         owned: vec![path("tpl.h"), path("main.cpp")],
         readonly: vec![path("dep.h"), path("adl.h")],
-        rebuilt: vec![],
     };
     let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
         .unwrap()
@@ -5623,7 +5618,6 @@ fn wp189_fr3_run(name: &str, files: &[(&str, &str)], post: &[(&str, &str)]) -> (
     let owned = Ownership {
         owned: files.iter().filter(|(f, _)| *f != "w.h").map(|(f, _)| path(f)).collect(),
         readonly: vec![path("w.h")],
-        rebuilt: vec![],
     };
     let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
         .unwrap()
@@ -5754,7 +5748,6 @@ fn wp189_fr4_run(
     let owned = Ownership {
         owned: files.iter().filter(|(f, _)| *f != "w.h").map(|(f, _)| path(f)).collect(),
         readonly: vec![path("w.h")],
-        rebuilt: vec![],
     };
     let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
         .unwrap()
@@ -5961,7 +5954,6 @@ fn wp189_fr5_hider_in_one_observer_e2e() {
     let owned = Ownership {
         owned: ["hide.h", "tpl.h", "a.cpp", "b.cpp"].iter().map(|f| path(f)).collect(),
         readonly: vec![path("w.h"), path("gl.h")],
-        rebuilt: vec![],
     };
     let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
         .unwrap()
@@ -6052,7 +6044,6 @@ fn wp189_fr6_global_using_keeps_the_hider_e2e() {
         let owned = Ownership {
             owned: ["tpl.h", "a.cpp"].iter().map(|f| path(f)).collect(),
             readonly: vec![path("w.h"), path("gl.h"), path("dep.h")],
-            rebuilt: vec![],
         };
         let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
             .unwrap()
@@ -6101,7 +6092,6 @@ fn wp189_fr2_mf3_main_file_pattern_e2e() {
             .map(|f| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec())
             .collect(),
         readonly: vec![tree.subject.join("adt.h").to_str().unwrap().as_bytes().to_vec()],
-        rebuilt: vec![],
     };
 
     // (1) and (3): `a.cpp` holds the template; `b.cpp` includes `a.cpp`.

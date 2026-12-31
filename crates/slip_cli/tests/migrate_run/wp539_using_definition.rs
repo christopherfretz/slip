@@ -176,7 +176,7 @@ fn wp539_probe_537_migrate_run_with_ladders_never_publishes_invalid_definition()
         "10",
     ]);
     for (flag, path) in [
-        ("--rebuilt", src.join("gen.inc")),
+        ("--readonly", src.join("gen.inc")),
         ("--policy", policy),
         ("--db", cdb),
         ("--owned", src.clone()),

@@ -8,7 +8,9 @@ use slip_model::Shard;
 use slip_model::verdict::VerdictKind;
 use std::collections::BTreeSet;
 
-const CALL: &str = "int value = legacy::Name(42);";
+/// No edit can write the new name in this body: the macro's parameter would capture
+/// it. So the call keeps the old spelling, and the run has to give that a meaning.
+const CALL: &str = "#define KEEP(acme) legacy::Name(42)\nint value = KEEP(0);";
 const FN: &str = "namespace legacy { inline int Name(int){return 1;} }\n";
 const RESIDENT: &str = "namespace acme { int Name(double); }\n";
 
@@ -38,15 +40,8 @@ fn run_until(
     let header = format!("{definitions}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut inputs = vec![("def.h", header.as_str()), ("gen.inc", generated)];
     inputs.extend_from_slice(files);
-    let rebuilt = root.join("src/gen.inc");
     let declared = root.join("declared");
-    let mut options = vec![
-        "--site-ladders",
-        "--rebuilt",
-        rebuilt.to_str().unwrap(),
-        "--declared",
-        declared.to_str().unwrap(),
-    ];
+    let mut options = vec!["--site-ladders", "--declared", declared.to_str().unwrap()];
     if off {
         options.push("--no-old-spelling-aliases");
     }
@@ -118,8 +113,9 @@ fn wp511_two_readers_share_one_named_import_and_both_declared_keys() {
             "#include \"def.h\"\n#define USE(acme) {qualified}\n{}\n",
             use_site.replace('@', "USE(arg)").replace("value", "item")
         );
-        let result =
-            run(&root, &header, &use_site.replace('@', &qualified), "", &[("b.cpp", &body)], false);
+        let generated =
+            format!("#define KEEP(acme) {qualified}\n{}", use_site.replace('@', "KEEP(0)"));
+        let result = run(&root, &header, &generated, "", &[("b.cpp", &body)], false);
         let ladder = report(&result);
         assert_eq!(get_u64(&result, "alias_count"), Some(1), "{tag}: {ladder:?}");
         assert!(rows(ladder, "pins").is_empty());
@@ -239,14 +235,24 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
         if tag == "dependency" {
             extra.push(("dep/d.h", "namespace legacy { int Name(double); }\n"));
         }
-        let use_site = if tag == "overload" { "int value=legacy::Name(true);" } else { CALL };
+        // In two programs the call itself changes. The judge has to find it, so it is
+        // not in a macro body there: the new root is a macro where the call stands.
+        let use_site = match tag {
+            "overload" => "#define acme\nint value=legacy::Name(true);\n#undef acme\n",
+            "later" => "#define acme\nint value=legacy::Name(42);\n#undef acme\n",
+            _ => CALL,
+        };
         let result = run(&root, &format!("{pre}{FN}{post}"), use_site, policy, &extra, false);
         stayed(&root, &result);
         let ladder = report(&result);
         assert_eq!(rows(ladder, "pins").len(), 1, "{tag}");
         let first = &rows(ladder, "repairs")[0];
         assert_eq!(get_str(first, "kind"), Some("old_spelling_alias"), "{tag}");
-        let rejected = &rows(ladder, "blame")[1];
+        // The alias answers one rejection, and the next round judges it.
+        let blame = rows(ladder, "blame");
+        let answered = first.get("verify_round");
+        let at = blame.iter().position(|pass| pass.get("verify_round") == answered).unwrap();
+        let rejected = &blame[at + 1];
         assert!(
             rows(rejected, "refutations").iter().any(|row| {
                 let evidence = row.get("evidence").unwrap();
@@ -264,13 +270,13 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
 
 #[test]
 fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_an_alias() {
-    for (tag, generated) in [
+    for (tag, dependency) in [
         ("friend", "struct S { friend int legacy::Name(int); };"),
         ("redeclaration", "int legacy::Name(int);"),
         ("specialization", ""),
     ] {
         let root = test_root(&format!("wp511-{tag}"));
-        let (result, reason) = if generated.is_empty() {
+        let (result, reason) = if dependency.is_empty() {
             let files = [
                 ("dep/d.h", "namespace legacy { template<> struct Name<char> {}; }\n"),
                 ("third.cpp", "#include \"def.h\"\n#include \"dep/d.h\"\n"),
@@ -287,10 +293,11 @@ fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_
                 "S7\tdependent_to_primary\tlegacy::Name\t",
             )
         } else {
-            (
-                run(&root, FN, &format!("{CALL}\n{generated}"), "", &[], false),
-                "S1g\trebuilt_opening\tlegacy::Name(int)\t",
-            )
+            let files = [
+                ("dep/d.h", dependency),
+                ("third.cpp", "#include \"def.h\"\n#include \"dep/d.h\"\n"),
+            ];
+            (run(&root, FN, CALL, "", &files, false), "S1\tdependency\tlegacy::Name(int)\t")
         };
         stayed(&root, &result);
         assert!(rows(report(&result), "repairs").is_empty());
@@ -302,19 +309,24 @@ fn wp511_existing_stays_prevent_specialization_friend_and_redeclaration_through_
 #[test]
 fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
     let root = test_root("wp511-relative");
+    // `acme` is a macro here, so the block cannot be reopened under the new root.
+    let relative = "#define acme\nnamespace legacy { inner::Name value; }\n#undef acme\n";
     let result = run(
         &root,
         "namespace legacy { namespace inner { struct Name {}; } }\n",
-        "namespace legacy { inner::Name value; }",
+        relative,
         "",
         &[],
         false,
     );
     let ladder = report(&result);
-    let [repair] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
+    // The second pin is of `value`, which the same block declares.
+    let [repair, value] = rows(ladder, "repairs") else { panic!("{ladder:?}") };
     assert_eq!(get_str(repair, "kind"), Some("hard_pin"));
+    assert_eq!(get_str(value, "kind"), Some("hard_pin"));
+    assert!(value.get("target").is_some(), "{value:?}");
     assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
-    assert_eq!(get_u64(repair, "lo"), Some("namespace legacy { ".len() as u64));
+    assert_eq!(get_u64(repair, "lo"), relative.find("inner").map(|at| at as u64));
     stayed(&root, &result);
 }
 
@@ -384,7 +396,6 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
 #[test]
 fn wp511_banked_alias_survives_a_second_pass() {
     let root = test_root("wp511-banked-alias");
-    let rebuilt = root.join("src/gen.inc");
     let declared = root.join("declared");
     let source = "namespace acme { using S=int; }\n\
                   namespace legacy { struct S; int other(){return 0;} }\n\
@@ -396,17 +407,9 @@ fn wp511_banked_alias_survives_a_second_pass() {
         "",
         &[
             ("b.cpp", "namespace legacy { struct Name {}; }\n#include \"gen.inc\"\n"),
-            ("gen.inc", "legacy::Name x;\n"),
+            ("gen.inc", "#define KEEP(acme) legacy::Name\nKEEP(0) x;\n"),
         ],
-        &[
-            "--site-ladders",
-            "--passes",
-            "2",
-            "--rebuilt",
-            rebuilt.to_str().unwrap(),
-            "--declared",
-            declared.to_str().unwrap(),
-        ],
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
     );
     let [first, _] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_eq!(get_str(first, "state"), Some("banked"));
@@ -437,14 +440,13 @@ fn wp511_banked_alias_survives_a_second_pass() {
     );
 }
 
-/// Pass 2 moves `f`, and the rebuilt file needs its old spelling. With `keyed`
+/// Pass 2 moves `f`, and one call keeps its old spelling. With `keyed`
 /// a type in the key of `f` has moved in pass 1, and the last gate refuses the
 /// created names of pass 2 (a limit of WP-610). Else `wrap.cpp` has a call that
 /// pass 2 writes for a function of pass 1.
 fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, PathBuf, Value) {
     let root = test_root(tag);
     let declared = root.join("declared");
-    let rebuilt = root.join("src/gen.inc");
     let wrap = "namespace acme { using S=int; }\n\
                 namespace legacy { struct S; int other(){return 0;} }\n\
                 int main(){return legacy::other();}\n";
@@ -474,18 +476,10 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
                 "shared.h",
                 "#define FUN f\nstatic int use(){using namespace legacy; return FUN(legacy::h());}\n",
             ),
-            ("gen.inc", "int gen_use(){return legacy::f((int*)0);}\n"),
+            ("gen.inc", "#define KEEP(acme) legacy::f((int*)0)\nint gen_use(){return KEEP(0);}\n"),
             ("wrap.cpp", last),
         ],
-        &[
-            "--site-ladders",
-            "--passes",
-            "2",
-            "--rebuilt",
-            rebuilt.to_str().unwrap(),
-            "--declared",
-            declared.to_str().unwrap(),
-        ],
+        &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
     );
     same_value(
         &root,
@@ -681,7 +675,7 @@ fn wp511_written_records_of_another_build_are_never_read() {
     let mut command = proc::tool("sh");
     command.args(["-c", script, "sh"]).args([&store, &root.join("record")]).arg(&name);
     command.arg(slip_bin()).args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    command.args(["--judge-rounds", "10", "--site-ladders", "--rebuilt"]).arg(src.join("gen.inc"));
+    command.args(["--judge-rounds", "10", "--site-ladders"]);
     for (flag, path) in [
         ("--policy", root.join("policy")),
         ("--db", src.join("compile_commands.json")),

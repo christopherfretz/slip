@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 A7: one of two observers over own.h (ordinary; one-key-unity-main is a unity main file). Mine has one key id under the rules in both when the unity main file is owned (rules.rs one_key_in_an_ordinary_and_a_unity_observer).
