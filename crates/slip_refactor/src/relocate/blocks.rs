@@ -198,6 +198,15 @@ struct RawInsertClaim {
     claim: InsertClaim,
 }
 
+/// What a unit is planned for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wanted {
+    /// Its claims.
+    Claims,
+    /// The placement questions it asks: the claims are dropped (WP-1040).
+    Placements,
+}
+
 /// Composable builder shared across M4 map-phase claim writers (M4-M1a,
 /// M4-M1b, M4-R1a, …): collects subjects, claims, insertions, pin sets and
 /// counters in `FileId` space, then indexes `files` in sorted path order and
@@ -220,6 +229,7 @@ pub struct MigrateClaimBuilder {
     pub(super) judged: bool,
     /// The compile database holds every build that exists.
     pub(super) closed_world: bool,
+    pub(super) wanted: Wanted,
     pub(super) next_rungs: Vec<NextRung>,
     pub(super) old_names: BTreeSet<OldName>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
@@ -255,6 +265,7 @@ impl MigrateClaimBuilder {
             site_ladders: false,
             judged: false,
             closed_world: false,
+            wanted: Wanted::Claims,
             next_rungs: Vec::new(),
             old_names: BTreeSet::new(),
             judge_sites: None,

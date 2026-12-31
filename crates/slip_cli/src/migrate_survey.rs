@@ -1,6 +1,6 @@
 //! Round 0 of `slip migrate run`, the survey (`spec/migrate.md` §10): the raw facts of
 //! every selected observer, read back from the store where rule R accepts the stored shard
-//! and mapped again otherwise. It also holds what the later phases share with it: the
+//! and mapped otherwise. It also holds what the later phases share with it: the
 //! selection, the atomic writers of store files and the adapters of the fold.
 
 use std::ffi::OsStr;
@@ -35,9 +35,11 @@ impl WorkerPeaks {
     }
 }
 
-/// The content ids the read gate expects (design 254r2 §1.4): with every selected
-/// observer's stored shard valid under rule R, the ids R accepted (no map); otherwise
-/// the pool maps all selected observers and the ids are this run's own shards.
+/// The content ids the read gate expects (design 254r2 §1.4), one for each of `selected`
+/// in its order. Rule R is about one shard, so each unit is decided alone (WP-1031): a
+/// stored shard that R accepts is not made again, and its id is the one R accepted. The
+/// pool maps the other units, and their ids are those of this run's shards. The peaks are
+/// those of the units that were mapped.
 pub(crate) fn round0_shards(
     store: &Store,
     key: &Key,
@@ -47,28 +49,40 @@ pub(crate) fn round0_shards(
 ) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
     let mut memo = Memo::default();
     let mut expected = Vec::with_capacity(selected.len());
-    let mut stale: Vec<(&Observer, Stale)> = Vec::new();
-    for o in selected {
+    // The place of each unit to map in `selected`, and why.
+    let mut stale: Vec<(usize, Stale)> = Vec::new();
+    for (place, o) in selected.iter().enumerate() {
         match survey_key::valid(store, key, o, &mut memo) {
             Ok((_, id)) => expected.push(Some(id)),
-            Err(why) => stale.push((o, why)),
+            Err(why) => {
+                expected.push(None);
+                stale.push((place, why));
+            }
         }
     }
-    progress::note(|| format!("{} of the stored shards are of this survey", expected.len()));
+    progress::note(|| {
+        let valid = selected.len() - stale.len();
+        format!("{valid} of the stored shards are of this survey")
+    });
     if stale.is_empty() {
         return Ok((expected, WorkerPeaks::default()));
     }
     // A count of the observers whose stored shard was stale, with the first reason; an
     // observer with no shard at all is not counted (a cold store says nothing).
-    let present: Vec<&(&Observer, Stale)> =
-        stale.iter().filter(|(_, why)| *why != Stale::Absent).collect();
-    if let Some((o, why)) = present.first() {
-        let _ =
-            write!(err, "slip: migrate survey: {} stale round-0 shard(s), first ", present.len());
-        let _ = err.write_all(&o.main.path);
-        let _ = writeln!(err, ": {why}; round 0 is mapped again");
+    let mut present = stale.iter().filter(|(_, why)| *why != Stale::Absent);
+    if let Some((first, why)) = present.next() {
+        let count = 1 + present.count();
+        let _ = write!(err, "slip: migrate survey: {count} stale round-0 shard(s), first ");
+        let _ = err.write_all(&selected[*first].main.path);
+        let (mapped, all) = (stale.len(), selected.len());
+        let _ = writeln!(err, ": {why}; {mapped} of {all} units are mapped again");
     }
-    run_survey_map(store, key, selected, 0, None, run, err)
+    let mapped: Vec<Observer> = stale.iter().map(|&(place, _)| selected[place].clone()).collect();
+    let (made, peaks) = run_survey_map(store, key, &mapped, 0, None, run, err)?;
+    for ((place, _), id) in stale.into_iter().zip(made) {
+        expected[place] = id;
+    }
+    Ok((expected, peaks))
 }
 
 /// Reads back the exact shards produced by a survey pool. Placement closure uses
@@ -94,7 +108,7 @@ pub(crate) fn run_survey_map(
     Ok((expected, peaks))
 }
 
-/// Runs the survey map pool over all selected observers.
+/// Runs the survey map pool over `selected`.
 pub(crate) fn run_survey_pool(
     store: &Store,
     key: &Key,
