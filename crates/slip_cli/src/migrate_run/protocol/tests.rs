@@ -71,6 +71,11 @@ struct Lab {
     back_after: usize,
     /// The units that the image with these bits refutes by themselves.
     names: fn(u32) -> Vec<u8>,
+    /// Make all images of `project_each` before the first is used.
+    at_once: bool,
+    /// How many units each call of `project_each` had, and all calls of `project`.
+    batches: Vec<usize>,
+    projected: usize,
 }
 
 impl Lab {
@@ -92,6 +97,9 @@ impl Lab {
             asked: 0,
             back_after: usize::MAX,
             names: |_| vec![],
+            at_once: false,
+            batches: vec![],
+            projected: 0,
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -168,6 +176,7 @@ impl Driver for Lab {
         Ok(self.offers.get(self.seen.len() - 1).cloned().unwrap_or_default())
     }
     fn project(&mut self, c: &TestControl, units: &[Unit]) -> Result<Option<Image>, Infallible> {
+        self.projected += 1;
         let mut bits = c.image.bits;
         let mut deltas: Vec<_> = units.iter().flat_map(|u| &u.deltas).collect();
         if self.reversed {
@@ -190,6 +199,25 @@ impl Driver for Lab {
             None => (),
         }
         Ok((!self.refused).then_some(image))
+    }
+    fn project_each(
+        &mut self,
+        c: &TestControl,
+        units: &[Unit],
+        each: Each<'_, Self, Image>,
+    ) -> Result<(), Infallible> {
+        self.batches.push(units.len());
+        if self.at_once {
+            let images: Result<Vec<_>, _> =
+                units.iter().map(|unit| self.project(c, std::slice::from_ref(unit))).collect();
+            images?.into_iter().enumerate().for_each(|(n, image)| each(self, n, image));
+            return Ok(());
+        }
+        for (n, unit) in units.iter().enumerate() {
+            let image = self.project(c, std::slice::from_ref(unit))?;
+            each(self, n, image);
+        }
+        Ok(())
     }
     fn compound(
         &mut self,
@@ -1888,5 +1916,40 @@ fn wp987_what_a_trial_refutes_by_itself_is_not_searched_for() {
         let out = run(names);
         assert_eq!(out.control.unwrap().image.bits, 0x5555);
         assert!(out.judgments > 10, "{}", out.judgments);
+    }
+}
+
+/// WP-1048: the proof of a refuted batch asks for all its solo images in one call.
+/// What the driver does at once there changes nothing of the search.
+#[test]
+fn wp1048_a_refuted_batch_is_projected_in_one_call() {
+    // One reader for each unit, one that reads the file of two units, and one that
+    // every image regresses in which two units are together.
+    let file = |i: usize| if i == 4 || i == 5 { 20 } else { i as u8 };
+    let oracle = |harm: u32| {
+        move |bits: u32| {
+            let own = (0..16)
+                .map(|i| (digest(i), reader(harm & bits & (1 << i) == 0, file(i as usize), 0)));
+            let pair = (digest(16), reader(bits & 0b11 << 4 != 0b11 << 4, 20, bits));
+            own.chain([pair]).collect()
+        }
+    };
+    let run = |harm: u32, at_once: bool, odd: Option<Odd>| {
+        let mut lab = Lab::new(oracle(harm), vec![(0..16).map(unit).collect()]);
+        lab.files = std::array::from_fn(file);
+        lab.odd.extend(odd.map(|odd| (1 << 9, odd)));
+        lab.at_once = at_once;
+        let out = lab.go();
+        assert_eq!(out.stop, Stop::Published);
+        (format!("{out:?}"), lab.judged, lab.batches, lab.projected)
+    };
+    for harm in [0, 1 << 7, 1 << 7 | 1 << 9, (1 << 16) - 1] {
+        for odd in [|| None, || Some(Odd::Refused), || Some(Odd::OtherPlan)] {
+            let (single, batched) = (run(harm, false, odd()), run(harm, true, odd()));
+            assert_eq!(single, batched, "{harm:x}");
+            // The first charge has all sixteen units, and asks once.
+            assert_eq!(batched.2[0], 16, "{harm:x}");
+            assert!(batched.2.iter().all(|&units| units > 1), "{:?}", batched.2);
+        }
     }
 }
