@@ -3391,19 +3391,4 @@ state = \"planned\"
         let old = point("");
         assert!(old.contains("judge_rounds=4") && !old.contains("stay_after_reject"), "{old}");
     }
-
-    /// WP-819 (`spec/harness.md`, "Stays after a rejection"). A unit that is
-    /// held before the first judgment stays for no rejection, alone or beside
-    /// one that does.
-    #[test]
-    fn wp819_a_unit_held_before_the_first_judgment_is_no_stay_after_a_rejection() {
-        let held = r#"{"units":[{"key":"a","name":"llvm::use(const llvm::Dep &)","reason":"reach","from":["llvm::Dep"]}],"files":[],"reach_folds":2}"#;
-        let judged = r#"{"units":[{"key":"b"}],"files":[],"unpublished":{"readers":[{"observer":"m"}]},"reach_folds":1}"#;
-        let count = |stays: &str| {
-            let control = format!(r#"{{"stop":"published","judgments":1,"stays":[{stays}]}}"#);
-            migrate::stay_after_reject(&[json::parse(control.as_bytes()).unwrap()])
-        };
-        assert_eq!(count(held), "0/0");
-        assert_eq!(count(&format!("{held},{judged}")), "1/1");
-    }
 }

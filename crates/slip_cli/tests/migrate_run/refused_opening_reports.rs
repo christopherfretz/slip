@@ -1,10 +1,8 @@
 //! WP-726 (`spec/migrate.md` §2.2, §9). What a run says of an opening that is
-//! not written, and where the three modes end differently beside one. The
+//! not written, and where the two modes end differently beside one. The
 //! differences are STATED LIMITS: each mode publishes a right image or none.
 use super::built::gcc;
-use super::refused_openings::{
-    ENGINE, End, FN, Files, LADDERS, MASK, ORDINARY, Ran, STANDARDS, header, run,
-};
+use super::refused_openings::{ENGINE, End, FN, Files, LADDERS, MASK, Ran, STANDARDS, header, run};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
 use super::*;
@@ -104,20 +102,15 @@ fn a_mover_of_two_openings_that_are_not_written_is_named_with_the_first() {
     }
 }
 
-/// STATED LIMIT. The ordinary mode can publish more than the other two. It
-/// keeps what the refusal names after its first round and plans again. The
-/// others plan again for a mover that the image divides, and none is here.
+/// STATED LIMIT. The engine and the ladders plan again for a mover that the
+/// image divides, and none is here, so the file stays.
 #[test]
-fn limit_one_refused_header_moves_only_in_the_ordinary_mode() {
+fn limit_one_refused_header_does_not_move() {
     let gcc = gcc("a refused opening in one header");
     let files = one_header();
-    let ends: [(_, End); 3] = [
-        (ENGINE, ("base_verified", &[])),
-        (LADDERS, ("base_verified", &[])),
-        (ORDINARY, ("refusal_free", &["a.h", "m.cpp"])),
-    ];
+    let end: End = ("base_verified", &[]);
     for standard in STANDARDS {
-        for (mode, end) in ends {
+        for mode in [ENGINE, LADDERS] {
             let ran = run("one-header", &files, standard, mode, gcc.as_slice());
             assert_eq!((ran.stop(), &ran.published(&files)[..]), end, "{standard} {mode:?}");
         }
@@ -125,9 +118,9 @@ fn limit_one_refused_header_moves_only_in_the_ordinary_mode() {
 }
 
 /// Six functions stay in an opening that cannot be cut, and nothing uses them.
-/// The three modes publish the same patch.
+/// Both modes publish the same patch.
 #[test]
-fn the_three_modes_can_agree_beside_a_refused_opening() {
+fn both_modes_can_agree_beside_a_refused_opening() {
     let six: Vec<_> = (1..=6).map(|i| format!("struct T{i} {{ int a = 1; }};\n")).collect();
     let puts = (1..=6).map(|i| format!("inline int put(const T{i} &) {{ return {i}; }}\n"));
     let mut files = header(&[FN, &puts.collect::<String>()].concat(), true);
@@ -138,12 +131,9 @@ fn the_three_modes_can_agree_beside_a_refused_opening() {
     files.extend([("frag.h", frag), main_file(&["a.h"], main)]);
     let gcc = gcc("a refused opening with a function for each type");
     for standard in STANDARDS {
-        let patches = [ENGINE, LADDERS, ORDINARY].map(|mode| {
+        let patches = [ENGINE, LADDERS].map(|mode| {
             let ran = run("agree", &files, standard, mode, gcc.as_slice());
-            // The ordinary mode has no report of its places.
-            if mode != ORDINARY {
-                assert_eq!(ran.refused(), ["a.h"], "{standard} {mode:?}");
-            }
+            assert_eq!(ran.refused(), ["a.h"], "{standard} {mode:?}");
             let changed = ["a.h", "frag.h", "kind.h", "m.cpp"];
             assert_eq!(ran.published(&files), changed, "{standard} {mode:?}");
             assert_eq!(moves(&ran)[0], 7, "{standard} {mode:?}");
@@ -170,10 +160,9 @@ inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n"
     let mut files = header(&[BOTH, FN, MASK, OTHER, equal].concat(), false);
     let main = [SIZED, main].concat();
     files.extend([("c.h", SIZES.into()), main_file(&["a.h", "c.h"], &main)]);
-    let ends: [(_, u64, End); 3] = [
+    let ends: [(_, u64, End); 2] = [
         (ENGINE, 0, ("base_verified", &[])),
         (LADDERS, 4, ("refusal_free", &["a.h", "c.h", "m.cpp"])),
-        (ORDINARY, 0, ("refusal_free", &[])),
     ];
     let gcc = gcc("operators in a refused opening");
     for standard in STANDARDS {
@@ -182,9 +171,7 @@ inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n"
             let at = format!("{standard} {mode:?}");
             assert_eq!((ran.stop(), &ran.published(&files)[..]), end, "{at}");
             assert_eq!(moves(&ran), [moved, 6 - moved], "{at}");
-            if mode != ORDINARY {
-                assert_eq!(ran.kept(), ["a.h: Mask (stay_not_honoured, named)"], "{at}");
-            }
+            assert_eq!(ran.kept(), ["a.h: Mask (stay_not_honoured, named)"], "{at}");
         }
     }
 }
@@ -225,9 +212,7 @@ class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; 
         ("error-tied", error_elsewhere(2, tied, "legacy::D0().d + legacy::D1().e"), 5, 3),
     ] {
         for standard in STANDARDS {
-            for (mode, sides) in
-                [(ENGINE, [moved, stay]), (LADDERS, [0, moved + stay]), (ORDINARY, [moved, stay])]
-            {
+            for (mode, sides) in [(ENGINE, [moved, stay]), (LADDERS, [0, moved + stay])] {
                 let ran = run(tag, &files, standard, mode, &gcc);
                 assert_eq!(moves(&ran), sides, "{tag} {standard} {mode:?}");
                 let all = &["a.h", "kind.h", "m.cpp", "t.h"][..];
@@ -254,8 +239,7 @@ class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; 
 /// step for it, and they publish nothing, as with `--records-only`. With two passes
 /// the rule of the cut is off. The first image does not
 /// compile then, the ladders make `cc` and `hb` stay for the error, and publish 8,
-/// seven of them classes that have nothing to do with `Mask`. The ordinary mode
-/// publishes nothing, with or without this rule.
+/// seven of them classes that have nothing to do with `Mask`.
 #[test]
 fn limit_a_concept_over_a_class_that_stays_ends_the_ladders() {
     let _back_out = back_out::back_out();
@@ -282,7 +266,7 @@ namespace legacy {\ntemplate <HasBits T> int hb(const T &t) { return t.bits + 5;
     let two = [LADDERS, &["--passes", "2"]].concat();
     let by_records = [LADDERS, &["--records-only"]].concat();
     for standard in ["c++20", "c++23"] {
-        let modes = [(ENGINE, 8), (LADDERS, 0), (&by_records[..], 0), (ORDINARY, 0), (&two[..], 8)];
+        let modes = [(ENGINE, 8), (LADDERS, 0), (&by_records[..], 0), (&two[..], 8)];
         for (mode, moved) in modes {
             let ran = run("concept", &files, standard, mode, &gcc);
             assert_eq!(moves(&ran), [moved, 12 - moved], "{standard} {mode:?}");

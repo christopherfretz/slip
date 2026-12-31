@@ -14,7 +14,8 @@ mod closures;
 use closures::beside_another;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
-const MODES: [bool; 2] = [false, true];
+const LADDERS: (&str, &[&str]) = ("ladders", &["--site-ladders", "--judge-rounds", "20"]);
+const OLD_LOOP: (&str, &[&str]) = ("ordinary", &[ORDINARY]);
 const ENGINE: (&str, &[&str]) = ("engine", &["--judged-control", "--judge-rounds", "40"]);
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
@@ -49,19 +50,14 @@ fn value(root: &Path, standard: &str, files: &[(&str, &str)], image: bool) -> i3
     proc::program(&program).status().unwrap().code().unwrap()
 }
 
-/// One migration of `files`. Its image, if there is one, returns 7 too.
-fn run(
-    tag: &str,
-    names: [&str; 2],
-    files: &[(&str, &str)],
-    policy: Option<&str>,
-    ladders: bool,
-) -> Ran {
-    run_in("c++20", 7, tag, names, files, policy, ladders)
+/// One migration of `files` with the site ladders. Its image, if there is one,
+/// returns 7 too.
+fn run(tag: &str, names: [&str; 2], files: &[(&str, &str)], policy: Option<&str>) -> Ran {
+    run_in("c++20", 7, tag, names, files, policy)
 }
 
-/// One migration of a program that returns 7. Its image, if there is one,
-/// returns `after`.
+/// One migration with the site ladders of a program that returns 7. Its image,
+/// if there is one, returns `after`.
 fn run_in(
     standard: &str,
     after: i32,
@@ -69,21 +65,17 @@ fn run_in(
     names: [&str; 2],
     files: &[(&str, &str)],
     policy: Option<&str>,
-    ladders: bool,
 ) -> Ran {
-    let mode: (&str, &[&str]) = if ladders {
-        ("ladders", &["--site-ladders", "--judge-rounds", "20"])
-    } else {
-        ("ordinary", &[])
-    };
-    let ran = run_mode(standard, tag, names, files, policy, mode);
-    let mode = mode.0;
-    assert_eq!(value(&ran.root, standard, files, false), 7, "{tag} {standard}");
-    if ran.published() {
-        let returned = value(&ran.root, standard, files, true);
-        assert_eq!(returned, after, "{tag} {standard} {mode}: the image's value");
-    }
+    let ran = run_mode(standard, tag, names, files, policy, LADDERS);
+    ran.assert_values(standard, after, files, tag);
     ran
+}
+
+/// The old loop moves nothing in `files` either.
+fn unmoved_by_the_old_loop(standard: &str, tag: &str, files: &[(&str, &str)]) {
+    let ran = run_mode(standard, tag, LL, files, None, OLD_LOOP);
+    ran.assert_values(standard, 7, files, tag);
+    ran.assert_unmoved(files, tag);
 }
 
 /// One migration in the mode with this name and these options. A dependency
@@ -108,7 +100,7 @@ fn run_mode(
     let commands = fs::read_to_string(&cdb).unwrap().replace("\"-c\"", &include);
     fs::write(&cdb, commands).unwrap();
     let mut args = os(&["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
-    args.extend(os(options));
+    args.extend(one_pass(options));
     if let Some(policy) = policy {
         let path = root.join("policy");
         fs::write(&path, policy).unwrap();
@@ -139,6 +131,15 @@ impl Ran {
     /// publication: [`Ran::assert_source_kept`].
     fn published(&self) -> bool {
         self.summary.get("overlay") != Some(&Value::Null)
+    }
+
+    /// The program returns 7, and its image, if there is one, `after`.
+    fn assert_values(&self, standard: &str, after: i32, files: &[(&str, &str)], tag: &str) {
+        assert_eq!(value(&self.root, standard, files, false), 7, "{tag} {standard}");
+        if self.published() {
+            let returned = value(&self.root, standard, files, true);
+            assert_eq!(returned, after, "{tag} {standard}: the image's value");
+        }
     }
 
     fn movers(&self) -> (u64, u64) {
@@ -261,7 +262,8 @@ impl Ran {
 /// Site ladders took `using sys::f;` to `using msys::f;`, which is
 /// `llvm::w::msys::f`, and verify said nothing, because nothing used the name.
 /// The wrong image is gone. The ladder tries no other text there, so the unit
-/// is withdrawn and nothing moves: a limit of the ladder.
+/// is withdrawn and nothing moves: a limit of the ladder. The one pass publishes
+/// these images, which the old loop refuses (WP-1018).
 #[test]
 fn a_block_scope_name_of_another_entity_is_not_published() {
     for (tag, function) in [
@@ -272,12 +274,13 @@ fn a_block_scope_name_of_another_entity_is_not_published() {
     ] {
         let source = beside_another(function, "7");
         let files = [("m.cpp", source.as_str())];
-        for ladders in MODES {
-            let ran = run(tag, LL, &files, None, ladders);
-            ran.assert_unmoved(&files, tag);
-            let expected: &[&str] = if ladders { &["verify_rejected"] } else { &[] };
-            assert_eq!(ran.frozen(), expected, "{tag} ladders={ladders}");
-        }
+        let ran = run(tag, LL, &files, None);
+        ran.assert_unmoved(&files, tag);
+        assert_eq!(ran.frozen(), ["verify_rejected"], "{tag}");
+        let ran = run_mode("c++20", tag, LL, &files, None, OLD_LOOP);
+        ran.assert_values("c++20", 7, &files, tag);
+        ran.assert_unmoved(&files, tag);
+        assert!(ran.frozen().is_empty(), "{tag}: {:?}", ran.frozen());
     }
 }
 
@@ -286,9 +289,7 @@ fn a_block_scope_name_of_another_entity_is_not_published() {
 fn a_used_block_scope_name_of_another_entity_is_not_published() {
     let source = beside_another("int g() { using sys::f; return f(); }", "llvm::w::g()");
     let files = [("m.cpp", source.as_str())];
-    for ladders in MODES {
-        run("used", LL, &files, None, ladders).assert_unmoved(&files, "used");
-    }
+    run("used", LL, &files, None).assert_unmoved(&files, "used");
 }
 
 /// `operator==` of a local class's defaulted comparison is found through the
@@ -322,10 +323,8 @@ const F: &str = "#include \"a.h\"\nint llvm::sys::f() { return 7; }\n";
 fn never_moves(tag: &str, programs: &[(String, &str)]) {
     for ((source, header), form) in programs.iter().zip(["through", "lexical"]) {
         let files = [("a.h", *header), ("d.cpp", F), ("m.cpp", source.as_str())];
-        for ladders in MODES {
-            let tag = format!("{tag}-{form}");
-            run(&tag, LL, &files, None, ladders).assert_unmoved(&files, &tag);
-        }
+        let tag = format!("{tag}-{form}");
+        run(&tag, LL, &files, None).assert_unmoved(&files, &tag);
     }
 }
 
@@ -349,12 +348,16 @@ fn a_defaulted_comparison_beside_a_qualified_use_is_not_rebound() {
     never_moves("eq-qualified", &defaulted("int g() { (void)llvm::sys::f(); # }", "g()"));
 }
 
-/// Nothing is found through the directive, and it still names `llvm::sys`.
+/// Nothing is found through the directive, and it still names `llvm::sys`. The
+/// one pass publishes the second image, which the old loop refuses (WP-1018).
 #[test]
 fn a_block_scope_directive_keeps_its_nominee() {
     let inner = "namespace msys { } int g() { using namespace sys; return llvm::sys::f(); }";
     let header = "#pragma once\nnamespace llvm { namespace sys { int f(); } }\n";
-    never_moves("nominee", &in_both(inner, "g()").map(|s| (s, header)));
+    let programs = in_both(inner, "g()").map(|s| (s, header));
+    never_moves("nominee", &programs);
+    let files = [("a.h", header), ("d.cpp", F), ("m.cpp", programs[1].0.as_str())];
+    unmoved_by_the_old_loop("c++20", "nominee-lexical", &files);
 }
 
 /// `f` moves and `s` stays in one namespace. Each image names one half where
@@ -388,13 +391,11 @@ fn block_scope_names_of_a_split_namespace_are_published() {
         ),
     ] {
         let source = format!("{whole}{before}\nint main() {{ return g(); }}\n");
-        for ladders in MODES {
-            let files = [("m.cpp", source.as_str())];
-            let ran = run(tag, LL, &files, Some("stay llvm::sys::s\n"), ladders);
-            assert_eq!(ran.movers(), (1, 1), "{tag} ladders={ladders}");
-            assert!(ran.image("m.cpp").contains(after), "{tag}: {}", ran.image("m.cpp"));
-            assert_eq!(ran.verified(), 0, "{tag} ladders={ladders}");
-        }
+        let files = [("m.cpp", source.as_str())];
+        let ran = run(tag, LL, &files, Some("stay llvm::sys::s\n"));
+        assert_eq!(ran.movers(), (1, 1), "{tag}");
+        assert!(ran.image("m.cpp").contains(after), "{tag}: {}", ran.image("m.cpp"));
+        assert_eq!(ran.verified(), 0, "{tag}");
     }
 }
 
@@ -424,7 +425,7 @@ fn a_directive_in_a_function_that_stays_follows_a_whole_namespace() {
              int main() {{ return llvm::g(); }}\n"
         );
         let policy = Some("stay llvm::g\n");
-        let ran = run(tag, ["llvm", "mason"], &[("m.cpp", &*source)], policy, true);
+        let ran = run(tag, ["llvm", "mason"], &[("m.cpp", &*source)], policy);
         assert_eq!(ran.movers().1, 1, "{tag}");
         assert!(ran.image("m.cpp").contains(after), "{tag}: {}", ran.image("m.cpp"));
         assert_eq!(ran.verified(), 0, "{tag}");
@@ -439,22 +440,16 @@ fn a_block_scope_directive_may_follow_the_movers_of_a_split_namespace() {
                   struct M { int g() { using namespace support; return f(); } };\n\
                   template<class T> int h(T) { using namespace support; return f(); } }\n\
                   int main() { return llvm::M().g() + llvm::h(1) - 7; }\n";
-    for ladders in MODES {
-        let ran = run(
-            "followed",
-            ["llvm", "mason"],
-            &[("m.cpp", source)],
-            Some("stay llvm::support::s\n"),
-            ladders,
-        );
-        assert_eq!(ran.movers(), (3, 1), "ladders={ladders}");
-        assert_eq!(ran.verified(), 0, "ladders={ladders}");
-    }
+    let ran =
+        run("followed", ["llvm", "mason"], &[("m.cpp", source)], Some("stay llvm::support::s\n"));
+    assert_eq!(ran.movers(), (3, 1), "followed");
+    assert_eq!(ran.verified(), 0, "followed");
 }
 
 /// A function that is indeterminate for a reason of its own never is
 /// `changed`, and its directive still has a finding, which freezes the
-/// command.
+/// command. The one pass publishes the images of the last three, which the old
+/// loop refuses (WP-1018).
 #[test]
 fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_published() {
     for (tag, first, function) in [
@@ -477,15 +472,17 @@ fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_publishe
         let files = [("m.cpp", source.as_str())];
         let tag = format!("indeterminate-{tag}");
         for standard in &STANDARDS[first..] {
-            for ladders in MODES {
-                let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
-                ran.assert_unmoved(&files, &tag);
+            let ran = run_in(standard, 7, &tag, LL, &files, None);
+            ran.assert_unmoved(&files, &tag);
+            if !["indeterminate-array", "indeterminate-sizeof"].contains(&tag.as_str()) {
+                unmoved_by_the_old_loop(standard, &tag, &files);
             }
         }
     }
 }
 
-/// Beside a `using enum` a templated function is not indeterminate.
+/// Beside a `using enum` a templated function is not indeterminate. The one pass
+/// publishes this image, which the old loop refuses (WP-1018).
 #[test]
 fn a_directive_of_another_namespace_beside_a_using_enum_is_not_published() {
     let function =
@@ -493,10 +490,9 @@ fn a_directive_of_another_namespace_beside_a_using_enum_is_not_published() {
     let source = beside_another(function, "7");
     let files = [("m.cpp", source.as_str())];
     for standard in ["c++20", "c++23"] {
-        for ladders in MODES {
-            let ran = run_in(standard, 7, "beside-using-enum", LL, &files, None, ladders);
-            ran.assert_unmoved(&files, "beside-using-enum");
-        }
+        let ran = run_in(standard, 7, "beside-using-enum", LL, &files, None);
+        ran.assert_unmoved(&files, "beside-using-enum");
+        unmoved_by_the_old_loop(standard, "beside-using-enum", &files);
     }
 }
 
@@ -520,9 +516,7 @@ fn a_defaulted_comparison_beside_an_array_bound_is_not_rebound() {
     let one = [("m.cpp", source.as_str())];
     for (tag, files) in [("eq-beside-array", &split[..]), ("eq-beside-array-one-file", &one[..])] {
         for standard in ["c++20", "c++23"] {
-            for ladders in MODES {
-                run_in(standard, 7, tag, LL, files, None, ladders).assert_unmoved(files, tag);
-            }
+            run_in(standard, 7, tag, LL, files, None).assert_unmoved(files, tag);
         }
     }
 }
@@ -539,10 +533,8 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
     let [_, lexical] = in_both(inner, "g()");
     let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
     for standard in STANDARDS {
-        for ladders in MODES {
-            let ran = run_in(standard, 7, "bound", LL, &files, None, ladders);
-            ran.assert_unmoved(&files, "bound");
-        }
+        let ran = run_in(standard, 7, "bound", LL, &files, None);
+        ran.assert_unmoved(&files, "bound");
     }
 }
 
@@ -584,25 +576,16 @@ fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison(
     {
         let files = &files[..];
         for standard in ["c++20", "c++23"] {
-            for (mode, options) in [
-                ("ordinary", &[][..]),
-                ("ladders", &["--site-ladders", "--judge-rounds", "20"][..]),
-                ENGINE,
-            ] {
+            for (mode, options) in [LADDERS, ENGINE] {
                 let ran = run_mode(standard, tag, LL, files, policy, (mode, options));
                 let tag = format!("{tag} {standard} {mode}");
                 assert_eq!(value(&ran.root, standard, files, false), 7, "{tag}");
                 ran.assert_unmoved(files, &tag);
-                match mode {
-                    "ladders" => assert_eq!(ran.rejecting(), [PICKED], "{tag}"),
-                    "engine" => {
-                        assert_eq!(ran.stop(), "base_verified", "{tag}");
-                        assert!(
-                            ran.engine_rows().contains(&("finding", "DerivedChanged")),
-                            "{tag}"
-                        );
-                    }
-                    _ => assert_eq!(ran.stop(), "refusal_free", "{tag}"),
+                if mode == LADDERS.0 {
+                    assert_eq!(ran.rejecting(), [PICKED], "{tag}");
+                } else {
+                    assert_eq!(ran.stop(), "base_verified", "{tag}");
+                    assert!(ran.engine_rows().contains(&("finding", "DerivedChanged")), "{tag}");
                 }
                 fs::write(place(&ran.root, "m.cpp"), wrong[1].1).unwrap();
                 assert_eq!(value(&ran.root, standard, files, false), 50, "{tag}: the wrong image");
@@ -619,9 +602,7 @@ fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison(
 /// and the wrong image would return 50. Site ladders withhold both images
 /// because verify accepts neither reader (WP-571). Where the wrong image has a
 /// row that says that something changed, they give the edit up for that row
-/// (WP-609). The ordinary mode moves nothing in these programs. It does publish
-/// a wrong image where the namespace of a local class moves:
-/// `known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode`.
+/// (WP-609).
 #[test]
 fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     let programs = closures::of_a_type();
@@ -651,29 +632,14 @@ fn holder_moves(program: &closures::Program) -> String {
         .replace("llvm::w::", "legacy::")
 }
 
-/// The ordinary mode publishes `program` with its closure moved, and verify has
-/// no `changed` finding and none on the directive. The image returns `after`.
-/// Site ladders publish nothing.
-fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
+/// Site ladders publish nothing for `program` with its closure moved, because
+/// verify accepts no reader of the image.
+fn withheld_where_the_holder_moves(program: &closures::Program) {
     let text = holder_moves(program);
     let files = [("m.cpp", text.as_str())];
     let tag = format!("{}-moved", program.tag);
     for standard in program.standards {
-        let ran = run_in(standard, after, &tag, ["legacy", "acme"], &files, None, false);
-        assert!(ran.published(), "{tag} {standard}");
-        let image = ran.image("m.cpp");
-        assert!(!image.contains("legacy") && image.contains("using namespace sys;"), "{image}");
-        let (code, report) = ran.judged();
-        assert_eq!(code, 1, "{tag} {standard}");
-        let groups = report.get("findings").unwrap().get("groups").unwrap();
-        let groups = groups.as_array().unwrap();
-        assert!(!groups.is_empty(), "{tag} {standard}");
-        for group in groups {
-            let [kind, name] = ["kind", "name"].map(|k| get_str(group, k).unwrap());
-            let open = ["indeterminate", "derived_indeterminate", "derived_changed"];
-            assert!(open.contains(&kind), "{tag} {standard}: {kind} {name}");
-        }
-        let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, true);
+        let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None);
         assert!(!ran.published(), "{tag} {standard}");
         assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
     }
@@ -687,9 +653,8 @@ fn has_a_row(program: &closures::Program) -> bool {
 }
 
 /// The namespace that holds the closure moves, and not the one the directive
-/// names: the unedited `using namespace sys;` finds the destination's `sys`.
-/// The ordinary mode published these images before WP-609, and those of
-/// `of_a_type` return 50.
+/// names: the unedited `using namespace sys;` finds the destination's `sys`. The
+/// images of `of_a_type` return 50.
 #[test]
 fn a_moved_closure_with_a_changed_row_is_refused() {
     let mut programs = closures::of_a_type();
@@ -702,44 +667,36 @@ fn a_moved_closure_with_a_changed_row_is_refused() {
         let files = [("m.cpp", text.as_str())];
         let tag = format!("{}-moved", program.tag);
         for standard in program.standards {
-            for (ladders, stop) in [(false, "verify_rejected"), (true, "base_verified")] {
-                let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, ladders);
-                ran.assert_unmoved(&files, &tag);
-                assert_eq!(ran.stop(), stop, "{tag} {standard}");
-            }
+            let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None);
+            ran.assert_unmoved(&files, &tag);
+            assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
         }
     }
 }
 
-/// KNOWN WRONG, not a wanted result: the same move for the three closures of
-/// `of_a_type` in a base or a member's type of a local class. No row says that
-/// something changed (`spec/verify.md` §8), and the image returns 50 with
-/// clang++-19 and with g++-13. Ordinary mode only; engine and ladders publish
-/// nothing; no owner, no fix. For the engine,
+/// The same move for the three closures of `of_a_type` in a base or a member's
+/// type of a local class. No row says that something changed (`spec/verify.md`
+/// §8), and the image, which nothing publishes, returns 50 with clang++-19 and
+/// with g++-13. For the engine,
 /// `the_engine_withholds_an_undecided_closure_that_moves` holds that.
 #[test]
-fn known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode() {
+fn a_moved_closure_of_a_local_class_is_withheld() {
     let mut programs = closures::of_a_type();
     programs.retain(|program| !has_a_row(program));
     assert_eq!(programs.len(), 3);
-    for program in &programs {
-        published_by_the_ordinary_mode(program, 50);
-    }
+    programs.iter().for_each(withheld_where_the_holder_moves);
 }
 
-/// KNOWN WRONG as in the test above, for a closure that a type measures. No
-/// value depends on the directive, which names the destination's `sys` in the
-/// image.
+/// As in the test above, for a closure that a type measures. No value depends on
+/// the directive, which names the destination's `sys` in the image.
 #[test]
-fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode() {
+fn a_moved_closure_a_type_measures_is_withheld() {
     // Nothing moves in the two programs with a specialisation on the closure.
     let kept = ["measured-specialization", "measured-partial"];
     let mut programs = closures::measured();
     programs.retain(|program| !kept.contains(&program.tag.as_str()));
     assert_eq!(programs.len(), 5);
-    for program in &programs {
-        published_by_the_ordinary_mode(program, 7);
-    }
+    programs.iter().for_each(withheld_where_the_holder_moves);
 }
 
 /// As in the test above. No value depends on the directive here.
@@ -760,11 +717,9 @@ fn a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong() {
     withheld(&other_lambda);
     let files = [("m.cpp", other_text.text.as_str())];
     for standard in other_text.standards {
-        for ladders in MODES {
-            let ran = run_in(standard, 7, &other_text.tag, LL, &files, None, ladders);
-            ran.assert_unmoved(&files, &other_text.tag);
-            assert_ne!(ran.stop(), "reader_not_accepted");
-        }
+        let ran = run_in(standard, 7, &other_text.tag, LL, &files, None);
+        ran.assert_unmoved(&files, &other_text.tag);
+        assert_ne!(ran.stop(), "reader_not_accepted");
     }
 }
 
@@ -779,7 +734,7 @@ fn withheld(program: &closures::Program) {
     {
         let files = [("m.cpp", text.as_str())];
         for standard in program.standards {
-            let ran = run_in(standard, 7, &tag, LL, &files, None, true);
+            let ran = run_in(standard, 7, &tag, LL, &files, None);
             if text != &rooted && has_a_row(program) {
                 ran.assert_unmoved(&files, &tag);
                 assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
@@ -788,11 +743,6 @@ fn withheld(program: &closures::Program) {
                 assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
             }
         }
-    }
-    let files = [("m.cpp", program.text.as_str())];
-    for standard in program.standards {
-        run_in(standard, 7, &program.tag, LL, &files, None, false)
-            .assert_unmoved(&files, &program.tag);
     }
 }
 
@@ -944,12 +894,11 @@ fn withheld_for_the_key(summary: &Value, text: &str, member: &str, stayers: &[&s
     assert!(line[column - 1..].starts_with(member), "{tag}: {line}");
 }
 
-/// A loss against the runs before WP-602 (`spec/verify.md` §8): the function
-/// is indeterminate because its numbering does not find a closure in a
-/// dependent qualifier. The right image is not verified, and site ladders
-/// withhold it. The ordinary mode still publishes it.
+/// A loss against the runs before WP-602 (`spec/verify.md` §8): the function is
+/// indeterminate because its numbering does not find a closure in a dependent
+/// qualifier. The right image is not verified, and site ladders withhold it.
 #[test]
-fn lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone() {
+fn lost_move_a_lambda_in_a_dependent_qualifier_is_not_published() {
     let program = |argument: &str| {
         format!(
             "namespace llvm {{\nnamespace sys {{ template<class T, int> struct V \
@@ -964,19 +913,14 @@ fn lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode
         let tag = format!("dependent-qualifier-{tag}");
         // A lambda in a template argument is C++20's.
         for standard in ["c++20", "c++23"] {
-            for ladders in MODES {
-                let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
-                if ladders && verified != 0 {
-                    assert!(!ran.published(), "{tag}");
-                    assert_eq!(ran.stop(), "reader_not_accepted", "{tag}");
-                } else {
-                    let image = ran.image("m.cpp");
-                    assert!(
-                        image.contains(&format!("using msys::V<T, {argument}>::m;")),
-                        "{image}"
-                    );
-                    assert_eq!(ran.verified(), verified, "{tag}");
-                }
+            let ran = run_in(standard, 7, &tag, LL, &files, None);
+            if verified != 0 {
+                assert!(!ran.published(), "{tag}");
+                assert_eq!(ran.stop(), "reader_not_accepted", "{tag}");
+            } else {
+                let image = ran.image("m.cpp");
+                assert!(image.contains(&format!("using msys::V<T, {argument}>::m;")), "{image}");
+                assert_eq!(ran.verified(), verified, "{tag}");
             }
         }
     }
@@ -1004,16 +948,14 @@ fn beside_dependency(rest: &str) -> String {
     )
 }
 
-/// In both modes `moved` units move, `stayed` stay, and `frozen` commands
-/// freeze because verify rejected the image.
+/// With the site ladders `moved` units move, `stayed` stay, and `frozen`
+/// commands freeze because verify rejected the image.
 fn moves(tag: &str, files: &[(&str, &str)], (moved, stayed): (u64, u64), frozen: usize) {
-    for ladders in MODES {
-        let ran = run(tag, ["llvm", "mason"], files, None, ladders);
-        assert_eq!(ran.movers(), (moved, stayed), "{tag} ladders={ladders}");
-        assert_eq!(ran.frozen(), vec!["verify_rejected"; frozen], "{tag} ladders={ladders}");
-        if moved == 0 {
-            ran.assert_unmoved(files, tag);
-        }
+    let ran = run(tag, ["llvm", "mason"], files, None);
+    assert_eq!(ran.movers(), (moved, stayed), "{tag}");
+    assert_eq!(ran.frozen(), vec!["verify_rejected"; frozen], "{tag}");
+    if moved == 0 {
+        ran.assert_unmoved(files, tag);
     }
 }
 

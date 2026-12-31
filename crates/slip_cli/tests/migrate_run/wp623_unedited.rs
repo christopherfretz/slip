@@ -307,26 +307,21 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
     }
 }
 
-/// Only the judged control has the rule. The ordinary run publishes and counts
-/// the reader as not verified, and the ladder loop publishes nothing.
+/// Only the judged control has the rule. The ladder loop counts the reader as not
+/// verified, and publishes nothing.
 #[test]
-fn wp623_the_other_modes_do_not_accept_an_unedited_reader() {
+fn wp623_the_ladder_loop_does_not_accept_an_unedited_reader() {
     let b = format!("{UNDECIDED}int other() {{ return 0; }}\n");
     let files = [("m.cpp", MOVES), ("b.cpp", &b)];
-    let modes: [(&[&str], &str); 2] = [
-        (&["--closed-world"], "refusal_free"),
-        (&["--site-ladders", "--closed-world"], "reader_not_accepted"),
-    ];
+    let options = ["--site-ladders", "--closed-world"];
     for standard in ALL {
-        for (options, stop) in modes {
-            let root = test_root(&format!("wp623-modes-{stop}-{standard}"));
-            let program = Program { files: &files, ..Program::default() };
-            let summary = run_program(&root, standard, program, options);
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{standard}");
-            let round = &rows(&summary, "rounds")[0];
-            let publication = get_field(round, "publication").unwrap();
-            assert_eq!(get_u64(publication, "unverified"), Some(1), "{stop} {standard}");
-        }
+        let root = test_root(&format!("wp623-ladders-{standard}"));
+        let program = Program { files: &files, ..Program::default() };
+        let summary = run_program(&root, standard, program, &options);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("reader_not_accepted"), "{standard}");
+        let round = &rows(&summary, "rounds")[0];
+        let publication = get_field(round, "publication").unwrap();
+        assert_eq!(get_u64(publication, "unverified"), Some(1), "{standard}");
     }
 }
 
@@ -663,8 +658,8 @@ fn wp623_the_rule_holds_with_passes() {
 }
 
 /// An image of two passes is compared with the sources, not with the image of
-/// the first. `c.cpp` includes `fun.h`, which only the second pass of an
-/// ordinary run edits: its first image does not have the file, and in its
+/// the first. `c.cpp` includes `fun.h`, which only the second pass of a
+/// ladder run edits: its first image does not have the file, and in its
 /// last its base is the source. The judged control edits it in one pass and
 /// judges `c.cpp`, whose code is equal and holds no moved name (WP-907). No
 /// program is known whose second pass gains there.
@@ -690,7 +685,7 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     for standard in ALL {
         let root = test_root(&format!("wp623-second-{standard}"));
         let options = ["--site-ladders", "--closed-world", "--passes", "2"];
-        // An ordinary run publishes nothing with the undecided line.
+        // A ladder run publishes nothing with the undecided line.
         let mut decided = files;
         decided[2].1 = "#include \"fun.h\"\nint third() { return 1; }\n";
         let program = Program { files: &decided, ..Program::default() };
@@ -959,11 +954,10 @@ fn known_wrong_wp623_an_old_linkage_name_that_no_record_has_is_not_seen() {
 
 /// Checks an effect between `m.cpp` and `b.cpp`, which no edit reaches: the
 /// program returns `before`, and after the move `after`, with each compiler.
-/// Without the undecided line every mode publishes that image, and so does a
-/// main without the rule. With it, the ordinary run publishes and counts the
-/// reader as not verified, the ladder loop publishes nothing, and the judged
-/// control publishes, which it does not on a main without the rule. The other
-/// modes run at `standards`.
+/// Without the undecided line both modes publish that image, and so does a
+/// main without the rule. With it, the ladder loop publishes nothing, and the
+/// judged control publishes, which it does not on a main without the rule. The
+/// ladder loop runs at `standards`.
 fn effect_between_units(
     tag: &str,
     standards: &[&str],
@@ -971,7 +965,6 @@ fn effect_between_units(
     dep: Files<'_>,
     (before, after): (i32, i32),
 ) {
-    let modes: [(&str, &[&str]); 2] = [("ordinary", &[]), ("ladders", &["--site-ladders"])];
     let gccs = both_gccs();
     for (line, undecided) in [(UNDECIDED, true), ("", false)] {
         let b = format!("{line}{reader}");
@@ -996,17 +989,18 @@ fn effect_between_units(
                 }
             };
             let judged = patch(&run.root);
-            for (mode, options) in modes.iter().filter(|_| standards.contains(standard)) {
-                let root = test_root(&format!("wp623-{tag}-{mode}-{standard}"));
-                let options = [&["--closed-world"], *options].concat();
+            if standards.contains(standard) {
+                let root = test_root(&format!("wp623-{tag}-ladders-{standard}"));
                 let program = Program { files: &files, ..Program::default() };
+                let options = ["--closed-world", "--site-ladders"];
                 let summary = run_program(&root, standard, program, &options);
-                let published = patch(&root);
-                let kept = undecided && *mode == "ladders";
-                let (stop, same) =
-                    if kept { ("reader_not_accepted", "") } else { ("refusal_free", &*judged) };
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag} {mode} {standard}");
-                assert_eq!(published, same, "{tag} {mode} {standard}");
+                let (stop, same) = if undecided {
+                    ("reader_not_accepted", "")
+                } else {
+                    ("refusal_free", &*judged)
+                };
+                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag} {standard}");
+                assert_eq!(patch(&root), same, "{tag} {standard}");
             }
         }
     }

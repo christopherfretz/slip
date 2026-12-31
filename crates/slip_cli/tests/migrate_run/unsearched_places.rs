@@ -401,7 +401,7 @@ fn wp905_a_closure_type_behind_an_alias_stops_the_run() {
         let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
         let case = Case::new(&format!("closure-{tag}"), &files);
         for compiler in &compilers() {
-            for options in [&[][..], &[LADDERS], &[ENGINE], &CLOSED] {
+            for options in [&[LADDERS][..], &[ENGINE], &CLOSED] {
                 let (code, said, ran) = case.run_beside(compiler, "c++20", options, "\"-c\"", &[]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 assert_eq!(code, 1, "{}: {said}", ran.at);
@@ -411,11 +411,12 @@ fn wp905_a_closure_type_behind_an_alias_stops_the_run() {
     }
 }
 
-/// A local class of a lambda in a constraint: the place is the global namespace. Without a
-/// directive in the lambda nothing of `acme` reaches the call, and the ordinary run moves
-/// the file. The engine holds it.
+/// A LOSS: a local class of a lambda in a constraint. The place is the global namespace, and
+/// without a directive in the lambda nothing of `acme` reaches the call, so the image is
+/// right. One pass publishes nothing, but for the constraint of a function that only another
+/// constraint asks for.
 #[test]
-fn a_lambda_in_a_constraint_of_the_global_namespace_moves() {
+fn a_lambda_in_a_constraint_of_the_global_namespace_is_a_conflict() {
     let call = "f(L{})";
     let plus = "(L{} + 1) ? 2 : 1";
     let head =
@@ -455,7 +456,15 @@ namespace legacy {{ inline int other() {{ return 0; }} }}
         );
         let case = Case::new(&format!("lambda-{tag}"), &[("dep/lib.h", &dep), ("m.cpp", &main)]);
         for compiler in &compilers() {
-            moved(&case.run(compiler, "c++20", &[]), compiler, "c++20", [7, 7]);
+            let (code, said, ran) = case.run_beside(compiler, "c++20", &ONE_PASS, "\"-c\"", &[]);
+            if tag == "asked" {
+                moved(&ran, compiler, "c++20", [7, 7]);
+                continue;
+            }
+            assert_eq!(value(compiler, "c++20", &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
+            assert_eq!((code, &*ran.patch), (1, ""), "{}: {said}", ran.at);
+            let stop = get_str(&ran.summary, "stop_reason");
+            assert_eq!(stop, Some("conflicts"), "{}: {said}", ran.at);
         }
     }
 }

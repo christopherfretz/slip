@@ -1327,14 +1327,14 @@ slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
             | --transform <file.cpp> [--transform-arg <option>]… [--indivisible])
            --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
            [the store, selection, memory, timeout and worker options of `parse`]
-slip rename --from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
+slip rename (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace] | --renames <file>)
            [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
            (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
            [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
            [--report <file>]
            [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
-           [--residue-ext <list>] [--findings <n>] [--locate <n>]
+           [--residue-ext <list>] [--findings <n>] [--locate <n>] [--quiet]
            [the store, selection, memory, timeout and worker options of `parse`]
 slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
 slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
@@ -1616,7 +1616,7 @@ instances of the rows above, and 2, 70 and a signal are as above.
   record's path in the store, the declaration file given, or
   `the request` for `map` and `rename`. Every command that parses
   (`parse`, `verify`, `declare`, `units`, `toolchain`, `map`, `rename`,
-  `check`, `migrate survey`, `migrate run`) exits 3 before opening the
+  `check`, `migrate run`) exits 3 before opening the
   store, with empty standard output and
   `slip: <var> is set: Slip does not parse under a Kiln check it does not model`,
   whenever a Kiln check switch Slip does not model
@@ -2158,7 +2158,8 @@ the round. `--from`/`--to` name the native rename (`spec/edits.md` §9);
 
 `slip rename` is the whole run of a native rename: `map`, `reduce`,
 `check` and, when asked and permitted, `apply` (`spec/edits.md` §8,
-§10.1).
+§10.1). `--renames` names a file of `rename` lines, all of them one run
+(`spec/landed/edits/WP-1005.md`).
 
 ### 8.12 `reduce`
 

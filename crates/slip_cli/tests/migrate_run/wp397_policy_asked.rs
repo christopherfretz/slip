@@ -3,21 +3,22 @@
 //! bound, how many ended on the side asked, and the first rule and arm that
 //! held each of the others, the stay explanation's own; and the run's sides.
 use super::*;
+use wp276_reader_veto::{Published, published_under};
 
 /// One run over a header that gives each entry its fate:
 /// - `stay legacy::s()` and `moves legacy::only()` are honoured (`only` is
 ///   declared only, so S2 would keep it, and `moves` overrides S2);
 /// - `moves legacy::t<char>(char)` is held by S7: the odr-used, declared-only
 ///   `t<int>` stays under S2, and the primary and other specialization stay with it;
-/// - `moves legacy::formatv()` is held by a pin: one macro invocation delivers
-///   the whole namespace, so round 1 pins it (S6) and round 2 keeps it.
+/// - `moves legacy::formatv()` is honoured although one macro invocation delivers the
+///   whole namespace: the opening in the macro's body is edited.
 const HEADER: &str = "#pragma once\nnamespace legacy {\n\
      int only();\n\
      template <class T> int t(T);\n\
      template <> inline int t<char>(char) { return 1; }\n\
      inline int s() { return 0; }\n\
      inline int m() { return 2; }\n}\n";
-pub(super) const PINNED_MACRO: &str = "#pragma once\n\
+pub(super) const MACRO: &str = "#pragma once\n\
      #define LEGACY_DEFINITION namespace legacy { inline int formatv() { return 0; } }\n\
      LEGACY_DEFINITION\n";
 const MAIN: &str = "#include \"h.h\"\n#include \"other.h\"\n\
@@ -25,22 +26,17 @@ const MAIN: &str = "#include \"h.h\"\n#include \"other.h\"\n\
 const POLICY: &str = "stay legacy::s()\nmoves legacy::only()\nmoves legacy::t<char>(char)\n\
      moves legacy::formatv()\n";
 
-fn policy_run(tag: &str) -> (case_scratch::Scratch, Value) {
-    let root = test_root(tag);
-    let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("h.h"), HEADER).unwrap();
-    fs::write(src.join("other.h"), PINNED_MACRO).unwrap();
-    fs::write(src.join("a.cpp"), MAIN).unwrap();
-    let summary = run_migrate(&root, &src, &["a.cpp"], Some(POLICY), None);
-    (root, summary)
+fn policy_run(tag: &str) -> Published {
+    let files = [("h.h", HEADER), ("other.h", MACRO), ("a.cpp", MAIN)];
+    published_under(tag, &files, &["a.cpp"], POLICY)
 }
 
 /// `rule TAB arm TAB name TAB key` of each line of the last round's stay
 /// explanation, by key.
 fn stay_lines(root: &Path, summary: &Value) -> std::collections::BTreeMap<String, [String; 3]> {
     let round = get_u64(summary, "rounds_run").unwrap();
-    let text = fs::read_to_string(root.join(format!("store/stay-explain.{round}"))).unwrap();
+    let text =
+        fs::read_to_string(root.join(format!("migrate-store/stay-explain.{round}"))).unwrap();
     text.lines()
         .filter(|l| !l.starts_with("incomplete_use\t"))
         .map(|l| {
@@ -67,13 +63,18 @@ fn ids(v: &Value, key: &str) -> Vec<String> {
     }
 }
 
-/// WP-397 fixtures: an entry honoured, one overridden by S7 and one by a pin,
-/// each with the rule and arm that held it; the entries in policy order.
+/// WP-397 fixtures: three entries honoured and one overridden by S7, with the rule
+/// and arm that held it; the entries in policy order.
 #[test]
 fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
-    let (_root, summary) = policy_run("wp397-policy");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "the pin takes a second round");
+    let Published { root: _root, summary, patch, .. } = policy_run("wp397-policy");
+    for line in [
+        "+int u() { return acme::only() + legacy::t('c') + legacy::t(1) + legacy::s() + \
+         acme::m() + acme::formatv(); }\n",
+        "+#define LEGACY_DEFINITION namespace acme { inline int formatv() { return 0; } }\n",
+    ] {
+        assert!(patch.contains(line), "{line}\n{patch}");
+    }
     let got: Vec<Entry> = entries(&summary)
         .iter()
         .map(|e| {
@@ -97,13 +98,7 @@ fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
     let held = |r: &str, a: &str, n: &str| vec![(r.to_owned(), a.to_owned(), n.to_owned())];
     let want: Vec<Entry> = vec![
         ("stay legacy::s()".into(), "stay".into(), 1, 1, vec![]),
-        (
-            "moves legacy::formatv()".into(),
-            "move".into(),
-            1,
-            0,
-            held("S6", "pin", "legacy::formatv()"),
-        ),
+        ("moves legacy::formatv()".into(), "move".into(), 1, 1, vec![]),
         ("moves legacy::only()".into(), "move".into(), 1, 1, vec![]),
         (
             "moves legacy::t<char>(char)".into(),
@@ -123,7 +118,7 @@ fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
 /// exactly the units of the stay explanation (the round's owned stayers among them).
 #[test]
 fn wp397_policy_report_and_sides_agree_with_the_stay_explanation() {
-    let (root, summary) = policy_run("wp397-cross");
+    let Published { root, summary, .. } = policy_run("wp397-cross");
     let lines = stay_lines(&root, &summary);
     let sides = get_field(&summary, "sides").unwrap();
     let (movers, stayers) = (ids(sides, "movers"), ids(sides, "stayers"));
@@ -167,5 +162,5 @@ fn wp397_policy_report_and_sides_agree_with_the_stay_explanation() {
             assert!(stay || movers.contains(unit), "{unit}: {e:?}");
         }
     }
-    assert_eq!(checked, 2, "the S7 and the pin entries");
+    assert_eq!(checked, 1, "the S7 entry");
 }

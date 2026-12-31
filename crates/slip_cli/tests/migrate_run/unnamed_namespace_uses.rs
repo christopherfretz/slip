@@ -7,7 +7,7 @@
 //!
 //! Each program returns 0 from the sources and from the published image, with
 //! Clang 19, GCC 14, and GCC 13 where it is installed.
-use super::reach_holds::{End, Ran, run};
+use super::judged_runs::{End, Ran, run};
 use super::wp463_ladders::rows;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
@@ -47,9 +47,9 @@ int main() { return a() + (llvm::Options().call(3) ? 0 : 1) + llvm::other(0); }
     vec![("opt.h", header), ("a.cpp", a.into()), ("main.cpp", main.into())]
 }
 
-fn at(files: &[(&'static str, String)], tag: &str, policy: &str, on: bool, standard: &str) -> Ran {
+fn at(files: &[(&'static str, String)], tag: &str, policy: &str, standard: &str) -> Ran {
     let files: Vec<_> = files.iter().map(|(path, text)| (*path, text.as_str())).collect();
-    run(&format!("wp858-{tag}"), &files, policy, on, standard)
+    run(&format!("wp858-{tag}"), &files, policy, standard)
 }
 
 /// The first image is published: only `stayers` stay, and the use is `written`.
@@ -120,11 +120,9 @@ const USES_NESTED: &str = "llvm::Lang l; llvm::Options o; return !o.info.is_core
 fn wp858_a_nested_class_that_stays_calls_the_function_that_moved() {
     let files = nested(NESTED, USES_NESTED);
     for standard in STANDARDS {
-        for on in [false, true] {
-            let ran = at(&files, "nested", "", on, standard);
-            publishes(&ran, standard, &[], 3, "available(l) && mason::in_mask(l, core)");
-            assert!(ran.patch().contains("+} namespace llvm { class Options {"), "{}", ran.patch());
-        }
+        let ran = at(&files, "nested", "", standard);
+        publishes(&ran, standard, &[], 3, "available(l) && mason::in_mask(l, core)");
+        assert!(ran.patch().contains("+} namespace llvm { class Options {"), "{}", ran.patch());
     }
 }
 
@@ -133,7 +131,7 @@ fn wp858_a_nested_class_that_stays_calls_the_function_that_moved() {
 fn wp858_a_reader_that_does_not_use_the_nested_class_accepts_the_same_header() {
     let files = nested(NESTED, "return 0");
     for standard in STANDARDS {
-        let ran = at(&files, "nested-one-user", "", false, standard);
+        let ran = at(&files, "nested-one-user", "", standard);
         publishes(&ran, standard, &[], 3, "available(l) && mason::in_mask(l, core)");
     }
 }
@@ -145,7 +143,7 @@ fn wp858_a_function_directly_in_the_namespace_is_named_as_before() {
     let direct = NESTED.replace("namespace {\n", "").replace("}\nclass Options", "class Options");
     let files = nested(&direct, USES_NESTED);
     for standard in STANDARDS {
-        let ran = at(&files, "nested-direct", "", false, standard);
+        let ran = at(&files, "nested-direct", "", standard);
         publishes(&ran, standard, &[], 3, "available(l) && ::mason::in_mask(l, core)");
     }
 }
@@ -161,7 +159,7 @@ int main() { return a() + llvm::other(0); }
 ";
     files[2].1 = main.into();
     for standard in STANDARDS {
-        let ran = at(&files, "one-user", STAY, false, standard);
+        let ran = at(&files, "one-user", STAY, standard);
         publishes(&ran, standard, &[OPTIONS], 2, "mason::in_mask(v, core)");
     }
 }
@@ -233,7 +231,7 @@ fn wp858_each_kind_of_member_is_named_from_a_class_that_stays() {
     for (tag, before, body, written, movers) in USES {
         let files = program("", &[*before, &class(body)].concat());
         for standard in STANDARDS {
-            let ran = at(&files, tag, STAY, false, standard);
+            let ran = at(&files, tag, STAY, standard);
             publishes(&ran, tag, &[OPTIONS], *movers, written);
         }
     }
@@ -261,7 +259,7 @@ fn wp858_a_name_that_a_nearer_namespace_hides_is_written_from_the_global_one() {
             files[2].1.insert_str(0, nearer);
         }
         for standard in STANDARDS {
-            let ran = at(&files, &format!("nearer-{tag}"), "", false, standard);
+            let ran = at(&files, &format!("nearer-{tag}"), "", standard);
             let end =
                 End { stop: "refusal_free", stayers: vec![], movers: 2, plans: 1, judgments: 2 };
             assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
@@ -279,7 +277,7 @@ fn wp858_limit_a_class_stays_with_the_function_that_is_held() {
     let files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
     let policy = format!("stay {FUNCTION}\n");
     for standard in STANDARDS {
-        let ran = at(&files, "reverse", &policy, false, standard);
+        let ran = at(&files, "reverse", &policy, standard);
         let stayers = vec![FUNCTION, OPTIONS];
         let end = End { stop: "refusal_free", stayers, movers: 1, plans: 2, judgments: 2 };
         assert_eq!(ran.end(), end, "{standard}: {}", ran.out);
@@ -299,10 +297,7 @@ fn held_for_its_name(ran: &Ran, tag: &str, stayers: &[&str], movers: u64, reader
     let (stop, judgments) = ("refusal_free", ran.end().judgments);
     let end = End { stop, stayers: stayers.to_vec(), movers, plans: 2, judgments };
     assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
-    // The trial switch has a row of its own before the first plan, without a unit.
-    let stays = rows(control(&ran.summary), "stays").iter();
-    let stays: Vec<_> = stays.filter(|stay| !rows(stay, "units").is_empty()).collect();
-    let [stay] = stays[..] else { panic!("{tag}: {}", ran.out) };
+    let [stay] = rows(control(&ran.summary), "stays") else { panic!("{tag}: {}", ran.out) };
     let units: Vec<_> = rows(stay, "units")
         .iter()
         .map(|unit| ["name", "reason"].map(|key| get_str(unit, key).unwrap()))
@@ -348,9 +343,7 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
     {
         files.push(("dep/namesake.h", NAMESAKE.into()));
         for standard in STANDARDS {
-            for on in [false, true] {
-                stays_with_its_user(&at(files, tag, STAY, on, standard), tag, readers);
-            }
+            stays_with_its_user(&at(files, tag, STAY, standard), tag, readers);
         }
     }
 }
@@ -378,7 +371,7 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
     bare[5].1 = third.replace("CALL(h)", "CALL_H");
     let stayers = || vec![FUNCTION, OPTIONS, "llvm::h()"];
     for standard in STANDARDS {
-        let ran = at(&bare, "third-bare", STAY, false, standard);
+        let ran = at(&bare, "third-bare", STAY, standard);
         let [first, second] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
         held_for(first, standard, &["main.cpp"]);
         assert_eq!(origin(second), [("third.cpp", "diagnostic", None)], "{}", ran.out);
@@ -386,7 +379,7 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
         let end = End { stop: "refusal_free", stayers: stayers(), movers: 1, plans: 3, judgments };
         assert_eq!(ran.end(), end, "{}", ran.out);
 
-        let ran = at(&files, "third", STAY, false, standard);
+        let ran = at(&files, "third", STAY, standard);
         let [hold] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
         let text = |key| ["name", "why"].map(|field| get_str(key, field).unwrap());
         let keys: Vec<_> = rows(hold, "keys").iter().map(text).collect();
@@ -428,7 +421,7 @@ fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
     for (tag, mut files) in [("block", one), ("two", two)] {
         files.push(("dep/namesake.h", NAMESAKE.into()));
         for standard in STANDARDS {
-            let ran = at(&files, &format!("rest-{tag}"), STAY, false, standard);
+            let ran = at(&files, &format!("rest-{tag}"), STAY, standard);
             held_for_its_name(&ran, tag, &[FUNCTION, OPTIONS], 2, BOTH);
             let call = "in_mask(v, core) && ::mason::q(v) == v;";
             assert!(ran.patch().contains(call), "{tag}: {}", ran.patch());
@@ -444,7 +437,7 @@ fn wp858_a_function_that_a_macro_body_names_stays_with_its_user() {
     let text = [IN_MASK, &class("return IN(v);")].concat();
     let files = program("#define IN(v) in_mask(v, core)\n", &text);
     for standard in STANDARDS {
-        stays_with_its_user(&at(&files, "macro", STAY, false, standard), standard, BOTH);
+        stays_with_its_user(&at(&files, "macro", STAY, standard), standard, BOTH);
     }
 }
 
@@ -489,7 +482,7 @@ fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
     {
         let files = program("", &[before, user].concat());
         for standard in STANDARDS {
-            let ran = at(&files, tag, STAY, false, standard);
+            let ran = at(&files, tag, STAY, standard);
             let mut stayers = vec![function, OPTIONS, OTHER];
             stayers.sort_unstable();
             let end = ran.end();
@@ -511,8 +504,8 @@ fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
     let direct = IN_MASK.replace("namespace {\n", "").replace("}\n}\n", "}\n");
     let direct = program(head, &[&*direct, &user].concat());
     for standard in STANDARDS {
-        stays_with_its_user(&at(&files, "argument", STAY, false, standard), standard, BOTH);
-        let ran = at(&direct, "argument-direct", STAY, false, standard);
+        stays_with_its_user(&at(&files, "argument", STAY, standard), standard, BOTH);
+        let ran = at(&direct, "argument-direct", STAY, standard);
         publishes(&ran, standard, &[OPTIONS], 2, "ID(::mason::in_mask(v, core))");
     }
 }
@@ -530,11 +523,11 @@ fn wp858_known_limit_an_operator_holds_all_that_its_readers_read() {
     let files = program("", &text(&format!("namespace {{\n{plus}}}\n")));
     let direct = program("", &text(plus));
     for standard in STANDARDS {
-        let ran = at(&files, "operator", STAY, false, standard);
+        let ran = at(&files, "operator", STAY, standard);
         let end = ran.end();
         let stayers = vec![PLUS, OPTIONS, "llvm::V", OTHER];
         assert_eq!((end.stop, end.stayers), ("base_verified", stayers), "{standard}");
-        let ran = at(&direct, "operator-direct", STAY, false, standard);
+        let ran = at(&direct, "operator-direct", STAY, standard);
         publishes(&ran, standard, &[OPTIONS], 3, "((::mason::V{v} + 0) & core)");
     }
 }
@@ -644,7 +637,7 @@ fn wp858_known_limit_a_block_that_a_macro_opens_stays_whole() {
             .replace("namespace llvm { inline int other(int x) { return x; } }\n", "");
         files.push(("dep/namesake.h", NAMESAKE.into()));
         for standard in STANDARDS {
-            let ran = at(&files, tag, STAY, false, standard);
+            let ran = at(&files, tag, STAY, standard);
             let end = ran.end();
             if !whole {
                 let end = (end.stop, end.stayers, end.movers);

@@ -55,6 +55,7 @@ fn run_closure_case(
     }
     args.push("-j".into());
     args.push("1".into());
+    args.extend(one_pass(&[]));
     let (rc, so, se) = run_slip_env(&args, Some("1"));
     (root, src, rc, so, se)
 }
@@ -411,6 +412,7 @@ fn defining_unit_deselected_by_only_refuses() {
         args.push(root.join(name).into_os_string());
     }
     args.extend(os(&["-j", "1"]));
+    args.extend(one_pass(&[]));
     let (rc, so, se) = run_slip_env(&args, Some("1"));
     assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
     assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
@@ -449,6 +451,7 @@ fn symlink_to_compiled_owned_file_resolves_via_real_path() {
         args.push(root.join(name).into_os_string());
     }
     args.extend(os(&["-j", "1"]));
+    args.extend(one_pass(&[]));
     let (rc, so, se) = run_slip_env(&args, Some("1"));
     assert_eq!(rc, 0, "symlink to compiled def.cpp must not refuse: stdout={so}\nstderr={se}");
     assert!(root.join("final.patch").exists());
@@ -486,6 +489,7 @@ fn closure_unobserved_database_unit_does_not_escape_closure_check() {
         args.push(root.join(name).into_os_string());
     }
     args.extend(os(&["-j", "1"]));
+    args.extend(one_pass(&[]));
     let (rc, so, se) = run_slip_env(&args, Some("1"));
     assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
     assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
@@ -573,6 +577,7 @@ fn closure_unobserved_excluded_database_entry_does_not_escape_closure_check() {
                 args.push(root.join(format!("{label}-{name}")).into_os_string());
             }
             args.extend(os(&["-j", "1"]));
+            args.extend(one_pass(&["--allow-not-compiled=clang-cl"]));
             run_slip_env(&args, Some("1"))
         };
         let (rc0, so0, se0) = run("plain", false);
@@ -647,6 +652,7 @@ fn closure_unobserved_excluded_entry_in_second_database_does_not_escape() {
             args.push(root.join(format!("{label}-{name}")).into_os_string());
         }
         args.extend(os(&["-j", "1"]));
+        args.extend(one_pass(&["--allow-not-compiled=clang-cl"]));
         run_slip_env(&args, Some("1"))
     };
     let (rc0, so0, se0) = run("plain", false);
@@ -712,6 +718,7 @@ fn run_link_case(
         args.push(root.join(name).into_os_string());
     }
     args.extend(os(&["-j", "1"]));
+    args.extend(one_pass(&[]));
     let (rc, so, se) = run_slip_env(&args, Some("1"));
     (root, rc, so, se)
 }

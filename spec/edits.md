@@ -118,8 +118,7 @@ about.
   `--readonly`, or `--rebuilt` that declares an entity under `--from`,
   so the S1 stay set is an explicit statement of the user rather than an
   accident of an omitted build directory (`migrate.md` §10). Passing
-  `--unlisted-readonly` restores the read-only default and lists such
-  files in the survey report.
+  `--unlisted-readonly` restores the read-only default.
 
 `owned` must not be empty. Entries are made real paths when the
 request is built (§10.1); an entry that does not exist is an `Input`
@@ -363,7 +362,7 @@ offset.
 
 ## 3. The transform request
 
-Kind `TRFM`, version 2, 3 or 4, deterministic. One required section
+Kind `TRFM`, version 2 to 5, deterministic. One required section
 `transform` (id 1):
 
 ```
@@ -372,6 +371,7 @@ Transform := kind:        TransformKind
              indivisible: bool                every edit of the run is one atomic group (§5.5)
              rename:      opt<Rename>         present iff kind = rename
              script:      opt<Script>         present iff kind = script
+             batch:       list<Rename>        version 5 only: two or more renames, and no `rename`
 
 TransformKind := rename = 1 | script = 2
 
@@ -428,6 +428,14 @@ its bytes and its id. After the rows of `new_name`: an entry without a
 component (`the namespace has no component`), or with one that is no name
 (the messages of `target`), at `sections.transform.rename.free_in[i]`,
 then `free_in is not strictly ascending`.
+
+Version 5 (WP-1005, `spec/landed/edits/WP-1005.md`) is version 4 with
+`batch` after `script`, and `rename` absent. A writer writes version 5
+exactly when `batch` is not empty; an older reader refuses it. Each entry
+has the rows of a single rename, at `sections.transform.batch[i]`, but
+its `free_in` may be empty. Fewer than two entries are refused, as are
+two with one target or one new name, and a new name that is the last
+component of a target of the batch.
 
 Every entry of `ownership` is a canonical absolute path (§2.1); an
 entry that is not is `Malformed` at that entry, path
@@ -679,6 +687,9 @@ post-image continues to link against the unseen provider. How they are found is
 These pins are a real limit, not a gap (WP-264): a type that enters the mangled name of a
 declaration whose provider is outside the observed world stays; the remedy is to observe the
 provider's translation units or to make the declaring header read-only, not a Slip change.
+A `slip migrate run` with `--outcome-digest only` does not refuse here. It publishes the image,
+whose units may then not link against a provider outside the database
+([WP-1018](landed/migrate/WP-1018.md) §1).
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
@@ -4178,6 +4189,11 @@ with `--candidate-patch`, writes the candidate (§8.6). It publishes one
 transform run record for all of it and prints the report (§10.5).
 `rename` without `--write`, `--patch` or `--candidate-patch` changes
 nothing outside the store.
+
+`slip rename --renames <file>` does several renames as one: one map
+phase, one image, one verify phase, and all or nothing is written
+(`spec/landed/edits/WP-1005.md`). A file with one `rename` line is the
+run of `--from`, `--to` and `--kind`.
 
 The whole run of a script as one command is M3's
 (`docs/demos/demo-3.md`); until it exists a script is run as `map`,

@@ -6272,6 +6272,7 @@ fn wp223_check_declared_filters_against_round_map_shard() {
         },
         indivisible: false,
         rename: None,
+        batch: Vec::new(),
         script: Some(Script {
             id: Digest([0x22; 32]),
             file: pre.join("t.cc").to_str().unwrap().as_bytes().to_vec(),

@@ -1,5 +1,6 @@
 //! WP-945, `spec/landed/migrate/WP-945.md`: the list of the causes for which a
 //! judged run published nothing.
+use super::one_pass::{ONE_PASS, by_compiler};
 use super::wp438_judge::{run_text, run_to_end};
 use super::wp463_ladders::rows;
 use super::*;
@@ -84,18 +85,9 @@ pub(super) fn run_with(
     (standard, workers): (&str, &str),
 ) -> (i32, Value, String) {
     let rounds = root.join("rounds");
-    let options = [
-        "--judged-control",
-        "--closed-world",
-        "--from",
-        "old",
-        "--to",
-        "neu",
-        "-j",
-        workers,
-        "--rounds-dir",
-        rounds.to_str().unwrap(),
-    ];
+    let rounds = rounds.to_str().unwrap();
+    let own = ["--from", "old", "--to", "neu", "-j", workers, "--rounds-dir", rounds];
+    let options = [ONE_PASS, &own].concat();
     let parse = (&options[..], standard);
     let (code, _, summary) = run_to_end(root, "40", main, policy, files, parse, |_| {});
     (code, summary, fs::read_to_string(root.join("stdout")).unwrap())
@@ -304,9 +296,10 @@ fn wp945_a_row_without_both_entities_is_a_gap() {
         let root = test_root(&format!("wp945-asks-{standard}"));
         let files = [("dep/x.h", dep), ("asks.h", asks)];
         let (list, _) = judged(&root, main, &files, (standard, "1"));
-        let [item] = items(&list) else { panic!("{list:?}") };
+        let [item, digest] = items(&list) else { panic!("{list:?}") };
         assert_eq!(what(item), ["proof", "DerivedChanged", "gap", "refused"]);
         assert_eq!(at(item), ("asks.h", 3, 43));
+        assert_eq!(what(digest)[..2], ["proof", "digest_different"]);
         let [asks] = rows(item, "entities") else { panic!("{item:?}") };
         // The plan does not list the template, so nothing says where its instance is.
         assert_eq!(
@@ -320,6 +313,8 @@ fn wp945_a_row_without_both_entities_is_a_gap() {
 /// Verify accepts these readers, and the comparison of the emitted code does not.
 #[test]
 fn wp945_a_refusal_of_the_emitted_code_is_one_item_with_its_symbol() {
+    // digest refuses with an item without a symbol: see WP-1020.
+    let _judge = by_compiler();
     let said = "#pragma once\nnamespace old { struct E {}; }\n\
                 template <class T> inline const char *said() { return __PRETTY_FUNCTION__; }\n";
     let user =
@@ -398,10 +393,8 @@ fn listed(
     more: &[&str],
 ) -> (Value, String) {
     let rounds = root.join("rounds");
-    let mut options =
-        vec!["--judged-control", "--closed-world", "--from", "old", "--to", "neu", "--rounds-dir"];
-    options.push(rounds.to_str().unwrap());
-    options.extend(more);
+    let own = ["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
+    let options = [ONE_PASS, &own, more].concat();
     let (code, out, _) = run_to_end(root, "40", main, policy, files, (&options, "c++17"), |_| {});
     assert_eq!(code, 1, "{out}");
     let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
@@ -459,6 +452,8 @@ fn wp945_a_using_declaration_is_on_the_side_of_what_it_names() {
 /// other files than the one of its finding.
 #[test]
 fn wp945_a_namespace_has_no_side() {
+    // digest accepts what the records refuse: see WP-1020.
+    let _judge = by_compiler();
     let open = "#pragma once\nnamespace old { inline int dep() { return 1; } }\n";
     let marked = open.replace("old", "old [[deprecated]]");
     let class = "{ struct T {}; }\nint m() { return old::dep(); }\n";
@@ -609,6 +604,8 @@ fn wp945_what_an_item_leaves_out_is_counted() {
 #[test]
 fn wp945_what_the_compiler_rejects_is_one_item_with_a_line_for_each_reader() {
     use std::os::unix::fs::PermissionsExt;
+    // digest accepts: see WP-1020.
+    let _judge = by_compiler();
     let own = test_root("wp945-rejected-own");
     let wrapper = own.join("clang++");
     let real = oracle::oracle().as_command_word().to_string_lossy().into_owned();
@@ -657,6 +654,8 @@ fn wp945_what_the_compiler_rejects_is_one_item_with_a_line_for_each_reader() {
 #[test]
 fn wp945_two_runs_of_a_tree_that_the_compiler_rejects_have_one_list() {
     use std::os::unix::fs::PermissionsExt;
+    // digest accepts: see WP-1020.
+    let _judge = by_compiler();
     let own = test_root("wp945-retur-own");
     let wrapper = own.join("clang++");
     let real = oracle::oracle().as_command_word().to_string_lossy().into_owned();
@@ -724,7 +723,7 @@ fn wp945_a_run_that_fails_early_leaves_no_list() {
         assert!(names.iter().all(|name| rounds.join(name).exists()));
         let mut options =
             vec!["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
-        options.extend(["--judged-control", "--closed-world"].iter().filter(|_| judged));
+        options.extend(ONE_PASS.iter().filter(|_| judged));
         let parse = (&options[..], "c++17");
         let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
         assert_ne!(code, 0, "{out}");
