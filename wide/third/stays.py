@@ -22,16 +22,20 @@ files = glob.glob(out + '/store/**/stay-explain.*', recursive=True)
 files.sort(key=lambda p: (os.path.getmtime(p), int(re.search(r'(\d+)$', p)[1])))
 print('stay-explain files: %d' % len(files))
 for path in files:
-    rows, other = {}, collections.Counter()
+    rows, other, gave_up = {}, collections.Counter(), 0
     for line in open(path, errors='replace'):
         c = line.rstrip('\n').split('\t')
         if len(c) < 6 or not c[4].startswith('via='):
             other[c[0]] += 1
             continue
         rule, arm, name, key, via, at = c[:6]
-        ties = [x.rsplit('=', 1)[-1] for x in via.split(':', 1)[1].split(';') if x]
+        # Only a follower's `via` is a tie; an S2 stay lists its own members there.
+        ties = [x.rsplit('=', 1)[-1] for x in via.split(':', 1)[1].split(';') if x] if rule in ('S7', 'PhysicalFriend') else []
+        if rule == '-':  # no stay: a mover that the end of the run gave up
+            gave_up += 1
+            continue
         rows[key] = (rule, re.sub(r'\[.*', '', arm), name, ties, at.replace(root + '/', ''))
-    print('\n## `%s`: %d entries%s\n' % (os.path.basename(path), len(rows), ', other lines %s' % dict(other) if other else ''))
+    print('\n## `%s`: %d entities stay, %d movers given up at the end%s\n' % (os.path.basename(path), len(rows), gave_up, ', other lines %s' % dict(other) if other else ''))
     by = collections.Counter((r[0], r[1]) for r in rows.values())
     print('| Entities | Rule | Arm |\n|---|---|---|')
     for (a, b), n in by.most_common():
@@ -48,7 +52,7 @@ for path in files:
         e = end(k)
         if e != k:
             held[e] += 1
-    print('\nends of the recorded paths: %d; followers: %d\n' % (len({end(k) for k in rows}), sum(held.values())))
+    print('\nstay by a rule of their own: %d; followers: %d\n' % (sum(end(k) == k for k in rows), sum(held.values())))
     print('| Followers | Root | Rule | Place |\n|---|---|---|---|')
     for k, n in held.most_common(15):
         r = rows.get(k)

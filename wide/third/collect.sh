@@ -14,6 +14,7 @@ part listing.md python3 -I "$here/../rerun/listing.py" "$OUT" "$ROOT" &
 part blocking.md python3 -I "$here/../all/blocking.py" "$OUT" "$ROOT" 25 &
 part judgments.md python3 -I "$here/judgments.py" "$OUT" "$ROOT" &
 part stays.md python3 -I "$here/stays.py" "$OUT" "$ROOT" &
+part extras.md python3 -I "$here/extras.py" "$OUT" "$ROOT" &
 part records.md python3 -I "$here/../section/records.py" "$S" "$OUT" &
 wait
 cp "$OUT/counts.txt" "$OUT/result.txt" "$D/" 2>/dev/null

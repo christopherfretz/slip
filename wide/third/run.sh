@@ -20,6 +20,7 @@
 #   PARSE_ERR  standard error of survey.sh's `slip parse`: the units it names
 #              as refused are left out
 #   --spread N only N units, spread evenly (to try the scripts)
+#   --only A,B only the units whose source ends in one of these (the same)
 # OUT gets: section.json, owned.txt, samples.tsv, migrate.log, migrate.time,
 # rounds/, store/, summary.json, result.txt, counts.txt.
 set -euo pipefail
@@ -27,11 +28,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "$#" -ge 4 ] || { sed -n '2,25p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 ROOT="$(realpath "$1")"; OUT="$(realpath -m "$2")"; S="$(realpath "$3")"; ERR="$4"; shift 4
 [ "$ERR" = - ] || ERR="$(realpath "$ERR")"
-STOP=0 N=0
+STOP=0 N=0 ONLY=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --stop-after) STOP="$2"; shift 2 ;;
     --spread) N="$2"; shift 2 ;;
+    --only) ONLY="$2"; shift 2 ;;
     *) echo "run.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -47,6 +49,9 @@ python3 -I "$here/../all/join.py" "$ROOT" "$OUT" $([ "$ERR" = - ] || echo "$ERR"
 [ "$N" = 0 ] || python3 -I -c 'import json, sys
 n, db = int(sys.argv[1]), json.load(open("section.json"))
 json.dump([db[i * len(db) // n] for i in range(n)], open("section.json", "w"), indent=0)' "$N"
+[ -z "$ONLY" ] || python3 -I -c 'import json, sys
+db = [e for e in json.load(open("section.json")) if e["file"].endswith(tuple(sys.argv[1].split(",")))]
+json.dump(db, open("section.json", "w"), indent=0)' "$ONLY"
 ownership=()
 while read -r d; do
   ownership+=(--owned "$d")
