@@ -4095,8 +4095,8 @@ round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
 claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). One
 with C language linkage whose declaration stands outside `--from` keeps its
-text whatever its found declaration does: it declares in the namespace where
-it is written (WP-1075,
+text too when its found declaration moves and it does not: it declares in the
+namespace where it is written (WP-1075,
 `wp1075_a_c_declaration_at_global_scope_keeps_its_text`). A
 proposed spelling that adds leading `::` to a function or variable, moving
 or retained, requires the exact-site certificate in §11.5 (WP-252). Clang 19 and verify reject the image of
@@ -5071,7 +5071,8 @@ certificate when the claim site is exactly the identifier and the identifier
 has an original binding key; otherwise the site refuses
 `declarator_placement_unknown`. Slip reads no language linkage for this
 verdict. Since WP-1075 it reads the front end's record of it for an
-unqualified declarator-id outside `--from`, which has no claim (§11.3).
+unqualified declarator-id outside `--from` whose found declaration moves,
+which it keeps (§11.3).
 
 A head site's replacement is always led by `::` (H2), and Kiln has no
 exact-site certificate for a head: the head of a function or variable

@@ -1204,8 +1204,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let found_set = anchor.map(|_| self.anchor_found(&anchor_read, cx));
         let outcome = if anchor.is_none() && !has_need {
             Outcome::of(Proposal::Prefix)
-        } else if self.declares_outside(terminal, cx) {
-            Outcome::of(Proposal::Keep)
         } else {
             let ast = self.ast;
             let from = &self.rule.from;
@@ -1215,6 +1213,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 ns_cache.path_with_anon(ast, v).starts_with(from)
             })
             .map_err(fail)?
+        };
+        let moved = matches!(outcome.proposal, Proposal::Spell { side: Side::M, .. });
+        let outcome = if moved && self.declares_outside(terminal, cx) {
+            Outcome::of(Proposal::Keep)
+        } else {
+            outcome
         };
         // WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
@@ -1267,7 +1271,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// The name of a declaration that no qualifier leads and that stands outside `--from`
     /// (WP-1075). It looks nothing up: it declares in the namespace where it is written. Its
     /// entity can have a declaration under `--from` too if it has C language linkage
-    /// ([dcl.link]/7), and that one moves or stays without this text.
+    /// ([dcl.link]/7), and that one moves without this text. If that one stays, the name
+    /// goes on to the front end's certificate and its obligation in the overlay (WP-329).
     fn declares_outside(&self, terminal: WrittenRefId, cx: &mut WalkCx<'_, '_, '_, '_>) -> bool {
         let wr = &self.ast.written_refs;
         let r = wr.get(terminal);
