@@ -531,11 +531,60 @@ finally:
     assert_eq!(server.drain(0), server.all());
 }
 
+/// The threads of each `step` of a `migrate run`, as it recorded them in `dir`.
+fn threads_given(dir: &Path, step: &str) -> Vec<String> {
+    let files = std::fs::read_dir(dir).unwrap().map(|file| file.unwrap().path());
+    let of_step = files.filter(|path| path.to_str().unwrap().ends_with(&format!(".{step}.tsv")));
+    let lines = of_step.map(|path| std::fs::read_to_string(path).unwrap());
+    lines.flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>()).collect()
+}
+
+/// §3 "Threads of the process's own": the steps of `migrate run` that read a round's
+/// shards have their own thread and one for each slot that is free, and at most 8,
+/// though `-j` and the 10 shards allow more. That is the run's own record.
+#[test]
+fn read_threads_of_a_migration_hold_slots() {
+    const UNITS: usize = 10;
+    let dir = scratch("read");
+    for (slots, threads) in [(0, "1"), (2, "3"), (12, "8")] {
+        let name = format!("p{slots}");
+        let project = Project::new(dir.path(), &name, UNITS, false);
+        let mut server = SlotServer::start(Form::Fifo, slots, &project.dir);
+        for i in 0..UNITS {
+            let text = format!("namespace legacy {{ int g{i}() {{ return {i}; }} }}\n");
+            std::fs::write(project.dir.join(format!("u{i}.cpp")), text).unwrap();
+        }
+        let recorded = dir.join(format!("{name}-threads"));
+        std::fs::create_dir(&recorded).unwrap();
+        let mut slip = proc::program(SLIP);
+        slip.args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "16"]);
+        slip.args(["--judged-control", "--records-only"]);
+        slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
+        slip.args(["--summary", "summary.json", "--relative-to", ".", "--patch", "final.patch"]);
+        slip.current_dir(&project.dir)
+            .env("SLIP_HARNESS", "1")
+            .env("SLIP_REDUCE_THREADS", &recorded)
+            .env("MAKEFLAGS", server.makeflags())
+            .env_remove("CARGO_MAKEFLAGS")
+            .env_remove("SLIP_JOBSERVER_STRICT")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let (code, stderr) = run(slip);
+        assert_eq!(code, Some(0), "{slots} slots: {stderr}");
+        assert_eq!(warnings(&stderr), [""; 0]);
+        let given = threads_given(&recorded, "read");
+        assert!(!given.is_empty(), "{slots} slots: no step read shards");
+        assert!(given.iter().all(|n| n == threads), "{slots} slots: {given:?}");
+        assert_eq!(server.drain(0), server.all());
+    }
+}
+
 /// §3 "Threads of the process's own": `migrate run -j 8` beside a server of 2
 /// slots. A reduce has work for one thread per 64 units, so for 3 here, and
 /// gets 3: its own and one for each slot, though `-j` allows 8. That is the
 /// run's own record (`SLIP_REDUCE_THREADS`). Every slot is back, and the patch
-/// is the one of a run without `-j`, which reduces on one thread. That second
+/// is the one of a run with `-j 1`, which reduces on one thread. That second
 /// run has the store of the first, so it finds the shards of the old program
 /// there and only reduces them again.
 #[test]
@@ -576,20 +625,14 @@ fn reduce_threads_of_a_migration_hold_slots() {
         let (status, stderr) = Slip::start(slip).end_within(PATIENCE);
         assert!(status.success(), "{name}: {status} {stderr}");
         assert_eq!(warnings(&stderr), [""; 0]);
-        let given: Vec<String> = std::fs::read_dir(&recorded)
-            .unwrap()
-            .flat_map(|file| {
-                let lines = std::fs::read_to_string(file.unwrap().path()).unwrap();
-                lines.lines().map(str::to_owned).collect::<Vec<_>>()
-            })
-            .collect();
+        let given = threads_given(&recorded, "reduce");
         assert!(!given.is_empty(), "{name}: no reduce");
         assert!(given.iter().all(|n| n == threads), "{name}: {given:?}");
         server.wait_held(0);
         std::fs::read(patch).unwrap()
     };
     let patch = migrate("jobs", &["-j", "8"], "3");
-    let plain = migrate("plain", &[], "1");
+    let plain = migrate("plain", &["-j", "1"], "1");
     assert_eq!(server.drain(0), server.all());
     assert!(patch.starts_with(b"--- "), "nothing moved");
     assert!(patch == plain, "the patch depends on `-j`");
