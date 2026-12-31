@@ -218,8 +218,7 @@ decides every `@<hex>` reference in policies and in `slip declare`
   the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
   ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
 
-**Printing.** Every listing (`FoldOutput::notes` and
-`slip units`, `spec/exec.md` §8.9) prints the first 16 lower-case hex
+**Printing.** Every listing (`slip units`, `spec/exec.md` §8.9) prints the first 16 lower-case hex
 digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
 same listing share their first 16 digits, both are printed in full (64 digits).
 Any diagnostic asking the user to disambiguate (`PolicyAmbiguous`, and

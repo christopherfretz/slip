@@ -1484,7 +1484,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
 }
 
 // ---------------------------------------------------------------------------
-// FR1 mutant-killing & regression tests (M2-M7, M9-M12, SF1-SF6, B1, notes)
+// FR1 mutant-killing & regression tests (M2-M7, M9-M12, SF1-SF6, B1)
 
 /// M2: a shard with NO section 40 (`facts: None`) MUST fail the fold and MUST
 /// NEVER fold as "saw nothing" (`spec/migrate.md` §4.1).
@@ -4598,7 +4598,7 @@ fn fold_sff1_conflicting_bounds_split_at_root() {
 /// SF-I2 (WP-175 FR9): an entity no observer saw as its own unit, with the unit whose
 /// text writes it recorded (`OwnershipEntry::unit`: an anonymous union's member `au`,
 /// unit `U`), stays exactly when its unit does, whatever keeps the unit (S6 here, S3
-/// through a policy naming the member, whose note the fold returns), and needs no
+/// through a policy naming the member, which binds to the unit), and needs no
 /// members entry of its own; with units on both sides the fold fails closed; one with no
 /// recorded unit still fails `unit_unknown` when a policy names it.
 #[test]
@@ -4663,7 +4663,6 @@ fn fold_sfi2_member_follows_its_unit() {
         "{:?}",
         out.stay_set
     );
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
     // The union pinned (S6): `au` stays with it (S7), in `kept` as well.
     let out = fold_with(&[k_union_a], vec![k_union_a], "").unwrap();
     let reasons: Vec<StayReason> = out
@@ -4676,7 +4675,7 @@ fn fold_sfi2_member_follows_its_unit() {
     assert_eq!(reasons, vec![StayReason::S7Primary], "{:?}", out.stay_set);
     assert!(out.stay_set.kept.contains(&k_member), "{:?}", out.stay_set);
     assert!(!out.stay_set.contains(&k_other), "{:?}", out.stay_set);
-    // `stay legacy::au` applies to the union, and says so.
+    // `stay legacy::au` applies to the union, and its binding says so.
     let out = fold_with(&[k_union_a], Vec::new(), "stay legacy::au\n").unwrap();
     assert!(
         out.stay_set.contains(&k_union_a) && out.stay_set.contains(&k_member),
@@ -4688,14 +4687,8 @@ fn fold_sfi2_member_follows_its_unit() {
         "{:?}",
         out.stay_set
     );
-    assert_eq!(
-        out.notes,
-        vec![
-            "policy: stay legacy::au: `legacy::au` is a member of unit legacy::(anonymous union); \
-             the policy applies to the unit"
-                .to_owned()
-        ]
-    );
+    assert_eq!(out.bindings.len(), 1);
+    assert_eq!(out.bindings[0].units, vec![k_union_a]);
     // Two observers, two units: both follow a policy naming `au`; one of them pinned
     // alone splits the member's units, and the fold fails closed.
     let out = fold_with(&[k_union_a, k_union_b], Vec::new(), "stay legacy::au\n").unwrap();
@@ -4715,8 +4708,8 @@ fn fold_sfi2_member_follows_its_unit() {
 /// WP-175 FR10: an opening whose `unkeyed` list is non-empty keeps its root's name. The
 /// root refuses `unkeyed_unit` at its bounds pinning its subtree movers, whatever its
 /// disposition (`AllMovers`, `Mixed`), and no block of it has runs; with no mover the
-/// root is kept whole (also `Mixed` for a skipped group). Each fold notes the unit and
-/// counts the root; another root of the same file is unaffected.
+/// root is kept whole (also `Mixed` for a skipped group). Each fold counts the
+/// root; another root of the same file is unaffected.
 #[test]
 fn fold_fr10_unkeyed_unit_pins_its_root() {
     let (k_a, k_b, k_in, k_c) = (d(1), d(2), d(3), d(4));
@@ -4743,8 +4736,6 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
     let shards_of =
         |b: Digest| VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
     let files = blank_x(170);
-    let note = "block /src/x.h@0..111: refuse(unkeyed_unit): `legacy::in::rf` at 44..50 has no \
-                unit key (indeterminate: unaccounted key/cycle); the block keeps its name";
     let refusals = |out: &FoldOutput| -> Vec<(u64, u64, BlockRefusalKind, Vec<Digest>)> {
         let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
         assert!(fp.blocks[..2].iter().all(|b| b.runs.is_empty()), "no wrap in the root: {fp:?}");
@@ -4772,7 +4763,6 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         let out = fold(&shards_of(plain), &store, &files, &mut opts).unwrap();
         assert_eq!(refusals(&out), want, "pins {pins:?}");
         assert_eq!(out.unkeyed_blocks, 1);
-        assert_eq!(out.notes, vec![note.to_owned()]);
         let d = disps(&out);
         assert_eq!(d[2], BlockDisposition::AllMovers, "{d:?}");
         if want.is_empty() {
@@ -4786,7 +4776,7 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
     assert_eq!(refusals(&out), vec![]);
     assert_eq!(disps(&out)[..2], [BlockDisposition::AllStayers; 2]);
     assert_eq!(out.unkeyed_blocks, 1);
-    // No `unkeyed` entry: no note, no count.
+    // No `unkeyed` entry: no count.
     let mut store2 = BTreeMap::new();
     let keyed_only =
         x_blob(&mut store2, vec![opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a)], false)]);
@@ -4797,7 +4787,7 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
+    assert_eq!(out.unkeyed_blocks, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -4842,7 +4832,7 @@ fn desig_op(scope: &[(&str, bool)], op: u64, spelling: &str) -> Designator {
 /// WP-224: a label target matching >= 2 units fails with `PolicyAmbiguous`, naming every
 /// matching unit with its 64-digit unit id and `@<key>` hint; `@<key>` binds exactly one
 /// unit (program-wide or TU-local); unknown `@<key>` fails with `PolicyNamesNothing`; a name
-/// target binds every entity of that name with a multi-unit note and `FoldOutput::bindings`;
+/// target binds every entity of that name (`FoldOutput::bindings`);
 /// a unique label still binds one.
 #[test]
 #[allow(
@@ -5062,7 +5052,7 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     assert_eq!(out_both.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_both.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
 
-    // 3. Name target binds the whole set with a multi-unit note and `Name` binding (kills M2).
+    // 3. Name target binds the whole set with a `Name` binding (kills M2).
     let out_base = run("stay legacy::use\n").unwrap();
     assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
@@ -5073,11 +5063,6 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
             form: PolicyTargetForm::Name,
             units: vec![k1, k2],
         }]
-    );
-    assert!(
-        out_base.notes.iter().any(|n| n.starts_with("policy: stay legacy::use binds 2 units:")),
-        "{:?}",
-        out_base.notes
     );
 
     // 4. Unique label still binds one.
@@ -6018,6 +6003,19 @@ fn adl_route(found: UnitRef, bringers: Vec<UnitRef>) -> HoldRoute {
     HoldRoute { found, kind: RouteKind::AdlNs { bringers } }
 }
 
+/// Each unit `S4Adl` holds, with its witnessing site, as the stay explanation has it.
+fn s4_lines(out: &FoldOutput) -> Vec<String> {
+    out.stay_why
+        .iter()
+        .filter_map(|w| {
+            let class = w.arm.strip_prefix("adl:")?;
+            let (file, site) = w.at.as_ref()?;
+            let file = String::from_utf8_lossy(file);
+            Some(format!("s4_adl: `{}` ({}) stays via {class} at {file}@{site}", w.name, w.key))
+        })
+        .collect()
+}
+
 fn ord_ns_route(found: UnitRef) -> HoldRoute {
     HoldRoute { found, kind: RouteKind::OrdNs }
 }
@@ -6049,7 +6047,7 @@ fn adl_hold_split_bringers() {
     assert_eq!(out1.stay_set.get(&k_item), Some(&[StayReason::S3Policy][..]));
     assert!(!out1.stay_set.contains(&k_stream), "OS must move");
     assert!(!out1.stay_set.contains(&k_op), "op must move");
-    assert!(out1.notes.is_empty(), "no S4Adl report expected: {:?}", out1.notes);
+    assert!(s4_lines(&out1).is_empty(), "no S4Adl stayer expected: {:?}", s4_lines(&out1));
 
     // Case 2: X stays (S), op stays (S), OS moves (M) -> S ∈ {M, S} -> alive, OS moves!
     let out2 = fold_holds(
@@ -6062,7 +6060,7 @@ fn adl_hold_split_bringers() {
     assert_eq!(out2.stay_set.get(&k_item), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out2.stay_set.get(&k_op), Some(&[StayReason::S3Policy][..]));
     assert!(!out2.stay_set.contains(&k_stream), "OS must move (disjunction, not iff)");
-    assert!(out2.notes.is_empty(), "{:?}", out2.notes);
+    assert!(s4_lines(&out2).is_empty(), "{:?}", s4_lines(&out2));
 }
 
 /// WP-226 / F1-ADL §7 `found_stays`: found stays, sole bringer moves -> sole bringer stays
@@ -6085,7 +6083,7 @@ fn adl_hold_found_stays() {
     assert_eq!(out.stay_set.get(&k_op), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
     assert_eq!(
-        out.notes,
+        s4_lines(&out),
         vec![format!("s4_adl: `legacy::B` ({k_b}) stays via h_op at /src/op.h@42")]
     );
 
@@ -6094,7 +6092,7 @@ fn adl_hold_found_stays() {
     assert_eq!(out_rev.stay_set.get(&k_b), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_rev.stay_set.get(&k_op), Some(&[StayReason::S4Adl][..]));
     assert_eq!(
-        out_rev.notes,
+        s4_lines(&out_rev),
         vec![format!("s4_adl: `legacy::operator|` ({k_op}) stays via h_op at /src/op.h@42")]
     );
 }
@@ -6126,7 +6124,7 @@ fn wp407_h_reach_is_forward_only() {
     assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
     assert!(!out.stay_set.contains(&k_b), "a staying function holds no bringer");
     assert!(!out.stay_set.contains(&k_c), "a staying function holds no bringer");
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(s4_lines(&out).is_empty(), "{:?}", s4_lines(&out));
     let lost: Vec<_> = out
         .adl_reach_lost
         .iter()
@@ -6171,7 +6169,7 @@ fn wp407_h_reach_is_forward_only() {
     assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S4Adl][..]));
     assert!(out.adl_reach_lost.is_empty());
     assert_eq!(
-        out.notes,
+        s4_lines(&out),
         vec![format!("s4_adl: `legacy::f` ({k_f}) stays via h_reach at /src/f.h@81")]
     );
 
@@ -6231,7 +6229,7 @@ fn wp407_evidence_row_still_holds_beside_h_reach() {
     assert!(!out.stay_set.contains(&k_c));
     assert!(out.adl_reach_lost.is_empty(), "{:?}", out.adl_reach_lost);
     assert_eq!(
-        out.notes,
+        s4_lines(&out),
         vec![format!("s4_adl: `legacy::B` ({k_b}) stays via h_named at /src/f.h@9")]
     );
 }
@@ -6265,7 +6263,7 @@ fn adl_hold_two_enums() {
     assert!(!out.stay_set.contains(&k_e2), "only least-key bringer may stay");
     assert!(!out.stay_set.contains(&k_e3), "only least-key bringer may stay");
     assert_eq!(
-        out.notes,
+        s4_lines(&out),
         vec![format!("s4_adl: `legacy::E1` ({k_e1}) stays via h_op at /src/enums.h@77")]
     );
 
@@ -6296,7 +6294,7 @@ fn adl_hold_two_enums() {
     assert_eq!(out_chain.stay_set.get(&k_e2), Some(&[StayReason::S4Adl][..]));
     assert!(!out_chain.stay_set.contains(&k_e3), "unused sibling enum moves");
     assert_eq!(
-        out_chain.notes,
+        s4_lines(&out_chain),
         vec![
             format!("s4_adl: `legacy::E2` ({k_e2}) stays via h_op at /src/enums.h@140"),
             format!("s4_adl: `legacy::using_op` ({k_op}) stays via h_op at /src/enums.h@110"),
@@ -6322,7 +6320,7 @@ fn adl_hold_ord_ns_both_directions() {
     assert_eq!(out1.stay_set.get(&k_h), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out1.stay_set.get(&k_f), Some(&[StayReason::S4Adl][..]));
     assert_eq!(
-        out1.notes,
+        s4_lines(&out1),
         vec![format!("s4_adl: `legacy::op` ({k_f}) stays via h_op at /src/ord.h@55")]
     );
 
@@ -6331,21 +6329,21 @@ fn adl_hold_ord_ns_both_directions() {
     assert_eq!(out2.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out2.stay_set.get(&k_h), Some(&[StayReason::S4Adl][..]));
     assert_eq!(
-        out2.notes,
+        s4_lines(&out2),
         vec![format!("s4_adl: `legacy::user` ({k_h}) stays via h_op at /src/ord.h@55")]
     );
 
     // Control: both move -> 0 stays.
     let out_m = fold_holds(b"/src/ord.h", &ents, vec![], vec![row.clone()], "");
     assert!(out_m.stay_set.entries.is_empty());
-    assert!(out_m.notes.is_empty());
+    assert!(s4_lines(&out_m).is_empty());
 
     // Control: both stay -> 0 S4Adl.
     let out_s =
         fold_holds(b"/src/ord.h", &ents, vec![], vec![row], "stay legacy::user\nstay legacy::op\n");
     assert_eq!(out_s.stay_set.get(&k_h), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_s.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
-    assert!(out_s.notes.is_empty());
+    assert!(s4_lines(&out_s).is_empty());
 }
 
 /// WP-226 `ord_udir`: whenever the three `{found, D, holder}` are split, EVERY mover of the
@@ -6371,7 +6369,7 @@ fn adl_hold_ord_udir_all_movers_stay() {
         assert_eq!(out.stay_set.get(&s3), Some(&[StayReason::S3Policy][..]), "{policy}");
         assert_eq!(out.stay_set.get(&s4_a), Some(&[StayReason::S4Adl][..]), "{policy}");
         assert_eq!(out.stay_set.get(&s4_b), Some(&[StayReason::S4Adl][..]), "{policy}");
-        assert_eq!(out.notes.len(), 2, "{policy}: {:?}", out.notes);
+        assert_eq!(s4_lines(&out).len(), 2, "{policy}: {:?}", s4_lines(&out));
     }
 
     // 2 stay, 1 moves (`found` and `holder` stay, `D` moves -> `D` stays as S4Adl).
@@ -6384,7 +6382,7 @@ fn adl_hold_ord_udir_all_movers_stay() {
     );
     assert_eq!(out_d.stay_set.get(&k_d), Some(&[StayReason::S4Adl][..]));
     assert_eq!(
-        out_d.notes,
+        s4_lines(&out_d),
         vec![format!("s4_adl: `legacy::udir` ({k_d}) stays via h_op at /src/ud.h@88")]
     );
 
@@ -6398,7 +6396,7 @@ fn adl_hold_ord_udir_all_movers_stay() {
         vec![row],
         "stay legacy::user\nstay legacy::udir\nstay legacy::op\n",
     );
-    assert!(out_s.notes.is_empty());
+    assert!(s4_lines(&out_s).is_empty());
 }
 
 /// Two-link `ord_udir` fixture (review 245 MF-1): holder `user`, directives `udir1` then
@@ -6444,10 +6442,10 @@ fn ord_udir_two_directives_every_link_held() {
         out.stay_set.get(&k_d2),
         Some(&[StayReason::S4Adl][..]),
         "{:?} {:?}",
-        out.notes,
+        s4_lines(&out),
         out.stay_set
     );
-    assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
+    assert_eq!(s4_lines(&out).len(), 1, "{:?}", s4_lines(&out));
 }
 
 /// Mirror of `ord_udir_two_directives_every_link_held`: D2 stays by policy, D1 (the first
@@ -6464,8 +6462,8 @@ fn ord_udir_two_directives_every_link_held_mirror() {
         "stay legacy::user\nstay legacy::op\nstay legacy::udir2\n",
     );
     assert_eq!(out.stay_set.get(&k_d2), Some(&[StayReason::S3Policy][..]));
-    assert_eq!(out.stay_set.get(&k_d1), Some(&[StayReason::S4Adl][..]), "{:?}", out.notes);
-    assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
+    assert_eq!(out.stay_set.get(&k_d1), Some(&[StayReason::S4Adl][..]), "{:?}", s4_lines(&out));
+    assert_eq!(s4_lines(&out).len(), 1, "{:?}", s4_lines(&out));
 }
 
 /// WP-226 / F1-ADL §7 `fold_guard`: a violated `lookup_holds` row after the stay-set fixed
@@ -6590,7 +6588,7 @@ fn adl_hold_mixed_routes_disjunction_and_tie_breaking() {
         fold_holds(b"/src/mix.h", &ents, vec![], vec![mixed.clone()], "stay legacy::bringer\n");
     assert!(!live_ord.stay_set.contains(&k_found), "live ord_ns route suffices");
     assert!(!live_ord.stay_set.contains(&k_holder));
-    assert!(live_ord.notes.is_empty());
+    assert!(s4_lines(&live_ord).is_empty());
 
     // Part 1b: OrdNs violated (`found` M, `holder` S) + AdlNs alive (`found` M, `bringer` M) ->
     // one live route suffices -> 0 S4Adl stays!
@@ -6598,7 +6596,7 @@ fn adl_hold_mixed_routes_disjunction_and_tie_breaking() {
         fold_holds(b"/src/mix.h", &ents, vec![], vec![mixed.clone()], "stay legacy::holder\n");
     assert!(!live_adl.stay_set.contains(&k_found), "live adl_ns route suffices");
     assert!(!live_adl.stay_set.contains(&k_bringer));
-    assert!(live_adl.notes.is_empty());
+    assert!(s4_lines(&live_adl).is_empty());
 
     // Part 2 (pins ADL-first tie-breaking!): `found` stays (S), `holder` (d(1)) moves (M),
     // `bringer` (d(3)) moves (M). Both routes are violated and each needs 1 unit:
@@ -6704,7 +6702,7 @@ fn adl_hold_pinned_and_fixed_units() {
     let pin_split = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_pin], "stay legacy::B2\n");
     assert_eq!(pin_split.stay_set.get(&k_b2), Some(&[StayReason::S3Policy][..]));
     assert!(!pin_split.stay_set.contains(&k_b1));
-    assert!(pin_split.notes.is_empty());
+    assert!(s4_lines(&pin_split).is_empty());
 
     // 3) `bringers: [Pinned]` with moving `found` -> `found` stays as S4Adl.
     let r_pin_b = HoldRow {
@@ -6765,7 +6763,7 @@ fn adl_hold_pinned_and_fixed_units() {
     let fix_adl_stay = fold_holds(b"/src/pf.h", &ents, vec![], vec![r_fix_adl], "stay legacy::F\n");
     assert_eq!(fix_adl_stay.stay_set.get(&k_found), Some(&[StayReason::S3Policy][..]));
     assert!(!fix_adl_stay.stay_set.contains(&k_b1), "Fixed bringer already satisfies S side");
-    assert!(fix_adl_stay.notes.is_empty());
+    assert!(s4_lines(&fix_adl_stay).is_empty());
 
     // 8) `adl_ns { found: Fixed (S), bringers: [B1 (M), B2 (M)] }` -> least-key B1 stays as S4Adl.
     let r_fix_found = HoldRow {
@@ -6832,7 +6830,7 @@ fn adl_hold_chaining_determinism_reset_and_local() {
     assert_eq!(out.stay_set.get(&k4), Some(&[StayReason::S4Adl][..]));
     assert_eq!(out.stay_set.get(&k5), Some(&[StayReason::S7Primary][..]));
     assert_eq!(
-        out.notes,
+        s4_lines(&out),
         vec![
             format!("s4_adl: `legacy::K2` ({k2}) stays via h_named at /src/chain.h@100"),
             format!("s4_adl: `legacy::K4` ({k4}) stays via h_imp at /src/chain.h@200"),
@@ -6898,8 +6896,11 @@ fn adl_hold_chaining_determinism_reset_and_local() {
     let r2 = fold(&s2, &store, &NoFiles, &mut o2).unwrap();
     assert_eq!(r1.root_digest, r2.root_digest);
     assert_eq!(r1.stay_set, r2.stay_set);
-    assert_eq!(r1.notes, r2.notes);
-    assert_eq!(r1.notes, vec![format!("s4_adl: `legacy::B` ({k2}) stays via h_op at /src/a.h@10")]);
+    assert_eq!(s4_lines(&r1), s4_lines(&r2));
+    assert_eq!(
+        s4_lines(&r1),
+        vec![format!("s4_adl: `legacy::B` ({k2}) stays via h_op at /src/a.h@10")]
+    );
 
     // Verify basis freshness with kind 7 present.
     let s_verify = VecShards {
@@ -6938,7 +6939,7 @@ fn adl_hold_chaining_determinism_reset_and_local() {
         VecShards { items: vec![(d(0x20), Some(make_shard(d(0x20), true, vec![b_plain])))] };
     let r_reused = fold(&s_plain, &store_empty, &NoFiles, &mut o1).unwrap();
     assert!(!r_reused.stay_set.contains(&k2), "reused FoldOptions must not leak prior holds");
-    assert!(r_reused.notes.is_empty(), "{:?}", r_reused.notes);
+    assert!(s4_lines(&r_reused).is_empty(), "{:?}", s4_lines(&r_reused));
 
     // Variant 5: TU-local unit kept by S4Adl appears in `local_kept` and displays its name.
     let raw_local = d(0x44);
@@ -6974,7 +6975,7 @@ fn adl_hold_chaining_determinism_reset_and_local() {
         vec![LocalResident { key: raw_local, file: b"/src/tu.cpp".to_vec() }]
     );
     assert_eq!(
-        r_loc.notes,
+        s4_lines(&r_loc),
         vec![format!(
             "s4_adl: `legacy::(anon)::LocalT` ({scoped_local}) stays via h_op at /src/tu.cpp@77"
         )]
@@ -7587,7 +7588,7 @@ fn k2_a_reading_skipping_the_whole_extent_accounts_and_a_partial_skip_does_not()
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
     assert_eq!(counter(&out, "m4.fold.opaque_reading"), 0);
 
@@ -7602,12 +7603,6 @@ fn k2_a_reading_skipping_the_whole_extent_accounts_and_a_partial_skip_does_not()
     .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
-    assert!(
-        out.notes.iter().any(|n| n.contains("refuse(include_split)")
-            && n.contains("lexes the opening's text and records no opening there")),
-        "{:?}",
-        out.notes
-    );
     // The skipped group ends one byte short of the close: lexed.
     let b = x_reading_blob(&mut store, Vec::new(), vec![inst(&[(0, 110)], &[])]);
     let out = fold(
@@ -7649,7 +7644,7 @@ fn k2_each_instance_of_a_blob_must_account_for_the_block() {
     )
     .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
-    assert!(out.notes.iter().any(|n| n.contains("reading 1 of observer")), "{:?}", out.notes);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
     // Both instances record it (a header read twice the same way): renamed.
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), inst(&[], &[0])]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
@@ -7660,7 +7655,7 @@ fn k2_each_instance_of_a_blob_must_account_for_the_block() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
     // The second records an opening elsewhere (a nested one) but not this one.
     // (Both record the nested one, whose block row the blob holds: a complete
     // role row with no block row is a malformed blob, re-check l finding 4.)
@@ -7702,11 +7697,6 @@ fn k2_an_opaque_reading_refuses_with_the_kiln_cause() {
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
     assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
-    assert!(
-        out.notes.iter().any(|n| n.contains("cause kiln/per-inclusion-reading")),
-        "{:?}",
-        out.notes
-    );
     // In the recording blob itself (an `#embed` of the file in the unit that
     // includes it).
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0]), opaque]);
@@ -7740,7 +7730,7 @@ fn k2_the_name_range_must_agree() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
     let b = x_reading_blob(&mut store, vec![named(11, 17)], vec![inst(&[], &[0])]);
     let out = fold(
         &two_observers(a, b),
@@ -7750,11 +7740,6 @@ fn k2_the_name_range_must_agree() {
     )
     .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
-    assert!(
-        out.notes.iter().any(|n| n.contains("record different roles there (name range)")),
-        "{:?}",
-        out.notes
-    );
     // A named and an unnamed record of one offset disagree too.
     let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst(&[], &[0])]);
     let out = fold(
@@ -8222,10 +8207,6 @@ fn root_role() -> TRole {
     role(&["legacy"], 0, (0, 1), Some((0, 1)))
 }
 
-fn refusal_notes(out: &FoldOutput) -> Vec<&String> {
-    out.notes.iter().filter(|n| n.contains("refuse(")).collect()
-}
-
 /// q2-9e at the fold: another reading has an opening at the offset, of another
 /// namespace (`other::legacy`, the includer wraps the header). The offset alone
 /// agrees; the path does not. Kills "drop the path comparison" and "(A′)
@@ -8255,11 +8236,6 @@ fn k3_a_reading_with_another_path_at_the_offset_is_unaccounted() {
     .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
-    assert!(
-        refusal_notes(&out).iter().any(|n| n.contains("record different roles there (path)")),
-        "{:?}",
-        out.notes
-    );
     // The same path in both: accounted.
     let b = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
     let out = fold(
@@ -8269,14 +8245,13 @@ fn k3_a_reading_with_another_path_at_the_offset_is_unaccounted() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
 }
 
 /// A reading with the same path and name at the offset whose row did not
 /// write the block row (a linkage block around the include, a brace from
-/// another file) is not shown to read the block's members: unaccounted, the
-/// note naming the reason. Kills "drop `complete`".
+/// another file) is not shown to read the block's members: unaccounted. Kills "drop `complete`".
 #[test]
 fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
     let k = d(1);
@@ -8298,8 +8273,7 @@ fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
         )
         .unwrap();
         assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
-        let want = format!("an incomplete role ({})", gap.name());
-        assert!(refusal_notes(&out).iter().any(|n| n.contains(&want)), "{gap:?}: {:?}", out.notes);
+        assert_eq!(counter(&out, "m4.fold.unaccounted"), 1, "{gap:?}");
     }
     // In the recording blob itself: an incomplete second row at the offset.
     let (path, row) = root_role();
@@ -8314,7 +8288,7 @@ fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
+    assert_eq!(root_refusals(&out).len(), 1);
 }
 
 /// The lists at the offset must be equal: a reading whose list is a subset of
@@ -8361,11 +8335,7 @@ fn k3_role_lists_must_be_equal() {
         )
         .unwrap();
         assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
-        assert!(
-            refusal_notes(&out).iter().any(|n| n.contains("the number of components")),
-            "{:?}",
-            out.notes
-        );
+        assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
     }
     // A true subset: the plain list against the plain list plus one more complete
     // row at the offset, in either order (the mutant "contains" accepts these).
@@ -8395,8 +8365,8 @@ fn k3_role_lists_must_be_equal() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
-    assert!(refusal_notes(&out).iter().any(|n| n.contains("(component)")), "{:?}", out.notes);
+    assert_eq!(root_refusals(&out).len(), 1);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
     // Equal nested lists in both: accounted.
     let a = blob(&mut store, &nested0);
     let b = blob(&mut store, &nested0);
@@ -8407,7 +8377,7 @@ fn k3_role_lists_must_be_equal() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
 }
 /// The name of `--from` must be spelled in the file in every reading: spelled
 /// in one and macro-made in another (`#define legacy legacy` in one includer)
@@ -8430,7 +8400,7 @@ fn k3_the_name_must_be_spelled_in_every_reading() {
     )
     .unwrap();
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k])]);
-    assert!(refusal_notes(&out).iter().any(|n| n.contains("(spelled)")), "{:?}", out.notes);
+    assert_eq!(counter(&out, "m4.fold.unaccounted"), 1);
     // Unspelled in every reading: the name is a macro's token.
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![unspelled.clone()])]);
     let out = fold(
@@ -8443,13 +8413,6 @@ fn k3_the_name_must_be_spelled_in_every_reading() {
     assert_eq!(root_refusals(&out), vec![(0, 111, BlockRefusalKind::MacroBody, vec![k])]);
     assert_eq!(counter(&out, "m4.fold.macro_name"), 1);
     assert_eq!(counter(&out, "m4.fold.unaccounted"), 0);
-    assert!(
-        refusal_notes(&out)
-            .iter()
-            .any(|n| n.contains("refuse(macro_body)") && n.contains("cause kiln/token-uses")),
-        "{:?}",
-        out.notes
-    );
     // A single reading counts too.
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };
     let out = fold(
@@ -8475,7 +8438,7 @@ fn k3_the_name_must_be_spelled_in_every_reading() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(refusal_notes(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
 }
 
 /// A root whose braces a macro writes and that every reading owns refuses
@@ -8506,7 +8469,7 @@ fn k3_an_owned_macro_root_refuses_macro_body() {
     let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
     opts.pins = vec![k];
     let out = fold(&two_observers(a, b), &store, &files, &mut opts).unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
 }
 
 /// One writer writes both rows: a block row whose blob has no complete role row
@@ -8568,7 +8531,7 @@ fn k3_a_members_opening_without_its_role_row_is_a_bad_blob() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert_eq!(root_refusals(&out).len(), 1, "{:?}", out.notes);
+    assert_eq!(root_refusals(&out).len(), 1);
     assert_eq!(counter(&out, "m4.fold.opaque_reading"), 1);
 }
 
@@ -8746,7 +8709,7 @@ fn k3_a_probed_only_reading_lexes_nothing() {
         &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
     )
     .unwrap();
-    assert!(root_refusals(&out).is_empty(), "{:?}", out.notes);
+    assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
 }
 
 // ---------------------------------------------------------------------------
@@ -9278,7 +9241,7 @@ fn only_counter(out: &FoldOutput, name: &str) -> Option<u64> {
 /// namespace path starts with `legacy::sys`, an inline namespace inside it and a TU-local
 /// unit of an unnamed namespace inside it included; every other owned unit under `--from`,
 /// a TU-local one included, stays by S3 with the arm `outside_only`; `stay` wins over
-/// `only`, with the arm `policy`, and its unit has a line in the notes; a member that is no
+/// `only`, with the arm `policy`; a member that is no
 /// unit of its own is never seeded (it follows its unit).
 #[test]
 fn only_wildcard_seeds_outside_only_and_stay_wins() {
@@ -9301,15 +9264,6 @@ fn only_wildcard_seeds_outside_only_and_stay_wins() {
     let mut bound = vec![f.a, f.b, f.c, f.g];
     bound.sort();
     assert_eq!(only_binding[0].units, bound);
-    let lines: Vec<&String> =
-        out.notes.iter().filter(|n| n.starts_with("policy: only legacy::sys::*: ")).collect();
-    assert_eq!(lines.len(), 1, "{:?}", out.notes);
-    assert!(
-        lines[0].starts_with("policy: only legacy::sys::*: legacy::sys::B (@")
-            && lines[0].ends_with(") stays (S3Policy; arm policy)"),
-        "{}",
-        lines[0]
-    );
 
     // A `stay` entry outside the allow-list: the unit is both kept by `stay` and outside
     // `only`; `stay` wins, so its arm is `policy`, and it is still counted as seeded.
@@ -9318,11 +9272,10 @@ fn only_wildcard_seeds_outside_only_and_stay_wins() {
     assert_eq!(why_arm(&out, f.top), Some("policy"));
     assert_eq!(why_arm(&out, f.h), Some("outside_only"));
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(2));
-    assert!(out.notes.iter().all(|n| !n.starts_with("policy: only ")), "{:?}", out.notes);
 }
 
 /// §4.3: an `only` unit can still end as a stayer; S7 keeps a specialisation the allow-list
-/// names when its primary stays, and the notes say by which rule and arm.
+/// names when its primary stays, and the stay explanation says by which rule and arm.
 #[test]
 fn only_unit_kept_by_s7_is_reported() {
     let mut store = BTreeMap::new();
@@ -9355,14 +9308,7 @@ fn only_unit_kept_by_s7_is_reported() {
     assert_eq!(out.stay_set.get(&k_spec), Some(&[StayReason::S7Primary][..]));
     assert!(!out.stay_set.contains(&k_free));
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
-    let lines: Vec<&String> = out.notes.iter().filter(|n| n.starts_with("policy: only ")).collect();
-    assert_eq!(lines.len(), 1, "{:?}", out.notes);
-    assert!(
-        lines[0].starts_with("policy: only legacy::T<int>: legacy::T<int> (@")
-            && lines[0].ends_with(") stays (S7Primary; arm primary_to_dependent)"),
-        "{}",
-        lines[0]
-    );
+    assert_eq!(why_arm(&out, k_spec), Some("primary_to_dependent"));
 }
 
 /// §4.2 and `09` §3.1: an `only` entry that binds nothing is `PolicyNamesNothing`, by

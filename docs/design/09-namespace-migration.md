@@ -878,8 +878,8 @@ generated macro, say) is reported with the others, marked `generated`.
 
 ### 11.1 The survey report (round 0)
 
-The command that printed it was removed by WP-1022; `spec/migrate.md` §10.2
-says what is left. Before any edit, for the operator's real codebase as much as for LLVM:
+The command that printed it was removed by WP-1022 and its code by WP-1039: nothing prints
+this report now, and the table records its design. Before any edit, for the operator's real codebase as much as for LLVM:
 
 | Section | Content |
 |---|---|

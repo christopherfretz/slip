@@ -177,12 +177,6 @@ pub trait FoldRule {
         None
     }
 
-    /// Optional report lines emitted into [`FoldOutput::notes`] once the stay set
-    /// has converged.
-    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> {
-        Vec::new()
-    }
-
     /// Optional per-file basis extension rows emitted into `FileBasisPart::extensions`
     /// once the stay set has converged.
     fn finish_file(
@@ -792,13 +786,6 @@ pub struct FoldOutput {
     /// WP-980. How a `stay` line can name each unit that a judged run pins. Diagnostic, as
     /// `stay_why` is.
     pub pin_names: BTreeMap<Digest, PinNames>,
-    /// What the fold did that the plan should say, in order: policy entries naming an
-    /// entity that is no unit of its own (SF-I2, WP-175 FR9); a name target binding two
-    /// or more units (`224r` §1.3); each root block kept under its old name for a unit
-    /// with no unit key (`refuse(unkeyed_unit)`, WP-175 FR10); and rule report lines
-    /// (including each `S4Adl` stayer with one witnessing site, WP-226); and each unit an
-    /// `only` entry binds that stays, with its rule and arm (`spec/migrate.md` §4.3).
-    pub notes: Vec<String>,
     /// Distinct pin keys by the cause of a macro-body block refusal this round.
     pub macro_block_pins: BTreeMap<&'static str, BTreeSet<Digest>>,
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
@@ -965,7 +952,7 @@ struct Pass1Summary {
     blob_counts: BTreeMap<Digest, (u64, u32)>,
     /// Per-observer interned blob indices for per-observer `incomplete` scoping (SF2').
     observer_blobs: Vec<Vec<u32>>,
-    /// The observer of each `observer_blobs` entry (WP-193 K2: notes and completeness).
+    /// The observer of each `observer_blobs` entry (WP-193 K2: completeness).
     observer_ids: Vec<Digest>,
     /// WP-193 K2: each observer's owned inputs (`FoldOptions::ownership`), in
     /// `observer_blobs` order.
@@ -1307,7 +1294,7 @@ fn fold_from_summary(
     let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
     // WP-193 FR4 (WD1): the least declaration that the new prefix of `--to` would be
     // found together with, or would hide (`to_ambiguous`).
-    let mut dest_ambiguous: Option<(u64, Vec<u8>, u64, String)> = None;
+    let mut dest_ambiguous = false;
     // WP-193 FR3 (WC1, WC3): the openings of `--from` some observer records as
     // forbidding a multi-component tail, and the least `--to` component that is an
     // object-like macro there (`0`: none), by `(file, open offset)`.
@@ -1900,12 +1887,7 @@ fn fold_from_summary(
                                     dest_conflict = Some(cand);
                                 }
                             }
-                            DestinationKind::Ambiguous => {
-                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
-                                if dest_ambiguous.as_ref().is_none_or(|cur| cand < *cur) {
-                                    dest_ambiguous = Some(cand);
-                                }
-                            }
+                            DestinationKind::Ambiguous => dest_ambiguous = true,
                         }
                     }
                     for op in fact.openings {
@@ -1972,15 +1954,6 @@ fn fold_from_summary(
             });
         }
     }
-    // WP-193 K2: an observer of each blob with a reading, for the guard's notes.
-    let mut reading_observer: HashMap<u32, Digest> = HashMap::new();
-    for (obs, obs_blobs) in observer_ids.iter().zip(&observer_blobs) {
-        for b in obs_blobs {
-            if reading_blob_file.contains_key(b) {
-                reading_observer.entry(*b).or_insert(*obs);
-            }
-        }
-    }
     let mut frozen_observers = Vec::new();
     let mut direct_pins = BTreeMap::<Digest, usize>::new();
     for ((&id, inputs), blobs) in observer_ids.iter().zip(&owned_inputs).zip(&observer_blobs) {
@@ -2026,27 +1999,8 @@ fn fold_from_summary(
         &blobs_without_designators,
         &inline_root_labels,
     )?;
-    let Resolved {
-        stay: policy_stay,
-        moves: policy_moves,
-        only: policy_only,
-        bindings,
-        unbound,
-        mut notes,
-    } = resolved;
-    if let Some((depth, file, offset, what)) = &dest_ambiguous {
-        let depth = *depth as usize;
-        notes.push(format!(
-            "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
-             {}@{offset}: every opening of `{}` that would be renamed {}",
-            MigrateRule::format_path(&options.rule.to[..depth]),
-            String::from_utf8_lossy(&options.rule.to[depth - 1]),
-            String::from_utf8_lossy(file),
-            MigrateRule::format_path(&options.rule.from),
-            if options.physical_only { "requires judgement" } else { "refuses" },
-        ));
-    }
-
+    let Resolved { stay: policy_stay, moves: policy_moves, only: policy_only, bindings, unbound } =
+        resolved;
     // WP-992: the units that the run lists instead of failing. They stay, and nothing
     // else is said of them.
     let mut unplaced: BTreeSet<Digest> = BTreeSet::new();
@@ -2922,10 +2876,6 @@ fn fold_from_summary(
                         if stayer_spans.contains(&(lo, hi))
                             && let Some(mvs) = movers_by_span.get(&(lo, hi))
                         {
-                            notes.push(format!(
-                                "member {}@{lo}..{hi}: refuse(macro_body): one invocation contains a mover and a stayer (cause mixed_member_invocation)",
-                                String::from_utf8_lossy(file)
-                            ));
                             refusal_maps[i]
                                 .entry((lo, hi, BlockRefusalKind::MacroBody))
                                 .or_default()
@@ -2986,11 +2936,6 @@ fn fold_from_summary(
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
-                    let cause = macro_openings.cause(file, root_open);
-                    notes.push(format!(
-                        "block {}@{root_open}..{}: refuse(macro_body): macro-written braces (cause kiln/token-uses:{cause})",
-                        String::from_utf8_lossy(file), root_acc.close_offset
-                    ));
                     refusal_maps[root]
                         .entry((root_open, root_acc.close_offset, BlockRefusalKind::MacroBody))
                         .or_default()
@@ -3036,22 +2981,19 @@ fn fold_from_summary(
             // edit would be to a macro body token: `refuse(macro_body)`, cause
             // `kiln/token-uses` (I-b).
             let readings = file_readings.get(file).map_or(&[][..], Vec::as_slice);
-            let short = |d: &Digest| d.to_string().chars().take(12).collect::<String>();
-            let reader = |b: u32| reading_observer.get(&b).map_or_else(String::new, short);
             for i in 0..n {
                 if dispositions[i] == BlockDisposition::AllStayers {
                     continue;
                 }
                 let (open_offset, acc) = ordered[i];
                 let (lo, hi) = (open_offset, acc.close_offset);
-                let mut opaque: Option<String> = None;
-                let mut first: Option<(String, Vec<RoleKey<'_>>)> = None;
-                let mut fault: Option<String> = None;
-                for (rf, b) in readings {
-                    for (k, r) in rf.instances.iter().enumerate() {
-                        let who = format!("reading {k} of observer {}", reader(*b));
+                let mut opaque = false;
+                let mut first: Option<Vec<RoleKey<'_>>> = None;
+                let mut fault = false;
+                for (rf, _) in readings {
+                    for r in &rf.instances {
                         if r.opaque {
-                            opaque.get_or_insert(who);
+                            opaque = true;
                             continue;
                         }
                         if !r.lexes(lo, hi) {
@@ -3059,34 +3001,20 @@ fn fold_from_summary(
                         }
                         let list: Vec<RoleKey<'_>> =
                             r.roles_at(lo).iter().map(|x| RoleKey::of(rf, x)).collect();
-                        if fault.is_some() {
-                            continue;
-                        }
-                        if list.is_empty() {
-                            fault = Some(format!(
-                                "{who} lexes the opening's text and records no opening there"
-                            ));
-                        } else if let Some(gap) = list.iter().find_map(|x| x.complete) {
-                            fault = Some(format!(
-                                "{who} records the opening with an incomplete role ({})",
-                                gap.name()
-                            ));
-                        } else if let Some((w0, l0)) = &first {
-                            if *l0 != list {
-                                fault = Some(format!(
-                                    "{who} and {w0} record different roles there ({})",
-                                    role_diff(l0, &list)
-                                ));
-                            }
+                        // A reading that records no opening there, or an incomplete role, or
+                        // another role than the first reading, is at fault.
+                        if list.is_empty() || list.iter().any(|x| x.complete.is_some()) {
+                            fault = true;
+                        } else if let Some(l0) = &first {
+                            fault |= *l0 != list;
                         } else {
-                            first = Some((who, list));
+                            first = Some(list);
                         }
                     }
                 }
-                let at = format!("block {}@{lo}..{hi}", String::from_utf8_lossy(file));
-                let unspelled = fault.is_none()
-                    && opaque.is_none()
-                    && first.as_ref().is_some_and(|(_, l)| {
+                let unspelled = !fault
+                    && !opaque
+                    && first.as_ref().is_some_and(|l| {
                         l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
                     });
                 let kind = if unspelled
@@ -3096,7 +3024,7 @@ fn fold_from_summary(
                         .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
                 {
                     BlockRefusalKind::MacroBody
-                } else if opaque.is_some() || fault.is_some() {
+                } else if opaque || fault {
                     BlockRefusalKind::IncludeSplit
                 } else {
                     continue;
@@ -3112,24 +3040,12 @@ fn fold_from_summary(
                         block_refused[b] = true;
                     }
                 }
-                let rec = first.map_or_else(|| "no reading".to_owned(), |(w, _)| w);
-                if let Some(who) = opaque {
+                if opaque {
                     opaque_blocks += 1;
-                    notes.push(format!(
-                        "{at}: refuse(include_split): {who} is not recorded (cause \
-                         kiln/per-inclusion-reading); {rec} records the opening"
-                    ));
-                } else if let Some(why) = fault {
+                } else if fault {
                     unaccounted_blocks += 1;
-                    notes.push(format!("{at}: refuse(include_split): {why}; {rec} records it"));
                 } else {
                     macro_name_blocks += 1;
-                    notes.push(format!(
-                        "{at}: refuse(macro_body): the name of `{}` is not spelled in the file \
-                         in any reading (cause kiln/token-uses:{})",
-                        MigrateRule::format_path(&options.rule.from),
-                        macro_openings.cause(file, open_offset)
-                    ));
                 }
             }
 
@@ -3180,7 +3096,7 @@ fn fold_from_summary(
             // across every observer; with none, the empty-pin rule below keeps it whole.
             // WP-471: the existing opening edit is a proposal in the
             // ladder driver. Judge its effect on the actual readers.
-            if dest_ambiguous.is_some() && !options.physical_only {
+            if dest_ambiguous && !options.physical_only {
                 for i in 0..n {
                     let (open_offset, acc) = ordered[i];
                     if dispositions[i] == BlockDisposition::AllStayers
@@ -3244,16 +3160,9 @@ fn fold_from_summary(
             // ancestor renames it), keeps its name. `refuse(unkeyed_unit)` at the root pins
             // the root's subtree movers, which then stay by the pinned-block rules; with no
             // mover the root is kept whole. The cost is that root block, not the extract.
-            let mut unkeyed_roots: BTreeMap<usize, Vec<&UnkeyedUnit>> = BTreeMap::new();
-            for i in 0..n {
-                if !ordered[i].1.unkeyed.is_empty() {
-                    unkeyed_roots
-                        .entry(root_of[i])
-                        .or_default()
-                        .extend(ordered[i].1.unkeyed.iter());
-                }
-            }
-            for (&r, held) in &unkeyed_roots {
+            let unkeyed_roots: BTreeSet<usize> =
+                (0..n).filter(|&i| !ordered[i].1.unkeyed.is_empty()).map(|i| root_of[i]).collect();
+            for r in unkeyed_roots {
                 let (root_open, root_acc) = ordered[r];
                 if subtree_movers[r].is_empty() {
                     keep_whole[r] = true;
@@ -3269,19 +3178,6 @@ fn fold_from_summary(
                     }
                 }
                 unkeyed_blocks += 1;
-                for u in held {
-                    notes.push(format!(
-                        "block {}@{}..{}: refuse(unkeyed_unit): `{}` at {}..{} has no unit key \
-                         ({}); the block keeps its name",
-                        String::from_utf8_lossy(file),
-                        root_open,
-                        root_acc.close_offset,
-                        u.name,
-                        u.lo,
-                        u.hi,
-                        u.cause
-                    ));
-                }
             }
             for i in 0..n {
                 if keep_whole[root_of[i]] {
@@ -3670,7 +3566,6 @@ fn fold_from_summary(
                 });
             }
         }
-        notes.extend(rule.report_notes(&ctx));
     }
     let root_extensions: Vec<FactRow> =
         root_ext_map.into_iter().map(|(kind, payload)| FactRow { kind, payload }).collect();
@@ -3740,9 +3635,6 @@ fn fold_from_summary(
     } else {
         collect_reach(&all_lookup_holds, &|key| stay_set.contains_key(key), &name_of, false)
     };
-    // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
-    // the report, with the rule and arm that keep it.
-    only_stayer_notes(&bindings, &stay_why, &mut notes);
     let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
         physical,
@@ -3761,7 +3653,6 @@ fn fold_from_summary(
         work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
         pin_names,
-        notes,
         macro_block_pins,
         unkeyed_blocks,
         unlisted_root_files,
@@ -3829,14 +3720,13 @@ fn fold_from_summary(
 
 /// What [`resolve_policy`] binds: the units of the `stay` entries, of the `moves` entries,
 /// and of the `only` entries (`None` when the policy has no `only` entry, so the
-/// allow-list is off), the bindings in policy order, and the notes.
+/// allow-list is off), and the bindings in policy order.
 struct Resolved {
     stay: BTreeSet<Digest>,
     moves: BTreeSet<Digest>,
     only: Option<BTreeSet<Digest>>,
     bindings: Vec<PolicyBinding>,
     unbound: Vec<PolicyEntry>,
-    notes: Vec<String>,
 }
 
 /// WP-193 K3: one role row of a reading with its path resolved, the tuple (A′)
@@ -3871,34 +3761,6 @@ impl<'a> RoleKey<'a> {
             complete: r.complete,
         }
     }
-}
-
-/// The first field two role lists differ in, for the refusal note.
-fn role_diff(a: &[RoleKey<'_>], b: &[RoleKey<'_>]) -> &'static str {
-    if a.len() != b.len() {
-        return "the number of components";
-    }
-    for (x, y) in a.iter().zip(b) {
-        let field = if x.component != y.component {
-            "component"
-        } else if x.path != y.path {
-            "path"
-        } else if x.name != y.name {
-            "name range"
-        } else if x.spelled != y.spelled {
-            "spelled"
-        } else if x.inline != y.inline {
-            "inline"
-        } else if x.in_included_root != y.in_included_root {
-            "in_included_root"
-        } else if x.under_from != y.under_from {
-            "under_from"
-        } else {
-            continue;
-        };
-        return field;
-    }
-    "role"
 }
 
 /// WP-193 K3 (design revisit §3.1): the blob's reading row has a complete role
@@ -4006,85 +3868,6 @@ fn map_to_units<'a>(
     out
 }
 
-/// Emits SF-I2 notes for non-unit entities mapped to their enclosing units.
-fn emit_sf_i2_notes<'a>(
-    entry: &PolicyEntry,
-    keys: &[Digest],
-    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
-    notes: &mut Vec<String>,
-) {
-    if is_wildcard_target(&entry.target) {
-        return;
-    }
-    for k in keys {
-        if let Some(info) = info_of(k)
-            && !info.ever_unit
-            && !info.units.is_empty()
-        {
-            let units: Vec<String> = info
-                .units
-                .iter()
-                .map(|u| info_of(u).map_or_else(|| u.to_string(), |i| i.name.clone()))
-                .collect();
-            notes.push(format!(
-                "policy: {} {}: `{}` is a member of unit {}; the policy applies to the unit",
-                entry.kind.directive(),
-                entry.target,
-                info.name,
-                units.join(", ")
-            ));
-        }
-    }
-}
-
-/// `spec/migrate.md` §4.3: one note per unit an `only` entry binds that ends in the stay
-/// set, in policy order then unit id order: `policy: only <target>: <name> (@<id>) stays
-/// (<reasons>; arm <arm>)`, the arm being the first reason's (`stay_why`).
-fn only_stayer_notes(bindings: &[PolicyBinding], stay_why: &[StayWhy], notes: &mut Vec<String>) {
-    for b in bindings.iter().filter(|b| b.entry.kind == PolicyKind::Only) {
-        let labels = unit_ref::short_labels(&b.units);
-        for u in &b.units {
-            let Ok(i) = stay_why.binary_search_by(|w| w.key.cmp(u)) else { continue };
-            let w = &stay_why[i];
-            let lbl = labels.get(u).map_or_else(|| u.to_string(), String::clone);
-            let name = if w.name.is_empty() { String::new() } else { format!("{} ", w.name) };
-            let rule = w.rule.map_or_else(|| "-".to_owned(), |r| format!("{r:?}"));
-            notes.push(format!(
-                "policy: only {}: {name}(@{lbl}) stays ({rule}; arm {})",
-                b.entry.target, w.arm
-            ));
-        }
-    }
-}
-
-/// Emits the `224r` §1.3 multi-unit binding note when a name target binds two or
-/// more distinct units, using `unit_ref::short_labels` (16 digits, or 64 on collision).
-fn emit_multi_unit_note<'a>(
-    entry: &PolicyEntry,
-    units: &[Digest],
-    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
-    notes: &mut Vec<String>,
-) {
-    let labels = unit_ref::short_labels(units);
-    let items: Vec<String> = units
-        .iter()
-        .map(|u| {
-            let lbl = labels.get(u).map_or_else(|| u.to_string(), String::clone);
-            match info_of(u) {
-                Some(info) => format!("{} (@{lbl})", info.name),
-                None => format!("@{lbl}"),
-            }
-        })
-        .collect();
-    notes.push(format!(
-        "policy: {} {} binds {} units: {}",
-        entry.kind.directive(),
-        entry.target,
-        units.len(),
-        items.join(", ")
-    ));
-}
-
 fn make_ambiguous<'a>(
     entry: &PolicyEntry,
     unit_ids: BTreeSet<Digest>,
@@ -4182,11 +3965,7 @@ impl<'a> PolicyIndex<'a> {
     }
 
     /// The units that a `stay`, `moves` or `only` entry binds.
-    fn bind(
-        &self,
-        entry: &PolicyEntry,
-        notes: &mut Vec<String>,
-    ) -> Result<PolicyBinding, FoldError> {
+    fn bind(&self, entry: &PolicyEntry) -> Result<PolicyBinding, FoldError> {
         let info_of = |k: &Digest| self.info(k);
         let bound = |form, units: BTreeSet<Digest>| PolicyBinding {
             entry: entry.clone(),
@@ -4198,7 +3977,6 @@ impl<'a> PolicyIndex<'a> {
         if let Some(hex) = entry.target_key_prefix() {
             return match unit_ref::resolve(hex, &self.all_unit_ids) {
                 Resolution::One(key) => {
-                    emit_sf_i2_notes(entry, &[key], &info_of, notes);
                     Ok(bound(PolicyTargetForm::Key, map_to_units(&[key], &info_of)))
                 }
                 Resolution::Many(keys) => {
@@ -4240,18 +4018,12 @@ impl<'a> PolicyIndex<'a> {
                     return Err(make_ambiguous(entry, all, &info_of));
                 }
             }
-            emit_sf_i2_notes(entry, name_hits, &info_of, notes);
-            let binding = bound(PolicyTargetForm::Name, name_units);
-            if binding.units.len() >= 2 {
-                emit_multi_unit_note(entry, &binding.units, &info_of, notes);
-            }
-            Ok(binding)
+            Ok(bound(PolicyTargetForm::Name, name_units))
         } else if !label_hits.is_empty() {
             let label_units = map_to_units(label_hits, &info_of);
             if label_hits.len() >= 2 && label_units.len() >= 2 {
                 return Err(make_ambiguous(entry, label_units, &info_of));
             }
-            emit_sf_i2_notes(entry, label_hits, &info_of, notes);
             Ok(bound(PolicyTargetForm::Label, label_units))
         } else {
             Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None })
@@ -4268,7 +4040,7 @@ impl<'a> PolicyIndex<'a> {
                 return None;
             }
             // A refused entry binds nothing.
-            let bound = self.bind(entry, &mut Vec::new()).ok()?;
+            let bound = self.bind(entry).ok()?;
             Some((entry.clone(), bound.units.into_iter().collect::<BTreeSet<_>>()))
         };
         PinNames {
@@ -4301,9 +4073,8 @@ fn resolve_policy(
     // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
     let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
     let (mut bindings, mut unbound) = (Vec::new(), Vec::new());
-    let mut notes = Vec::new();
     if policy.entries.is_empty() && pins.is_empty() {
-        return Ok((Resolved { stay, moves, only, bindings, unbound, notes }, BTreeMap::new()));
+        return Ok((Resolved { stay, moves, only, bindings, unbound }, BTreeMap::new()));
     }
 
     // 224r §1.1: fail closed when any blob carried ownership entries without designator
@@ -4329,7 +4100,7 @@ fn resolve_policy(
                 continue;
             }
         };
-        let binding = match index.bind(entry, &mut notes) {
+        let binding = match index.bind(entry) {
             Err(FoldError::PolicyNamesNothing { entry, .. }) if refused => {
                 unbound.push(entry);
                 continue;
@@ -4340,10 +4111,9 @@ fn resolve_policy(
         bindings.push(binding);
     }
 
-    notes.dedup();
     let old_blob = !blobs_without_designators.is_empty();
     let pins = pins.iter().map(|key| (*key, index.names(key, old_blob))).collect();
-    Ok((Resolved { stay, moves, only, bindings, unbound, notes }, pins))
+    Ok((Resolved { stay, moves, only, bindings, unbound }, pins))
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
@@ -4611,7 +4381,7 @@ fn row_staying_units(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Vec<Dige
 /// while any route is alive under the current stay set, no unit is added. For each
 /// violated row, picks the smallest repair (fewest units, ties broken by ADL-first
 /// route order then least key), adds the chosen units with [`StayReason::S4Adl`], and
-/// records one canonical witnessing site per stayer for the fold report.
+/// records one canonical witnessing site per stayer for the stay explanation.
 #[derive(Clone, Debug, Default)]
 pub struct S4Adl {
     rows: Vec<(Vec<u8>, HoldRow)>,
@@ -4702,46 +4472,6 @@ impl FoldRule for S4Adl {
             via: w.staying.clone(),
             at: Some((w.file.clone(), w.site)),
         })
-    }
-
-    fn report_notes(&mut self, ctx: &FoldContext<'_>) -> Vec<String> {
-        if self.witnesses.is_empty() {
-            return Vec::new();
-        }
-        let local_names: HashMap<Digest, &str> = ctx
-            .local_entities
-            .iter()
-            .map(|((raw, file), info)| (local_unit_key(raw, file), info.name.as_str()))
-            .collect();
-        let mut out = Vec::new();
-        for (key, w) in &self.witnesses {
-            let Some(reasons) = ctx.stay_set.get(key) else {
-                continue;
-            };
-            if !reasons.contains(&StayReason::S4Adl) {
-                continue;
-            }
-            let file_s = String::from_utf8_lossy(&w.file);
-            let name = ctx
-                .entities
-                .get(key)
-                .map(|i| i.name.as_str())
-                .or_else(|| local_names.get(key).copied());
-            let line = match name {
-                Some(n) => {
-                    format!(
-                        "s4_adl: `{n}` ({key}) stays via {} at {file_s}@{}",
-                        w.class.name(),
-                        w.site
-                    )
-                }
-                None => {
-                    format!("s4_adl: {key} stays via {} at {file_s}@{}", w.class.name(), w.site)
-                }
-            };
-            out.push(line);
-        }
-        out
     }
 }
 
