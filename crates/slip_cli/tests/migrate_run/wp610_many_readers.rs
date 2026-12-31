@@ -583,7 +583,8 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
 /// `wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay`.
 #[test]
 fn wp610_a_header_function_that_calls_another_overload_in_each_reader() {
-    let _judge = by_digest();
+    // Judged by the compiler: with the digest the readers' texts are joined (WP-1055), so
+    // the first text is right for each of them and there is no second step.
     let header = format!(
         "{STR}namespace legacy {{ namespace detail {{
 #ifdef ALT
