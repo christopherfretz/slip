@@ -1065,7 +1065,7 @@ fn s10_1_dependent_on_map_and_rename() {
 fn wp1022_migrate_run_is_the_only_migrate_command() {
     let rest = ["--db", "c.json", "--owned", "src", "--from", "legacy", "--to", "acme"];
     assert!(matches!(
-        parse(&[&["migrate", "run"][..], &rest].concat()),
+        parse(&[&["migrate", "run", "--judged-control"][..], &rest].concat()),
         Ok(Invocation::MigrateRun(_))
     ));
     for words in [&["migrate", "survey"][..], &["migrate"]] {
