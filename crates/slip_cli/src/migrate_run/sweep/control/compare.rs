@@ -125,6 +125,11 @@ impl Rows {
         about.or_else(|| self.all.get(&key).map(|(reason, _)| *reason))
     }
 
+    /// The [`Rows::kind`] of every row, by reader.
+    pub fn kinds(&self) -> impl Iterator<Item = (protocol::Digest, &str)> {
+        self.all.keys().filter_map(|&(reader, row)| Some((reader, self.kind(reader, row)?)))
+    }
+
     /// The issue of a split has no reader, but its rows here have one.
     fn name_splits(&mut self, splits: &BTreeMap<Digest, BTreeSet<Digest>>) {
         for (&id, units) in splits {
@@ -611,6 +616,16 @@ impl Engine<'_, '_> {
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
                     let at = blame.finding_sites.get(&(id, i)).into_iter().flatten();
                     let is = RowId::finding(id, "finding", f, overlay);
+                    // A finding of a directive is at its start, where a site of its own can
+                    // be. What can be written is its name (WP-1045).
+                    let name = match &is.place {
+                        Some(Place::At(path, lo)) if of_directive(f) => {
+                            proposals::name_of_directive(self.context.table, path, *lo)
+                        }
+                        _ => None,
+                    };
+                    let name = name.filter(|at| self.p.ladders.sites.contains_key(at));
+                    let at = at.filter(|_| name.is_none()).chain(&name);
                     let is = (is, Some(About::finding(i, f, overlay)));
                     add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });
                 }

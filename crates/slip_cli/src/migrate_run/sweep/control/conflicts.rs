@@ -3,6 +3,7 @@
 //! cause refused are one item. It is made of what the judge recorded: no message
 //! is read, and nothing here changes a verdict or what is published.
 use super::holds::{Place, RowId, original};
+use super::proposals::Form;
 use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
@@ -17,7 +18,7 @@ use crate::verify_diagnostics::{Diagnostic, Kind};
 use slip_kiln::diagnostics::Declared;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
-use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
+use slip_model::migrate::{ClassWaiver, MigrateRule, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
@@ -478,6 +479,8 @@ struct Row {
     declared: Option<At>,
     /// The use of the macro that has the place in its body.
     used: Option<At>,
+    /// Of a directive that names another namespace: those that it names in the source.
+    nominees: BTreeSet<String>,
     /// The key of a subject with no path but that in the root, where it has one.
     local: BTreeMap<Digest, Digest>,
     /// An entity that the plan may not list, with what the reason says of it.
@@ -519,6 +522,7 @@ impl Row {
             near: BTreeSet::new(),
             declared: None,
             used: None,
+            nominees: BTreeSet::new(),
             local: BTreeMap::new(),
             told: None,
             said: None,
@@ -766,12 +770,17 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             item
         })
         .collect();
+    in_order(&mut items);
+    items
+}
+
+/// The roots first, and the most readers.
+fn in_order(items: &mut [Item]) {
     items.sort_by(|a, b| {
         let key = |i: &Item| (i.after.is_some(), Reverse(i.readers.len()), i.row.class);
         let place = |i: &Item| (i.row.at.clone(), i.id.clone());
         key(a).cmp(&key(b)).then_with(|| place(a).cmp(&place(b)))
     });
-    items
 }
 
 /// The files before the edits and in the image, each read once.
@@ -881,9 +890,12 @@ impl<'a> Index<'a> {
     }
 }
 
+/// The kind of an item at a using-directive that names another namespace in the image.
+const DIRECTIVE: &str = "using_directive";
+
 /// The spellings that the search judged at each place where one was refuted, in
-/// that order.
-pub(super) type Tried = BTreeMap<Site, Vec<(Rung, Refuted)>>;
+/// that order. That of a directive has its companion.
+pub(super) type Tried = BTreeMap<Site, Vec<(Form, Refuted)>>;
 
 /// The kinds of the rows that name the place of a spelling, and the readers that have one.
 #[derive(Clone, Debug, Default)]
@@ -902,8 +914,59 @@ impl Refuted {
     }
 }
 
+/// An image that differs from the one before it in what a directive says (WP-1045).
+pub(super) struct Turned {
+    forms: BTreeMap<Site, Form>,
+    /// The kinds of the rows of each reader that it refuses.
+    kinds: BTreeMap<Digest, BTreeSet<String>>,
+}
+
+impl Turned {
+    pub fn new(forms: BTreeMap<Site, Form>) -> Self {
+        Self { forms, kinds: BTreeMap::new() }
+    }
+
+    pub fn says(&mut self, m: &Measured) {
+        for (reader, kind) in m.rows.kinds().filter(|(id, _)| !m.overruled.contains(id)) {
+            self.kinds.entry(Digest(reader)).or_default().insert(kind.into());
+        }
+    }
+}
+
+/// Take the directives whose step alone lost a reader. Such a step is undone, and what the
+/// reader says is at the names that it no longer finds, not at the directive.
+pub(super) fn lost(
+    tried: &mut Tried,
+    turned: &BTreeMap<protocol::Digest, Turned>,
+    steps: &BTreeMap<Delta, (Site, Rung)>,
+    generations: &[protocol::Generation],
+) {
+    for trial in generations.iter().flat_map(|generation| &generation.trials) {
+        let Some(image) = trial.image.and_then(|id| turned.get(&id.overlay)) else { continue };
+        for (reader, unit) in &trial.exact {
+            let reader = Digest(*reader);
+            for (at, _) in unit.iter().filter_map(|delta| steps.get(delta)) {
+                let Some(form) = image.forms.get(at) else { continue };
+                let kinds = image.kinds.get(&reader).cloned().unwrap_or_default();
+                add_refuted(tried, at, form, Refuted { kinds, readers: BTreeSet::from([reader]) });
+            }
+        }
+    }
+}
+
+fn add_refuted(tried: &mut Tried, at: &Site, form: &Form, mut by: Refuted) {
+    let forms = tried.entry(at.clone()).or_default();
+    match forms.iter_mut().find(|(other, _)| other == form) {
+        Some((_, all)) => {
+            all.kinds.append(&mut by.kinds);
+            all.readers.append(&mut by.readers);
+        }
+        None => forms.push((form.clone(), by)),
+    }
+}
+
 /// Take what one judged image refutes.
-pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
+pub(super) fn refuted(tried: &mut Tried, m: &Measured, table: &Physical) {
     let sites: BTreeSet<_> = m.failures.iter().chain(m.requests.keys()).collect();
     if sites.is_empty() {
         return;
@@ -938,14 +1001,8 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
             }
             by.kinds.insert("not_confirmed".into());
         }
-        let rungs = tried.entry(at.clone()).or_default();
-        match rungs.iter_mut().find(|(rung, _)| rung == ladder.chosen()) {
-            Some((_, all)) => {
-                all.kinds.append(&mut by.kinds);
-                all.readers.append(&mut by.readers);
-            }
-            None => rungs.push((ladder.chosen().clone(), by)),
-        }
+        let form = proposals::form(table, |at| m.frame.sites.get(at), at);
+        add_refuted(tried, at, &form.unwrap_or_else(|| (ladder.chosen().clone(), None)), by);
     }
 }
 
@@ -1338,6 +1395,12 @@ impl Judged<'_> {
             row.used = about.used.as_ref().map(|(path, lo)| self.at(path, *lo));
             place = about.instead.clone().or(place);
         }
+        if let Some((name, nominees)) = place.as_ref().and_then(|at| self.turns(reason, at, sites)) {
+            // That the old nomination is gone and that the new one is there is one cause.
+            row.kind = DIRECTIVE.into();
+            row.nominees = nominees;
+            place = place.map(|(path, _)| (path, name));
+        }
         let line = about.and_then(|about| about.line.as_ref());
         if let Some((path, lo)) = &place {
             row.at = Some(self.at(path, *lo));
@@ -1397,6 +1460,54 @@ impl Judged<'_> {
             row.near.extend(near);
         }
         row
+    }
+
+    /// Where a finding at `at` is of a directive whose name is one of `sites`: the place of the
+    /// name, and the namespaces that the readers find by it in the source.
+    fn turns(
+        &self,
+        reason: &str,
+        (path, lo): &(Vec<u8>, u64),
+        sites: &[&Site],
+    ) -> Option<(u64, BTreeSet<String>)> {
+        let at = proposals::name_of_directive(self.table, path, *lo);
+        let at = at.filter(|at| reason == "finding" && sites.contains(&at))?;
+        let name = coordinates(&at).1;
+        let paths = self.p.survey.directives.get(&(path.clone(), *lo));
+        let nominees = paths.into_iter().flatten().map(|path| MigrateRule::format_path(path));
+        Some((name, nominees.collect()))
+    }
+
+    /// An entity that a reader finds in another way because a directive names another
+    /// namespace is no cause of its own: its item comes after that of the directive. The
+    /// readers, the file and the namespace of the entity say so.
+    fn after_directives(&self, items: &mut [Item]) {
+        let mut roots = Vec::new();
+        for item in items.iter().filter(|item| item.row.kind == DIRECTIVE) {
+            if let Some(At::Offset(path, lo)) = &item.row.at {
+                let nominees = item.row.nominees.clone();
+                roots.push((path.clone(), *lo, item.readers.clone(), nominees, item.id.clone()));
+            }
+        }
+        for item in items.iter_mut() {
+            let Some(At::Offset(file, at)) = &item.row.at else { continue };
+            if item.row.class != Class::Proof || item.not_parsed || item.row.kind == DIRECTIVE {
+                continue;
+            }
+            let names = item.subjects.iter().filter_map(|key| self.name(key));
+            let spaces: BTreeSet<_> = names
+                .filter_map(|name| {
+                    let path = name.split(['(', '<']).next()?;
+                    Some(path.rsplit_once("::")?.0.to_owned())
+                })
+                .collect();
+            let root = roots.iter().find(|(path, lo, readers, nominees, _)| {
+                path == file && lo < at && item.readers.is_subset(readers)
+                    && !nominees.is_disjoint(&spaces)
+            });
+            item.after = root.map(|(.., id)| id.clone());
+        }
+        in_order(items);
     }
 
     /// What the outcome digest says of the reader of `row`: its rows are evidence,
@@ -1712,9 +1823,12 @@ impl Judged<'_> {
         let Some(At::Offset(path, lo)) = at else { return Vec::new() };
         let path = self.root.whole(path);
         let mut out = Vec::new();
-        for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
-            for (rung, by) in rungs {
-                let text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
+        for (at, forms) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
+            for ((rung, companion), by) in forms {
+                let mut text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
+                if let Some(more) = companion.as_ref().and_then(|rung| texts.spelling(at, rung)) {
+                    text = format!("{text}; {}", more.trim().trim_end_matches(';'));
+                }
                 out.push((text, by.clone()));
             }
         }
@@ -2049,7 +2163,12 @@ impl Judged<'_> {
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
             locals(&mut rows);
-            let items = group(rows.clone(), &name);
+            let grouped = |rows| {
+                let mut items = group(rows, &name);
+                self.after_directives(&mut items);
+                items
+            };
+            let items = grouped(rows.clone());
             // The items, with the reasons against the image that none of `seen` names.
             let with_others = |seen: &[&Item]| {
                 let unparsed = seen.iter().any(|item| item.not_parsed);
@@ -2065,7 +2184,7 @@ impl Judged<'_> {
                 }
                 let mut rows = rows.clone();
                 rows.extend(others);
-                Some(group(rows, &name))
+                Some(grouped(rows))
             };
             let left_out = if closed_world { LeftOut::of(&items) } else { LeftOut::default() };
             // An item that is left out says nothing, so it hides no such reason.

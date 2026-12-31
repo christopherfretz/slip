@@ -66,6 +66,8 @@ struct Engine<'a, 'b> {
     front_end: front_end::FrontEnd,
     /// What each judged image refuted, for the list of causes.
     tried: conflicts::Tried,
+    /// The images that a step of a directive leads to, for the same list.
+    turned: BTreeMap<protocol::Digest, conflicts::Turned>,
 }
 
 impl protocol::Driver for Engine<'_, '_> {
@@ -87,7 +89,10 @@ impl protocol::Driver for Engine<'_, '_> {
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
         self.front_end.judged(image.id, m);
         if self.basis.args.rounds_dir.is_some() {
-            conflicts::refuted(&mut self.tried, m);
+            conflicts::refuted(&mut self.tried, m, self.context.table);
+            if let Some(turned) = self.turned.get_mut(&image.id.overlay) {
+                turned.says(m);
+            }
         }
         Ok(answer)
     }
@@ -139,12 +144,26 @@ impl protocol::Driver for Engine<'_, '_> {
         self.late.image = image.as_ref().map(|image| image.id);
         if let Some(id) = self.late.image {
             self.front_end.projected(id, &self.p.ladders);
+            if self.basis.args.rounds_dir.is_some() {
+                self.turn(id, units);
+            }
         }
         Ok(image)
     }
 }
 
 impl Engine<'_, '_> {
+    /// Keep what the directives that these units step say in the image.
+    fn turn(&mut self, id: protocol::ImageId, units: &[Unit]) {
+        let steps = units.iter().flat_map(|unit| &unit.deltas).filter_map(|d| self.steps.get(d));
+        let form = |at| proposals::form(self.context.table, |at| self.p.ladders.sites.get(at), at);
+        let forms: BTreeMap<_, _> =
+            steps.filter_map(|(at, _)| Some((at.clone(), form(at)?))).collect();
+        if !forms.is_empty() {
+            self.turned.insert(id.overlay, conflicts::Turned::new(forms));
+        }
+    }
+
     /// Search from the image of the first edit set, if there is one.
     fn start(
         &mut self,
@@ -226,6 +245,7 @@ pub(super) fn run(
         late: late::Late::default(),
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
+        turned: BTreeMap::new(),
     };
     let searched = engine.start(complete, first_id)?;
     let end = searched.as_ref().ok().and_then(|result| result.control.as_ref());
@@ -239,11 +259,13 @@ pub(super) fn run(
         steps,
         stopped,
         movers,
-        tried,
+        mut tried,
+        turned,
         front_end,
         ..
     } = engine;
     if let Ok(result) = &searched {
+        conflicts::lost(&mut tried, &turned, &steps, &result.generations);
         p.read_holds(basis.round, result, &movers);
         if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
             let pins = Pins::Exactly(p.trace.run.pins());

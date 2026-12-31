@@ -32,6 +32,34 @@ pub(in super::super) fn directive(table: &Physical, at: &Site) -> bool {
     })
 }
 
+/// The name in the using-directive that begins at `lo`.
+pub(super) fn name_of_directive(table: &Physical, path: &[u8], lo: u64) -> Option<Site> {
+    let (_, owners) = table.directives.get(path)?.range((lo, 0)..=(lo, u64::MAX)).next()?;
+    let &(lo, hi, ..) = owners.first()?;
+    Some(Site::Range(Range { path: path.to_vec(), lo, hi }))
+}
+
+/// What a directive says in an image: the text at its name, and the companion after its
+/// semicolon where a pair writes one.
+pub(super) type Form = (Rung, Option<Rung>);
+
+/// The [`Form`] of the directive whose name is at `at`. None if `at` is no such name.
+pub(super) fn form<'a>(
+    table: &Physical,
+    ladder: impl Fn(&Site) -> Option<&'a Ladder>,
+    at: &Site,
+) -> Option<Form> {
+    let Site::Range(name) = at else { return None };
+    let chosen = ladder(at)?.chosen().clone();
+    let mut rows = table.directives.get(&name.path)?.iter();
+    let (&(_, end), _) =
+        rows.find(|(_, owners)| owners.iter().any(|o| (o.0, o.1) == (name.lo, name.hi)))?;
+    let (side, rank) = PAIR_ORDER;
+    let slot = Site::Insert(Insertion { path: name.path.clone(), at: end, side, rank });
+    let companion = ladder(&slot).map(|l| l.chosen().clone());
+    Some((chosen, companion.filter(|rung| *rung != Rung::Base)))
+}
+
 /// Whether the text that a site had before is an answer. The original spelling
 /// is none while the entity moves. A directive names a scope, not the entity.
 /// Its original text is right where part of the namespace stays behind, and it
