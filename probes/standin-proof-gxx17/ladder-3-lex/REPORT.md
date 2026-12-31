@@ -657,3 +657,36 @@ reported `conflicts`. The simultaneous process-tree peak was 7.115 GiB
 at one-second sampling. The coordinator sampled peak fell from 8.309
 to 4.849 GiB. The guard did not intervene. The database, steps and
 source inputs matched after exit. No resolutions or patch were applied.
+
+## Turn 7 (stopped at plan 1; the first fold answers it)
+
+**tool 571ac0082e4d, not yet on main** · Kiln `f207dc27abc4` · 412 readers · 1,148 owned files · fresh store · four workers · digest only · three judgments allowed · no `--closed-world`.
+
+**The first fold still ties 676 followers to two declared-only classes.** Adding 45 definition units fixed the former root. In the source survey, `lib/Interpreter/IncrementalParser.cpp` parsed with zero errors and 26 warnings. Its class now stays by S7 through `ASTContext`, which stays through `ASTWriter`. The same writer holds `SourceLocation`. For this migration, a rung cut from Clang cannot be closed short of nearly all of Clang.
+
+### First fold
+
+Of 1,975 stays by first rule, S1 accounts for 1,080, S2 for 212, S7 for 598, PhysicalFriend for 85 and S6 for zero. The table follows the recorded S7 and PhysicalFriend parent links, excluding the root itself. Only six S2 roots have followers. The last four are the first four zeroes in file order, tied with 202 others. Paths are relative to `clang/`. For a class defined in a header, the last column names a unit that brings it in.
+
+| S2 root under `clang::` | Direct | All | Definition and unit |
+| --- | ---: | ---: | --- |
+| ASTWriter | 16 | 381 | `include/clang/Serialization/ASTWriter.h:88` via `lib/Serialization/ASTWriter.cpp` |
+| ASTReader | 38 | 295 | `include/clang/Serialization/ASTReader.h:359` via `lib/Serialization/ASTReader.cpp` |
+| CodeGen::EHScopeStack | 4 | 4 | `lib/CodeGen/EHScopeStack.h:94` via `lib/CodeGen/CGCleanup.cpp` |
+| CodeGen::Address | 1 | 1 | `lib/CodeGen/Address.h:128` via `lib/CodeGen/CGCall.cpp` |
+| CodeGen::CGDebugInfo | 1 | 1 | `lib/CodeGen/CGDebugInfo.h:58` via `lib/CodeGen/CGDebugInfo.cpp` |
+| format_clang::parseConfiguration (MemoryBufferRef overload) | 1 | 1 | `lib/Format/Format.cpp:2010` |
+| AttachDependencyGraphGen | 0 | 0 | `lib/Frontend/DependencyGraph.cpp:67` |
+| AttachHeaderIncludeGen | 0 | 0 | `lib/Frontend/HeaderIncludeGen.cpp:138` |
+| CodeGen::mergeDefaultFunctionDefinitionAttributes | 0 | 0 | `lib/CodeGen/CGCall.cpp:2049` |
+| CreateASTDeclNodeLister | 0 | 0 | `lib/Frontend/ASTConsumers.cpp:178` |
+
+### Stop and scope
+
+The guard sent SIGTERM after 58.01 minutes, 475.5 seconds into plan 1. The last progress line reported 82 of 412, with 84 shards saved. Two consecutive minute samples of pool memory less inactive files exceeded 14 GiB, at 14.022 and 14.354 GiB. At the stop, anonymous memory was 4.319 GiB, active files 3.654 GiB and kernel memory 6.379 GiB. Cleanup of earlier stores and a directory scan coincided with the rise. The coordinator peaked at 0.656 GiB RSS and the simultaneous process tree at 6.343 GiB. No OOM kill occurred. Input checksums and the source tree were unchanged. The run stayed stopped. There was no judgment, image verdict, refusal list or order comparison.
+
+### Preparation
+
+- hand edits: 2 (Slip gap: rename of an enumeration). `CallingConv_clang` changed 112 places in 47 files and `SyncScope_clang` changed 34 places in one. A single-reader probe returned `refusal subject_unsupported: clang::CallingConv` and six unsupported reference roles, with zero edits.
+- tool defect sidestepped: 2 renames written from Slip's candidate patch; 1 reader of 45 (`lib/CodeGen/CodeGenAction.cpp`) not accepted by the rename's judge (indeterminate), all spelling obligations passed. [Both rename reports](turn-7/rename-refusal.md) cover the same findings. The patches extended TargetOptions at 43 places in 12 files and Module at 127 places in 16 files. In the move's source survey CodeGenAction.cpp parsed with zero errors and 39 warnings.
+- Two uses in `CommentToXML.cpp` needed the inherited `format_clang` spelling. GCC 13 built 36 objects covering all 72 touched files before the move. No link or test was attempted.
