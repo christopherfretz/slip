@@ -1,7 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): which qualifiers after `.` or `->` get a proposal from what
 //! the template's definition finds, what the proposal is good for, and where it is wrong.
 use super::emitted_ends::refused as refused_after_a_compile;
-use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, rejected, run, stale};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, rejected, run, stale};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::refused_an_image;
 use super::*;
@@ -164,12 +164,12 @@ fn macro_programs(
     ]
 }
 
-/// Runs the programs in the three modes. The one outside a template moves as a whole.
+/// Runs the programs in both modes. The one outside a template moves as a whole.
 fn macro_loss(what: &str, base: &str, programs: &[(&str, String)]) {
     let standards = if base == "legacy::B" { &["c++20", "c++23"][..] } else { &["c++23"] };
     for (carrier, source) in programs {
         for standard in standards {
-            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("macro-{what}-{carrier}-{mode}-{standard}");
                 let (patch, report, summary) = run(&tag, standard, options, source, "");
                 let stop = get_str(&summary, "stop_reason");
@@ -178,31 +178,24 @@ fn macro_loss(what: &str, base: &str, programs: &[(&str, String)]) {
                     wp343_verified(&tag, &report, &patch);
                     continue;
                 }
-                match mode {
-                    "engine" => {
-                        let rows = rejected(&tag, &summary, &patch);
-                        assert!(
-                            rows.iter().any(|(_, said)| said.contains("'legacy'")),
-                            "{tag}: {rows:?}"
-                        );
-                    }
-                    "ladders" => {
-                        // The name stays, and a using-declaration in `legacy` serves it.
-                        assert_eq!(stop, Some("refusal_free"), "{tag}");
-                        assert_eq!(stale(&report), [base; 2], "{tag}: {report:?}");
-                        let found = get_field(&report, "findings").unwrap();
-                        assert_eq!(get_u64(found, "total"), Some(0), "{tag}: {report:?}");
-                        let gone = |line: &str| line.starts_with('-') && line.contains("m()");
-                        let kept = patch.lines().filter(|line| gone(line));
-                        assert!(
-                            kept.clone().all(|line| line.contains("int m()")),
-                            "{tag}: the use stays as written: {patch}"
-                        );
-                    }
-                    _ => {
-                        assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
-                        assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}");
-                    }
+                if mode == "engine" {
+                    let rows = rejected(&tag, &summary, &patch);
+                    assert!(
+                        rows.iter().any(|(_, said)| said.contains("'legacy'")),
+                        "{tag}: {rows:?}"
+                    );
+                } else {
+                    // The name stays, and a using-declaration in `legacy` serves it.
+                    assert_eq!(stop, Some("refusal_free"), "{tag}");
+                    assert_eq!(stale(&report), [base; 2], "{tag}: {report:?}");
+                    let found = get_field(&report, "findings").unwrap();
+                    assert_eq!(get_u64(found, "total"), Some(0), "{tag}: {report:?}");
+                    let gone = |line: &str| line.starts_with('-') && line.contains("m()");
+                    let kept = patch.lines().filter(|line| gone(line));
+                    assert!(
+                        kept.clone().all(|line| line.contains("int m()")),
+                        "{tag}: the use stays as written: {patch}"
+                    );
                 }
             }
         }
@@ -216,10 +209,10 @@ const NESTED: &str =
 /// Known loss (Kiln WP-5523). A known base behind a dependent object, named in a macro
 /// ARGUMENT. The proposal is made for names written in the file only, so the name keeps
 /// `legacy::`: the engine keeps the file, the ladders publish the image with the name as
-/// written and `slip verify` does not confirm it, and the ordinary mode keeps the file.
+/// written and `slip verify` does not confirm it.
 /// WP-737 is to offer the spelling at a macro site too.
 ///
-/// Kiln `93c1f65b6` moved each program in all three modes (4 before and after,
+/// Kiln `93c1f65b6` moved each program in both modes (4 before and after,
 /// `verified`). Right twin: the class outside a template.
 #[test]
 fn wp630_known_loss_a_known_base_in_a_macro_argument_keeps_its_name() {
@@ -345,22 +338,20 @@ fn wp630_a_known_base_behind_a_written_using_directive_gets_no_proposal() {
     }
 }
 
-/// Only a run that judges images makes the proposal. Rounds of the judge without
-/// `--site-ladders` and a run without any judge end as if there were no such record:
-/// the name is refused, and nothing is written.
+/// The class is outside the namespace that moves, and the name reaches it through a
+/// using-directive there. The one pass names it from outside, and the image is right.
 #[test]
-fn wp630_without_the_site_ladders_no_proposal_is_made() {
+fn wp630_a_known_base_that_only_a_using_directive_reaches_is_named_from_outside() {
     let declared = "namespace Z {\nnamespace In {\nstruct Base { int m() { return 4; } };\n}\n}\n\
                     namespace legacy {\nusing namespace Z;\nint k() { return 0; }\n}\n";
     let source = behind_this(declared, "Z::In::Base", "legacy::In::Base");
     for standard in ["c++20", "c++23"] {
-        for (mode, options) in [("rounds", &["--judge-rounds", "10"][..]), ("ordinary", &[])] {
-            let tag = format!("no-ladders-{mode}-{standard}");
-            let (patch, _, summary) = run(&tag, standard, options, &source, "");
-            let stop = get_str(&summary, "stop_reason");
-            assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
-            assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}: {summary:?}");
-        }
+        let tag = format!("outside-known-base-{standard}");
+        let (patch, report, summary) = run(&tag, standard, &[], &source, "");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+        wp343_verified(&tag, &report, &patch);
+        let named = "+int g() { return this->Z::In::Base::m(); }";
+        assert!(patch.contains(named), "{tag}: {patch}");
     }
 }
 

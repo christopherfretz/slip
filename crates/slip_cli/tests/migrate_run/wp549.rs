@@ -372,11 +372,10 @@ static int a() { return CHK(legacy::f() == 3); }
     let [main, second, both] = ["first", "second", "both"].map(reader);
     for (tag, header) in [("text", text), ("name", name)] {
         for standard in ["c++17", "c++20", "c++23"] {
-            for mode in ["", "--site-ladders", "--judged-control"] {
+            for mode in ["--site-ladders", "--judged-control"] {
                 let root = test_root(&format!("wp549-separate-{tag}-{standard}{mode}"));
                 let declared = root.join("declared");
-                let mut options = vec!["--declared", declared.to_str().unwrap()];
-                options.extend(Some(mode).filter(|mode| !mode.is_empty()));
+                let options = ["--declared", declared.to_str().unwrap(), mode];
                 let extra = [("def.h", header), ("second.cpp", &second), ("both.cpp", &both)];
                 let summary = run_with_standard(&root, "12", &main, "", &extra, &options, standard);
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));

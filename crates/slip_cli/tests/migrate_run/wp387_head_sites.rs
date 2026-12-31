@@ -2,9 +2,10 @@
 //! macro-viability §3.1, §3.4): `slip migrate run` respells a qualifier
 //! written in a replacement list whose anchor is pasted or an argument, the
 //! overlay carries the site's head obligation, and `slip verify --overlay`
-//! holds every member. A family whose landings need two heads is pinned
-//! (`family_split`) and lands on one side in the next round.
+//! holds every member. No image is written for a family whose landings need two
+//! heads (`family_split`).
 use super::*;
+use wp276_reader_veto::refused_under;
 
 /// `slip migrate run` (`legacy` to `acme`) over `files` (the first the one
 /// translation unit), then `slip verify --overlay` over its overlay:
@@ -36,6 +37,7 @@ fn run_and_verify(
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    args.extend(one_pass(&[]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
@@ -160,20 +162,13 @@ namespace legacy { inline int other() { return 0; } }
 int main() { return GET(A) + GET(B) + legacy::other() == 3 ? 0 : 1; }
 ";
 
-/// p6a: `get_A` pinned, `get_B` would move. The head's landings need two
-/// heads (`family_split`); the refusal pins `get_B`, and the next round
-/// lands the family together in `legacy` (the `TOGETHER` line): the
-/// qualifier is kept, the run is refusal-free and verified.
+/// p6a: `get_A` stays by policy and `get_B` moves, but one written head serves both
+/// pasted names (`family_split`): wherever it points, one of the calls finds nothing.
 #[test]
-fn wp387_p6a_family_split_pins_and_lands_together() {
-    let (summary, posts, overlay, report) =
-        run_and_verify("wp387_p6a", &[("m.cpp", P6A)], "stay legacy::X86::get_A\n");
-    assert!(posts[0].contains("#define GET(N) legacy::X86::get_##N()"), "{}", posts[0]);
-    assert!(posts[0].contains("acme::other()"), "{}", posts[0]);
-    assert!(overlay.heads.is_empty());
-    let rounds = get_field(&summary, "rounds").and_then(Value::as_array).map_or(0, <[_]>::len);
-    assert!(rounds >= 2, "{summary:?}");
-    assert_verified("wp387_p6a", &overlay, &report, &posts);
+fn wp387_p6a_family_split_is_refused() {
+    let causes =
+        refused_under("wp387_p6a", &[("m.cpp", P6A)], &["m.cpp"], "stay legacy::X86::get_A\n");
+    assert_eq!(causes, ["sema_no_member m.cpp:4"]);
 }
 
 /// C2 with a template anchor (the shape of `wp334`'s macro before it was
@@ -194,8 +189,7 @@ fn wp387_c2_template_anchor_head_verified() {
 }
 
 /// H1 (a) on WP-378's registry shape: `RC::node` and `Registry<RC::type>`
-/// are no longer class X by their tails; the run pins `legacy::Registry`
-/// alone, completes, and its image verifies.
+/// are no longer class X by their tails; everything moves, and the image verifies.
 #[test]
 fn wp387_h1a_registry_lands_verified() {
     use super::wp378_namespace_pin::{WP378_REGISTRY, WP378_REGISTRY_USER};
@@ -227,44 +221,22 @@ fn wp387_raised_keep_landing_has_a_member() {
 /// Review round 1, F1 (`spec/landed/migrate/WP-387.md` §3, H3): a relative
 /// head expanded in two scopes whose `X86` are different namespaces. Both
 /// anchors stay (policy), `a::user` moves and `b::user` stays: the rooted
-/// heads differ by the landings' holders, so no anchor moves. The
-/// `family_split` pins the moving holder `legacy::a::user()`; the next round
-/// keeps the head as written, the mover beside it (`other`) moves, and the
-/// run is refusal-free and verified.
+/// heads differ by the landings' holders, so no one text of the head is right in
+/// both. Kept, it names nothing in the moved `acme::a`.
 #[test]
-fn wp387_family_split_without_a_moving_anchor_lands() {
+fn wp387_family_split_by_the_holders_is_refused() {
     let src = "namespace legacy {\nnamespace a { namespace X86 { inline int get_A() { return 1; } } }\nnamespace b { namespace X86 { inline int get_A() { return 2; } } }\n#define GET(N) X86::get_##N()\nnamespace a { inline int user() { return GET(A); } }\nnamespace b { inline int user() { return GET(A); } }\ninline int other() { return 0; }\n}\nint main() { return legacy::a::user() + legacy::b::user() + legacy::other() - 3; }\n";
     let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
-    let (summary, posts, overlay, report) =
-        run_and_verify("wp387_split_no_mover", &[("m.cpp", src)], policy);
-    assert!(posts[0].contains("#define GET(N) X86::get_##N()\n"), "{}", posts[0]);
-    assert!(posts[0].contains("acme::other()"), "{}", posts[0]);
-    assert!(overlay.heads.is_empty(), "{:?}", overlay.heads);
-    let rounds = get_field(&summary, "rounds").and_then(Value::as_array).map_or(0, <[_]>::len);
-    assert!(rounds >= 2, "{summary:?}");
-    assert_verified("wp387_split_no_mover", &overlay, &report, &posts);
+    let causes = refused_under("wp387_split_no_mover", &[("m.cpp", src)], &["m.cpp"], policy);
+    assert_eq!(causes, ["sema_undeclared_var_use m.cpp:4"]);
 }
 
-/// The `S6` pins a round's stay set took (`stay-explain.<round>`), by name.
-fn s6_pins(store: &Path, round: usize) -> Vec<String> {
-    let stays = fs::read_to_string(store.join(format!("stay-explain.{round}"))).unwrap();
-    stays
-        .lines()
-        .filter_map(|row| row.strip_prefix("S6\tpin\t"))
-        .map(|row| row.split('\t').next().unwrap().to_owned())
-        .collect()
-}
-
-/// Review round 2, F5: a refusal that pins a pair's subjects (the relative
-/// target `sys` of `using namespace sys;`, written from the root behind the
-/// inline `legacy::v1`: `inline_view`, which pins the pair's subject
-/// `legacy::sys::moving_sys()`) beside F1's holder-only `family_split` in the
-/// same unit. The split is an independent cure (its holder `legacy::a::user()`
-/// is a mover), so the pair's pins wait a round: the first round pins the
-/// holder only, and the second the pair's subject. Without the holders in
-/// the curing check, the first round would pin both.
+/// Review round 2, F5: a relative target `sys` of `using namespace sys;`, written
+/// behind the inline `legacy::v1` (`inline_view`), beside F1's `family_split` in the
+/// same unit. Neither hides the other: the run names the directive, the head and the
+/// name that needs the directive.
 #[test]
-fn wp387_family_split_holder_defers_a_pair_refusal() {
+fn wp387_family_split_and_a_refused_pair_are_both_named() {
     const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\ninline namespace v1 {\n\
         namespace sys {\nint stays_sys();\n}\n}\n}\n";
     const OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
@@ -278,49 +250,15 @@ fn wp387_family_split_holder_defers_a_pair_refusal() {
         namespace a { inline int user() { return GET(A); } }\n\
         namespace b { inline int user() { return GET(A); } }\n}\n\
         int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys() + legacy::a::user() + legacy::b::user(); }\n";
-    let root = test_root("wp387_split_defers_pair");
-    let src = root.join("src");
-    fs::create_dir_all(src.join("dep")).unwrap();
-    for (rel, text) in [("dep/keep.h", DEP), ("own.h", OWN), ("a.cpp", A)] {
-        fs::write(src.join(rel), text).unwrap();
-    }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-    let policy = root.join("policy");
-    fs::write(
-        &policy,
-        "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n",
-    )
-    .unwrap();
-    let store = root.join("store");
-    let summary = root.join("summary.json");
-    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    for (flag, path) in [
-        ("--policy", &policy),
-        ("--db", &cdb),
-        ("--owned", &src),
-        ("--readonly", &src.join("dep")),
-        ("--store", &store),
-        ("--vfs", &root.join("vfs.json")),
-        ("--summary", &summary),
-    ] {
-        args.extend([OsString::from(flag), path.into()]);
-    }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{out}\n{err}");
-    let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
-    let rounds = get_field(&summary, "rounds").and_then(Value::as_array).unwrap();
-    assert!(rounds.len() >= 3, "{summary:?}");
-    let sites = |round: usize, reason: &str| {
-        get_field(&rounds[round], "sites_by_reason").and_then(|s| get_u64(s, reason))
-    };
-    // Round 1: the split refuses and pins its holder; the pair's refusal waits.
-    assert_eq!(sites(0, "macro_body"), Some(1), "{summary:?}");
-    assert_eq!(sites(0, "inline_view"), None, "{summary:?}");
-    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1), "{summary:?}");
-    assert_eq!(s6_pins(&store, 2), ["legacy::a::user()"]);
-    // Round 2: the holder stays, and the pair's refusal pins its subject.
-    assert_eq!(sites(1, "macro_body"), None, "{summary:?}");
-    assert_eq!(sites(1, "inline_view"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(1), "{summary:?}");
-    assert_eq!(s6_pins(&store, 3), ["legacy::a::user()", "legacy::sys::moving_sys()"]);
+    let files = [("dep/keep.h", DEP), ("own.h", OWN), ("a.cpp", A)];
+    let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
+    let causes = refused_under("wp387_split_beside_pair", &files, &["a.cpp"], policy);
+    assert_eq!(
+        causes,
+        [
+            "sema_ambiguous_reference a.cpp:3",
+            "sema_undeclared_var_use a.cpp:12",
+            "sema_undeclared_var_use a.cpp:8",
+        ]
+    );
 }

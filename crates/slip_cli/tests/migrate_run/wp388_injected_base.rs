@@ -9,18 +9,14 @@
 //! read as a namespace find, the name was respelled into the target
 //! namespace, where the template is not.
 use super::*;
+use wp276_reader_veto::{Published, published_under};
 
 /// Runs `slip migrate run` (`legacy` to `acme`) over one file and checks that
 /// the plan is refusal free and edits `value.cpp`, that the image compiles,
 /// and that it holds every `kept` text.
 fn injected_case(name: &str, source: &str, policy: &str, kept: &[&str]) {
-    let root = test_root(name);
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    let file = src.join("value.cpp");
-    fs::write(&file, source).unwrap();
-    let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), None);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let Published { root, summary, .. } =
+        published_under(name, &[("value.cpp", source)], &["value.cpp"], policy);
     let mapped = unit(&summary, "/value.cpp");
     assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
     assert!(strs(mapped, "refusal_reasons").is_empty(), "{summary:?}");
@@ -28,18 +24,6 @@ fn injected_case(name: &str, source: &str, policy: &str, kept: &[&str]) {
     for text in kept {
         assert_image_contains(&vfs, "value.cpp", text);
     }
-    let post = oracle::oracle()
-        .compile()
-        .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
-        .arg(&vfs)
-        .arg(&file)
-        .output()
-        .unwrap();
-    assert!(
-        post.status.success(),
-        "the migrated image must compile: {}",
-        String::from_utf8_lossy(&post.stderr)
-    );
 }
 
 /// The shape of `llvm/Support/BinaryStreamRef.h` and `TypeSize.h`: the base
