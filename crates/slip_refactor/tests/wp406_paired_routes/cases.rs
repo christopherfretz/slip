@@ -369,9 +369,7 @@ int main() { return k() - 1; }
     let tag = "wp406_c_linkage_after_retarget";
     let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), "");
     let literal = "legacy::literals::operator\"\"_m(unsigned long long)";
-    for stays in [literal, "legacy::M", "legacy::c_var"] {
-        assert!(!done.stays(stays), "{tag}: {}", done.summary());
-    }
+    assert!(!done.stays(literal) && !done.stays("legacy::M"), "{tag}: {}", done.summary());
     let e = engine(&done);
     assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{}", e.refusals, done.summary());
     assert_eq!(e.pin_none, 0, "{tag}: {}", done.summary());
@@ -381,6 +379,7 @@ int main() { return k() - 1; }
     assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{image}");
     assert!(image.contains("\nextern \"C\" { int c_var = 1; }\n"), "{tag}:\n{image}");
     assert!(!image.contains("::c_var = 1"), "{tag}:\n{image}");
+    assert!(!image.contains("namespace legacy"), "{tag}:\n{image}");
     if verify_target() {
         assert_eq!(e.verified, Some(true), "{tag}:\n{image}");
     }
