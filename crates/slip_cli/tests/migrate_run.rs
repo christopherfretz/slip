@@ -597,6 +597,7 @@ fn migrate_run_with_two_rejected_units_of_six_publishes_nothing() {
         causes,
         [
             "Changed verify_rejected_tu.cpp:2",
+            "digest_different verify_rejected_tu.cpp:2",
             "parse_expected_semi_toplevel dep/clang-rejected-impl.h:1"
         ]
     );

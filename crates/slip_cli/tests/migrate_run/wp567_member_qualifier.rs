@@ -489,21 +489,31 @@ fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
             "dependent-call",
             PART_CALL,
             &no_aliases[..],
-            ["Changed a.cpp:7", "DerivedChanged a.cpp:7"],
-            ["Changed a.cpp:5", "DerivedChanged a.cpp:5"],
+            &[
+                "Changed a.cpp:7",
+                "DerivedChanged a.cpp:7",
+                "DerivedChanged a.cpp:7",
+                "digest_different a.cpp:7",
+            ][..],
+            &[
+                "Changed a.cpp:5",
+                "DerivedChanged a.cpp:5",
+                "DerivedChanged a.cpp:5",
+                "digest_different a.cpp:5",
+            ][..],
         ),
         (
             "using",
             "namespace app { using legacy::h; }\nint main() { return app::h(1) * 10 + app::h(1.0); }",
             ladders,
-            ["Changed a.cpp:8", "Removed a.cpp:7"],
-            ["Changed a.cpp:6", "Removed a.cpp:5"],
+            &["Changed a.cpp:8", "Removed a.cpp:7", "Removed a.cpp:7", "digest_different a.cpp:8"],
+            &["Changed a.cpp:6", "Removed a.cpp:5", "Removed a.cpp:5", "digest_different a.cpp:6"],
         ),
     ] {
         let (by_policy, by_header) = (part_by_policy(uses), part_by_header(uses));
         for (part, dep, body, options, causes) in [
-            ("policy", DEP, &by_policy, &policy[..], &by_policy_causes),
-            ("read-only", &header, &by_header, &[], &by_header_causes),
+            ("policy", DEP, &by_policy, &policy[..], by_policy_causes),
+            ("read-only", &header, &by_header, &[], by_header_causes),
         ] {
             let tag = format!("part-{form}-{part}");
             conflicts_beside(dep, &tag, body, 12, options, causes);
@@ -734,7 +744,14 @@ fn wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file() {
     assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{:?}", end.report);
     assert_eq!(end.stale(), ["legacy::h"], "{:?}", end.report);
 
-    conflicts_beside(dep, "limit-argument", &body, 8, &[], &["denotes_other a.cpp:7"]);
+    conflicts_beside(
+        dep,
+        "limit-argument",
+        &body,
+        8,
+        &[],
+        &["denotes_other a.cpp:7", "digest_different a.cpp:7"],
+    );
 }
 
 /// A KNOWN LIMIT, not a wanted result: a move lost against the behaviour before

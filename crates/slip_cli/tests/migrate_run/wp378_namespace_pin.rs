@@ -95,7 +95,10 @@ fn wp389_read_only_argument_that_would_name_another_type_is_refused() {
     let files = [("dep/grt.h", GRT), ("own.h", own), ("a.cpp", a)];
     let causes = refused_under("wp378-byname", &files, &["a.cpp"], "stay legacy::in::GR\n");
     let derived = "DerivedChanged own.h:3";
-    assert_eq!(causes, ["Added own.h:3", "Changed own.h:3", derived, derived]);
+    assert_eq!(
+        causes,
+        ["Added own.h:3", "Changed own.h:3", derived, derived, "digest_different own.h:3"]
+    );
 }
 
 /// WP-389's rule reaches every instance with no text

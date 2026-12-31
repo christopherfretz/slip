@@ -512,9 +512,14 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
     let own =
         "namespace acme { template <class T> T move(T &t) { T r = t; r.n += 40; return r; } }\n";
     let grown = format!("namespace acme {{ {NESTED} }}\n");
-    let finds: &[_] = &["denotes_other opt.h:7"];
+    let finds: &[_] = &["denotes_other opt.h:7", "digest_different dep/std.h:5"];
     // The directive names another `std` too.
-    let both = &["Added opt.h:3", "Removed opt.h:3", "denotes_other opt.h:7"];
+    let both = &[
+        "Added opt.h:3",
+        "Removed opt.h:3",
+        "denotes_other opt.h:7",
+        "digest_different dep/std.h:5",
+    ];
     for (name, other, causes) in [("respelled-own", own, finds), ("respelled-std", &grown, both)] {
         let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
         let program = unplanned_reader_uses_it(name, ("dep/other.h", other), class, true);
@@ -632,10 +637,11 @@ fn with_a_destination_name(mut program: Program, name: &'static str) -> Program 
 /// `--back-out` kept as well and no list proposes, the run publishes.
 fn finds_a_better_twist(mut program: Program) -> Program {
     let call = "denotes_other opt.h:7";
+    let digest = "digest_different opt.h:3";
     let class = "stay legacy::only(char)\nstay legacy::Opt\n";
     for std in STANDARDS {
-        lists(&program, std, "", &[ONLY.0[0], call], class);
-        lists(&program, std, class, &[call], "");
+        lists(&program, std, "", &[ONLY.0[0], call, digest], class);
+        lists(&program, std, class, &[call, digest], "");
     }
     let stays = "stay legacy::only(char)\nstay legacy::Opt\nstay legacy::detail::twist\n";
     program.list = (&[], stays);
@@ -649,7 +655,15 @@ fn never_finds_the_other(program: &Program) {
     for std in STANDARDS {
         assert_eq!(value(&by_hand(program, std, |_, text| text.to_owned()), "hand", std), 7);
         assert_eq!(value(&by_hand(program, std, class_moves), "hand", std), 93, "{std}");
-        refused(program, std, &["DerivedChanged dep/std.h:5", "denotes_other opt.h:7"]);
+        refused(
+            program,
+            std,
+            &[
+                "DerivedChanged dep/std.h:5",
+                "denotes_other opt.h:7",
+                "digest_different dep/std.h:5",
+            ],
+        );
         let (_root, summary, patch) = migrate(program, RUNS[1], std);
         let tag = format!("{} {std}", program.name);
         let stop = get_str(&summary, "stop_reason");
@@ -967,10 +981,15 @@ fn wp798_a_reader_that_an_edit_reaches_still_refuses_what_it_finds() {
     let better = "inline S take(S &s) { return S{s.n + 40}; }";
     let hides = "template <class T> T take(T &t) { return T{t.n + 40}; }";
     let nominated = TAKE.replace("acme", "ext") + "namespace acme { using namespace ext; }\n";
-    let overload: &[_] = &["Changed opt.h:7", "DerivedChanged opt.h:7"];
+    let overload: &[_] = &["Changed opt.h:7", "DerivedChanged opt.h:7", "digest_different opt.h:7"];
     for (name, own, take, causes) in [
         ("overload", better, TAKE, overload),
-        ("hides", hides, nominated.as_str(), &["denotes_other opt.h:7"]),
+        (
+            "hides",
+            hides,
+            nominated.as_str(),
+            &["denotes_other opt.h:7", "digest_different opt.h:7"],
+        ),
     ] {
         let program = unedited_reader_shares_it(name, own, take, true);
         for std in STANDARDS {
