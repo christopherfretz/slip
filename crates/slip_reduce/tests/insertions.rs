@@ -1331,7 +1331,7 @@ fn wp463_refusal_ladders_and_disagreement_do_not_refuse_the_set() {
             } else {
                 0
             };
-            p.add_shard(&Shard::from_bytes(raw).unwrap(), rank).unwrap();
+            p.add_shard(&Shard::from_bytes(raw).unwrap(), rank);
         }
         let ladders = p.reduce(|_, reasons| Base { rank: u32::MAX, start: !reasons.is_empty() });
         let expected =

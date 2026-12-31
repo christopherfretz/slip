@@ -4834,6 +4834,18 @@ pub(crate) mod arg_shape {
     }
 }
 
+/// `kiln_ast::templates::SkippedCheck`.
+pub(crate) mod skipped_check {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("at", Decision::Out),
+        ("ty", Decision::Out),
+        ("request", Decision::Out),
+        ("referrers", Decision::Out),
+    ];
+}
+
 /// `kiln_ast::templates::PatternMemInits`.
 pub(crate) mod pattern_mem_inits {
     use super::Decision;
@@ -4932,6 +4944,8 @@ pub(crate) mod template_tables {
         ("spec_written_args", Decision::Unsupported),
         ("explicit_member_insts", Decision::Out),
         ("end_of_tu_defs", Decision::Demand),
+        ("skipped_checks", Decision::Out),
+        ("skipped_by_referrer", Decision::Out),
         ("ref_var_insts", Decision::Demand),
         ("moved_class_insts", Decision::Out),
         ("written_args", Decision::Out),
@@ -6842,11 +6856,12 @@ pin!(kiln::ast::templates::SpecInfo, 0x021c_7c69_1934_e174);
 pin!(kiln::ast::templates::MemberSpecInfo, 0xe6ba_b22f_4382_cad6);
 pin!(kiln::ast::templates::PartialSpecInfo, 0xf107_5f5e_5ee5_490e);
 pin!(kiln::ast::templates::ArgShape, 0x9d9b_6136_1125_98d2);
+pin!(kiln::ast::templates::SkippedCheck, 0xabee_ed05_3317_c502);
 pin!(kiln::ast::templates::PatternMemInits, 0x9109_4dbc_66d4_1ea1);
 pin!(kiln::ast::templates::PatternMemInit, 0x1b61_211b_67b0_801a);
 pin!(kiln::ast::templates::PatternMemInitId, 0xbd56_399c_f331_030a);
 pin!(kiln::ast::templates::PatternMemInitArgs, 0x11bb_4c01_2680_8138);
-pin!(kiln::ast::templates::TemplateTables, 0x9865_58ff_93d7_ce16);
+pin!(kiln::ast::templates::TemplateTables, 0xa118_12e2_6fe9_4b69);
 pin!(kiln::ast::oper_lookup::OperLookups, 0x7b56_8e97_8da4_f6a5);
 pin!(kiln::ast::oper_lookup::OperCandidate, 0xcfff_4640_d5ab_9f00);
 pin!(kiln::ast::oper_lookup::OperSetId, 0xc73f_728a_3838_2b76);
@@ -6896,7 +6911,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x9afe_2106_560b_608a);
+pin!(kiln::ast::ast::Ast, 0x7e67_ce93_dfa2_e81f);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

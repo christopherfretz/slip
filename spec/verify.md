@@ -5207,7 +5207,7 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
   counts the `mismatch` observers whose shard has a `by_outcome` section,
   and those that the records of a fresh name decide (`decided_by`:
-  `fresh_name`; WP-948, `spec/landed/verify/WP-948.md` §4);
+  `fresh_name`; WP-948, `spec/landed/verify/WP-948.md` §4, and `WP-1066.md`);
   the member lists them in plan order with the section. They stay in
   `mismatch` and `not_verified` and count in `indeterminate_only` only
   when all their findings are indeterminate as defined above. They

@@ -2539,6 +2539,8 @@ mod block_scope_names;
 mod found_through_a_class;
 #[path = "migrate_run/judged_runs.rs"]
 mod judged_runs;
+#[path = "migrate_run/reader_threads.rs"]
+mod reader_threads;
 #[path = "migrate_run/refused_opening_reports.rs"]
 mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
@@ -2783,6 +2785,8 @@ mod wp636_rejected_readers;
 mod one_loop;
 #[path = "migrate_run/one_pass.rs"]
 mod one_pass;
+#[path = "migrate_run/one_pass_lists.rs"]
+mod one_pass_lists;
 #[path = "migrate_run/outcome_digest.rs"]
 mod outcome_digest;
 #[path = "migrate_run/wp636_stays.rs"]
@@ -3110,3 +3114,6 @@ mod written_stays;
 
 #[path = "migrate_run/wp1054_opening_with_a_list.rs"]
 mod wp1054_opening_with_a_list;
+
+#[path = "migrate_run/wp1073_name_after_a_line_splice.rs"]
+mod wp1073_name_after_a_line_splice;

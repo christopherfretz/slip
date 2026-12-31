@@ -330,15 +330,13 @@ impl Proposals {
         self.ties.tie(&ids);
     }
 
-    /// Read a validated edits section. Silent keeps do not accumulate in
+    /// Read the edits section of a decoded shard, which decoding has validated. Silent keeps do not accumulate in
     /// the table. The judge reads unchanged input independently. The pass
     /// can add further alternatives from its own records via `add`.
-    pub fn add_shard(&mut self, shard: &slip_model::Shard, rank: u32) -> Result<(), String> {
-        shard.validate()?;
+    pub fn add_shard(&mut self, shard: &slip_model::Shard, rank: u32) {
         if let Some(edits) = &shard.edits {
             self.extend(edits, rank);
         }
-        Ok(())
     }
 
     fn extend(&mut self, edits: &Edits, rank: u32) {
