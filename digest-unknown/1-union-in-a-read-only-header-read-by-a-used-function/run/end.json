@@ -1,0 +1,32 @@
+{
+ "case": "1-union-in-a-read-only-header-read-by-a-used-function",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "image: Unkeyable(UnnamedClass)",
+   "rows": 1,
+   "readers": 1
+  },
+  {
+   "reason": "source: NotCovered(anonymous union outside a class)",
+   "rows": 1,
+   "readers": 1
+  },
+  {
+   "reason": "source: Unkeyable(UnnamedClass)",
+   "rows": 1,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown u.h:2"
+ ],
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 1,
+ "after_clang": 4,
+ "after_gcc": 4
+}

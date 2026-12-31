@@ -1,0 +1,22 @@
+{
+ "case": "5-signature-return-outside",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "source: RefersToUnkeyable(Local)",
+   "rows": 2,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown m.cpp:3"
+ ],
+ "before_clang": 7,
+ "before_gcc": 7,
+ "published": false,
+ "images": 1,
+ "after_clang": 7,
+ "after_gcc": 7
+}

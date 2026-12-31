@@ -1,0 +1,22 @@
+{
+ "case": "1-union-in-the-moved-root",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "image: UnitHasErrors",
+   "rows": 0,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "sema_undeclared_var_use m.cpp:2"
+ ],
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 1,
+ "after_clang": "no program: src/m.cpp:2:14: error: use of undeclared identifier 'legacy'",
+ "after_gcc": "no program: src/m.cpp:2:14: error: \u2018legacy\u2019 has not been declared"
+}

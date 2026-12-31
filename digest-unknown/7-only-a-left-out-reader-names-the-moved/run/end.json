@@ -1,0 +1,14 @@
+{
+ "case": "7-only-a-left-out-reader-names-the-moved",
+ "exit": 1,
+ "stop": "incomplete_verification",
+ "unknown": null,
+ "refusals": null,
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 0,
+ "image_from": "7-only-a-reader-names-the-moved-every-unit",
+ "after_clang": "no program: b.cpp:(.text+0x10): undefined reference to `legacy::f()'",
+ "after_gcc": "no program: b.cpp:(.text+0x5): undefined reference to `legacy::f()'"
+}

@@ -1,0 +1,13 @@
+{
+ "case": "6-header-units-minimal-without-the-module",
+ "exit": 0,
+ "stop": "refusal_free",
+ "unknown": [],
+ "refusals": [],
+ "before_clang": 2,
+ "before_gcc": 2,
+ "published": true,
+ "images": 1,
+ "after_clang": 2,
+ "after_gcc": 2
+}

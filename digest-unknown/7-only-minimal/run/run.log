@@ -1,0 +1,31 @@
+23:58:13 slip 0.0.0 (kiln 1.4.0+60cbf58e9), -j 1, closed world, 2 database entries, started 2026-12-30 23:58:13 UTC
+23:58:13 slip: [steps file] start
+23:58:13 slip: [steps file] done: 0 lines, 0.0 s, top process 28 MiB
+23:58:13 slip: [store] start
+23:58:13 slip: [store] done: 0.0 s, top process 28 MiB
+23:58:13 slip: [database] start
+23:58:13 slip: [database] done: 2 entries, 0.0 s, top process 32 MiB
+23:58:13 slip: [compilers] start: 1 commands
+23:58:13 slip: [compilers] done: 1 commands, 0.4 s, top process 36 MiB
+23:58:13 slip: [survey] start: 1 units
+23:58:13 slip: [survey] 0 of the stored shards are of this survey
+23:58:13 slip: [survey] map <work>/src/a.cpp: 0.0 s, cpu 0.0 s, peak 64 MiB, ok
+23:58:13 slip: [survey] done: 1 units, 0.0 s, top process 38 MiB
+23:58:13 slip: [survey, read] start: 1 readers
+23:58:13 slip: [survey, read] 1 owned files, --owned paths: 1
+23:58:13 slip: [survey, read] done: 1 readers, 0.0 s, top process 43 MiB
+23:58:13 slip: [fold 1] start: 1 readers
+23:58:13 slip: [fold 1] 1 movers, 0 stayers, 0 plan gaps, 1 fixed-point steps
+23:58:13 slip: [fold 1] done: 1 readers, 0.0 s, top process 47 MiB
+23:58:13 slip: [plan 1] start: 1 units
+23:58:13 slip: [plan 1] map <work>/src/a.cpp: 0.0 s, cpu 0.0 s, peak 73 MiB, ok
+23:58:13 slip: [plan 1] done: 1 units, 0.0 s, top process 47 MiB
+23:58:13 slip: [plan 1, read] start: 1 readers
+23:58:13 slip: [plan 1, read] 1 offers
+23:58:13 slip: [plan 1, read] done: 1 readers, 0.0 s, top process 52 MiB
+23:58:13 slip: [reduce 1] start: 1 readers
+23:58:13 slip: [reduce 1] done: 1 readers, 0.0 s, top process 57 MiB
+23:58:13 slip: [publication] start
+23:58:13 slip: [publication] exit 1: nothing is published: incomplete_verification, 0 plan gaps
+23:58:13 slip: [publication] done: 0 files, 0.0 s, top process 57 MiB
+23:58:13 slip: end of the run: exit 1, 0.5 s

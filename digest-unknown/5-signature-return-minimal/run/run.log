@@ -1,0 +1,49 @@
+23:58:10 slip 0.0.0 (kiln 1.4.0+60cbf58e9), -j 1, closed world, 1 database entries, started 2026-12-30 23:58:10 UTC
+23:58:10 slip: [steps file] start
+23:58:10 slip: [steps file] done: 0 lines, 0.0 s, top process 28 MiB
+23:58:10 slip: [store] start
+23:58:10 slip: [store] done: 0.0 s, top process 28 MiB
+23:58:10 slip: [database] start
+23:58:10 slip: [database] done: 1 entries, 0.0 s, top process 32 MiB
+23:58:10 slip: [compilers] start: 1 commands
+23:58:10 slip: [compilers] done: 1 commands, 0.5 s, top process 35 MiB
+23:58:10 slip: [survey] start: 1 units
+23:58:10 slip: [survey] 0 of the stored shards are of this survey
+23:58:10 slip: [survey] map <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 65 MiB, ok
+23:58:10 slip: [survey] done: 1 units, 0.0 s, top process 37 MiB
+23:58:10 slip: [survey, read] start: 1 readers
+23:58:10 slip: [survey, read] 1 owned files, --owned paths: 1
+23:58:10 slip: [survey, read] done: 1 readers, 0.0 s, top process 43 MiB
+23:58:10 slip: [fold 1] start: 1 readers
+23:58:10 slip: [fold 1] 1 movers, 0 stayers, 0 plan gaps, 1 fixed-point steps
+23:58:10 slip: [fold 1] done: 1 readers, 0.0 s, top process 46 MiB
+23:58:10 slip: [plan 1] start: 1 units
+23:58:10 slip: [plan 1] map <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 74 MiB, ok
+23:58:10 slip: [plan 1] done: 1 units, 0.0 s, top process 47 MiB
+23:58:10 slip: [plan 1, read] start: 1 readers
+23:58:10 slip: [plan 1, read] 1 offers
+23:58:10 slip: [plan 1, read] done: 1 readers, 0.0 s, top process 52 MiB
+23:58:10 slip: [reduce 1] start: 1 readers
+23:58:10 slip: [reduce 1] done: 1 readers, 0.0 s, top process 54 MiB
+23:58:10 slip: [plain map] start: 1 units
+23:58:10 slip: [plain map] map <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 59 MiB, ok
+23:58:10 slip: [plain map] done: 1 units, 0.0 s, top process 54 MiB
+23:58:10 slip: [plain map, read 1] start: 1 readers
+23:58:10 slip: [plain map, read 1] done: 1 readers, 0.0 s, top process 55 MiB
+23:58:10 slip: [image 1] start: 2 edits
+23:58:10 slip: [image 1] 0 units stay in it
+23:58:10 slip: [image 1] done: 2 edits, 0.0 s, top process 56 MiB
+23:58:10 slip: [judgment 1] start: 1 readers
+23:58:10 slip: [judgment 1] 1 files in the image, 1 movers, 0 sites
+23:58:11 slip: [judgment 1] verify <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 68 MiB, ok
+23:58:11 slip: [judgment 1] done: 1 readers, 0.0 s, top process 57 MiB
+23:58:11 slip: [judgment 1, read] start: 1 readers
+23:58:11 slip: [judgment 1, read] done: 1 readers, 0.0 s, top process 58 MiB
+23:58:11 slip: [compiled comparison 1] start: 0 readers
+23:58:11 slip: [compiled comparison 1] done: 0 readers, 0.0 s, top process 59 MiB
+23:58:11 slip: [list 1] start
+23:58:11 slip: [list 1] done: 1 items, 0.0 s, top process 61 MiB
+23:58:11 slip: [publication] start
+23:58:11 slip: [publication] exit 1: nothing is published: conflicts, 0 plan gaps
+23:58:11 slip: [publication] done: 0 files, 0.0 s, top process 61 MiB
+23:58:11 slip: end of the run: exit 1, 0.7 s

@@ -1,0 +1,48 @@
+{
+ "plan_state": "conflicts",
+ "stop_reason": "conflicts",
+ "digest_table": {
+  "accepted": {
+   "equal": 0,
+   "equal_in_core": 0,
+   "different": 0,
+   "unknown": 1
+  },
+  "undecided": {
+   "equal": 0,
+   "equal_in_core": 0,
+   "different": 0,
+   "unknown": 0
+  },
+  "refused": {
+   "equal": 0,
+   "equal_in_core": 0,
+   "different": 0,
+   "unknown": 0
+  }
+ },
+ "digest_unknown_reasons": [
+  {
+   "reason": "source: Unkeyable(Unsupported)",
+   "rows": 1,
+   "readers": 1
+  }
+ ],
+ "map_refusals": [],
+ "records_accept_digest_unknown": {
+  "readers": 1,
+  "named": [
+   {
+    "reader": "<work>/src/m.cpp",
+    "why": "the outcome digest is unknown: 1 live row(s) are not equal, first function `l()` unknown: source: Unkeyable(Unsupported)"
+   }
+  ]
+ },
+ "digest_rows_not_live_unequal": {
+  "readers": 0,
+  "different": 0,
+  "added": 0,
+  "removed": 0
+ },
+ "changed_files": []
+}

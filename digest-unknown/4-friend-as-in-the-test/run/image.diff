@@ -1,0 +1,8 @@
+--- src/a.cpp
++++ after/a.cpp
+@@ -20,4 +20,4 @@
+ int main() { return legacy::friend_kept() + legacy::holder_kept() + legacy::closure_kept() + legacy::C().v + legacy::make().v + legacy::Kept().v; }
+ // apart
+ // apart
+-namespace legacy { int unrelated() { return 0; } }
++namespace acme { int unrelated() { return 0; } }

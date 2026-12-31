@@ -1,0 +1,22 @@
+{
+ "case": "4-local-friend-of-a-class",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "source: Unkeyable(Unsupported)",
+   "rows": 1,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown m.cpp:2"
+ ],
+ "before_clang": 3,
+ "before_gcc": 3,
+ "published": false,
+ "images": 1,
+ "after_clang": 3,
+ "after_gcc": 3
+}

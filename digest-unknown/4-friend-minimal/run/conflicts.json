@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "owned": 1,
+  "proposed": 1,
+  "declared_stays": 0,
+  "readers": {
+    "total": 1,
+    "accepted": 0,
+    "not_parsed": 0,
+    "refused": 1,
+    "no_verdict": 0
+  },
+  "classes": {
+    "spelling": 0,
+    "collision/declaration": 0,
+    "collision/binding": 0,
+    "proof": 1,
+    "unattributed": 0
+  },
+  "conflict": 0,
+  "gap": 1,
+  "decided_by_records": 0,
+  "decided_by_compiler_equal_rows": 0,
+  "decided_by_compiler_differing_rows": 0,
+  "not_decided": 1,
+  "decided_by_digest": 0,
+  "decided_by_digest_over_records": 0,
+  "equal_uncertified": {
+    "rows": 0,
+    "readers": 0
+  },
+  "look_past": {
+    "plans": 0,
+    "stays": []
+  },
+  "tool_gaps": [],
+  "items": [
+    {
+      "id": "6f8d3ea25f3d50d6",
+      "class": "proof",
+      "kind": "digest_unknown",
+      "label": "gap",
+      "state": "open",
+      "order": 1,
+      "blocks": "refused",
+      "readers": {
+        "count": 1,
+        "first": [
+          "<work>/src/m.cpp"
+        ],
+        "witness": "<work>/src/m.cpp"
+      },
+      "place": {
+        "file": "<work>/src/m.cpp",
+        "line": 2,
+        "column": 5
+      },
+      "symbol": null,
+      "message": "the outcome digest is unknown: 1 live row(s) are not equal, first function `l()` unknown: source: Unkeyable(Unsupported)",
+      "entities": [],
+      "entities_omitted": 0,
+      "evidence": {
+        "id": "8321aca35cdf8dd6c9e93544e7677a32b1848d3300b94e415be749bf493a96d5",
+        "digest": [
+          {
+            "row": "function",
+            "verdict": "unknown",
+            "components": [],
+            "reason": "source: Unkeyable(Unsupported)",
+            "name": "l()",
+            "file": "<work>/src/m.cpp",
+            "offset": 26,
+            "key": "db7d39810af9207eceded63b22f6dbe4"
+          }
+        ]
+      },
+      "tried": [],
+      "resolutions": []
+    }
+  ]
+}

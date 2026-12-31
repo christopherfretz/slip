@@ -1,0 +1,13 @@
+{
+ "case": "7-only-as-in-the-test-every-unit",
+ "exit": 0,
+ "stop": "refusal_free",
+ "unknown": [],
+ "refusals": [],
+ "before_clang": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:0",
+ "before_gcc": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:0",
+ "published": true,
+ "images": 1,
+ "after_clang": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:0",
+ "after_gcc": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:0"
+}

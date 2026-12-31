@@ -1,0 +1,14 @@
+{
+ "case": "7-only-minimal",
+ "exit": 1,
+ "stop": "incomplete_verification",
+ "unknown": null,
+ "refusals": null,
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 0,
+ "image_from": "7-only-absent",
+ "after_clang": 4,
+ "after_gcc": 4
+}

@@ -1,0 +1,13 @@
+{
+ "case": "2-sibling-static-assert",
+ "exit": 0,
+ "stop": "refusal_free",
+ "unknown": [],
+ "refusals": [],
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": true,
+ "images": 1,
+ "after_clang": 4,
+ "after_gcc": 4
+}

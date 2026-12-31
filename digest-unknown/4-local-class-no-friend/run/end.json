@@ -1,0 +1,13 @@
+{
+ "case": "4-local-class-no-friend",
+ "exit": 0,
+ "stop": "refusal_free",
+ "unknown": [],
+ "refusals": [],
+ "before_clang": 3,
+ "before_gcc": 3,
+ "published": true,
+ "images": 1,
+ "after_clang": 3,
+ "after_gcc": 3
+}

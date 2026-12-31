@@ -1,0 +1,48 @@
+{
+ "plan_state": "conflicts",
+ "stop_reason": "conflicts",
+ "digest_table": {
+  "accepted": {
+   "equal": 0,
+   "equal_in_core": 0,
+   "different": 0,
+   "unknown": 0
+  },
+  "undecided": {
+   "equal": 0,
+   "equal_in_core": 0,
+   "different": 0,
+   "unknown": 1
+  },
+  "refused": {
+   "equal": 0,
+   "equal_in_core": 0,
+   "different": 0,
+   "unknown": 0
+  }
+ },
+ "digest_unknown_reasons": [
+  {
+   "reason": "source: the front end refuses the move of the plan: InvalidStay",
+   "rows": 0,
+   "readers": 1
+  }
+ ],
+ "map_refusals": [
+  {
+   "kind": "InvalidStay",
+   "count": 1
+  }
+ ],
+ "records_accept_digest_unknown": {
+  "readers": 0,
+  "named": []
+ },
+ "digest_rows_not_live_unequal": {
+  "readers": 0,
+  "different": 0,
+  "added": 0,
+  "removed": 0
+ },
+ "changed_files": []
+}

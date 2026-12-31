@@ -1,0 +1,32 @@
+{
+ "case": "5-value-argument-function-as-in-the-test",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "image: Unkeyable(Local)",
+   "rows": 1,
+   "readers": 1
+  },
+  {
+   "reason": "source: RefersToUnkeyable(Local)",
+   "rows": 1,
+   "readers": 1
+  },
+  {
+   "reason": "source: Unkeyable(Local)",
+   "rows": 1,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown m.cpp:3"
+ ],
+ "before_clang": 7,
+ "before_gcc": 7,
+ "published": false,
+ "images": 2,
+ "after_clang": 7,
+ "after_gcc": 7
+}

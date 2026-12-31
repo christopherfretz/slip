@@ -1,0 +1,7 @@
+--- src/m.cpp
++++ after/m.cpp
+@@ -1,2 +1,2 @@
+-namespace legacy { enum class E { a = 4 }; using enum E; }
+-int main() { return int(legacy::a); }
++namespace acme { enum class E { a = 4 }; using enum E; }
++int main() { return int(acme::a); }

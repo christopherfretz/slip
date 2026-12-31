@@ -1,0 +1,22 @@
+{
+ "case": "4-friend-as-in-the-test",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "source: Unkeyable(Unsupported)",
+   "rows": 2,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown a.cpp:5"
+ ],
+ "before_clang": 28,
+ "before_gcc": 28,
+ "published": false,
+ "images": 1,
+ "after_clang": 28,
+ "after_gcc": 28
+}

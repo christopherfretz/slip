@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "owned": 0,
+  "proposed": 0,
+  "declared_stays": 0,
+  "readers": {
+    "total": 1,
+    "accepted": 0,
+    "not_parsed": 0,
+    "refused": 1,
+    "no_verdict": 0
+  },
+  "classes": {
+    "spelling": 0,
+    "collision/declaration": 0,
+    "collision/binding": 0,
+    "proof": 2,
+    "unattributed": 0
+  },
+  "conflict": 0,
+  "gap": 2,
+  "decided_by_records": 0,
+  "decided_by_compiler_equal_rows": 0,
+  "decided_by_compiler_differing_rows": 0,
+  "not_decided": 1,
+  "decided_by_digest": 0,
+  "decided_by_digest_over_records": 0,
+  "equal_uncertified": {
+    "rows": 0,
+    "readers": 0
+  },
+  "look_past": {
+    "plans": 0,
+    "stays": []
+  },
+  "tool_gaps": [],
+  "items": [
+    {
+      "id": "25d98ab1389cc5b3",
+      "class": "proof",
+      "kind": "digest_unknown",
+      "label": "gap",
+      "state": "open",
+      "order": 1,
+      "blocks": "refused",
+      "readers": {
+        "count": 1,
+        "first": [
+          "<work>/src/a.cpp"
+        ],
+        "witness": "<work>/src/a.cpp"
+      },
+      "place": null,
+      "symbol": null,
+      "message": "the outcome digest is unknown: source: the front end refuses the move of the plan: InvalidStay",
+      "entities": [],
+      "entities_omitted": 0,
+      "evidence": "d09e4d59e1d6dcf5699d016d7064b12eed881bc0973dcbb488fb5b5a5662c1af",
+      "tried": [],
+      "resolutions": []
+    },
+    {
+      "id": "8970872b126b2ffd",
+      "class": "proof",
+      "kind": "DerivedChanged",
+      "label": "gap",
+      "state": "open",
+      "order": 1,
+      "blocks": "refused",
+      "readers": {
+        "count": 1,
+        "first": [
+          "<work>/src/a.cpp"
+        ],
+        "witness": "<work>/src/a.cpp"
+      },
+      "place": {
+        "file": "<work>/src/a.cpp",
+        "line": 3,
+        "column": 63
+      },
+      "symbol": null,
+      "message": "DerivedChanged: app::f<int>(int)::<definition>",
+      "entities": [
+        {
+          "name": "app::f<int>(int)::<definition>",
+          "kind": null,
+          "key": "f2b0491020b60bb80f79997ae58d839208c36a611956a4a9819f8a4c76337a47",
+          "role": "enclosing",
+          "side": "unknown",
+          "owned": null
+        }
+      ],
+      "entities_omitted": 0,
+      "evidence": "31fd93fd3610eb8794b0ece59e1ab82980c5bac55730dcb87b9ffb08888fec4f",
+      "tried": [],
+      "resolutions": []
+    }
+  ]
+}

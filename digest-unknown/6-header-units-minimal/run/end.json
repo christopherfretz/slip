@@ -1,0 +1,14 @@
+{
+ "case": "6-header-units-minimal",
+ "exit": 1,
+ "stop": "pass_abandoned",
+ "unknown": null,
+ "refusals": null,
+ "before_clang": 2,
+ "before_gcc": 2,
+ "published": false,
+ "images": 0,
+ "image_from": "6-header-units-minimal-without-the-module",
+ "after_clang": 2,
+ "after_gcc": 2
+}

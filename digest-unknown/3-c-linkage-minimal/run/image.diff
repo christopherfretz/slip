@@ -1,0 +1,9 @@
+--- src/a.cpp
++++ after/a.cpp
+@@ -1,4 +1,4 @@
+ #include "dep/dep.h"
+-namespace legacy { extern "C" int cf(int x, int y) { return x + y; } }
+-namespace app { template <class T> int f(T t) { if constexpr (requires { legacy::cf(t); }) return 3; else return 4; } }
++namespace acme { extern "C" int cf(int x, int y) { return x + y; } }
++namespace app { template <class T> int f(T t) { if constexpr (requires { acme::cf(t); }) return 3; else return 4; } }
+ int main() { return app::f(1); }

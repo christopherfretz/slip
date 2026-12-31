@@ -1,0 +1,64 @@
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 2 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved; decided by the outcome digest: 0 equal, 0 equal_in_core, 0 refused_over_records, 1 records_accept_digest_unknown
+compared what is emitted for 0 of 1 reader(s); not for 0 that read no changed file, 0 that verify does not accept, 0 not compiled
+1 reader(s): 0 decided by the records, 0 of them although a row stayed undecided; 0 accepted by the compiled comparison; 1 refused
+not compared: 1 reader(s) that the outcome digest settles
+not confirmed <work>/src/m.cpp: the outcome digest is unknown: 2 live row(s) are not equal, first function `legacy::g()` unknown: source: RefersToUnkeyable(Local); nothing is published, --publish-unconfirmed=<work>/src/m.cpp publishes it as it is
+1 reader(s): 0 decided_by_records, 0 decided_by_compiler_equal_rows, 0 decided_by_compiler_differing_rows, 1 not_decided, 0 decided_by_digest, 0 decided_by_digest_over_records
+outcome digest by the word of the records: accepted 0 equal, 0 equal in core, 0 different, 1 unknown; undecided 0 equal, 0 equal in core, 0 different, 0 unknown; refused 0 equal, 0 equal in core, 0 different, 0 unknown
+accepted by records, digest different: 0 reader(s)
+accepted by the records, refused for an unknown outcome digest: <work>/src/m.cpp: the outcome digest is unknown: 2 live row(s) are not equal, first function `legacy::g()` unknown: source: RefersToUnkeyable(Local)
+judged control: rejected, 2 judgment(s)
+rejected <work>/src/m.cpp rows=1
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of <work>/summary.json
+1 cause(s) in <work>/rounds/conflicts.json
+
+slip: [steps file] start
+slip: [steps file] done: 0 lines, 0.0 s, top process 27 MiB
+slip: [store] start
+slip: [store] done: 0.0 s, top process 27 MiB
+slip: [database] start
+slip: [database] done: 1 entries, 0.0 s, top process 32 MiB
+slip: [compilers] start: 1 commands
+slip: [compilers] done: 1 commands, 0.6 s, top process 35 MiB
+slip: [survey] start: 1 units
+slip: [survey] done: 1 units, 0.0 s, top process 37 MiB
+slip: [survey, read] start: 1 readers
+slip: [survey, read] done: 1 readers, 0.0 s, top process 44 MiB
+slip: [fold 1] start: 1 readers
+slip: [fold 1] done: 1 readers, 0.0 s, top process 47 MiB
+slip: [plan 1] start: 1 units
+slip: [plan 1] done: 1 units, 0.0 s, top process 48 MiB
+slip: [plan 1, read] start: 1 readers
+slip: [plan 1, read] done: 1 readers, 0.0 s, top process 54 MiB
+slip: [reduce 1] start: 1 readers
+slip: [reduce 1] done: 1 readers, 0.0 s, top process 56 MiB
+slip: [plain map] start: 1 units
+slip: [plain map] done: 1 units, 0.0 s, top process 56 MiB
+slip: [plain map, read 1] start: 1 readers
+slip: [plain map, read 1] done: 1 readers, 0.0 s, top process 57 MiB
+slip: [image 1] start: 3 edits
+slip: [image 1] done: 3 edits, 0.0 s, top process 58 MiB
+slip: [judgment 1] start: 1 readers
+slip: [judgment 1] done: 1 readers, 0.1 s, top process 58 MiB
+slip: [judgment 1, read] start: 1 readers
+slip: [judgment 1, read] done: 1 readers, 0.0 s, top process 61 MiB
+slip: [compiled comparison 1] start: 0 readers
+slip: [compiled comparison 1] done: 0 readers, 0.0 s, top process 62 MiB
+slip: [reduce 2] start: 1 readers
+slip: [reduce 2] done: 1 readers, 0.0 s, top process 62 MiB
+slip: [image 2] start: 4 edits
+slip: [image 2] done: 4 edits, 0.0 s, top process 62 MiB
+slip: [reduce 3] start: 1 readers
+slip: [reduce 3] done: 1 readers, 0.0 s, top process 62 MiB
+slip: [image 3] start: 4 edits
+slip: [image 3] done: 4 edits, 0.0 s, top process 62 MiB
+slip: [judgment 2] start: 1 readers
+slip: [judgment 2] done: 1 readers, 0.0 s, top process 62 MiB
+slip: [judgment 2, read] start: 1 readers
+slip: [judgment 2, read] done: 1 readers, 0.0 s, top process 62 MiB
+slip: [compiled comparison 2] start: 0 readers
+slip: [compiled comparison 2] done: 0 readers, 0.0 s, top process 62 MiB
+slip: [list 1] start
+slip: [list 1] done: 1 items, 0.0 s, top process 63 MiB
+slip: [publication] start
+slip: [publication] done: 0 files, 0.0 s, top process 64 MiB

@@ -1,0 +1,28 @@
+migrate run: 1 round(s) (incomplete_verification), plan incomplete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 1 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved
+not compared: 1 reader(s) that --only or --limit leaves out
+1 reader(s): 0 decided_by_records, 0 decided_by_compiler_equal_rows, 0 decided_by_compiler_differing_rows, 1 not_decided
+judged control: incomplete_verification, 0 judgment(s)
+no image: incomplete_verification
+
+slip: [steps file] start
+slip: [steps file] done: 0 lines, 0.0 s, top process 28 MiB
+slip: [store] start
+slip: [store] done: 0.0 s, top process 28 MiB
+slip: [database] start
+slip: [database] done: 2 entries, 0.0 s, top process 32 MiB
+slip: [compilers] start: 1 commands
+slip: [compilers] done: 1 commands, 0.4 s, top process 36 MiB
+slip: [survey] start: 1 units
+slip: [survey] done: 1 units, 0.0 s, top process 38 MiB
+slip: [survey, read] start: 1 readers
+slip: [survey, read] done: 1 readers, 0.0 s, top process 43 MiB
+slip: [fold 1] start: 1 readers
+slip: [fold 1] done: 1 readers, 0.0 s, top process 47 MiB
+slip: [plan 1] start: 1 units
+slip: [plan 1] done: 1 units, 0.0 s, top process 47 MiB
+slip: [plan 1, read] start: 1 readers
+slip: [plan 1, read] done: 1 readers, 0.0 s, top process 52 MiB
+slip: [reduce 1] start: 1 readers
+slip: [reduce 1] done: 1 readers, 0.0 s, top process 57 MiB
+slip: [publication] start
+slip: [publication] done: 0 files, 0.0 s, top process 57 MiB

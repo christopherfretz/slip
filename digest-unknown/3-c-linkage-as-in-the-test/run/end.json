@@ -1,0 +1,28 @@
+{
+ "case": "3-c-linkage-as-in-the-test",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "source: the front end refuses the move of the plan: InvalidStay",
+   "rows": 0,
+   "readers": 1
+  }
+ ],
+ "refusals": [
+  {
+   "kind": "InvalidStay",
+   "count": 1
+  }
+ ],
+ "causes": [
+  "digest_unknown",
+  "DerivedChanged a.cpp:4"
+ ],
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 1,
+ "after_clang": 3,
+ "after_gcc": 3
+}

@@ -1,0 +1,33 @@
+23:58:13 slip 0.0.0 (kiln 1.4.0+60cbf58e9), -j 1, closed world, 4 database entries, started 2026-12-30 23:58:13 UTC
+23:58:13 slip: [steps file] start
+23:58:13 slip: [steps file] done: 3 lines, 0.0 s, top process 28 MiB
+23:58:13 slip: [store] start
+23:58:13 slip: [store] done: 0.0 s, top process 28 MiB
+23:58:13 slip: [database] start
+23:58:13 slip: [database] done: 4 entries, 0.0 s, top process 32 MiB
+23:58:13 slip: [compilers] start: 2 commands
+23:58:13 slip: [compilers] done: 2 commands, 0.5 s, top process 36 MiB
+23:58:13 slip: [survey] start: 2 units
+23:58:13 slip: [survey] 0 of the stored shards are of this survey
+23:58:13 slip: [survey] map <work>/src/definition.cpp: 0.0 s, cpu 0.0 s, peak 68 MiB, ok
+23:58:13 slip: [survey] map <work>/src/second.cpp: 0.0 s, cpu 0.0 s, peak 68 MiB, ok
+23:58:13 slip: [survey] done: 2 units, 0.0 s, top process 38 MiB
+23:58:13 slip: [survey, read] start: 2 readers
+23:58:13 slip: [survey, read] 3 owned files, --owned paths: 3
+23:58:13 slip: [survey, read] done: 2 readers, 0.0 s, top process 45 MiB
+23:58:13 slip: [fold 1] start: 2 readers
+23:58:13 slip: [fold 1] 2 movers, 3 stayers, 0 plan gaps, 1 fixed-point steps
+23:58:13 slip: [fold 1] done: 2 readers, 0.0 s, top process 49 MiB
+23:58:13 slip: [plan 1] start: 2 units
+23:58:13 slip: [plan 1] map <work>/src/definition.cpp: 0.0 s, cpu 0.0 s, peak 78 MiB, ok
+23:58:13 slip: [plan 1] map <work>/src/second.cpp: 0.0 s, cpu 0.0 s, peak 78 MiB, ok
+23:58:13 slip: [plan 1] done: 2 units, 0.1 s, top process 50 MiB
+23:58:13 slip: [plan 1, read] start: 2 readers
+23:58:13 slip: [plan 1, read] 4 offers
+23:58:13 slip: [plan 1, read] done: 2 readers, 0.0 s, top process 55 MiB
+23:58:13 slip: [reduce 1] start: 2 readers
+23:58:13 slip: [reduce 1] done: 2 readers, 0.0 s, top process 59 MiB
+23:58:13 slip: [publication] start
+23:58:13 slip: [publication] exit 1: nothing is published: incomplete_verification, 0 plan gaps
+23:58:13 slip: [publication] done: 0 files, 0.0 s, top process 60 MiB
+23:58:13 slip: end of the run: exit 1, 0.6 s

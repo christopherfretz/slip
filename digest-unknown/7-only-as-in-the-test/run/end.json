@@ -1,0 +1,14 @@
+{
+ "case": "7-only-as-in-the-test",
+ "exit": 1,
+ "stop": "incomplete_verification",
+ "unknown": null,
+ "refusals": null,
+ "before_clang": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:0",
+ "before_gcc": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:0",
+ "published": false,
+ "images": 0,
+ "image_from": "7-only-as-in-the-test-every-unit",
+ "after_clang": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:no program: src/user.cpp:3:35: error: no member named 'sibling' in namespace 'legacy::cl'; did you mean 'acme::cl::sibling'?",
+ "after_gcc": "definition.cpp:0 second.cpp:0 healthy.cpp:0 user.cpp:no program: src/user.cpp:3:47: error: \u2018sibling\u2019 is not a member of \u2018legacy::cl\u2019; did you mean \u2018acme::cl::sibling\u2019?"
+}

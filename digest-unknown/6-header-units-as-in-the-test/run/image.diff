@@ -1,0 +1,18 @@
+--- src/b.cpp
++++ after/b.cpp
+@@ -1 +1 @@
+-namespace legacy { int spare(){return 9;} }
++namespace acme { int spare(){return 9;} }
+--- src/unit.cpp
++++ after/unit.cpp
+@@ -1,7 +1,7 @@
+-namespace legacy {
++namespace acme {
+ int a(){ return 1; }
+-int s(){return 1;}
++} namespace legacy { int s(){return 1;} } namespace acme {
+ }
+-using namespace legacy;
++using namespace legacy; using namespace ::acme;
+ int f(){return a()+s();}
+ int main() { return f(); }

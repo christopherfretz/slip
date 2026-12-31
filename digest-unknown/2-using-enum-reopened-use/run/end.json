@@ -1,0 +1,22 @@
+{
+ "case": "2-using-enum-reopened-use",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "source: no key says whether `legacy::E` moves: ContentKeyed",
+   "rows": 0,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown"
+ ],
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 1,
+ "after_clang": 4,
+ "after_gcc": 4
+}

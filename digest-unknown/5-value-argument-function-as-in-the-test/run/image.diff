@@ -1,0 +1,9 @@
+--- src/m.cpp
++++ after/m.cpp
+@@ -1,4 +1,4 @@
+ #include "dep/d.h"
+ enum class E { a = 7 };
+-namespace legacy { template <auto F> int q() { return F(); } inline int g() { return q<[] { using enum E; return int(a); }>(); } template <class T> int k() { return g(); } }
+-int main() { return legacy::k<int>(); }
++namespace acme { template <auto F> int q() { return F(); } inline int g() { return q<[] { using enum ::E; return int(a); }>(); } template <class T> int k() { return g(); } }
++int main() { return acme::k<int>(); }

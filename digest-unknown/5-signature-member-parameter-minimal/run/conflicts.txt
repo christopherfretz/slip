@@ -1,0 +1,12 @@
+1 owned, 1 proposed, 0 declared to stay
+1 reader(s): 0 accepted, 0 not parsed, 1 refused, 0 without a verdict
+0 conflict(s), 1 gap(s)
+0 spelling, 0 collision/declaration, 0 collision/binding, 1 proof, 0 unattributed
+0 decided_by_records, 0 decided_by_compiler_equal_rows, 0 decided_by_compiler_differing_rows, 1 not_decided, 0 decided_by_digest, 0 decided_by_digest_over_records
+
+35a633d89b70c1bf gap proof (digest_unknown)
+  refused: 1 reader(s), as <work>/src/m.cpp
+  at <work>/src/m.cpp:2:5
+  the outcome digest is unknown: 4 live row(s) are not equal, first function `main()` unknown: source: RefersToUnkeyable(Local)
+  subject legacy::X: moves
+  > stay legacy::X (workaround)

@@ -1,0 +1,32 @@
+{
+ "case": "1-union-with-a-dynamic-initializer-unused",
+ "exit": 1,
+ "stop": "conflicts",
+ "unknown": [
+  {
+   "reason": "init_order: source: RefersToUnkeyable(UnnamedClass)",
+   "rows": 0,
+   "readers": 1
+  },
+  {
+   "reason": "image: Unkeyable(UnnamedClass)",
+   "rows": 2,
+   "readers": 1
+  },
+  {
+   "reason": "source: Unkeyable(UnnamedClass)",
+   "rows": 2,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "causes": [
+  "digest_unknown m.cpp:2"
+ ],
+ "before_clang": 4,
+ "before_gcc": 4,
+ "published": false,
+ "images": 1,
+ "after_clang": 4,
+ "after_gcc": 4
+}

@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "owned": 9,
+  "proposed": 1,
+  "declared_stays": 4,
+  "readers": {
+    "total": 1,
+    "accepted": 0,
+    "not_parsed": 0,
+    "refused": 1,
+    "no_verdict": 0
+  },
+  "classes": {
+    "spelling": 0,
+    "collision/declaration": 0,
+    "collision/binding": 0,
+    "proof": 1,
+    "unattributed": 0
+  },
+  "conflict": 0,
+  "gap": 1,
+  "decided_by_records": 0,
+  "decided_by_compiler_equal_rows": 0,
+  "decided_by_compiler_differing_rows": 0,
+  "not_decided": 1,
+  "decided_by_digest": 0,
+  "decided_by_digest_over_records": 0,
+  "equal_uncertified": {
+    "rows": 0,
+    "readers": 0
+  },
+  "look_past": {
+    "plans": 0,
+    "stays": []
+  },
+  "tool_gaps": [],
+  "items": [
+    {
+      "id": "ea0f2e1410d28055",
+      "class": "proof",
+      "kind": "digest_unknown",
+      "label": "gap",
+      "state": "open",
+      "order": 1,
+      "blocks": "refused",
+      "readers": {
+        "count": 1,
+        "first": [
+          "<work>/src/a.cpp"
+        ],
+        "witness": "<work>/src/a.cpp"
+      },
+      "place": {
+        "file": "<work>/src/a.cpp",
+        "line": 5,
+        "column": 32
+      },
+      "symbol": null,
+      "message": "the outcome digest is unknown: 2 live row(s) are not equal, first variable `legacy::friend_kept` unknown: source: Unkeyable(Unsupported)",
+      "entities": [],
+      "entities_omitted": 0,
+      "evidence": {
+        "id": "a9d3e00d53a4ef46a18bb1faffccdd785cf8a3453fa7fe3da8fad2d5e6e1739e",
+        "digest": [
+          {
+            "row": "variable",
+            "verdict": "unknown",
+            "components": [],
+            "reason": "source: Unkeyable(Unsupported)",
+            "name": "legacy::friend_kept",
+            "file": "<work>/src/a.cpp",
+            "offset": 114,
+            "key": "23fadcb88f24e005ecfc930fe84e0ad1"
+          },
+          {
+            "row": "variable",
+            "verdict": "unknown",
+            "components": [],
+            "reason": "source: Unkeyable(Unsupported)",
+            "name": "legacy::holder_kept",
+            "file": "<work>/src/a.cpp",
+            "offset": 304,
+            "key": "3fe2112c1e4750f6e45844e0f19f8aa9"
+          }
+        ]
+      },
+      "tried": [],
+      "resolutions": []
+    }
+  ]
+}

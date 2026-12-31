@@ -1,0 +1,15 @@
+1 owned, 1 proposed, 0 declared to stay
+1 reader(s): 0 accepted, 0 not parsed, 1 refused, 0 without a verdict
+0 conflict(s), 2 gap(s)
+0 spelling, 0 collision/declaration, 0 collision/binding, 2 proof, 0 unattributed
+0 decided_by_records, 0 decided_by_compiler_equal_rows, 0 decided_by_compiler_differing_rows, 1 not_decided, 0 decided_by_digest, 0 decided_by_digest_over_records
+
+25d98ab1389cc5b3 gap proof (digest_unknown)
+  refused: 1 reader(s), as <work>/src/a.cpp
+  the outcome digest is unknown: source: the front end refuses the move of the plan: InvalidStay
+
+d9916f1d2d2903d1 gap proof (DerivedChanged)
+  refused: 1 reader(s), as <work>/src/a.cpp
+  at <work>/src/a.cpp:4:63
+  DerivedChanged: app::f<int>(int)::<definition>
+  enclosing app::f<int>(int)::<definition>: unknown

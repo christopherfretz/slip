@@ -1,0 +1,19 @@
+{
+ "case": "4-lambda-stays-friend-moves",
+ "exit": 0,
+ "stop": "base_verified",
+ "unknown": [
+  {
+   "reason": "source: Unkeyable(Unsupported)",
+   "rows": 1,
+   "readers": 1
+  }
+ ],
+ "refusals": [],
+ "before_clang": 7,
+ "before_gcc": 7,
+ "published": true,
+ "images": 1,
+ "after_clang": 7,
+ "after_gcc": 7
+}

@@ -1,0 +1,39 @@
+23:58:12 slip 0.0.0 (kiln 1.4.0+60cbf58e9), -j 1, closed world, 2 database entries, started 2026-12-30 23:58:12 UTC
+23:58:12 slip: [steps file] start
+23:58:12 slip: [steps file] done: 1 lines, 0.0 s, top process 27 MiB
+23:58:12 slip: [store] start
+23:58:12 slip: [store] done: 0.0 s, top process 28 MiB
+23:58:12 slip: [database] start
+23:58:12 slip: [database] done: 2 entries, 0.0 s, top process 32 MiB
+23:58:12 slip: [compilers] start: 2 commands
+23:58:12 slip: [compilers] done: 2 commands, 0.5 s, top process 35 MiB
+23:58:12 slip: [survey] start: 2 units
+23:58:12 slip: [survey] 0 of the stored shards are of this survey
+23:58:12 slip: [survey] map <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 66 MiB, ok
+23:58:12 slip: [survey] map <work>/src/guard.cppm: 0.0 s, cpu 0.0 s, peak 61 MiB, ok
+23:58:12 slip: [survey] done: 2 units, 0.0 s, top process 38 MiB
+23:58:12 slip: [survey, read] start: 2 readers
+23:58:12 slip: [survey, read] 2 owned files, --owned paths: 1
+23:58:12 slip: [survey, read] done: 2 readers, 0.0 s, top process 45 MiB
+23:58:12 slip: [fold 1] start: 2 readers
+23:58:12 slip: [fold 1] 1 movers, 1 stayers, 0 plan gaps, 1 fixed-point steps
+23:58:12 slip: [fold 1] done: 2 readers, 0.0 s, top process 48 MiB
+23:58:12 slip: [plan 1] start: 2 units
+23:58:12 slip: [plan 1] map <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 77 MiB, ok
+23:58:12 slip: [plan 1] map <work>/src/guard.cppm: 0.0 s, cpu 0.0 s, peak 66 MiB, ok
+23:58:12 slip: [plan 1] done: 2 units, 0.0 s, top process 49 MiB
+23:58:12 slip: [plan 1, read] start: 2 readers
+23:58:12 slip: [plan 1, read] 2 offers
+23:58:12 slip: [plan 1, read] done: 2 readers, 0.0 s, top process 54 MiB
+23:58:12 slip: [reduce 1] start: 2 readers
+23:58:12 slip: [reduce 1] done: 2 readers, 0.0 s, top process 56 MiB
+23:58:12 slip: [plain map] start: 2 units
+23:58:12 slip: [plain map] map <work>/src/m.cpp: 0.0 s, cpu 0.0 s, peak 58 MiB, ok
+23:58:12 slip: [plain map] map <work>/src/guard.cppm: 0.0 s, cpu 0.0 s, peak 54 MiB, ok
+23:58:12 slip: [plain map] done: 2 units, 0.0 s, top process 56 MiB
+23:58:12 slip: [plain map, read 1] start: 2 readers
+23:58:12 slip: [plain map, read 1] done: 2 readers, 0.0 s, top process 59 MiB
+23:58:12 slip: [publication] start
+23:58:12 slip: [publication] exit 1: nothing is published: pass_abandoned, 0 plan gaps
+23:58:12 slip: [publication] done: 0 files, 0.0 s, top process 59 MiB
+23:58:12 slip: end of the run: exit 1, 0.7 s

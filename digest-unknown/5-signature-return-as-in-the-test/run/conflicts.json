@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "owned": 2,
+  "proposed": 2,
+  "declared_stays": 0,
+  "readers": {
+    "total": 1,
+    "accepted": 0,
+    "not_parsed": 0,
+    "refused": 1,
+    "no_verdict": 0
+  },
+  "classes": {
+    "spelling": 0,
+    "collision/declaration": 0,
+    "collision/binding": 0,
+    "proof": 1,
+    "unattributed": 0
+  },
+  "conflict": 0,
+  "gap": 1,
+  "decided_by_records": 0,
+  "decided_by_compiler_equal_rows": 0,
+  "decided_by_compiler_differing_rows": 0,
+  "not_decided": 1,
+  "decided_by_digest": 0,
+  "decided_by_digest_over_records": 0,
+  "equal_uncertified": {
+    "rows": 0,
+    "readers": 0
+  },
+  "look_past": {
+    "plans": 0,
+    "stays": []
+  },
+  "tool_gaps": [],
+  "items": [
+    {
+      "id": "c992e8d02fc71dee",
+      "class": "proof",
+      "kind": "digest_unknown",
+      "label": "gap",
+      "state": "open",
+      "order": 1,
+      "blocks": "refused",
+      "readers": {
+        "count": 1,
+        "first": [
+          "<work>/src/m.cpp"
+        ],
+        "witness": "<work>/src/m.cpp"
+      },
+      "place": {
+        "file": "<work>/src/m.cpp",
+        "line": 3,
+        "column": 73
+      },
+      "symbol": null,
+      "message": "the outcome digest is unknown: 2 live row(s) are not equal, first function `legacy::g()` unknown: source: RefersToUnkeyable(Local)",
+      "entities": [
+        {
+          "name": "legacy::k",
+          "kind": "function_template",
+          "key": "6a1ae12202637be397db1fd7720d6d438e56fb98e444147afe1d6dd96a3091ae",
+          "role": "subject",
+          "side": "moves",
+          "owned": true
+        },
+        {
+          "name": "legacy::g()",
+          "kind": "function",
+          "key": "87db7134584f2bd3315aef749c8fe7015b589d2b0ad8c438195a6b010bb36403",
+          "role": "subject",
+          "side": "moves",
+          "owned": true,
+          "local_to": "<work>/src/m.cpp"
+        }
+      ],
+      "entities_omitted": 0,
+      "evidence": {
+        "id": "8321aca35cdf8dd6c9e93544e7677a32b1848d3300b94e415be749bf493a96d5",
+        "digest": [
+          {
+            "row": "function",
+            "verdict": "unknown",
+            "components": [],
+            "reason": "source: RefersToUnkeyable(Local)",
+            "name": "legacy::g()",
+            "file": "<work>/src/m.cpp",
+            "offset": 115,
+            "key": "a723ba1bb65e010da68ca9d1c95af0c0"
+          },
+          {
+            "row": "function",
+            "verdict": "unknown",
+            "components": [],
+            "reason": "source: RefersToUnkeyable(Local)",
+            "name": "legacy::k<int>()",
+            "file": "<work>/src/m.cpp",
+            "offset": 157,
+            "key": "e91fe5aedd576b3742035d96f9682641"
+          }
+        ]
+      },
+      "tried": [],
+      "resolutions": [
+        {
+          "step": "stay",
+          "line": "stay legacy::g()",
+          "command": null,
+          "effect": "legacy::g() does not move",
+          "workaround": true
+        },
+        {
+          "step": "stay",
+          "line": "stay legacy::k",
+          "command": null,
+          "effect": "legacy::k does not move",
+          "workaround": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+--- src/a.cpp
++++ after/a.cpp
+@@ -1,2 +1,2 @@
+-namespace legacy { int f() { return 4; } }
+-int main() { return legacy::f(); }
++namespace acme { int f() { return 4; } }
++int main() { return acme::f(); }

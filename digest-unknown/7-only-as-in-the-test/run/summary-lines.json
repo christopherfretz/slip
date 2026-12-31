@@ -1,0 +1,10 @@
+{
+ "plan_state": "incomplete",
+ "stop_reason": "incomplete_verification",
+ "digest_table": null,
+ "digest_unknown_reasons": null,
+ "map_refusals": null,
+ "records_accept_digest_unknown": null,
+ "digest_rows_not_live_unequal": null,
+ "changed_files": []
+}

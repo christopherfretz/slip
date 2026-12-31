@@ -1,0 +1,13 @@
+{
+ "case": "4-class-stays-lambda-moves",
+ "exit": 0,
+ "stop": "base_verified",
+ "unknown": [],
+ "refusals": [],
+ "before_clang": 7,
+ "before_gcc": 7,
+ "published": true,
+ "images": 1,
+ "after_clang": 7,
+ "after_gcc": 7
+}

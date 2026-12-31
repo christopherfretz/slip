@@ -1,0 +1,13 @@
+{
+ "case": "5-lambda-as-an-ordinary-argument",
+ "exit": 0,
+ "stop": "refusal_free",
+ "unknown": [],
+ "refusals": [],
+ "before_clang": 7,
+ "before_gcc": 7,
+ "published": true,
+ "images": 1,
+ "after_clang": 7,
+ "after_gcc": 7
+}

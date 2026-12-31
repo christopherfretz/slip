@@ -1,0 +1,7 @@
+--- src/m.cpp
++++ after/m.cpp
+@@ -1,2 +1,2 @@
+-namespace legacy { inline decltype([] { return 7; }) g() { return {}; } }
+-int main() { return legacy::g()(); }
++namespace acme { inline decltype([] { return 7; }) g() { return {}; } }
++int main() { return acme::g()(); }
