@@ -37,8 +37,10 @@ use std::path::Path;
 mod overrule;
 mod resolutions;
 mod spaces;
+mod stays;
 use resolutions::{Cause, Names, Resolution, Rules, Side};
 use spaces::Spaces;
+pub(super) use stays::SPREADS;
 
 /// The field of the control's report that names the list.
 pub(super) const FIELD: &str = "conflicts";
@@ -53,6 +55,8 @@ const HOLDERS: usize = 8;
 const AROUND: usize = 12;
 /// The class of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
+/// The class of a stay that others follow (WP-1068).
+const STAY: &str = "stay";
 /// What such an item says of the lines of the steps file that ask for what only its reader
 /// may declare.
 const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
@@ -377,10 +381,12 @@ enum Class {
     Unattributed,
     /// WP-992: a unit that the plan was made without.
     Plan,
+    /// WP-1068: a stay that others follow.
+    Stay,
 }
 
-/// The classes that each list counts. One with an item of [`Class::NameText`] or of
-/// [`Class::Plan`] counts that too.
+/// The classes that each list counts. One with an item of [`Class::NameText`], of
+/// [`Class::Plan`] or of [`Class::Stay`] counts that too.
 const CLASSES: [Class; 5] =
     [Class::Spelling, Class::Declaration, Class::Binding, Class::Proof, Class::Unattributed];
 
@@ -394,6 +400,7 @@ impl Class {
             Self::NameText => NAME_TEXT,
             Self::Unattributed => "unattributed",
             Self::Plan => PLAN,
+            Self::Stay => STAY,
         }
     }
 
@@ -402,7 +409,7 @@ impl Class {
     fn label(self) -> &'static str {
         match self {
             Self::Declaration | Self::Binding | Self::NameText => "conflict",
-            Self::Spelling | Self::Proof | Self::Unattributed | Self::Plan => "gap",
+            Self::Spelling | Self::Proof | Self::Unattributed | Self::Plan | Self::Stay => "gap",
         }
     }
 }
@@ -654,6 +661,7 @@ impl Item {
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
             Class::Plan => Some("the plan was made without the unit"),
+            Class::Stay => Some("the item is of the plan, and no reader is refused for it"),
             _ if self.not_parsed => Some("a reader of the item does not parse"),
             _ if self.readers.is_empty() => Some("the item is of the image and of no reader"),
             Class::Spelling => Some("the image does not parse at the place"),
@@ -2370,6 +2378,8 @@ impl Judged<'_> {
         let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
         let ids = items.iter().map(|item| own_text(item, "id").to_owned());
         let steps = Steps { of: ids.zip(found).collect(), cxx20: rules.cxx20 };
+        // No reason against the image, so neither a waiver nor a step is about one.
+        let items = [self.spreads(told, &mut texts), items].concat();
         // `LookPast` fills these.
         fields.push(("look_past", Value::Null));
         fields.push(("tool_gaps", Value::Null));
@@ -2485,7 +2495,7 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         json_u64(items.iter().filter(has).count() as u64)
     };
     let mut classes = CLASSES.map(|c| (c.name(), number("class", c.name()))).to_vec();
-    let more = [NAME_TEXT, PLAN].map(|class| (class, number("class", class)));
+    let more = [NAME_TEXT, PLAN, STAY].map(|class| (class, number("class", class)));
     classes.extend(more.into_iter().filter(|(_, n)| n.as_u64() != Some(0)));
     let numbers = [
         ("classes", json_obj(classes)),
@@ -2803,6 +2813,13 @@ fn words(list: &Value) -> String {
             word(item, "class"),
             word(item, "kind")
         )];
+        if word(item, "class") == STAY {
+            let at = item.get("place").filter(|at| at.get("file").is_some());
+            lines.extend(at.map(|at| format!("at {}", at_text(at))));
+            lines.extend(stays::lines(item));
+            let _ = writeln!(out, "\n{}", lines.join("\n  "));
+            continue;
+        }
         let readers = of(item, "readers");
         let blocks = word(item, "blocks");
         let count = word(&readers, "count");

@@ -3076,6 +3076,8 @@ mod static_init_5584;
 mod static_texts_5584;
 #[path = "migrate_run/stay_list_questions.rs"]
 mod stay_list_questions;
+#[path = "migrate_run/stay_spreads.rs"]
+mod stay_spreads;
 #[path = "migrate_run/steps_file.rs"]
 mod steps_file;
 #[path = "migrate_run/tried_candidates.rs"]

@@ -91,6 +91,7 @@ mod repairs;
 pub(crate) mod reread;
 mod second;
 mod spelling_query;
+mod stay_roots;
 pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
@@ -3540,6 +3541,9 @@ fn render_summary_json(
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
         ("stayer_census", census::summary(final_fold, unpublished, pinned_by, follows, rounds)),
+    ]);
+    fields.extend(stay_roots::summary(final_fold));
+    fields.extend([
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (
