@@ -4,6 +4,7 @@
 //! cannot, the item of the opening names what holds it.
 use super::conflict_list::{items, what};
 use super::conflict_resolutions::file;
+use super::stay_spreads::after_stay;
 use super::wp438_judge::run_to_end;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
@@ -151,7 +152,10 @@ fn held(tag: &str, main: &str, files: &[(&str, &str)], want: &[Held]) {
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
     assert!(!root.join("final.patch").exists(), "{tag}: {said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-    let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+    // What holds the opening has a friend, which follows it (WP-1068).
+    let [item] = after_stay(items(&list), ("legacy::Gen", "S1", 1)) else {
+        panic!("{tag}: {list:?}")
+    };
     assert_eq!(what(item)[..2], ["spelling", "opening_not_written"], "{tag}");
     let at = |of: &Value, key: &str| {
         let at = get_field(of, key)?;
@@ -333,7 +337,8 @@ fn gap_wp1054_the_operators_of_a_class_that_stays_move_without_it() {
         run_to_end(&root, "4", &main, "", &files, (&options, "c++23"), |_| {});
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-    let [item] = items(&list) else { panic!("{list:?}") };
+    // The friend is what `Loc` stays for (WP-1068).
+    let [item] = after_stay(items(&list), ("legacy::Reader", "S1", 1)) else { panic!("{list:?}") };
     assert_eq!(what(item)[..2], ["spelling", "sema_invalid_operands"], "{item:?}");
     assert!(get_str(item, "message").unwrap().contains("'const legacy::Loc'"), "{item:?}");
 }

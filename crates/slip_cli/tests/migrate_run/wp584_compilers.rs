@@ -23,6 +23,7 @@
 use super::built::{gcc, with_linker};
 use super::emitted_images::{Compiler, compiled_by, gccs};
 use super::equal_undecided::OTHER;
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_fixture, run_text, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{causes, first_rejection};
@@ -352,6 +353,7 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
 /// in a constant expression and drops the overload.
 #[test]
 fn wp584_limit_a_split_constexpr_c_function_gives_another_value_with_gcc() {
+    let _judge = by_digest();
     let main = "#define OPEN namespace legacy
 namespace legacy {
 struct N { int n; };

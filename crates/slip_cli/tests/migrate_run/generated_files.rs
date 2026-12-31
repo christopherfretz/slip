@@ -389,8 +389,9 @@ fn an_instantiation_or_a_friend_in_a_generated_file_ends_in_conflicts() {
 }
 
 /// A function with C language linkage that an owned file declares first and a
-/// generated header again, or that a generated macro spells. One read-only
-/// declaration is enough: the function stays, and the block is split round it.
+/// generated header that is not listed again. That declaration holds the function, and
+/// the block is split round it. If a generated macro only spells its name, the declaration
+/// is in the owned block and moves with it: no namespace is in the symbol (WP-1075).
 #[test]
 fn a_c_function_that_a_generated_file_declares_stays() {
     let start = "extern \"C\" int start() { return 1; }\n";
@@ -413,18 +414,16 @@ fn a_c_function_that_a_generated_file_declares_stays() {
         ),
     );
     let block = "namespace old { DECL inline int f() { return 3; } }\n";
+    let all = block.replace("old", "neu");
+    let moved = main.replace("old", "neu");
     let spelled = format!("#include \"gen.h\"\n{block}{start}{main}");
     let files = [
         ("src/m.cpp", spelled.as_str()),
         ("gen/gen.h", "#pragma once\n#define DECL extern \"C\" int start();\n"),
     ];
-    Case { files: &files, units: MAIN, options: &[] }.run("c-spelled").published(
-        4,
-        &format!(
-            "src/m.cpp:\nnamespace neu {{ }} namespace old {{ DECL }} \
-             namespace neu {{ inline int f() {{ return 3; }} }}\n{moved}"
-        ),
-    );
+    Case { files: &files, units: MAIN, options: &[] }
+        .run("c-spelled")
+        .published(4, &format!("src/m.cpp:\n{all}{moved}"));
 }
 
 /// The owned part of `old::Intrinsic`: the type `ID`, one enumeration and the

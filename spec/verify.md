@@ -413,7 +413,11 @@ is a **dependency entity** if
   in an owned file. It defines nothing, and the braces alone say of which
   namespace `X` is a member. What other openings that namespace has does not
   matter, and another declaration of `X` in a read-only opening is a
-  read-only declaration as before. A declaration with
+  read-only declaration as before. A name spelled in a read-only macro's
+  body also does not count if the front end says that the declaration's
+  namespace-scope unit is **local to the translation unit** (no binary has a
+  symbol for it), each opening of a namespace around the declaration is in an
+  owned file, and the name of one of them is spelled there (WP-1075). A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -1009,6 +1013,16 @@ came from, and nothing about the rest:
   dependency's body and passed on through an owned macro's argument
   (`dependency-macro-name-through-owned-macro`): the token is still the
   dependency's text.
+- A dependency macro whose body spells the name of an entity that is local
+  to the translation unit (`#define CELL namespace { static int cell(int)
+  { return 1; } }`, used in an owned opening) declares an owned entity
+  (WP-1075, `dependency-macro-local-in-unnamed-namespace`,
+  `dependency-macro-static-function`): no binary of the dependency has a symbol
+  for it. If the same body also names the old namespace, the image is
+  what is judged. An entity with external linkage that the macro writes beside it
+  (`dependency-macro-external-beside-local`), and a local one in an opening
+  that the macro writes too (`dependency-macro-local-in-its-own-opening`), stay
+  the dependency's.
 - A using-declaration that a dependency macro writes in an owned
   namespace (`#define ENABLE_BITS() using ::lib::operator|;`, and
   `namespace legacy { ENABLE_BITS(); }` in an owned file) is owned
@@ -4449,7 +4463,7 @@ or carry the fact before enabling reuse.
 | C | step 2: `comparable(pre, post)` | `digests: <its message>` |
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
-| R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard` |
+| R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard (first: <name>; <n> differ)`, then a line for each of the first 8 that differ: its name and both values (`landed/migrate/WP-1072.md` §4) |
 | G3 | step 6 on the finding path requires the trace's `tu` digest to equal step 1's and the effective post inputs to be unchanged as defined below. On the report-only `only_post` path a failure omits post-side names and sites and keeps `verified` | `post-image: changed during the job` |
 
 `<status>` is the name of the status (`diagnosed`, `rejected`, `failed`);

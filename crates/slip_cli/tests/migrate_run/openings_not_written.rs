@@ -6,12 +6,15 @@
 //! that the lines have to give.
 use super::conflict_list::{at, entities, id, items, strings, what};
 use super::conflict_resolutions::{file, steps};
+use super::one_pass::by_compiler;
 use super::refused_openings::{ASSUME, FN, Files, LISTED, MASK, STANDARDS, TABLE, command, header};
+use super::stay_spreads::after_stay;
 use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::BTreeSet;
 
-const JUDGED: &[&str] = &["--judged-control", "--judge-rounds", "40"];
+/// The one pass, which the outcome digest judges.
+const JUDGED: &[&str] = &["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"];
 const GAP: [&str; 4] = ["spelling", "opening_not_written", "gap", "refused"];
 /// One invocation writes two openings, and no cut parts them.
 pub(super) const TWO_OPENINGS: &str = "#define OPEN namespace legacy
@@ -162,13 +165,19 @@ fn two_passes(tag: &str, files: &Files, extra: &[&str], movers: &[&str], check: 
         check(first.refused());
         let mut sorted = movers.to_vec();
         sorted.sort_unstable();
-        assert_eq!(first.not_written(), (first.refused().len() as u64, sorted));
+        let gaps = first.refused().iter().filter(|i| get_str(i, "class") != Some("stay")).count();
+        assert_eq!(first.not_written(), (gaps as u64, sorted));
         assert_eq!((first.held(), first.by("S6:pin")), (movers.len(), movers.len() as u64));
         let expected: String = movers.iter().map(|mover| stay(mover) + "\n").collect();
         assert_eq!(lines, expected, "{tag} {standard}");
         let declared = movers.len() as u64;
         assert_eq!((second.held(), second.by("S6:pin"), second.by("S3:policy")), (0, 0, declared));
-        assert!(second.out.contains(&format!(", declared stays {declared}, waived 0\n")));
+        // No reader is waived, and none is accepted for a text or over the records.
+        let said = second.out.lines().find(|line| line.starts_with("moved ")).unwrap();
+        let start = format!(", declared stays {declared}, waived 0; ");
+        let end =
+            " equal, 0 equal_in_core, 0 refused_over_records, 0 records_accept_digest_unknown";
+        assert!(said.contains(&start) && said.ends_with(end), "{tag} {standard}: {said}");
         assert_eq!(get_str(&second.summary, "plan_state"), Some("declared_partial"));
     }
 }
@@ -248,6 +257,8 @@ fn wp980_an_opening_refused_twice_is_one_item() {
     files.extend([("c.h", SIZES.into()), ("m.cpp", main)]);
     let movers = ["legacy::Mask", "legacy::Other"];
     two_passes("again", &files, &[ASSUME], &movers, |items| {
+        // `Low` has a friend line for `Mask`, which stays for the opening (WP-1068).
+        let items = after_stay(items, ("legacy::Mask", "S6", 1));
         let [item] = items else { panic!("{items:?}") };
         is_gap(item, ("a.h", 3, 11), "stay_not_honoured", &movers);
     });
@@ -307,7 +318,6 @@ int own(const Info *i) { return i ? i->v() : Own{0}.n; }
 int own() { return legacy::own(nullptr); }
 ";
     let line = "waive-class name-text \"names in the log only\"\n";
-    let digest = [JUDGED, &["--outcome-digest", "only"]].concat();
     for standard in STANDARDS {
         for (tag, more, lines) in [
             ("spelled", &[spelled][..], None),
@@ -319,7 +329,7 @@ int own() { return legacy::own(nullptr); }
             let mains = ["c.cpp", "d.cpp", "e.cpp"];
             files.extend(mains.into_iter().zip(more).map(|(main, text)| (main, (*text).into())));
             let now = test_root(&format!("wp980-only-{tag}-{standard}"));
-            let args = command(&now, &files, standard, &digest);
+            let args = command(&now, &files, standard, JUDGED);
             let first = go(&now, args.clone(), lines);
             let gap = |item: &&Value| what(item) == GAP;
             let gaps: Vec<_> = first.refused().iter().filter(gap).collect();
@@ -357,7 +367,7 @@ fn wp980_an_equal_digest_does_not_publish_past_an_opening() {
 namespace legacy { struct Ctx { METHOD(bool, blocked, (const Fn &)) }; }
 int ctx(const legacy::Fn &f) { return legacy::Ctx().blocked(f); }
 ";
-    let digest = [JUDGED, &["--outcome-digest", "first"]].concat();
+    let digest = ["--judged-control", "--outcome-digest", "first", "--judge-rounds", "40"];
     let whole = "namespace legacy { void f() {} }\n";
     for standard in STANDARDS {
         let files =
@@ -393,7 +403,6 @@ fn wp980_a_spelled_text_does_not_publish_past_an_opening() {
 namespace legacy { inline bool ok() { return true; } }
 int checked() { CHECK(legacy::ok()); return 0; }
 ";
-    let digest = [JUDGED, &["--outcome-digest", "only"]].concat();
     let whole = "namespace legacy { void f() {} }\n";
     for standard in STANDARDS {
         let files =
@@ -406,11 +415,11 @@ int checked() { CHECK(legacy::ok()); return 0; }
             [readers, rows, get_u64(&run.summary, "decided_by_digest_over_records").unwrap()]
         };
         // Without the opening the rule publishes.
-        let alone = ran(&root("alone"), &files(whole), standard, &digest, None);
+        let alone = ran(&root("alone"), &files(whole), standard, JUDGED, None);
         assert!(!alone.published().is_empty() && accepted(&alone) == [1, 1, 0], "{}", alone.out);
 
         let now = root("now");
-        let args = command(&now, &files(TWO_OPENINGS), standard, &digest);
+        let args = command(&now, &files(TWO_OPENINGS), standard, JUDGED);
         let first = go(&now, args.clone(), None);
         let [item] = first.refused() else { panic!("{}", first.out) };
         is_gap(item, ("m.cpp", 3, 1), "include_split", &["legacy::f()"]);
@@ -549,6 +558,8 @@ fn wp980_a_name_that_binds_only_what_stays_is_the_line() {
 /// The policy refuses that name, and the line is the unit id.
 #[test]
 fn wp980_a_name_that_two_files_have_is_no_line() {
+    // The digest takes the function of the other file for one that stays: see WP-1063.
+    let _judge = by_compiler();
     let local = |text: &str, again: &str| written("", text, again, "return legacy::g() - 1;");
     let user = "int use_b() { return legacy::g(); }\n";
     let statics = vec![
@@ -636,12 +647,12 @@ fn wp980_a_stale_waiver_beside_an_opening_has_the_list() {
     }
 }
 
-/// §4: the fold refuses the plan in which `cf` stays, since the using-directive of its
-/// opening would stay and the copy in the other one move. So nothing is kept back. The two
-/// halves of a function with C linkage are one function in the image as well, so the judge
-/// accepts it, and the run publishes what `--back-out` does. Its opening is no item.
+/// `cf` is kept back with its opening, and the using-directive there with it. The copy of
+/// the directive in the other opening moves with `T`. Until WP-1074 the fold refused that
+/// plan, so nothing was kept back and the program was published whole. Now it ends as it
+/// does without the directives: the opening is an item, and its line publishes.
 #[test]
-fn wp980_an_opening_that_keeps_nothing_back_is_no_item() {
+fn wp980_an_opening_whose_directive_is_on_two_sides_is_an_item() {
     let main = "namespace ext { struct E {}; }
 #define OPEN namespace legacy
 #define BOTH(N, ...) OPEN { } namespace N { __VA_ARGS__ }
@@ -650,19 +661,12 @@ namespace legacy { using namespace ::ext; struct T { E e; }; }
 BOTH(legacy, extern \"C\" int cf(int);)
 int main() { legacy::T t; (void)t; return 0; }
 ";
-    let files = vec![("m.cpp", main.into())];
-    for standard in STANDARDS {
-        let root = |pass: &str| test_root(&format!("wp980-kept-refused-{pass}-{standard}"));
-        let now = ran(&root("now"), &files, standard, JUDGED, None);
-        let by_itself = [JUDGED, &["--back-out"]].concat();
-        let before = ran(&root("before"), &files, standard, &by_itself, None);
-        for run in [&now, &before] {
-            let [step] = rows(report(&run.summary), "unwritten_openings") else {
-                panic!("{:?}", run.summary)
-            };
-            assert!(get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "));
-        }
-        assert!(!now.published().is_empty() && now.published() == before.published());
-        assert_eq!((now.not_written(), now.by("S6:pin")), ((0, vec![]), 0));
+    for (tag, main) in
+        [("sides", main.into()), ("none", main.replacen("using namespace ::ext; ", "", 1))]
+    {
+        two_passes(tag, &vec![("m.cpp", main)], &[], &["legacy::cf(int)"], |items| {
+            let [item] = items else { panic!("{items:?}") };
+            is_gap(item, ("m.cpp", 6, 1), "include_split", &["legacy::cf(int)"]);
+        });
     }
 }

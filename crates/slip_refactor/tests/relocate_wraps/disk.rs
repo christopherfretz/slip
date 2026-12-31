@@ -20,6 +20,8 @@ use crate::wraps_driver::{Variant, Views, case_scratch, observe};
 // WP-5400 (Kiln -1883) certifies such arms, so H2 admits the cut after `#endif`
 // without A6. From Kiln 833461032d until then, Kiln WP-5350's `DeclarationBraces`
 // check refused that cut and the row was `refuse-cure`.
+// `hazard-11-inline-anon-extern-c` was `wrap` and not verified until WP-1075: a dependency
+// declares the C function first, and the file's declaration moves with its opening.
 const EXPECTED: &str = include_str!("disk.tsv");
 
 fn assert_observation(name: &str, observed: &str) {

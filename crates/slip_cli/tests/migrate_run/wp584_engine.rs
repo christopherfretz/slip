@@ -2,13 +2,14 @@
 //! with the ladder loop, at a rejected reader, or with the image that the
 //! ladder loop publishes too. Every program runs as C++23.
 use super::built::{gcc, judged_texts, with_linker};
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
 use super::wp636_stays::{
-    Then, answered, bounded, causes, first_answer, first_answer_of, parts, stays,
+    Then, answered, bounded, causes, first_answer, first_answer_of, parts, same_value, stays,
 };
 use super::wp820_holds::states;
 use super::*;
@@ -112,6 +113,7 @@ const CALLS_INT: &str = "#include \"h.h\"\nint g();\nint main() { return CALL(1)
 /// right for each of them, and it is one candidate (WP-610).
 #[test]
 fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
+    let _judge = by_digest();
     let other = "#include \"h.h\"\nint g() { return CALL(1.0); }\n";
     let extra = [("h.h", TWO_OVERLOADS), ("b.cpp", other)];
     for standard in ["c++20", "c++23"] {
@@ -283,6 +285,7 @@ fn wp584_a_run_without_every_reader_judges_nothing() {
 /// the gate of each accepts the image of the other.
 #[test]
 fn wp584_both_searches_publish_the_same_image() {
+    let _judge = by_digest();
     let ambiguous = "#include \"h.h\"
 namespace other { namespace acme { int k(); } }
 using namespace other;
@@ -308,6 +311,7 @@ namespace legacy { template <class T> int f(T x) { return x; } }
 /// Today's output, not wanted behaviour: two directives name the destination.
 #[test]
 fn wp584_limit_a_directive_may_be_doubled() {
+    let _judge = by_digest();
     let main = "namespace legacy { inline int a() { return 1; } }
 namespace acme { inline int z() { return 2; } }
 using namespace legacy;
@@ -674,19 +678,15 @@ namespace legacy {{ inline int g() {{ return a; }} }}
     let tag = format!("wp584-{tag}-{standard}");
     let run = migrate_at(standard, &tag, &main, &[], policy, JUDGED, None);
     assert_eq!(run.code, 7, "{standard}");
-    assert!(run.patch.is_empty(), "{}", run.patch);
     (main, run)
 }
 
-/// The openings of `F` and `T` have the same using-directive. If `make(int)`
-/// stays, its friend `F` stays with it, in an opening that is kept with its
-/// copy of the directive, and the other copy moves. The fold refuses a plan in
-/// which only one of them stays (WP-232). So the image that moves
-/// `make(int)` is judged although one of its openings is kept (WP-726). The set
-/// that `legacy::make(t)` may name is read again for that image, so the call is
-/// refuted too. No pin and no withdrawal takes part.
+/// The openings of `F` and `T` have the same using-directive. `make(int)` stays, and its
+/// friend `F` with it, in an opening that is kept with its copy of the directive. The
+/// other copy moves with `T`. Until WP-1074 the fold refused that plan, so the image that
+/// moves `make(int)` was judged (WP-726) and nothing was published.
 #[test]
-fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
+fn wp584_a_call_of_a_definition_that_stays_keeps_its_overload_set() {
     let _back_out = back_out::back_out();
     let tied = "namespace ext { struct E {}; }
 namespace legacy { using namespace ::ext; struct F { friend auto make(int); E e; }; }
@@ -694,21 +694,22 @@ namespace legacy { using namespace ::ext; struct T { E e; }; }
 ";
     for standard in ["c++17", "c++20", "c++23"] {
         let (main, run) = read_again("read-again", standard, tied);
-        assert_eq!(run.stop(), "rejected", "{standard}: {:?}", run.summary);
+        assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
         let [step] = rows(report(&run.summary), "unwritten_openings") else {
             panic!("{:?}", run.summary)
         };
-        assert!(
-            get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "),
-            "{step:?}"
-        );
-        assert!(text(&run).contains("\nthey move all the same: fold: content_key_split: "));
-        assert_eq!(get_u64(&run.summary, "pins_added"), Some(0));
-        let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
-        let call = main.find("legacy::make(t)").unwrap() as u64;
-        let binding: Vec<_> = rows.iter().filter(|(reason, _)| reason == "binding").collect();
-        let expected = ("binding".to_owned(), vec![("m.cpp".to_owned(), call)]);
-        assert_eq!(binding, [&expected], "{standard}: {rows:?}");
+        assert!(step.get("refused").is_none(), "{step:?}");
+        let stays = causes(&run.root, &run.summary);
+        assert!(stays.iter().any(|stay| stay == "opening: legacy::make(int)"), "{stays:?}");
+        let last = main.lines().find(|line| line.contains("struct T")).unwrap();
+        let moved = last.replace("legacy", "acme").replace("{ E e", "{ ::ext::E e");
+        let changed =
+            run.patch.lines().filter(|l| l.starts_with(['+', '-']) && !l[1..].starts_with(&l[..1]));
+        assert_eq!(changed.collect::<Vec<_>>(), [format!("-{last}"), format!("+{moved}")]);
+        // GCC takes a `using` of an enumerator from C++20 on.
+        if standard != "c++17" {
+            same_value(standard, &run.root, &run.summary, 7);
+        }
     }
 }
 
@@ -726,6 +727,7 @@ namespace legacy { struct F { friend Gl; friend auto make(int); }; }
         for standard in ["c++17", "c++20", "c++23"] {
             let (_, run) = read_again(tag, standard, tied);
             assert_eq!(run.stop(), "base_verified", "{tag} {standard}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{}", run.patch);
             let stays = ["opening: legacy::make(int)", "refuted_name: legacy::make(const char *)"];
             assert_eq!(causes(&run.root, &run.summary), stays, "{tag} {standard}");
         }
