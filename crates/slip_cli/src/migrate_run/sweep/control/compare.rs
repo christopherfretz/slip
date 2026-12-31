@@ -440,6 +440,20 @@ impl Measured {
     }
 }
 
+/// The answers, less what only a reader without a verdict leaves open: that refuses no
+/// other reader (WP-1072).
+fn without_unheard(
+    slots: &[Site],
+    answers: &[SiteAnswer],
+    unheard: &BTreeSet<Site>,
+) -> Vec<SiteAnswer> {
+    let of = |(at, answer): (&Site, &SiteAnswer)| match answer {
+        SiteAnswer::Unobserved if unheard.contains(at) => SiteAnswer::Confirmed,
+        answer => *answer,
+    };
+    slots.iter().zip(answers).map(of).collect()
+}
+
 impl Engine<'_, '_> {
     /// Judge the image with every reader, or with the one that is retried.
     pub(super) fn evaluate(
@@ -515,12 +529,7 @@ impl Engine<'_, '_> {
         let publishes = only.is_none() && judged.publishes();
         let front_end = self.said(&basis, round, &image.overlay)?;
         let misnamed = self.misnamed(&judged.blame.failures, &judged.unheard, &requests, &rows);
-        // A place that only a reader without a verdict leaves open refuses no other reader.
-        let open = slots.iter().zip(&checked.sites).map(|(at, answer)| match answer {
-            SiteAnswer::Unobserved if judged.unheard.contains(at) => SiteAnswer::Confirmed,
-            answer => *answer,
-        });
-        let open: Vec<_> = open.collect();
+        let open = without_unheard(&slots, &checked.sites, &judged.unheard);
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
         let unaccepted = &judged.verdict.unaccepted;
         let unverified = unverified

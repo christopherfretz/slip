@@ -2220,17 +2220,15 @@ impl Judged<'_> {
         let tried = self.tried(item, texts);
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
-        let resolutions = if item.row.kind == NO_VERDICT {
-            Vec::new()
-        } else {
-            rules.of(&Cause {
-                id: &item.id,
-                class,
-                sides: self.sides(item, rules.names, told),
-                evidence: &evidence,
-                equal: item.equal,
-            })
+        let cause = Cause {
+            id: &item.id,
+            class,
+            sides: self.sides(item, rules.names, told),
+            evidence: &evidence,
+            equal: item.equal,
         };
+        let stuck = item.row.kind == NO_VERDICT;
+        let resolutions = if stuck { Vec::new() } else { rules.of(&cause) };
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),

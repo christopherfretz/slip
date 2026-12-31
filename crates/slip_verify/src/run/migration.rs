@@ -892,14 +892,8 @@ impl Report {
                 && self.header.round == input.round
         });
         let mut global = self.migration_global_reasons(overlay, &readers);
-        let heard: Option<BTreeMap<_, _>> =
-            (heard_alone && self.selected == self.header.plan_observers).then(|| {
-                readers
-                    .iter()
-                    .filter(|(_, row)| can_scope(row.state))
-                    .map(|(&id, &row)| (id, row))
-                    .collect()
-            });
+        let heard = (heard_alone && self.selected == self.header.plan_observers)
+            .then(|| with_a_verdict(&readers));
         let site_overlay =
             overlay.filter(|_| heard.is_some() || !global.contains(&MigrationReason::Coverage));
         let asked: Vec<CandidateSite>;
@@ -915,14 +909,12 @@ impl Report {
             global.insert(MigrationReason::Coverage);
         }
         let failed_spellings = self.failed_spelling_indices(&sites.candidate_only);
-        let spelling_files = failed_spellings
-            .iter()
-            .map(|&i| Some(overlay?.overlay.obligation(i)?.file() as usize))
-            .collect::<Option<BTreeSet<_>>>()
-            .unwrap_or_else(|| {
-                global.insert(MigrationReason::Spelling);
-                BTreeSet::new()
-            });
+        let file_of = |&i: &usize| Some(overlay?.overlay.obligation(i)?.file() as usize);
+        let spelling_files: Option<BTreeSet<_>> = failed_spellings.iter().map(file_of).collect();
+        let spelling_files = spelling_files.unwrap_or_else(|| {
+            global.insert(MigrationReason::Spelling);
+            BTreeSet::new()
+        });
         let closed_world_lost = self.pattern_premise && !self.closed_world_complete();
         let run_wide_failure = closed_world_lost
             || !global.is_empty()
@@ -958,12 +950,7 @@ impl Report {
                 }
                 for (site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
                 {
-                    reasons.insert(match answer {
-                        SiteAnswer::Refuted => MigrationReason::SiteRefuted,
-                        SiteAnswer::Blinded => MigrationReason::SiteBlinded,
-                        SiteAnswer::Unobserved => MigrationReason::SiteUnobserved,
-                        SiteAnswer::Confirmed => unreachable!("only rejected sites are listed"),
-                    });
+                    reasons.insert(site_reason(*answer));
                     rejected_sites.insert(Arc::clone(site));
                 }
                 if closed_world_lost && matches!(state, State::Verified | State::Mismatch) {
@@ -985,12 +972,7 @@ impl Report {
             })
             .collect();
         let (parsed_readers, unparsed_files) = parse_coverage(overlay, &readers);
-        let ambiguity_candidates = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter_map(|row| row.diagnostics.as_ref())
-            .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
-            .collect();
+        let ambiguity_candidates = ambiguity_candidates_of(site_overlay.map(|_| &readers));
         Some(MigrationReport {
             verdict,
             run_wide_failure,
@@ -1301,6 +1283,31 @@ impl<'a> CheckedSites<'a> {
         );
         true
     }
+}
+
+/// Those of the readers that have a verdict.
+fn with_a_verdict<'r>(
+    readers: &BTreeMap<Digest, &'r ObserverRow>,
+) -> BTreeMap<Digest, &'r ObserverRow> {
+    readers.iter().filter(|(_, row)| can_scope(row.state)).map(|(&id, &row)| (id, row)).collect()
+}
+
+fn site_reason(answer: SiteAnswer) -> MigrationReason {
+    match answer {
+        SiteAnswer::Refuted => MigrationReason::SiteRefuted,
+        SiteAnswer::Blinded => MigrationReason::SiteBlinded,
+        SiteAnswer::Unobserved => MigrationReason::SiteUnobserved,
+        SiteAnswer::Confirmed => unreachable!("only rejected sites are listed"),
+    }
+}
+
+fn ambiguity_candidates_of(
+    readers: Option<&BTreeMap<Digest, &ObserverRow>>,
+) -> BTreeSet<(usize, u64)> {
+    let rows = readers.into_iter().flat_map(BTreeMap::values);
+    rows.filter_map(|row| row.diagnostics.as_ref())
+        .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
+        .collect()
 }
 
 /// The sites with those of their readers that have a verdict. A reader that was not

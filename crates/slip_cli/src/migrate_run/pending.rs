@@ -385,8 +385,7 @@ pub(super) fn judge(
     image: &Overlay,
     input: JudgeInput<'_>,
     no_pre_image: BTreeSet<Digest>,
-    plan: (&super::FoldOutput, &[UnitTrack]),
-    judged_control: bool,
+    (plan, judged_control): ((&super::FoldOutput, &[UnitTrack]), bool),
 ) -> Result<(MigrationReport, Verdict)> {
     let round = input.round;
     let groups = classify(store, lookup, report, image)?;
