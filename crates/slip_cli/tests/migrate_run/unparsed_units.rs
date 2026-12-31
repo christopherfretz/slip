@@ -242,8 +242,7 @@ fn wp1028_a_run_without_a_list_ends_as_before() {
     let root = test_root("wp1028-not-judged");
     let given = ["--closed-world", "--placement-assumptions", "--unlisted-readonly"];
     for (tag, more) in [
-        ("ordinary", &[][..]),
-        ("ladders", &["--site-ladders"]),
+        ("ladders", &["--site-ladders"][..]),
         ("back-out", &["--judged-control", "--back-out"]),
         ("passes", &["--judged-control", "--passes", "2"]),
     ] {

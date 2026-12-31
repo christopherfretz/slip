@@ -27,8 +27,6 @@ const EXACT: &str = "namespace legacy { inline bool operator==(E, E) { return tr
 type End = (Option<i32>, &'static str);
 
 const MOVED: End = (Some(7), "refusal_free");
-/// Nothing can move in this mode; the gate has nothing to say.
-const NOTHING: End = (None, "refusal_free");
 /// The gate rejects the reader. Published as 50 before WP-611.
 const WRONG: End = (None, "base_verified");
 /// The same, by the engine: every mover stays (WP-636).
@@ -52,17 +50,15 @@ struct Case {
     dep: String,
     main: String,
     policy: &'static str,
-    ordinary: End,
     ladders: End,
 }
 
 fn cases() -> Vec<Case> {
-    let case = |name: &str, dep: &[&str], main: &[&str], policy, ordinary, ladders| Case {
+    let case = |name: &str, dep: &[&str], main: &[&str], policy, ladders| Case {
         name: name.to_owned(),
         dep: dep.concat(),
         main: format!("#include \"dep/d.h\"\n{}{COMPARES}", main.concat()),
         policy,
-        ordinary,
         ladders,
     };
     let directive = "namespace legacy { using namespace third; }\n";
@@ -71,44 +67,33 @@ fn cases() -> Vec<Case> {
     let mut cases = vec![
         // What leads to the function stays in the old namespace, and the
         // directive in `g()` follows what moves.
-        case("directive", &[], &[E, THIRD, FB, MOVES, directive], "", WRONG, WRONG),
-        case("directive-dep", &[E, THIRD, FB, directive], &[MOVES], "", WRONG, WRONG),
-        case("using", &[], &[E, THIRD, FB, MOVES, using], "", WRONG, MOVED),
-        // The ordinary run stops with an error when a reader it gives up
-        // uses a using-declaration of a file it may not edit: WP-625.
-        case("using-dep", &[E, THIRD, FB, using], &[MOVES], "", (None, "fold_error"), WRONG),
+        case("directive", &[], &[E, THIRD, FB, MOVES, directive], "", WRONG),
+        case("directive-dep", &[E, THIRD, FB, directive], &[MOVES], "", WRONG),
+        case("using", &[], &[E, THIRD, FB, MOVES, using], "", MOVED),
+        case("using-dep", &[E, THIRD, FB, using], &[MOVES], "", WRONG),
         // The function moves, and the directive stays with what stays.
-        case("stayer", &[], &[E, FB, EXACT, kept], "stay legacy::stays\n", NOTHING, WRONG),
+        case("stayer", &[], &[E, FB, EXACT, kept], "stay legacy::stays\n", WRONG),
         case(
             "stayer-dep",
             &["namespace legacy { struct Dep { int v; }; }\n"],
             &[E, FB, EXACT],
             "",
-            NOTHING,
             WRONG,
         ),
         // Right moves of the same program.
-        case("alone", &[], &[E, FB, EXACT], "", NOTHING, MOVED),
-        case("empty-dep", &["namespace legacy { }\n"], &[E, FB, EXACT], "", NOTHING, MOVED),
-        case(
-            "exact-dep",
-            &[E, EXACT],
-            &[FB, "namespace legacy { int moves(); }\n"],
-            "",
-            MOVED,
-            MOVED,
-        ),
+        case("alone", &[], &[E, FB, EXACT], "", MOVED),
+        case("empty-dep", &["namespace legacy { }\n"], &[E, FB, EXACT], "", MOVED),
+        case("exact-dep", &[E, EXACT], &[FB, "namespace legacy { int moves(); }\n"], "", MOVED),
     ];
     // Three of them with `<=>`; the run of `using` with site ladders is right.
     for name in ["directive", "using", "stayer"] {
         let Some(case) = cases.iter().find(|case| case.name == name) else { panic!("{name}") };
-        let Case { name, dep, main, policy, ordinary, ladders } = case;
+        let Case { name, dep, main, policy, ladders } = case;
         cases.push(Case {
             name: format!("three-way-{name}"),
             dep: three_way(dep),
             main: three_way(main),
             policy,
-            ordinary: *ordinary,
             ladders: *ladders,
         });
     }
@@ -174,7 +159,6 @@ fn a_defaulted_comparison_that_would_select_another_function_is_never_published(
             for (mode, options, expected) in [
                 ("engine", &["--judged-control"][..], engine),
                 ("ladders", &["--site-ladders", "--judge-rounds", "20"], case.ladders),
-                ("ordinary", &[], case.ordinary),
             ] {
                 let (after, stop) = run(case, standard, mode, options);
                 if (after, stop.as_str()) != expected {

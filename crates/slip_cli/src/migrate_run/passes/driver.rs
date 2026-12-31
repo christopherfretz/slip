@@ -18,15 +18,6 @@ pub(in super::super) fn lose(set: &mut EditSet) {
     }
 }
 
-/// The same for a set the run already named.
-pub(in super::super) fn lose_from(id: &mut Digest, set: &mut EditSet) {
-    let edits = set.edits.len();
-    lose(set);
-    if edits != set.edits.len() {
-        *id = slip_model::formats::content_id(&set.to_bytes()).unwrap();
-    }
-}
-
 /// The same loss in the image of the last pass.
 pub(in super::super) fn lose_banked(store: &Store, bank: &mut Bank) -> Result<()> {
     let edits = bank.flat.edits.len();

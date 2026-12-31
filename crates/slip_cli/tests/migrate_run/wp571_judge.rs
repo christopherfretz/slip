@@ -440,7 +440,7 @@ fn wp571_an_inline_c_linkage_function_still_splits() {
 }
 
 /// KNOWN WRONG, and WP-622 is to treat it: with ladders a run publishes an
-/// image that GCC builds to another value. The old loop does not. `hv(N)` is one entity with C
+/// image that GCC builds to another value. `hv(N)` is one entity with C
 /// language linkage, its declaration moves and its `constexpr` definition
 /// stays. Clang takes the definition for the call in `look`, and the program
 /// returns 1 as before. GCC 14 finds none for `acme::hv`, so the call is no
@@ -449,7 +449,7 @@ fn wp571_an_inline_c_linkage_function_still_splits() {
 /// 2. Verify accepts every reader.
 #[test]
 fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
-    constexpr_c_linkage_split(&[("old-loop", &[], 1), ("ladders", LADDERS, 2)]);
+    constexpr_c_linkage_split(&[("ladders", LADDERS, 2)]);
 }
 
 /// The same program in one pass that the outcome digest decides. A stated limit
@@ -485,7 +485,7 @@ fn constexpr_c_linkage_split(modes: &[(&str, &[&str], i32)]) {
             assert_eq!((run.stop(), run.code), ("refusal_free", 1), "{tag}: {:?}", run.summary);
             let split = run.patch.contains("+#define OPEN namespace acme")
                 && run.patch.contains("\n BOTH(legacy)");
-            assert_eq!(split, mode != "old-loop", "{tag}: {}", run.patch);
+            assert!(split, "{tag}: {}", run.patch);
             assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
             if mode == "ladders" {
                 let last = rows(&run.summary, "rounds").last().unwrap();

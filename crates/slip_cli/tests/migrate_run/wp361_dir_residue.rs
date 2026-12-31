@@ -730,27 +730,9 @@ fn wp361_header_pair_contest_with_many_movers_is_a_conflict() {
     );
 }
 
-/// The `pin none` sites of every round of a run (`pin_none_by_reason`, summed).
-fn pin_none_sites(summary: &Value) -> u64 {
-    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { return 0 };
-    rounds
-        .iter()
-        .filter_map(|r| match get_field(r, "pin_none_by_reason") {
-            Some(Value::Object(m)) => {
-                Some(m.iter().filter_map(|(_, v)| get_u64_value(v)).sum::<u64>())
-            }
-            _ => None,
-        })
-        .sum()
-}
-
-fn get_u64_value(v: &Value) -> Option<u64> {
-    if let Value::Int(n) = v { u64::try_from(*n).ok() } else { None }
-}
-
 /// [`wp361_run_soft`]'s result: the patch, verify's report, the run summary, and
 /// each unit Clang rejects.
-pub(super) type SoftRun = (String, Value, Value, Vec<String>);
+type SoftRun = (String, Value, Value, Vec<String>);
 
 /// A run of `files` whose Clang check records failures instead of failing the
 /// test (so a known limit can be pinned): the patch, verify's report (`Null` when
@@ -1170,34 +1152,6 @@ fn wp361_contested_header_target_with_many_movers_is_a_conflict() {
     assert_eq!(
         wp343_refused("bounded", &files, &["a.cpp", "b.cpp", "c.cpp"]),
         ["parse_expected_namespace_name uses.h:2", "sema_ambiguous_reference uses.h:3"]
-    );
-}
-
-/// Review 4 (F7), spec "The run ends" (`spec/landed/migrate/WP-361.md`): a
-/// round that grows the fallback set does not count toward `--max-rounds`.
-/// WP-351's contested header target under `--max-rounds 2`: its first round
-/// grows the set by two and takes no pin, the second pins `moving_sys`,
-/// and the third completes. Only the last two count. A test of the old loop.
-#[test]
-fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
-    let (patch, _, summary, clang) = wp351_relative_directive::contested_header_target_run();
-    let shown = format!("{summary:?}\n--- patch\n{patch}");
-    assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{shown}");
-    assert_eq!(get_u64(summary, "max_rounds"), Some(2), "{shown}");
-    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{shown}");
-    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{shown}");
-    assert_eq!(get_u64(summary, "rounds_run"), Some(3), "{shown}");
-    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{shown}") };
-    let per_round =
-        |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
-    assert_eq!(per_round("fallback_added"), [2, 0, 0], "{shown}");
-    assert_eq!(per_round("pins_added"), [0, 1, 0], "{shown}");
-    assert_eq!(pin_none_sites(summary), 0, "{shown}");
-    assert!(
-        patch.contains(
-            "} namespace legacy { namespace sys { int moving_sys() { return 2; } } } namespace acme"
-        ),
-        "{patch}"
     );
 }
 
