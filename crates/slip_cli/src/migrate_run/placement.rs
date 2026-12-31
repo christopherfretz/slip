@@ -887,19 +887,22 @@ fn note_answers(cuts: usize, checked: &BTreeMap<Digest, Evidence>, closing: Dura
     if slip_refactor::relocate::harness::require_harness_gate().is_err() {
         return;
     }
-    progress::note(|| {
-        let answers = || checked.values().map(|proof| &proof.liveness);
-        let received = answers().fold(0u64, |sum, of| sum.saturating_add(of.asked));
-        let held: u64 = answers().map(|of| of.said.len() as u64).sum();
-        format!(
-            "check: {cuts} cuts asked, {} units, {received} answers received, {held} held, \
-             {} not read, {} bytes held, close_observed {:.3} s",
-            checked.len(),
-            received.saturating_sub(held),
-            answers().map(Answers::held_bytes).sum::<usize>(),
-            closing.as_secs_f64(),
-        )
-    });
+    progress::note(|| answers_line(cuts, checked, closing));
+}
+
+/// The text of [`note_answers`].
+fn answers_line(cuts: usize, checked: &BTreeMap<Digest, Evidence>, closing: Duration) -> String {
+    let answers = || checked.values().map(|proof| &proof.liveness);
+    let received = answers().fold(0u64, |sum, of| sum.saturating_add(of.asked));
+    let held: u64 = answers().map(|of| of.said.len() as u64).sum();
+    format!(
+        "check: {cuts} cuts asked, {} units, {received} answers received, {held} held, \
+         {} not read, {} bytes held, close_observed {:.3} s",
+        checked.len(),
+        received.saturating_sub(held),
+        answers().map(Answers::held_bytes).sum::<usize>(),
+        closing.as_secs_f64(),
+    )
 }
 
 fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
