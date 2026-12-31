@@ -3110,3 +3110,6 @@ mod written_stays;
 
 #[path = "migrate_run/wp1054_opening_with_a_list.rs"]
 mod wp1054_opening_with_a_list;
+
+#[path = "migrate_run/wp1073_name_after_a_line_splice.rs"]
+mod wp1073_name_after_a_line_splice;
