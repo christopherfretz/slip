@@ -401,6 +401,8 @@ pub(in crate::relocate) struct RowsOut {
     /// terminal row of the target: a namespace under the root, or the root) the
     /// image declares on no stayers' opening in this unit
     /// ([`Classifier::fallen_without_stayers`]), each with its nominee's path.
+    /// WP-1036: an alias with two targets can be here too, since it is in that
+    /// set. It is never read.
     pub(in crate::relocate) fallen_unseen: Vec<(DeclId, Vec<Vec<u8>>)>,
 }
 
@@ -888,13 +890,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
         })
     }
 
-    /// WP-361: the directives of the plan's fallback set (`fallback`) whose
+    /// WP-361: the directives, and since WP-1036 the aliases, of the plan's
+    /// fallback set (`fallback`: the fallen directives and the aliases with two
+    /// targets) whose
     /// nominee (Kiln's terminal row of the target, as [`Self::rooted_view`] reads
     /// it) is the root or a namespace under it that the image declares on no
     /// stayers' opening in this unit ([`Self::presence`], the openings'
     /// placement). Kept as written there, such a directive would name a namespace
     /// the unit's image no longer declares on the stayers' side, which the pair
-    /// the fallback withholds was the only image directive to answer.
+    /// the fallback withholds was the only image directive to answer. An alias in
+    /// the result is never read.
     fn fallen_without_stayers(
         &self,
         cx: &mut WalkCx<'_, '_, '_, '_>,

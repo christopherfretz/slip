@@ -1319,6 +1319,15 @@ pub(super) mod tests {
         let known =
             |ids| (bytes_of::<Readings>(3) + bytes_of::<Digest>(ids), bytes_of::<Candidate>(2));
         assert_eq!(bytes(&offers), known(3 + 2));
+        // Where two readers offer different bodies, the row has a pointer for each of them.
+        let mut other = body(&sites[0]);
+        other.start = JudgeRung::Full;
+        let other = offers.bodies.share(other);
+        let readings = offers.by_site.get_mut(&sites[0]).unwrap();
+        readings.insert(Digest([3; 32]), other, &mut Change::default());
+        assert!(matches!(&readings.bodies, Given::Each(each) if each.len() == 3));
+        let (rows, candidates) = known(3 + 2);
+        assert_eq!(bytes(&offers), (rows + bytes_of::<Arc<Body>>(3), 2 * candidates));
     }
 
     #[test]
