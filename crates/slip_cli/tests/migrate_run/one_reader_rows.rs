@@ -1,7 +1,8 @@
 //! WP-1090: a judgment worker reads only its reader's rows of the place-by-reader table
-//! (`spec/landed/exec/WP-1090.md`). A run with `-j 1` has one worker, so it judges both
-//! readers of an edited header, and for the second one it needs other rows than those it has
-//! kept. Every expected value here is that of a worker with the rows of all readers.
+//! (`spec/landed/exec/WP-1090.md`). A worker ends after `--worker-jobs` jobs, 1 by default. With
+//! more of them and `-j 1` one worker judges both readers of an edited header, and for the
+//! second one it needs other rows than those it has kept. Every expected value here is that of
+//! a worker with the rows of all readers.
 //!
 //! `zip(v)` in `go` is looked up at the definition and again for the argument. The rows of the
 //! place say for each reader that the set found at the definition must be the one it had, and
@@ -9,6 +10,10 @@
 use super::judged_runs::{JUDGED, Ran, run_to_end};
 use super::wp463_ladders::rows;
 use super::*;
+
+/// The one judged pass, with a worker that lives longer than its first job.
+const ONE_WORKER: [&str; 7] =
+    [JUDGED[0], JUDGED[1], JUDGED[2], JUDGED[3], JUDGED[4], "--worker-jobs", "100"];
 
 const OWN: &str = "#pragma once\nnamespace legacy {\n\
      template <class T> int zip(const T &v) { return v + 4; }\n\
@@ -24,7 +29,7 @@ fn judged(tag: &str, [one, main]: [&str; 2], more: [&str; 2]) -> (Option<i32>, R
         [("own.h", OWN), ("dep/dep.h", more[0]), ("more.h", more[1]), (one, ONE), (main, MAIN)];
     let compiler = oracle::oracle().as_command_word();
     let names = ["legacy", "acme"];
-    run_to_end(compiler, names, &format!("rows-{tag}"), &files, "", &JUDGED, "c++17")
+    run_to_end(compiler, names, &format!("rows-{tag}"), &files, "", &ONE_WORKER, "c++17")
 }
 
 /// `more.h` adds an overload that moves too: each reader has its own set, and both keep it.
