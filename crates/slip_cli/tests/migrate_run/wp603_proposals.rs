@@ -2,7 +2,6 @@
 //! body's, a dependent argument's, and a directive's original text. The
 //! judged search tries them, and only its judgment of the image decides.
 use super::emitted_ends::refused;
-use super::emitted_texts::listed_texts;
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
@@ -11,7 +10,8 @@ use super::wp636_stays::{answered, rejection, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
-const JUDGED: &[&str] = &["--judged-control", "--from", "llvm", "--to", "mason"];
+const JUDGED: &[&str] =
+    &["--judged-control", "--outcome-digest", "only", "--from", "llvm", "--to", "mason"];
 
 /// How the run ends. `migrate` links and runs the program before the run and
 /// from the published image, and both must return the same value.
@@ -1460,7 +1460,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "macro-reopens-both",
@@ -1485,7 +1485,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::L0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace ::mason::yaml;"]),
     },
     Case {
         name: "outer-namespace-split",
@@ -1510,7 +1510,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::L0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
     },
     Case {
         name: "macro-declares-the-stayer",
@@ -1650,7 +1650,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "companion-would-steal-a-call",
@@ -1734,7 +1734,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "global-namespace-in-a-kept-function",
@@ -1764,7 +1764,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
         judged: 2,
-        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "nothing-to-find",
@@ -1793,7 +1793,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["m.cpp: diagnostic: expected namespace name"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
 ];
 
@@ -2119,19 +2119,19 @@ fn wp603_tries_the_rooted_name_in_a_macro_body() {
 
 #[test]
 fn wp603_rejects_a_body_whose_rooted_name_is_taken() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("body-taken", BODY_TAKEN);
 }
 
 #[test]
 fn wp603_does_not_find_an_image_that_keeps_an_entity_in_place() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("keeps-entity", KEEPS_ENTITY);
 }
 
 #[test]
 fn wp603_does_not_find_an_image_that_declares_the_old_name_again() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("writes-import", WRITES_IMPORT);
 }
 
@@ -2142,7 +2142,7 @@ fn wp603_tries_the_renamed_name_in_a_macro_argument() {
 
 #[test]
 fn wp603_rejects_an_argument_whose_names_are_taken() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("argument-taken", ARGUMENT_TAKEN);
 }
 
@@ -2156,7 +2156,7 @@ fn wp603_tries_the_rooted_name_after_the_renamed_one() {
 /// and with five arguments the budget ends first and nothing is published.
 #[test]
 fn wp603_arguments_of_one_declaration_step_one_per_judgment() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for (sites, stop, judged, written) in [(3, "refusal_free", 4, 3), (5, "budget_exhausted", 5, 0)]
     {
         let main = format!(
@@ -2188,7 +2188,7 @@ fn wp603_steps_the_site_whose_token_was_rejected() {
 
 #[test]
 fn wp603_a_step_at_a_macro_never_hides_the_rejection() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("placed-taken", PLACED_TAKEN);
 }
 
@@ -2197,17 +2197,25 @@ fn wp603_tries_a_directives_original_text_last() {
     check("directive", DIRECTIVE);
 }
 
+/// The original text finds `::yaml` or nothing in the image. The new name in full is right
+/// (WP-1045).
 #[test]
-fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
-    let _back_out = back_out::back_out();
-    check("directive-taken", DIRECTIVE_TAKEN);
+fn wp603_a_directive_whose_original_text_finds_another_namespace_gets_the_new_name() {
+    // `migrate` compares the values.
+    for Case { name, main, extra, policy, judged, end } in DIRECTIVE_TAKEN {
+        let Published(lines) = end else { panic!("{name}") };
+        let run = migrate(&format!("wp603-taken-{name}"), main, extra, policy, JUDGED, None);
+        assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
+        assert_eq!(judgments(&run), *judged, "{name}");
+        assert_eq!(added(&run.patch), *lines, "{name}");
+    }
 }
 
-/// WP-884. The name holds what it names. The directive holds nothing for what is found
-/// through it: the next step holds the file, as where there is no such name.
+/// WP-884. The name holds what it names, and nothing else stays: the directive gets the new
+/// name in full (WP-1045).
 #[test]
 fn wp884_a_refuted_name_beside_a_refuted_directive_holds_what_it_names() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("directive", DIRECTIVE_BESIDE_A_NAME);
 }
 
@@ -2227,7 +2235,7 @@ fn refused_site(run: &Run, (file, text): (&str, &str), name: &str, candidates: u
 /// The new name would join the colon before it to `:::`.
 #[test]
 fn wp603_a_body_name_that_would_join_a_colon_is_not_tried() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let Case { name, main, extra, policy, .. } =
         case(WRITES_IMPORT, "body-token-would-join-a-colon");
     let tag = format!("wp603-no-candidate-{name}");
@@ -2251,7 +2259,7 @@ int main() { return call(3); }
 
 #[test]
 fn wp603_known_limits_publish_nothing() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("limits", LIMITS);
 }
 
@@ -2261,7 +2269,7 @@ fn wp603_known_limits_publish_nothing() {
 /// argument, without a name, and all that its reader reads stayed.
 #[test]
 fn wp603_a_constant_that_a_kept_qualifier_finds_stays_alone() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = r#"#include "h.h"
 namespace llvm { int spare; }
 int f(int x){switch(x){CASE(first) return 1;} return 0;}
@@ -2379,7 +2387,11 @@ fn changed_values(standard: &str, family: &str, cases: &[Changed]) {
         assert_eq!(values, expected, "{tag}: {}", run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
         assert_eq!(noted.unwrap_or(0), case.strings, "{tag}");
-        assert_eq!(listed_texts(&run.summary).len() as u64, case.strings, "{tag}");
+        // The digest accepts the reader for its texts alone, and lists them.
+        let texts = run.summary.get("accepted_spelled_text");
+        let texts = texts.map_or(&[][..], |texts| rows(texts, "items"));
+        assert_eq!(texts.len() as u64, case.strings, "{tag}: {texts:?}");
+        assert!(texts.iter().all(|text| get_str(text, "name") == Some("main()")), "{texts:?}");
     }
 }
 
@@ -2431,7 +2443,7 @@ fn wp603_a_printed_argument_that_the_program_prints_is_published_stated_limit() 
 /// the file stays. [`RUN_TIME_POSITION`] has both values.
 #[test]
 fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     moved_positions("c++20", "position", RUN_TIME_POSITION);
 }
 
@@ -2445,7 +2457,7 @@ fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
 /// takes. Both readings agreed, the image was published, and its value changed.
 #[test]
 fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     kept_values_at("c++20", EXPANSION, EXPANSION_POSITION);
 }
 
@@ -2453,7 +2465,7 @@ fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
 /// cannot tell who owns its name (`argument_writable`).
 #[test]
 fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in ["c++20", "c++23"] {
         let family = format!("{EXPANSION}-dependent");
         kept_values_at(standard, &family, EXPANSION_DEPENDENT_CALL);
@@ -2466,7 +2478,7 @@ fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader
 /// The same in a call which does not depend on the template's parameter.
 #[test]
 fn wp603_a_position_at_the_expansions_end_in_a_plain_call_rejects_the_reader() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in ["c++20", "c++23"] {
         let family = format!("{EXPANSION}-plain");
         kept_values_at(standard, &family, EXPANSION_PLAIN_CALL);
@@ -2480,7 +2492,7 @@ const EXPANSION: &str = "expansion";
 /// The same reads without a macro: verify compares the value and rejects it.
 #[test]
 fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     check("position-control", POSITION_CONTROL);
 }
 
@@ -2908,7 +2920,7 @@ template <class T> int h(T x) { return TWICE(llvm::each(x)); }
 /// instantiations, which call another function, stand beside it (WP-609).
 #[test]
 fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let used = "int main() { return f(1) + g(1) + g(1L) + h(1) + h(1L); }\n";
     for (use_, main) in [("used", used), ("never-instantiated", "int main() { return 0; }\n")] {
         let main = format!("{TAKEN}{main}");
@@ -2957,7 +2969,7 @@ template <class T> int call(T x) { ";
 /// macro end the same. Where `call` is instantiated, the reader is rejected.
 #[test]
 fn wp603_known_limit_a_later_instantiation_would_call_another_function() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let dep = "#pragma once\nnamespace mason { template <class T> int use(T &&) { return 2; } }\n";
     for (form, body) in [
         ("local", "auto w = CHECK(llvm::pick(x)); return use(w); }"),

@@ -720,3 +720,6 @@ mod wp1047;
 
 #[path = "outcome_digest/wp1055.rs"]
 mod wp1055;
+
+#[path = "outcome_digest/wp1061.rs"]
+mod wp1061;

@@ -8,16 +8,16 @@
 //! collision once, and `two.cpp` never had a movement. It is one entity, and the
 //! reader has a movement as soon as `only` stays (WP-967). A using-declaration of
 //! a name of the destination itself is no collision either (WP-793). Each program
-//! runs in the engine and with the site ladders, at C++17 and C++23, with `g++-13`
-//! as the command. The values are those of clang++ and g++ 13. `slip verify`
+//! runs in one pass and with the site ladders, at C++17 and C++23, with `g++-13`
+//! as the command. The one pass lists what collides and publishes nothing. Declared
+//! to stay, it is out of the way ([`Program::list`]). The values are those of clang++ and g++ 13. `slip verify`
 //! accepts every published image.
 
 use std::collections::BTreeSet;
 
-use super::wp438_judge::run_configured;
-use super::wp463_ladders::rows;
+use super::one_pass_lists::{list_of, one_pass_in};
+use super::wp438_judge::run_text;
 use super::wp631_friend::exit;
-use super::wp636_stays::{causes, control};
 use super::*;
 
 pub(super) const MODES: [(&str, &[&str]); 2] = [
@@ -25,6 +25,10 @@ pub(super) const MODES: [(&str, &[&str]); 2] = [
     ("ladders", &["--placement-assumptions", "--site-ladders"]),
 ];
 pub(super) const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+
+/// How the tests run a program: in one pass, and with the site ladders.
+const RUNS: [(&str, &[&str]); 2] =
+    [("one-pass", &["--placement-assumptions", ONE_PASS[0], ONE_PASS[1], ONE_PASS[2]]), MODES[1]];
 
 /// `std::move`, without the rest of `<utility>`.
 const STD: &str = "#pragma once
@@ -64,7 +68,15 @@ struct Program {
     ladders: &'static str,
     /// What the patch writes beside the class template.
     writes: &'static str,
+    /// What the list of the one pass names where nothing is declared, at C++17, and
+    /// the `stay` lines that it proposes for it. The other runs in one pass have them.
+    list: Declared,
 }
+
+type Declared = (&'static [&'static str], &'static str);
+
+/// The destination has its own `only`.
+const ONLY: Declared = (&["sema_redefinition c.h:5"], "stay legacy::only(char)\n");
 
 const REST: &str = "namespace acme { struct S";
 
@@ -83,6 +95,7 @@ fn planned_reader_uses_it(name: &'static str, opt: String) -> Program {
         name,
         ladders: "refusal_free",
         writes: REST,
+        list: ONLY,
         files: vec![
             ("dep/std.h", STD.to_owned()),
             ("dep/dep.h", DEP.to_owned()),
@@ -113,6 +126,7 @@ fn unplanned_reader_uses_it(
         name,
         ladders: "refusal_free",
         writes: REST,
+        list: ONLY,
         files: vec![
             ("dep/std.h", STD.to_owned()),
             ("dep/dep.h", DEP.to_owned()),
@@ -140,7 +154,36 @@ fn migrate(
     std: &str,
 ) -> (case_scratch::Scratch, Value, String) {
     let tag = format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]);
-    run_files(&tag, &program.files, "", mode, std)
+    let steps = if mode == RUNS[0] { program.list.1 } else { "" };
+    run_files(&tag, &program.files, steps, mode, std)
+}
+
+/// The one pass with `steps` ends with a list and publishes nothing. The list names
+/// `causes`, and `proposed` are `stay` lines that it proposes.
+fn lists(program: &Program, std: &str, steps: &str, causes: &[&str], proposed: &str) {
+    let root = test_root(&format!("unplanned-{}-list-{}", program.name, &std[3..]));
+    let options = one_pass_in(&root, RUNS[0].1.split_last_chunk::<3>().unwrap().0);
+    let options: Vec<_> = options.iter().map(String::as_str).collect();
+    let ended = run_units(&root, &program.files, steps, &options, std);
+    let list = list_of(&root, &ended);
+    // The same call, rejected in other words.
+    let wording = |cause: &&str| match std {
+        "c++17" => cause.to_string(),
+        _ => cause.replace("sema_ovl_no_viable_ctor", "sema_no_viable_conversion"),
+    };
+    let mut causes: Vec<_> = causes.iter().map(wording).collect();
+    causes.sort_unstable();
+    let at = format!("{} {std} {steps:?}", program.name);
+    assert_eq!(list.causes, causes, "{at}");
+    list.proposes(proposed, &at);
+}
+
+/// The one pass publishes nothing for `causes`, before what collides is declared to
+/// stay and after it.
+fn refused(program: &Program, std: &str, causes: &[&str]) {
+    let (collide, stays) = program.list;
+    lists(program, std, "", &[collide, causes].concat(), stays);
+    lists(program, std, stays, causes, "");
 }
 
 /// Migrates `files` with g++ 13 as the command. Each `.cpp` file is a unit.
@@ -152,6 +195,21 @@ pub(super) fn run_files(
     std: &str,
 ) -> (case_scratch::Scratch, Value, String) {
     let root = test_root(tag);
+    let (code, said) = run_units(&root, files, policy, mode.1, std);
+    assert_eq!(code, 0, "{said}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).expect(&said)).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    (root, summary, patch)
+}
+
+/// The exit code of the run that [`run_files`] does, and its output.
+fn run_units(
+    root: &Path,
+    files: &[(&'static str, String)],
+    policy: &str,
+    options: &[&str],
+    std: &str,
+) -> (i32, String) {
     let main = &files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
     let files: Vec<_> = files
         .iter()
@@ -161,15 +219,13 @@ pub(super) fn run_files(
     // The library of the front end is the newest one (WP-713 §7).
     let gcc = oracle::find_subject(&["g++-14", "g++"]).expect("a g++ on the PATH");
     let declared = root.join("declared");
-    let options = [mode.1, &["--declared", declared.to_str().unwrap()]].concat();
-    let summary = run_configured(&root, "20", main, policy, &files, &options, |db| {
+    let options = [options, &["--declared", declared.to_str().unwrap()]].concat();
+    run_text(root, "20", main, policy, &files, (&options, "c++20"), |db| {
         let raw = fs::read_to_string(db).unwrap();
         let clang = oracle::oracle().as_command_word().to_str().unwrap();
         let raw = raw.replace(clang, gcc.path().to_str().unwrap());
         fs::write(db, raw.replace("\"-std=c++20\"", &format!("\"-std={std}\""))).unwrap();
-    });
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    (root, summary, patch)
+    })
 }
 
 /// The exit of the program in `dir` with each compiler. They have to agree.
@@ -270,13 +326,18 @@ fn judged_left_out(summary: &Value) -> BTreeSet<String> {
 }
 
 /// Runs the program once. It has to end as `stop`, with every place answered.
-/// What is published has the value it had. `None` if nothing is.
+/// What is published has the value it had. `None` if nothing is. The one pass has
+/// ended with a list before, for what is declared to stay.
 fn published(
     program: &Program,
     mode: (&str, &[&str]),
     stop: &str,
     std: &str,
 ) -> Option<case_scratch::Scratch> {
+    let (causes, stays) = program.list;
+    if mode == RUNS[0] && !causes.is_empty() {
+        lists(program, std, "", causes, stays);
+    }
     let (root, summary, patch) = migrate(program, mode, std);
     let tag = format!("{} {} {std}", program.name, mode.0);
     assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
@@ -295,13 +356,13 @@ fn published(
     Some(root)
 }
 
-/// The engine writes `::std::move`, and `Opt` moves (WP-896). The ladders keep
+/// The one pass writes `::std::move`, and `Opt` moves (WP-896). The ladders keep
 /// the call, and with it the class, or they publish nothing.
-fn engine_writes_the_call(program: &Program) {
+fn one_pass_writes_the_call(program: &Program) {
     for std in STANDARDS {
-        let engine = published(program, MODES[0], "refusal_free", std).unwrap();
-        assert_eq!(holder(&engine), "acme", "{} {std}", program.name);
-        let text = fs::read_to_string(engine.join("src/opt.h")).unwrap();
+        let one_pass = published(program, RUNS[0], "refusal_free", std).unwrap();
+        assert_eq!(holder(&one_pass), "acme", "{} {std}", program.name);
+        let text = fs::read_to_string(one_pass.join("src/opt.h")).unwrap();
         assert!(text.contains("(::std::move(y))"), "{} {std}\n{text}", program.name);
         if let Some(ladders) = published(program, MODES[1], program.ladders, std) {
             assert_eq!(holder(&ladders), "legacy", "{} {std}", program.name);
@@ -317,39 +378,12 @@ fn publishes(program: &Program, namespace: &str) {
 
 fn publishes_at(program: &Program, namespace: &str, standards: &[&str]) {
     for std in standards {
-        for mode in MODES {
+        for mode in RUNS {
             let stop = if mode.0 == "ladders" { program.ladders } else { "refusal_free" };
             if let Some(root) = published(program, mode, stop, std) {
                 assert_eq!(holder(&root), namespace, "{} {} {std}", program.name, mode.0);
             }
         }
-    }
-}
-
-/// WP-884. The gate refuses the last image of the engine that has an edit, for `place`
-/// alone. Then all that the readers of its file read stays, and nothing is left to write.
-fn kept_by_the_gate(program: &Program, std: &str, place: &str) {
-    let (_root, summary, patch) = migrate(program, MODES[0], std);
-    let tag = format!("{} {std}", program.name);
-    let stop = get_str(&summary, "stop_reason");
-    assert_eq!((stop, &*patch), (Some("base_verified"), ""), "{tag}: {summary:?}");
-    let last = rows(control(&summary), "stays").last().unwrap();
-    let files = rows(last, "files");
-    assert!(!files.is_empty(), "{tag}: {last:?}");
-    assert!(files.iter().all(|file| get_str(file, "reason") == Some("gate_files")), "{tag}");
-    let [slot] = rows(get_field(last, "unpublished").unwrap(), "slots") else {
-        panic!("{tag}: {last:?}")
-    };
-    let [lo, hi] = ["lo", "hi"].map(|end| get_u64(slot, end).unwrap() as usize);
-    let file = fs::read_to_string(get_str(slot, "path").unwrap()).unwrap();
-    assert_eq!(&file[lo..hi], place, "{tag}");
-}
-
-/// Only the engine keeps the patch back. The ladders publish.
-fn engine_keeps_back(program: &Program, place: &str) {
-    for std in STANDARDS {
-        kept_by_the_gate(program, std, place);
-        assert!(published(program, MODES[1], "refusal_free", std).is_some());
     }
 }
 
@@ -398,7 +432,6 @@ const MOVE: &str = "std::move(y)";
 /// header. Both readers confirm them, and the class moves.
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_call_that_nothing_moves_under() {
-    let _back_out = back_out::back_out();
     let forward = "std::forward<T>(std::move(y))";
     publishes(&planned_reader_uses_it("right", opt("#include <utility>", "", forward)), "acme");
 }
@@ -407,7 +440,7 @@ fn wp798_a_reader_without_a_movement_confirms_a_call_that_nothing_moves_under() 
 /// the class. It is asked, and its own check on the image refuses the kept call.
 fn finds_another_function(name: &'static str, file: &'static str, other: &str) {
     let program = unplanned_reader_uses_it(name, (file, other), opt(INCLUDE, "", MOVE), true);
-    engine_writes_the_call(&program);
+    one_pass_writes_the_call(&program);
     for std in STANDARDS {
         let moved = by_hand(&program, std, class_moves);
         assert_eq!(value(&moved, "hand", std), 93, "{name} {std}");
@@ -416,18 +449,16 @@ fn finds_another_function(name: &'static str, file: &'static str, other: &str) {
 
 #[test]
 fn wp798_a_call_is_written_where_that_reader_finds_another_function() {
-    let _back_out = back_out::back_out();
     let other = format!("namespace acme {{ {NESTED} }}\n");
     finds_another_function("read-only", "dep/other.h", &other);
     finds_another_function("owned", "other.h", &other);
 }
 
 /// The planner keeps `std::move` where the other `std` is in an inline namespace or is an
-/// alias. The engine writes it from the root (WP-896), and the class moves. The ladders
+/// alias. The one pass writes it from the root (WP-896), and the class moves. The ladders
 /// keep the text, and the class stays.
 #[test]
 fn wp798_a_call_is_written_where_std_is_an_inline_or_an_alias_member() {
-    let _back_out = back_out::back_out();
     let inline = format!("namespace acme {{ inline namespace v1 {{ {NESTED} }} }}\n");
     let alias =
         format!("namespace ext {{ {NESTED} }} namespace acme {{ namespace std = ext::std; }}\n");
@@ -435,11 +466,11 @@ fn wp798_a_call_is_written_where_std_is_an_inline_or_an_alias_member() {
         let class = opt(INCLUDE, "", MOVE);
         let program = unplanned_reader_uses_it(name, ("dep/other.h", &other), class, true);
         for std in STANDARDS {
-            let [engine, ladders] =
-                MODES.map(|mode| published(&program, mode, "refusal_free", std).unwrap());
-            assert_eq!(holder(&engine), "acme", "{name} {std}");
+            let [one_pass, ladders] =
+                RUNS.map(|mode| published(&program, mode, "refusal_free", std).unwrap());
+            assert_eq!(holder(&one_pass), "acme", "{name} {std}");
             assert_eq!(holder(&ladders), "legacy", "{name} {std}");
-            let text = fs::read_to_string(engine.join("src/opt.h")).unwrap();
+            let text = fs::read_to_string(one_pass.join("src/opt.h")).unwrap();
             assert!(text.contains("::std::move(y)"), "{name} {std}\n{text}");
             let moved = by_hand(&program, std, class_moves);
             assert_eq!(value(&moved, "hand", std), 93, "{name} {std}");
@@ -452,7 +483,6 @@ fn wp798_a_call_is_written_where_std_is_an_inline_or_an_alias_member() {
 /// its key for it.
 #[test]
 fn wp798_std_move_keeps_its_key_beside_a_using_declaration_of_the_old_root() {
-    let _back_out = back_out::back_out();
     let own = "namespace legacy { using std::move; }\n";
     let program = planned_reader_uses_it("beside", opt(INCLUDE, own, MOVE));
     publishes_at(&program, "acme", &["c++17", "c++20", "c++23"]);
@@ -466,7 +496,6 @@ const DIRECTIVE: &str = "namespace legacy { using namespace std; }\n";
 /// a movement states its key and confirms the edit.
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
-    let _back_out = back_out::back_out();
     let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
     publishes(&planned_reader_uses_it("respelled", class.clone()), "acme");
     // The call does not find a using-declaration after it, in either image.
@@ -480,11 +509,13 @@ fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
 /// published.
 #[test]
 fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
-    let _back_out = back_out::back_out();
     let own =
         "namespace acme { template <class T> T move(T &t) { T r = t; r.n += 40; return r; } }\n";
     let grown = format!("namespace acme {{ {NESTED} }}\n");
-    for (name, other) in [("respelled-own", own), ("respelled-std", &grown)] {
+    let finds: &[_] = &["denotes_other opt.h:7"];
+    // The directive names another `std` too.
+    let both = &["Added opt.h:3", "Removed opt.h:3", "denotes_other opt.h:7"];
+    for (name, other, causes) in [("respelled-own", own, finds), ("respelled-std", &grown, both)] {
         let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
         let program = unplanned_reader_uses_it(name, ("dep/other.h", other), class, true);
         for std in STANDARDS {
@@ -495,13 +526,8 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
             );
         }
         for std in STANDARDS {
-            for (mode, stop) in MODES.into_iter().zip(["rejected", "base_verified"]) {
-                let (_root, summary, patch) = migrate(&program, mode, std);
-                let tag = format!("{name} {} {std}", mode.0);
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
-                assert!(patch.is_empty(), "{tag}\n{patch}");
-                assert_eq!(unobserved(&summary), [""; 0], "{tag}");
-            }
+            refused(&program, std, causes);
+            assert!(published(&program, RUNS[1], "base_verified", std).is_none());
         }
     }
 }
@@ -509,24 +535,22 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
 /// The call still finds the function it found, and one more.
 #[test]
 fn wp798_a_call_is_written_where_the_set_grows() {
-    let _back_out = back_out::back_out();
     let grown = "namespace acme { namespace std { using ::std::move; \
                  template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
     finds_another_function("grown", "dep/other.h", grown);
     // Nobody makes an object, so nothing but the definition is there to check.
     let class = opt(INCLUDE, "", MOVE);
     let unused = unplanned_reader_uses_it("grown-unused", ("dep/other.h", grown), class, false);
-    engine_writes_the_call(&unused);
+    one_pass_writes_the_call(&unused);
 }
 
 /// The image would not compile in that reader: `acme::std` has no `move`, or
 /// `std` is ambiguous between the real one and the one of a using-directive.
-/// The engine writes the call from the root. The ladders have no
+/// The one pass writes the call from the root. The ladders have no
 /// repair for a kept name that the front end rejects. They take back what the
 /// reader writes until nothing is left, and publish nothing.
 #[test]
 fn wp798_a_call_is_written_where_that_reader_could_not_parse_it() {
-    let _back_out = back_out::back_out();
     let directive =
         format!("namespace ext {{ {NESTED} }}\nnamespace acme {{ using namespace ext; }}\n");
     for (name, other) in [
@@ -536,16 +560,17 @@ fn wp798_a_call_is_written_where_that_reader_could_not_parse_it() {
         let file = ("dep/other.h", other);
         let mut program = unplanned_reader_uses_it(name, file, opt(INCLUDE, "", MOVE), true);
         program.ladders = "base_verified";
-        engine_writes_the_call(&program);
+        one_pass_writes_the_call(&program);
     }
 }
 
 /// The kept call finds the same function in both images, and that function
 /// calls another one: `hook` of the destination, once `S` is there. The place
-/// alone does not say so, and the class stays all the same.
+/// alone does not say so. The one pass lists the call of `hook`. With `hook` and `S`
+/// declared to stay, as its list proposes, the class template moves. `--back-out` kept
+/// it too, as the ladders do; so does the run where it is declared.
 #[test]
 fn wp798_the_class_stays_where_the_same_function_does_something_else() {
-    let _back_out = back_out::back_out();
     let other = "namespace ext { template <class T> T pick(T &t) { return hook(t); } }
 namespace acme { template <class T> T hook(T &t) { T r = t; r.n += 40; return r; } }
 ";
@@ -560,12 +585,26 @@ namespace acme { template <class T> T hook(T &t) { T r = t; r.n += 40; return r;
     for std in STANDARDS {
         assert_eq!(value(&by_hand(&program, std, class_moves), "hand", std), 47, "{std}");
     }
+    let causes =
+        &["DerivedChanged dep/dep.h:6", "digest_different dep/dep.h:7", "sema_redefinition c.h:5"];
+    let stays = "stay legacy::only(char)\nstay legacy::hook(const legacy::S &)\nstay legacy::S\n";
+    program.list = (causes, stays);
+    for std in STANDARDS {
+        let one_pass = published(&program, RUNS[0], "refusal_free", std).unwrap();
+        assert_eq!(holder(&one_pass), "acme", "{std}");
+    }
+    program.list = (
+        &[],
+        "stay legacy::only(char)\nstay legacy::hook(const legacy::S &)\nstay legacy::S\n\
+         stay legacy::Opt\n",
+    );
     publishes(&program, "legacy");
 }
 
 /// The same program without the collision, so every reader has a movement.
 fn with_a_movement(mut program: Program, name: &'static str) -> Program {
     program.name = name;
+    program.list.0 = &["sema_redefinition c.h:4"];
     for (_, text) in &mut program.files {
         *text = text
             .replace("namespace legacy { using third::look; }\n", "")
@@ -587,6 +626,22 @@ fn with_a_destination_name(mut program: Program, name: &'static str) -> Program 
     program
 }
 
+/// Only the reader of `two.cpp` finds the better `twist` of the destination. The list
+/// names the call and proposes that the class stays. That alone cures nothing: `twist`
+/// moves, and the call names `acme` from there too. With `twist` declared, which
+/// `--back-out` kept as well and no list proposes, the run publishes.
+fn finds_a_better_twist(mut program: Program) -> Program {
+    let call = "denotes_other opt.h:7";
+    let class = "stay legacy::only(char)\nstay legacy::Opt\n";
+    for std in STANDARDS {
+        lists(&program, std, "", &[ONLY.0[0], call], class);
+        lists(&program, std, class, &[call], "");
+    }
+    let stays = "stay legacy::only(char)\nstay legacy::Opt\nstay legacy::detail::twist\n";
+    program.list = (&[], stays);
+    program
+}
+
 /// The image in which the reader without a movement finds `other` is wrong: its
 /// object has 43, and the program ends with 93 in place of 7. The compilers
 /// accept it. Nothing is published.
@@ -594,18 +649,14 @@ fn never_finds_the_other(program: &Program) {
     for std in STANDARDS {
         assert_eq!(value(&by_hand(program, std, |_, text| text.to_owned()), "hand", std), 7);
         assert_eq!(value(&by_hand(program, std, class_moves), "hand", std), 93, "{std}");
-        for mode in MODES {
-            let (_root, summary, patch) = migrate(program, mode, std);
-            let tag = format!("{} {} {std}", program.name, mode.0);
-            let stop = get_str(&summary, "stop_reason");
-            assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
-            assert!(patch.is_empty(), "{tag}\n{patch}");
-        }
+        refused(program, std, &["DerivedChanged dep/std.h:5", "denotes_other opt.h:7"]);
+        let (_root, summary, patch) = migrate(program, RUNS[1], std);
+        let tag = format!("{} {std}", program.name);
+        let stop = get_str(&summary, "stop_reason");
+        assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
+        assert!(patch.is_empty(), "{tag}\n{patch}");
     }
 }
-
-/// The destination has its own `only`.
-const ONLY: &str = "diagnostic: legacy::only(char)";
 
 /// WP-884. `free.cpp` shares nothing with the two units that read the kept call.
 /// All three units change. In the wrong twin the image with the class moved returns
@@ -617,7 +668,6 @@ const ONLY: &str = "diagnostic: legacy::only(char)";
 /// set after its move. The image has the same one, or one more function in the twin.
 #[test]
 fn wp884_what_shares_nothing_with_a_kept_call_moves_with_or_without_its_class() {
-    let _back_out = back_out::back_out();
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let right = planned_reader_uses_it("under-free", opt("", detail, "detail::twist(y)"));
     let detail = detail.replace("T twist(T &t)", "T twist(T &&t)");
@@ -625,18 +675,21 @@ fn wp884_what_shares_nothing_with_a_kept_call_moves_with_or_without_its_class() 
                  template <class T> T twist(T &t) { T r = t; r.n += 40; return r; } } }\n";
     let class = opt("", &detail, "detail::twist(y)");
     let wrong = unplanned_reader_uses_it("under-wrong-free", ("dep/other.h", other), class, true);
-    let of_wrong = [ONLY, "finding: legacy::Opt", "refuted_name: legacy::detail::twist"];
-    for (mut program, kept, class, movers) in
-        [(right, &[ONLY][..], "acme", 6), (wrong, &of_wrong, "legacy", 4)]
-    {
+    let with_free = |mut program: Program| {
         let free = "namespace legacy { struct Free { int n = 0; }; \
                     int free_one() { return Free().n; } }\n";
         program.files.push(("free.cpp", free.to_owned()));
+        program
+    };
+    let (right, wrong) = (with_free(right), finds_a_better_twist(with_free(wrong)));
+    for (program, class, movers) in [(right, "acme", 6), (wrong, "legacy", 4)] {
         for std in STANDARDS {
-            let (root, summary, patch) = migrate(&program, MODES[0], std);
+            if !program.list.0.is_empty() {
+                lists(&program, std, "", program.list.0, program.list.1);
+            }
+            let (root, summary, patch) = migrate(&program, RUNS[0], std);
             let tag = format!("{} {std}", program.name);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-            assert_eq!(causes(&root, &summary), kept, "{tag}");
             let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
             assert_eq!(changed, ["c.h", "free.cpp", "m.cpp", "opt.h", "two.cpp"], "{tag}\n{patch}");
             let census = get_field(&summary, "stayer_census").unwrap();
@@ -661,7 +714,6 @@ fn wp884_what_shares_nothing_with_a_kept_call_moves_with_or_without_its_class() 
 /// `two.cpp` had no movement and no answer.
 #[test]
 fn wp798_candidates_under_the_old_root_go_where_the_movement_puts_them() {
-    let _back_out = back_out::back_out();
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
     publishes(&program, "acme");
@@ -678,7 +730,7 @@ fn wp798_candidates_under_the_old_root_go_where_the_movement_puts_them() {
     for std in STANDARDS {
         assert_eq!(value(&by_hand(&wrong, std, class_moves), "hand", std), 93, "{std}");
     }
-    publishes(&wrong, "legacy");
+    publishes(&finds_a_better_twist(wrong), "legacy");
 }
 
 /// The call finds `std::move` through a using-declaration of the old root. The
@@ -691,7 +743,6 @@ fn wp798_candidates_under_the_old_root_go_where_the_movement_puts_them() {
 /// and `two.cpp` had no movement and no answer.
 #[test]
 fn wp798_a_set_found_through_a_using_declaration_of_the_old_root_is_known() {
-    let _back_out = back_out::back_out();
     let ut = "namespace legacy { namespace ut { using std::move; } }\n";
     let program = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
     publishes(&program, "acme");
@@ -720,6 +771,16 @@ fn unedited_reader_shares_it(name: &'static str, own: &str, take: &str, fixed: b
         name,
         ladders: "refusal_free",
         writes: "",
+        list: (
+            &[
+                "sema_no_member m.cpp:3",
+                "sema_no_member two.cpp:3",
+                "sema_ovl_no_viable_ctor two.cpp:3",
+                "sema_redefinition opt.h:5",
+                "sema_redefinition s.h:2",
+            ],
+            "stay legacy::S\nstay legacy::Opt\n",
+        ),
         files: vec![
             (
                 "dep/dep.h",
@@ -781,6 +842,17 @@ fn with_own_callee(mut program: Program) -> Program {
             _ => {}
         }
     }
+    program.list = (
+        &[
+            "sema_no_member m.cpp:3",
+            "sema_no_member two.cpp:3",
+            "sema_ovl_no_viable_ctor two.cpp:3",
+            "sema_redefinition opt.h:5",
+            "sema_redefinition opt.h:6",
+            "sema_redefinition s.h:2",
+        ],
+        "stay legacy::S\nstay legacy::Opt\nstay legacy::detail::twist\n",
+    );
     program
 }
 
@@ -793,14 +865,14 @@ fn leaves_out(
     check: impl Fn(&Path, &Value, &str),
 ) {
     for std in STANDARDS {
-        for mode in MODES {
+        for mode in RUNS {
             // It asks `slip verify` for the same readers.
             let root = published(program, mode, "refusal_free", std).unwrap();
             let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
             let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
             let of = |u: &&Value| get_str(u, "main_path").unwrap().ends_with(&format!("/{main}"));
             let reader = get_str(units.iter().find(of).unwrap(), "observer").unwrap().to_owned();
-            let expected = (ladders || mode == MODES[0]).then_some(reader);
+            let expected = (ladders || mode == RUNS[0]).then_some(reader);
             let expected = BTreeSet::from_iter(expected);
             assert_eq!(judged_left_out(&summary), expected, "{} {std}", mode.0);
             check(&root, &summary, std);
@@ -814,7 +886,6 @@ fn leaves_out(
 /// this call, so there is nobody to leave out.
 #[test]
 fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
-    let _back_out = back_out::back_out();
     let mut program = with_own_callee(unedited_reader_shares_it("unedited", "", TAKE, true));
     program.writes = "namespace acme { struct X";
     leaves_out(&program, ("m.cpp", false), |_, _, _| {});
@@ -827,11 +898,22 @@ fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
 /// reaches `two`.
 #[test]
 fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
-    let _back_out = back_out::back_out();
     let program = Program {
         name: "verify",
         ladders: "refusal_free",
         writes: "namespace acme { struct X",
+        list: (
+            &[
+                "sema_no_member m.cpp:4",
+                "sema_no_member two.cpp:2",
+                "sema_ovl_no_viable_ctor m.cpp:4",
+                "sema_ovl_no_viable_ctor two.cpp:2",
+                "sema_redefinition opt.h:4",
+                "sema_redefinition opt.h:5",
+                "sema_redefinition opt.h:6",
+            ],
+            "stay legacy::S\nstay legacy::Opt\nstay legacy::detail::twist\n",
+        ),
         files: vec![
             (
                 "dep/occ.h",
@@ -879,14 +961,17 @@ fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
 
 /// `X` brings a function that the kept call would find: a better overload, or
 /// one that hides what a using-directive gave. Only `two` can say so. It finds
-/// the other function in the same `opt.h`, and `X` stays.
+/// the other function in the same `opt.h`, and the one pass publishes nothing.
 #[test]
 fn wp798_a_reader_that_an_edit_reaches_still_refuses_what_it_finds() {
-    let _back_out = back_out::back_out();
     let better = "inline S take(S &s) { return S{s.n + 40}; }";
     let hides = "template <class T> T take(T &t) { return T{t.n + 40}; }";
     let nominated = TAKE.replace("acme", "ext") + "namespace acme { using namespace ext; }\n";
-    for (name, own, take) in [("overload", better, TAKE), ("hides", hides, nominated.as_str())] {
+    let overload: &[_] = &["Changed opt.h:7", "DerivedChanged opt.h:7"];
+    for (name, own, take, causes) in [
+        ("overload", better, TAKE, overload),
+        ("hides", hides, nominated.as_str(), &["denotes_other opt.h:7"]),
+    ] {
         let program = unedited_reader_shares_it(name, own, take, true);
         for std in STANDARDS {
             assert_eq!(
@@ -894,31 +979,11 @@ fn wp798_a_reader_that_an_edit_reaches_still_refuses_what_it_finds() {
                 47,
                 "{name} {std}"
             );
-            let (_root, summary, patch) = migrate(&program, MODES[0], std);
-            assert!(patch.is_empty(), "{name} {std}\n{patch}");
-            assert!(finds_another(&summary), "{name} {std}: {summary:?}");
+            refused(&program, std, causes);
             // The ladders leave both where they are and publish the rest.
-            published(&program, MODES[1], "refusal_free", std);
+            published(&program, RUNS[1], "refusal_free", std);
         }
     }
-}
-
-/// Whether a judgment refused an image because a name in `opt.h` changed.
-fn finds_another(summary: &Value) -> bool {
-    let list = |value: &Value, key: &str| {
-        get_field(value, key).and_then(Value::as_array).map(<[Value]>::to_vec).unwrap_or_default()
-    };
-    let round = list(summary, "rounds").pop().unwrap();
-    let judged = get_field(&round, "site_ladders").and_then(|l| get_field(l, "judged_control"));
-    list(judged.unwrap(), "stays").iter().any(|stay| {
-        let readers = list(get_field(stay, "unpublished").unwrap(), "readers");
-        readers.iter().flat_map(|reader| list(reader, "rows")).any(|row| {
-            get_field(&row, "evidence").is_some_and(|evidence| {
-                get_str(evidence, "kind") == Some("Changed")
-                    && get_str(evidence, "file").is_some_and(|file| file.ends_with("/opt.h"))
-            })
-        })
-    })
 }
 
 /// A limit. The same program without the second call: `opt.h` has no edit and
@@ -926,17 +991,19 @@ fn finds_another(summary: &Value) -> bool {
 /// in a file that the image does not list is confirmed by nobody.
 #[test]
 fn wp798_known_limit_a_kept_call_in_a_file_the_image_does_not_list_keeps_the_patch_back() {
-    let _back_out = back_out::back_out();
     let mut program = with_own_callee(unedited_reader_shares_it("unlisted-own", "", TAKE, false));
     program.writes = "namespace acme { struct X";
-    engine_keeps_back(&program, "detail::twist");
+    // The ladders publish.
+    for std in STANDARDS {
+        refused(&program, std, &["slot opt.h:8"]);
+        assert!(published(&program, RUNS[1], "refusal_free", std).is_some());
+    }
 }
 
 /// The same where the kept call names a function of the destination: no reader
 /// states a key for it (WP-801), so nobody is asked about the place.
 #[test]
 fn wp798_a_kept_call_into_the_destination_is_published_from_a_file_without_an_edit() {
-    let _back_out = back_out::back_out();
     let mut program = unedited_reader_shares_it("unlisted", "", TAKE, false);
     program.writes = "namespace acme { struct X";
     publishes(&program, "legacy");
@@ -948,7 +1015,6 @@ fn wp798_a_kept_call_into_the_destination_is_published_from_a_file_without_an_ed
 /// nobody states it.
 #[test]
 fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
-    let _back_out = back_out::back_out();
     let files = |main: &str| {
         vec![
             (
@@ -976,18 +1042,24 @@ fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
             ),
         ]
     };
-    let program = |name, main| Program {
+    let program = |name, main, causes| Program {
         name,
         ladders: "refusal_free",
         writes: "+namespace acme {",
+        list: (causes, "stay legacy::Opt\n"),
         files: files(main),
     };
+    let one: &[_] = &["sema_no_member two.cpp:3", "sema_redefinition two.cpp:2"];
+    let two: &[_] =
+        &["sema_no_member two.cpp:3", "sema_redefinition m.cpp:2", "sema_redefinition two.cpp:2"];
     let whole = "#include \"a.h\"\nint main() { return legacy::go(legacy::Token{6}); }\n";
     let unplanned = "#include \"a.h\"\nnamespace legacy { using third::look; struct Opt { int x; }; }\n\
                      int main() { return legacy::go(legacy::Token{6}) + legacy::look(0); }\n";
-    for program in [program("destination", whole), program("destination-unplanned", unplanned)] {
+    for program in
+        [program("destination", whole, one), program("destination-unplanned", unplanned, two)]
+    {
         for std in STANDARDS {
-            for mode in MODES {
+            for mode in RUNS {
                 assert!(published(&program, mode, "refusal_free", std).is_some());
             }
         }
@@ -998,7 +1070,6 @@ fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
 /// member of `std` that it names all the same.
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_call_beside_a_using_declaration() {
-    let _back_out = back_out::back_out();
     let own = "namespace legacy { using std::move; }\n";
     publishes(&planned_reader_uses_it("beside", opt(INCLUDE, own, MOVE)), "acme");
 }

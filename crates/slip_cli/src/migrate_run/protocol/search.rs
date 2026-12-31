@@ -386,7 +386,7 @@ fn regressions<'a, E>(
 ) -> impl Iterator<Item = (Digest, &'a Reader)> {
     new.readers
         .iter()
-        .filter(|(id, after)| !after.accepted && old.readers.get(*id).is_none_or(|r| r.accepted))
+        .filter(|(id, after)| !after.holds() && old.readers.get(*id).is_none_or(Reader::holds))
         .map(|(&id, after)| (id, after))
 }
 
@@ -401,11 +401,11 @@ fn compare<E>(old: &Judgment<E>, new: &Judgment<E>, withdrawal: bool, trial: &mu
     trial.regressed.extend(regressions(old, new).map(|(id, _)| id));
     for (&id, before) in &old.readers {
         let after = &new.readers[&id];
-        if !before.accepted && after.accepted {
+        if !before.holds() && after.holds() {
             trial.improved.insert(id);
-        } else if withdrawal && !before.accepted && !after.rows.is_subset(&before.rows) {
+        } else if withdrawal && !before.holds() && !after.rows.is_subset(&before.rows) {
             trial.regressed.insert(id);
-        } else if !before.accepted && before.rows != after.rows {
+        } else if !before.holds() && before.rows != after.rows {
             trial.changed.insert(id);
         }
     }
@@ -420,7 +420,7 @@ pub(super) fn replace<I, E>(
 ) -> Control<I, E> {
     #[cfg(any(test, debug_assertions))]
     assert!(
-        control.judgment.readers.iter().all(|(id, r)| !r.accepted || judgment.readers[id].accepted),
+        control.judgment.readers.iter().all(|(id, r)| !r.holds() || judgment.readers[id].holds()),
         "control regressed"
     );
     let next = Control { image, id, judgment, accepted: control.accepted.clone() };

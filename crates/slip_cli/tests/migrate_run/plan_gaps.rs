@@ -8,8 +8,16 @@ use super::*;
 use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-pub(super) const ENGINE: &[&str] =
-    &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
+/// The one pass that the digest judges, with what these programs need.
+pub(super) const ENGINE: &[&str] = &[
+    "--placement-assumptions",
+    "--judged-control",
+    "--outcome-digest",
+    "only",
+    "--unlisted-readonly",
+];
+/// The same with the comparison of the compiled code as the judge.
+const COMPARED: &[&str] = &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
 /// Only the friend line declares the function. It has C linkage and is used, so its class
 /// stays, and the fold is given the class without its file. A class of an unnamed namespace
@@ -67,6 +75,29 @@ pub(super) fn run_after(
     more: &[&str],
     configure: impl FnOnce(&Path),
 ) -> Ran {
+    run_by(ENGINE, name, standard, policy, files, more, configure)
+}
+
+/// [`run`] with [`COMPARED`].
+fn run_compared(
+    name: &str,
+    standard: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    more: &[&str],
+) -> Ran {
+    run_by(COMPARED, name, standard, policy, files, more, |_| ())
+}
+
+fn run_by(
+    engine: &[&str],
+    name: &str,
+    standard: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    more: &[&str],
+    configure: impl FnOnce(&Path),
+) -> Ran {
     let root = test_root(&format!("wp992-{name}-{}", &standard[3..]));
     let [rounds, declared] = ["rounds", "declared"].map(|f| root.join(f).display().to_string());
     let own = ["--rounds-dir", &rounds, "--declared", &declared];
@@ -74,7 +105,7 @@ pub(super) fn run_after(
     let src = root.join("src").display().to_string();
     let more: Vec<_> = more.iter().map(|option| option.replace("SRC", &src)).collect();
     let more = more.iter().map(String::as_str);
-    let options: Vec<_> = ENGINE.iter().chain(&own).copied().chain(more).collect();
+    let options: Vec<_> = engine.iter().chain(&own).copied().chain(more).collect();
     let [(_, main), rest @ ..] = files else { panic!("no file") };
     let (code, said, summary) =
         run_to_end(&root, "40", main, policy, rest, (&options, standard), configure);
@@ -205,6 +236,8 @@ fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
 /// It has a place now, and the run publishes.
 #[test]
 fn wp992_a_c_function_of_an_unnamed_namespace_is_no_plan_gap() {
+    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    let _judge = one_pass::by_compiler();
     for standard in STANDARDS {
         let ran = run("placed", standard, "", &[("m.cpp", PLACED)], &[]);
         assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{}", ran.said);
@@ -342,11 +375,7 @@ fn wp992_a_plan_gap_and_an_opening_that_is_not_written_are_in_one_list() {
     let readers = files.map(|(file, _)| format!("--publish-unconfirmed=SRC/{file}"));
     let readers = readers.each_ref().map(|option| &**option);
     for standard in STANDARDS {
-        for (name, more) in [
-            ("none", &[][..]),
-            ("unconfirmed", &readers),
-            ("digest", &["--outcome-digest", "only"]),
-        ] {
+        for (name, more) in [("none", &[][..]), ("unconfirmed", &readers)] {
             let ran = run(&format!("opening-{name}"), standard, "", &files, more);
             let list = ran.writes_nothing(1);
             assert_eq!((count(&list, "total"), count(&list, "accepted")), (3, 3), "{list:?}");
@@ -370,6 +399,11 @@ fn wp992_a_plan_gap_and_an_opening_that_is_not_written_are_in_one_list() {
 /// Every reader accepts the image, and no option publishes it.
 #[test]
 fn wp992_no_option_publishes_a_plan_with_a_gap() {
+    let has_the_gap = |ran: &Ran, options: &str| {
+        let list = ran.writes_nothing(1);
+        is_unplaced(gap_of(&list));
+        assert_eq!(count(&list, "accepted"), 2, "{options}: {list:?}");
+    };
     let (main, other) = ("--publish-unconfirmed=SRC/m.cpp", "--publish-unconfirmed=SRC/b.cpp");
     let command = oracle::oracle().as_command_word();
     let compiler = format!("--allow-not-compiled={}", command.display());
@@ -377,21 +411,23 @@ fn wp992_no_option_publishes_a_plan_with_a_gap() {
     for more in [
         &[main, other][..],
         &[main, other, &*compiler],
-        &["--records-only"],
         &["--no-old-spelling-aliases"],
         &["--look-past", "0"],
     ] {
         let ran = run("option", "c++17", "", &files, more);
-        let list = ran.writes_nothing(1);
-        is_unplaced(gap_of(&list));
-        assert_eq!(count(&list, "accepted"), 2, "{more:?}: {list:?}");
+        has_the_gap(&ran, &format!("{more:?}"));
     }
+    // `--records-only` is no option of a run that the digest judges.
+    let ran = run_compared("option", "c++17", "", &files, &["--records-only"]);
+    has_the_gap(&ran, "--records-only");
 }
 
 /// A run that has no list ends as before.
 #[test]
 fn wp992_other_ends_of_the_fold_are_not_items() {
     for (name, more) in [("back-out", &["--back-out"][..]), ("passes", &["--passes", "2"])] {
+        // With `--back-out` the run is no one pass.
+        let run = if name == "back-out" { run_compared } else { run };
         let ran = run(name, "c++17", "", &[("m.cpp", UNPLACED)], more);
         assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{name}: {}", ran.said);
     }

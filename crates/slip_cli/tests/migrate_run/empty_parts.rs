@@ -5,11 +5,11 @@
 //! Every program returns 7 before and after the move.
 
 use super::emitted_images::{Compiler, Program, Ran, clang, gccs};
+use super::one_pass::ONE_PASS;
 use super::wp463_ladders::rows;
 use super::wp636_stays::{control, first_rejection};
 use super::*;
 
-const JUDGED: &str = "--judged-control";
 /// The read-only class that the owned header declares again.
 const DATE: &str =
     "#pragma once\nnamespace legacy { namespace vend { struct Date { int d; }; } }\n";
@@ -40,10 +40,10 @@ impl Shape<'_> {
         let main = format!("#include \"h.h\"\n{}", self.main);
         let tag = format!("empty-part-{}", self.tag);
         let files = [&[("h.h", self.header)], self.more].concat();
-        Program { tag: &tag, dep: self.dep, main: &main }.run_beside(
+        Program { tag: &tag, dep: self.dep, main: &main }.run_options(
             compiler,
             standard,
-            JUDGED,
+            ONE_PASS,
             &[],
             &files,
         )
@@ -320,6 +320,8 @@ fn the_staying_side_has_no_empty_part_either() {
 /// one, and what stays is in the one part that is left.
 #[test]
 fn an_unnamed_namespace_that_only_stays_is_left_out() {
+    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    let _judge = one_pass::by_compiler();
     let dep = "#pragma once\nnamespace legacy { namespace { struct U { int f(); }; } }\n";
     let header = "#pragma once\nnamespace legacy {\nnamespace { int U::f() { return 3; } }\n\
                   namespace proj { struct Rec { int v; }; }\n}\n";
@@ -350,7 +352,11 @@ fn beside_other(tag: &str, dep: &str, body: &str, policy: &str, uses: &str) -> j
 /// namespace that is no longer inline. The judge refuses it, and all that the reader reads
 /// would be held. With the cuts inside the map refuses to write the opening again: `h.h`
 /// stays as it is, and the other header moves.
+///
+/// The compiler judges the one with the unnamed namespace: the digest refuses its reader,
+/// `StayInUnnamedNamespace`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of nine programs")]
 fn an_opening_of_an_inline_namespace_is_not_cut_around() {
     let dep = |path: &str, close: &str| {
         format!(
@@ -450,6 +456,7 @@ fn an_opening_of_an_inline_namespace_is_not_cut_around() {
             "0",
         ),
     ] {
+        let _judge = (tag == "inline-unnamed").then(one_pass::by_compiler);
         let ran = beside_other(tag, dep, &body, policy, uses);
         let patch = ran.patch();
         assert!(patch.contains("+namespace acme { struct Other"), "{tag}: {}", ran.out);
@@ -466,7 +473,7 @@ fn an_opening_of_an_inline_namespace_is_not_cut_around() {
 /// on both openings the class moves.
 #[test]
 fn limit_an_attribute_on_the_opening_that_stays_loses_the_other_movers() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let dep = "#pragma once\nnamespace legacy { namespace [[deprecated]] v1 { struct Date { int d; }; } }\n";
     for (tag, second, moves) in
         [("attribute", "", false), ("attribute-both", "[[deprecated]] ", true)]
@@ -536,7 +543,7 @@ fn a_namespace_that_the_source_writes_empty_moves_as_before() {
 /// its target not written, the first image did not parse, and the alias stayed.
 #[test]
 fn moved_text_that_named_the_empty_part_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let header = |uses: &str, name: &str| {
         format!(
             "#pragma once\nnamespace legacy {{\nnamespace vend {{ struct Date; }}\n\

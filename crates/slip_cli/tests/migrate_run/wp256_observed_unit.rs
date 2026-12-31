@@ -19,10 +19,6 @@ use super::{
 const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
                          #define WRAP }\nWRAP\n#endif\n";
 
-/// The one pass with the images judged by the commands' compiler: the outcome digest
-/// decides nothing while a unit stays in an unnamed namespace.
-const COMPILED: &[&str] = &["--judged-control"];
-
 const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
                       inline int stay() { return 2; }\ninline int other() { return 3; }\n}\n";
 
@@ -39,7 +35,7 @@ struct Run {
 /// One closed-world run with `--placement-assumptions` over `units`, each
 /// `(name, source, flag)` compiled as `name.cpp` with `-std=c++17 flag`.
 fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -> Run {
-    run_by(COMPILED, label, header, units, stays)
+    run_by(&[], label, header, units, stays)
 }
 
 /// [`run`] with the options `pass`.
@@ -260,8 +256,7 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
 #[test]
 fn wp1026_a_run_says_how_many_answers_its_check_holds() {
     let (header, units) = dead_units(false);
-    let pass = [COMPILED, &["-v"]].concat();
-    let out = run_progress::aloud(|| run_by(&pass, "count", &header, &units, stays()));
+    let out = run_progress::aloud(|| run_by(&["-v"], "count", &header, &units, stays()));
     assert!(used_a8(&out.report), "{:?}", get_field(&out.report, "rounds"));
     let stderr = fs::read_to_string(out.store.with_file_name("stderr")).unwrap();
     let lines: Vec<_> = stderr.lines().filter(|line| line.contains("] check: ")).collect();
@@ -298,11 +293,10 @@ fn a8_records_do_not_grow_with_the_reading_commands() {
     fs::create_dir(&two_root).unwrap();
     fs::create_dir(&three_root).unwrap();
     let (header, units) = dead_units(false);
-    let (two_report, _, two_store) =
-        run_in(COMPILED, "linear-2", &two_root, &header, &units, stays());
+    let (two_report, _, two_store) = run_in(&[], "linear-2", &two_root, &header, &units, stays());
     let (header, units) = dead_units(true);
     let (three_report, three_patch, three_store) =
-        run_in(COMPILED, "linear-3", &three_root, &header, &units, stays());
+        run_in(&[], "linear-3", &three_root, &header, &units, stays());
     assert!(moved(&three_patch), "{three_patch}");
     let (two_records, three_records) = (hazard_records(&two_store), hazard_records(&three_store));
     assert!(!two_records.records.is_empty());
@@ -361,7 +355,7 @@ fn a8_admits_nothing_when_a_reading_command_does_not_parse() {
     assert!(!moved(&out.1), "{}", out.1);
     assert!(!used_a8(&out.0));
 
-    let (report, patch) = run_unchecked(COMPILED, "c2-listed", &header, &units);
+    let (report, patch) = run_unchecked(&[], "c2-listed", &header, &units);
     assert_eq!(get_str(&report, "stop_reason"), Some("conflicts"));
     assert_eq!(get_field(&report, "units_not_parsed"), Some(&Value::Int(1)));
     assert_eq!(get_field(a8(&report), "enabled"), Some(&Value::Bool(true)));
@@ -461,7 +455,7 @@ fn limit_a8_does_not_close_a_wrap_of_several_cuts_in_the_first_plan() {
         ),
     ];
     let stays = "stay legacy::keep_a()\nstay legacy::keep_c()\n";
-    let out = run_by(COMPILED, "group", &header, &units, stays);
+    let out = run_by(&[], "group", &header, &units, stays);
     let a8 = a8(&out.report);
     assert_eq!(out.patch, "");
     assert_eq!(get_str(&out.report, "stop_reason"), Some("base_verified"));
@@ -489,6 +483,8 @@ fn anonymous_stays() -> &'static str {
 /// the session on A8 with the same witnesses, and the wrap closes.
 #[test]
 fn a8_admits_an_anonymous_wrap_through_its_session() {
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     let header = format!("{SCOPE_ARM}{LEGACY_ANONYMOUS}");
     let units = [
         ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),
@@ -508,6 +504,8 @@ fn a8_admits_an_anonymous_wrap_through_its_session() {
 /// there and only `first.cpp` carries the obligation (C3).
 #[test]
 fn a8_admits_a_session_whose_refusing_command_has_it_dead() {
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     let header = format!("{SCOPE_ARM}#ifndef A6_SCOPE\n{LEGACY_ANONYMOUS}#endif\n");
     let units = [
         ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),

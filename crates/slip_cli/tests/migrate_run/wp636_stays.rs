@@ -934,9 +934,9 @@ int main() { return Gl::read(legacy::F{}); }
 
 /// KNOWN LOST, not wanted behaviour (WP-683). A header has a using-directive
 /// of the old namespace, and only what stays opens that namespace, after
-/// that header. The plan writes both names there and has no second choice,
-/// and the old one does not exist yet. An opening of the old namespace before
-/// the directive would be right. In the second program the stay is a policy's.
+/// that header. The plan writes both names there, and the old one does not exist
+/// yet. The records refuse the new one alone, and this run does not ask the digest. An
+/// opening of the old namespace before the directive would be right. In the second program the stay is a policy's.
 /// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
 fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
@@ -987,7 +987,8 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             };
             let [site] = sites.filter(at).collect::<Vec<_>>()[..] else { panic!("{name}") };
             assert_eq!(rows(site, "classes"), [Value::Str("proposed".into())], "{name}");
-            assert_eq!(get_u64(site, "candidates"), Some(1), "{name}");
+            // The new name alone is the second (WP-1045): the records refuse it.
+            assert_eq!(get_u64(site, "candidates"), Some(2), "{name}");
         }
     }
 }

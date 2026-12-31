@@ -132,7 +132,7 @@ impl Rung {
     }
 
     /// What it writes, if no byte of that is copied.
-    fn text(&self) -> Option<Vec<u8>> {
+    pub fn text(&self) -> Option<Vec<u8>> {
         let atoms = self.spelling().into_iter();
         let bytes = atoms.map(|atom| if let Atom::Byte(b) = atom { Some(b) } else { None });
         bytes.collect()
@@ -330,15 +330,13 @@ impl Proposals {
         self.ties.tie(&ids);
     }
 
-    /// Read a validated edits section. Silent keeps do not accumulate in
+    /// Read the edits section of a decoded shard, which decoding has validated. Silent keeps do not accumulate in
     /// the table. The judge reads unchanged input independently. The pass
     /// can add further alternatives from its own records via `add`.
-    pub fn add_shard(&mut self, shard: &slip_model::Shard, rank: u32) -> Result<(), String> {
-        shard.validate()?;
+    pub fn add_shard(&mut self, shard: &slip_model::Shard, rank: u32) {
         if let Some(edits) = &shard.edits {
             self.extend(edits, rank);
         }
-        Ok(())
     }
 
     fn extend(&mut self, edits: &Edits, rank: u32) {
@@ -588,6 +586,9 @@ pub struct Ladders {
     /// A judge-created nomination has one contributing input. Its
     /// directive is not a declaration to withdraw with a namespace.
     pub nominations: BTreeMap<Range, Digest>,
+    /// Names of directives that a step of the judge writes, with a reader that asks for it: the
+    /// survey of no reader need claim the place (WP-1045).
+    pub renamed: BTreeMap<Range, Digest>,
     /// Insertion slots added by a judge repair. These are run through
     /// ordinary insertion reduction and geometry on each application.
     pub(crate) repairs: BTreeSet<Insertion>,
@@ -604,10 +605,12 @@ impl Ladders {
     /// All but [`Ladders::sites`], for who keeps those in another form.
     #[must_use]
     pub fn without_sites(&self) -> Self {
-        let Self { bodies, nominations, repairs, sites: _, units, unwritable, dropped } = self;
+        let Self { bodies, nominations, renamed, repairs, sites: _, units, unwritable, dropped } =
+            self;
         Self {
             bodies: bodies.clone(),
             nominations: nominations.clone(),
+            renamed: renamed.clone(),
             repairs: repairs.clone(),
             sites: BTreeMap::new(),
             units: units.clone(),
@@ -705,6 +708,23 @@ impl Ladders {
         ladder.current = ladder.rungs.len();
         Arc::make_mut(&mut ladder.rungs).push((rank, rung.clone()));
         ladder.chosen_late += 1;
+        true
+    }
+
+    /// [`Ladders::retry`] of a rung that the ladder need not have (WP-1045). A new one goes
+    /// right after the chosen one, so what was to come after that comes after the new one.
+    pub fn choose_next(&mut self, site: &Site, rung: &Rung) -> bool {
+        if self.retry(site, rung) {
+            return true;
+        }
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if self.dropped.contains_key(site) || ladder.unit.is_some() || ladder.is_kept() {
+            return false;
+        }
+        let rank = ladder.rungs[ladder.current].0;
+        ladder.current += 1;
+        ladder.proposed += 1;
+        Arc::make_mut(&mut ladder.rungs).insert(ladder.current, (rank, rung.clone()));
         true
     }
 

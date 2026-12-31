@@ -7,6 +7,7 @@
 //! qualified name of a type is none. The front end parses a type-id for a GCC command too.
 use std::process::Command;
 
+use super::one_pass::ONE_PASS;
 use super::refused::{REJECTED_IMAGE, refused_for};
 use super::wp438_judge::{run_switched, run_with_standard};
 use super::wp584_compilers::published;
@@ -20,7 +21,7 @@ const STANDARD: &str = "[[clang::preferred_type(kind)]]";
 const STAY: &str = "stay legacy::holder\n";
 
 /// The site ladders and the engine.
-const MODES: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
+const MODES: [&[&str]; 2] = [&["--site-ladders"], ONE_PASS];
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
@@ -123,6 +124,8 @@ fn a_name_in_a_preferred_type_attribute_is_respelled() {
 /// and only the option publishes it (WP-713 §5).
 #[test]
 fn wp860_known_limit_a_gnu_form_preferred_type_argument_is_respelled_for_gxx() {
+    // digest accepts: see WP-1064.
+    let _judge = one_pass::by_compiler();
     let refused = refused_for(REJECTED_IMAGE);
     let main = source_with(GNU);
     for standard in STANDARDS {
@@ -199,9 +202,8 @@ fn wp860_a_type_named_in_preferred_type_moves_with_its_class() {
         for standard in ["c++17", "c++20", "c++23"] {
             let tag = format!("wp860-preferred-type-{name}-{standard}");
             let root = test_root(&tag);
-            let options = ["--judged-control"];
             let extra = [("h.h", header.as_str()), ("second.cpp", second)];
-            let summary = run_with_standard(&root, "10", main, "", &extra, &options, standard);
+            let summary = run_with_standard(&root, "10", main, "", &extra, ONE_PASS, standard);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
             assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
