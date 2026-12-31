@@ -179,13 +179,12 @@ fn folding_volume_gives_the_listed_spelling() {
 fn s2_1_a_directory_remade_at_one_path_is_listed_again() {
     // test-scratch: one case owner: the hosted job links this path to its volume that folds case.
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("folding");
-    std::fs::create_dir_all(&root).unwrap();
-    let t = Scratch::new(&root, "remade").unwrap();
-    let old = t.write("d/g.g");
-    if !folds(&old, &t.0.join("D/g.g")) {
+    let t = root.is_dir().then(|| Scratch::new(&root, "remade").unwrap());
+    let Some(t) = t.filter(|t| folds(&t.write("d/g.g"), &t.0.join("D/g.g"))) else {
         eprintln!("skipped: no volume that folds here");
         return;
-    }
+    };
+    let old = t.0.join("d/g.g");
     t.write("d/h.h");
     assert_eq!(real_path(&old).unwrap(), old);
     // Renamed away, so its inode stays taken and the new `d` gets another.
