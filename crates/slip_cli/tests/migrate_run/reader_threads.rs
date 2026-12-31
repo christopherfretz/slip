@@ -58,7 +58,7 @@ fn wp1056_the_threads_that_read_the_plans_change_no_byte() {
     let store = root.join("store");
     let run = |jobs: &str| {
         let mut command = proc::program(slip_bin());
-        command.args(["migrate", "run", "--from", "llvm", "--to", "mason", "--closed-world"]);
+        command.args(["migrate", "run", "--from", "llvm", "--to", "mason"]);
         command.args(JUDGED).args(["-j", jobs]);
         for (flag, path) in [
             ("--db", &cdb),
