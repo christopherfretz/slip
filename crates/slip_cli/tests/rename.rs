@@ -3735,3 +3735,6 @@ mod wp1065;
 
 #[path = "rename/wp1066.rs"]
 mod wp1066;
+
+#[path = "rename/wp1081.rs"]
+mod wp1081;
