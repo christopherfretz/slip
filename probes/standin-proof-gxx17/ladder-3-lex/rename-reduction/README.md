@@ -75,3 +75,27 @@ Both auxiliary renames yield the same 79 keys. [keys.tsv](keys.tsv) gives each o
 | `std::__detail::__3way_builtin_ptr_cmp` | compare:529 | 1 |
 
 Three examples from the stored cause records are `013853a2f243112e` (element type of a vector iterator over MachineBasicBlock pointers), `08203689db012403` (ADL iter_move on its const iterator) and `000c20fe48502dbd` (floating-point formatting of `__int128`). The six-line case models the first requirement. All 79 original locations also record `unaccounted substitution/unaccounted` behind the assigned unresolved-row cause.
+
+## After the join
+
+**CodeGenAction.cpp now passes by outcome.** Slip main `796d7b4c56a2` with Kiln `f207dc27abc4` used a clean release build and a new store per case. The three fixtures ran through [reproduce.sh](reproduce.sh) without changing their sources.
+
+| Reader | Final state | Exit | Findings | `fresh_name` keys |
+| --- | --- | ---: | ---: | ---: |
+| `minimal.cpp` (six lines) | `verified_by_outcome` | 0 | 2 | 1 |
+| `all79.cpp` | `verified_by_outcome` | 0 | 2,167 | 2,166 |
+| `single.cpp` | `not_verified` | 1 | 1 | 1 |
+| `clang/lib/CodeGen/CodeGenAction.cpp` | `verified_by_outcome` | 0 | 36,342 | 36,339 |
+
+The negative control still fails N2 at `single.cpp:5:44` because `t.Widget` is a dependent name. Its one eligible key remains undecided. The other three readers pass N1, N2, N3 and records.
+
+The real check isolated **one of the original 45 readers** using its unchanged compilation database entry and all 1,148 owned paths. It repeated `clang::TargetOptions` → `TargetOptions_clang` with `--kind class --free-in llvm --candidate-patch`. The observer ID, content IDs and sizes of all 938 verification inputs, ordered findings and cause records match the [earlier refusal](../turn-7/rename-refusal.md). The same 79 unresolved satisfaction keys remain. All 36,342 findings have equal pre and post digests. The records now decide 36,339 substitution keys while the outcome rule handles the two pending-default findings and one specialization-row miss.
+
+```text
+tier by_outcome: strict 0, by_outcome 1, not_accepted 0
+decided by records: 1, of which fresh_name: 1 readers, 36339 keys
+spellings: passed 18, failed 0
+state verified_by_outcome
+```
+
+The rename took **78.38 s** wall time excluding planning. Peak simultaneous RSS was **3,229 MiB** across Slip and its worker, sampled every 0.1 s. GNU time reported 3,213 MiB maximum RSS for one process. The candidate changed 22 places in nine files and left 183 sites outside the one-reader plan. No candidate was applied.
