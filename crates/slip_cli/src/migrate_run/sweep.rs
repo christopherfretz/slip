@@ -2330,6 +2330,30 @@ mod tests {
         }
     }
 
+    /// WP-1056 §2: the names wait to be joined, and a body definition is tied to a root name
+    /// by the subjects of that name. So they are there when the bodies are read.
+    #[test]
+    fn wp1056_a_definition_is_one_unit_with_the_name_observed_before_it() {
+        let [subject, other] = [1, 2].map(|n| Digest([n; 32]));
+        let row = retained_name(subject, other);
+        let name = Range { path: row.path.clone(), lo: row.lo.into(), hi: row.hi.into() };
+        let definition = Range { path: row.path.clone(), lo: 10, hi: 16 };
+        let mut table = Physical::default();
+        table.root_names.insert(name.clone());
+        let mut body = slip_reduce::fold::Body::default();
+        body.subjects.insert(subject);
+        table.bodies.sites.insert(definition.clone(), body);
+        let mut pass = Sweep::default();
+        pass.readers.insert(row.path.clone(), other);
+        pass.observe_name(&row);
+        pass.bodies(&table, b"acme", |_| false).unwrap();
+        let ladders = pass.finish(&Offers::default(), &ContestTally::default()).ladders;
+        let [name, definition] = [name, definition].map(Site::Range);
+        let unit = ladders.sites[&definition].unit.expect("the definition is in no unit");
+        assert_eq!(ladders.sites[&name].unit, Some(unit));
+        assert_eq!(ladders.units[&unit], [name, definition]);
+    }
+
     #[test]
     fn wp468_shared_definitions_keep_one_failure_per_live_round() {
         let mut pass = Sweep::default();

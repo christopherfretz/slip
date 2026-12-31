@@ -990,6 +990,7 @@ fn run_steps(
             (plan.sites, _) = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
             let path = beside(id, "judge");
             match fs::read(&path) {
+                // A table of its own here made the read of `-j 1` slower. No test sees that.
                 Ok(raw) if alone => plan.offers = Offered::Raw(shard_id, raw),
                 Ok(raw) => {
                     let mut offers = judge_sites::Offers::default();

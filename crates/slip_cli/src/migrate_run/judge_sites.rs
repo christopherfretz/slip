@@ -476,7 +476,7 @@ pub(super) struct Offers {
 }
 
 /// What the readers say of a site with a form that has no binding to check.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Next {
     texts: BTreeSet<Vec<u8>>,
     /// Those of a name that keeps its text unless a judgment refuses it
@@ -1269,7 +1269,7 @@ pub(super) mod tests {
     fn read(stance: Stance, readers: &[(&[u8], bool, u64)]) -> (Offers, Site) {
         use slip_refactor::relocate::requalify::{JudgeCandidate, PostReason};
         let (map, site) = one_claim(stance);
-        let (mut offers, mut absorbed) = (Offers::default(), Offers::default());
+        let mut read = Vec::new();
         for (id, &(text, certified, tier)) in (1..).zip(readers) {
             let mut shard = map.clone();
             shard.observer = Digest([id; 32]);
@@ -1299,17 +1299,80 @@ pub(super) mod tests {
                 }],
                 &[],
             );
-            offers.add(&shard, Digest([id + 100; 32]), &raw).unwrap();
+            read.push((shard, raw));
+        }
+        (apart_as_in_turn(&read), site)
+    }
+
+    /// The offers of these readers, each read apart and then joined. They hold what the
+    /// same readers read in turn do.
+    fn apart_as_in_turn(readers: &[(Shard, Vec<u8>)]) -> Offers {
+        let (mut offers, mut absorbed) = (Offers::default(), Offers::default());
+        for (shard, raw) in readers {
+            let id = Digest(shard.observer.0.map(|byte| byte + 100));
+            offers.add(shard, id, raw).unwrap();
             let mut alone = Offers::default();
-            alone.add(&shard, Digest([id + 100; 32]), &raw).unwrap();
+            alone.add(shard, id, raw).unwrap();
             absorbed.absorb(&alone);
         }
-        // Readers read apart and then joined hold what readers read in turn do.
         assert_eq!(absorbed.held(), offers.held());
         assert_eq!((&absorbed.readers, &absorbed.shards), (&offers.readers, &offers.shards));
         assert_eq!(absorbed.arguments, offers.arguments);
-        assert!(absorbed.by_site[&site].iter().eq(offers.by_site[&site].iter()));
-        (absorbed, site)
+        assert_eq!(absorbed.next, offers.next);
+        assert_eq!(absorbed.pasted, offers.pasted);
+        assert!(absorbed.by_site.keys().eq(offers.by_site.keys()));
+        for (site, readings) in &absorbed.by_site {
+            assert!(readings.iter().eq(offers.by_site[site].iter()));
+        }
+        absorbed
+    }
+
+    /// WP-1056 §2: what the readers say of a name with no binding to check, and where they
+    /// paste, is the same whether they are read apart or in turn. Each reader here has a
+    /// text, a text for later, an end of a call and an offset that no other has.
+    #[test]
+    fn wp1056_readers_read_apart_keep_their_other_forms_and_pastes() {
+        let (map, site) = one_claim(Stance::Keep);
+        let other = Site { lo: 12, hi: 13, ..site.clone() };
+        let rung = |site: &Site, text: &str, late, call_end| NextRung {
+            file: FileRef::clone(&site.file),
+            lo: site.lo,
+            hi: site.hi,
+            text: text.as_bytes().to_vec(),
+            late,
+            call_end,
+        };
+        let ends = [1, 2, 3].map(|n| site.hi + n);
+        assert!(u64::from(ends[2]) < site.file.size);
+        let read = [1, 2, 3].map(|n: u8| {
+            let mut shard = map.clone();
+            shard.observer = Digest([n; 32]);
+            let mut next = vec![
+                rung(&site, &format!("a{n}::x"), false, None),
+                rung(&site, &format!("::a{n}::x"), true, Some(ends[usize::from(n) - 1])),
+            ];
+            next.extend((n == 3).then(|| rung(&other, "::b::y", true, None)));
+            let mut raw = encode(&[], &next);
+            // The paste evidence follows, as a worker writes it.
+            let mut pastes = Encoder::new();
+            pastes.bytes(&site.file.path).count(2).uv(7).uv(20 + u64::from(n));
+            pastes.bytes(format!("/{n}.h").as_bytes()).count(1).uv(n.into());
+            raw.extend(pastes.into_bytes());
+            (shard, raw)
+        });
+        let offers = apart_as_in_turn(&read);
+        let texts = |texts: &[&str]| texts.iter().map(|text| text.as_bytes().to_vec()).collect();
+        let here = Next {
+            texts: texts(&["a1::x", "a2::x", "a3::x"]),
+            late: texts(&["::a1::x", "::a2::x", "::a3::x"]),
+            call_ends: ends.map(u64::from).into(),
+        };
+        let there = Next { late: texts(&["::b::y"]), ..Next::default() };
+        assert_eq!(offers.next, BTreeMap::from([(site.clone(), here), (other, there)]));
+        let pasted = [(&site.file.path[..], &[7, 21, 22, 23][..]), (b"/1.h", &[1])];
+        let pasted = pasted.into_iter().chain([(&b"/2.h"[..], &[2][..]), (b"/3.h", &[3])]);
+        let pasted = pasted.map(|(path, at)| (path.to_vec(), at.iter().copied().collect()));
+        assert_eq!(offers.pasted, pasted.collect());
     }
 
     const T0: u64 = tiers::T0;
