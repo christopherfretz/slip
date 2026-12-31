@@ -45,7 +45,8 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
     QualStep, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
-    RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
+    RefUdirPath, Route, RouteKind, RouteState, SelectionCoverageIndex, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -484,6 +485,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     moved: MovedPlaces<'u, 'c>,
     /// Per-TU cache for canonical holder resolution (`relocate::holder`).
     holders: std::cell::RefCell<holder::HolderCache>,
+    /// Which names several declarations of one entity write, built at the first question
+    /// ([`Self::twins`]).
+    groups: std::cell::OnceCell<SelectionCoverageIndex>,
 }
 
 /// One event of a component's route (design 253r §2.2, 253r2 §2.2),
@@ -737,6 +741,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             aliases,
             moved: MovedPlaces::new(ast, rule, closed_world),
             holders: std::cell::RefCell::new(holder::HolderCache::default()),
+            groups: std::cell::OnceCell::new(),
         }
     }
 
@@ -1234,8 +1239,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
         // signature of a declaration that stays, and no unit that moves leads back from it.
         let moves = start == Start::Holder(Some(Side::M));
-        let first = self.first_form(terminal);
-        let template_id = classes[last].1.filter(|_| moves && first.is_some());
+        let first = moves.then(|| self.first_form(terminal)).flatten();
+        let template_id = classes[last].1.filter(|_| first.is_some());
         Ok(Named {
             classes,
             last,
@@ -1263,21 +1268,40 @@ impl<'u, 'c> Classifier<'u, 'c> {
         self.plain_callee(terminal)
     }
 
-    /// WP-1038: the first form of `id`, if that is the callee of a dependent call, by
-    /// Kiln's record of these (`spec/ast.md` §18.12.8). It is the path where an instance
-    /// of this unit selected what only the definition found, and where there is no
-    /// instance. Where the arguments of each found what it selected, it is the name, as
-    /// written. The path is another form there only if the definition found one of these
-    /// functions too.
+    /// WP-1038: what the instances of this unit say about the first form of `id`, if that is
+    /// the callee of a dependent call, by Kiln's record of these (`spec/ast.md` §18.12.8). It
+    /// is the path where one of them selected what only the definition found. Where the
+    /// arguments of each found what it selected, it is the name, as written, and the path is
+    /// another form only if the definition found one of these functions too.
+    ///
+    /// `None` where nothing is proposed: no instance selected anything, so this unit has no
+    /// say and those of the others decide, or only the arguments found it.
     fn plain_callee(&self, id: WrittenRefId) -> Option<FirstForm> {
-        self.ast.written_refs.get(id).held_by_mangled_type()?;
-        if self.spec_unqualified.contains(&id) {
-            Some(FirstForm::Path)
-        } else if self.spec_both.contains(&id) {
-            Some(FirstForm::Name)
-        } else {
-            (!self.spec_adl.contains(&id)).then_some(FirstForm::Path)
+        let held = self.ast.written_refs.get(id).held_by_mangled_type()?;
+        let form = |found: &dyn Fn(&HashSet<WrittenRefId>) -> bool| {
+            if found(&self.spec_unqualified) {
+                Some(FirstForm::Path)
+            } else {
+                found(&self.spec_both).then_some(FirstForm::Name)
+            }
+        };
+        let own = form(&|found| found.contains(&id));
+        // Only what a type holds can be written again by another declaration of the entity.
+        if !held || own == Some(FirstForm::Path) {
+            return own;
         }
+        let twins = self.twins(id);
+        form(&|found| found.contains(&id) || twins.iter().any(|twin| found.contains(twin)))
+    }
+
+    /// The same name in the other declarations of the entity whose declaration writes `id`
+    /// (Kiln `spec/ast.md` §18.19). Kiln records an instance at one of them, and does not say
+    /// at which: the rows of a name are the rows of its group.
+    fn twins(&self, id: WrittenRefId) -> Vec<WrittenRefId> {
+        let wr = &self.ast.written_refs;
+        let index =
+            self.groups.get_or_init(|| wr.selection_coverage_index(self.ast, self.unit.sm()));
+        wr.selection_group(self.ast, index, id).map_or_else(|_| Vec::new(), |group| group.twins)
     }
 
     /// Where the walk of a name starts that is written from `first` to the row `last`.

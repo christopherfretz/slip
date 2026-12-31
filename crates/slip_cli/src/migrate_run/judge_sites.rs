@@ -1005,7 +1005,9 @@ impl Offers {
     }
 
     /// The names that keep their text until a judgment refuses it, and have a path for
-    /// then (WP-1038). A name whose path another reader has for the first form is none.
+    /// then (WP-1038). An instance in one reader that needs the path puts it first for all
+    /// readers. A reader without an instance says nothing here, so it changes no order, and
+    /// a name without an instance in any reader has no other form.
     pub(super) fn names_first(&self) -> BTreeSet<slip_reduce::ladder::Site> {
         let first = |next: &Next| next.texts.is_empty() && !next.late.is_empty();
         self.next.iter().filter(|(_, next)| first(next)).map(|(site, _)| site.physical()).collect()
@@ -1316,19 +1318,19 @@ pub(super) mod tests {
     const T0: u64 = tiers::T0;
 
     /// What each of these readers says of one name: whether its path is for later, and
-    /// where its call ends.
-    fn nexts(readers: &[(bool, u32)]) -> Offers {
+    /// where its call ends. One without an instance says nothing.
+    fn nexts(readers: &[Option<(bool, u32)>]) -> Offers {
         let mut offers = Offers::default();
-        for &(late, end) in readers {
-            let rung = NextRung {
+        for reader in readers {
+            let rung = reader.map(|(late, end)| NextRung {
                 file: FileRef { path: b"/a.h".to_vec(), size: 90, content: Digest([1; 32]) },
                 lo: 10,
                 hi: 14,
                 text: if late { b"::a::swab".to_vec() } else { b"swab".to_vec() },
                 late,
                 call_end: Some(end),
-            };
-            let raw = encode(&[], &[rung]);
+            });
+            let raw = encode(&[], rung.as_slice());
             let Offers { files, pasted, next, .. } = &mut offers;
             assert!(decode(&raw, files, pasted, next).unwrap().is_empty());
         }
@@ -1340,32 +1342,47 @@ pub(super) mod tests {
     #[test]
     fn wp1038_a_call_that_two_readers_end_at_two_places_is_none() {
         let ends = |readers: &[(bool, u32)]| -> Vec<u64> {
-            nexts(readers).calls().into_values().collect()
+            let readers: Vec<_> = readers.iter().copied().map(Some).collect();
+            nexts(&readers).calls().into_values().collect()
         };
         assert_eq!(ends(&[(false, 20), (false, 20)]), [20]);
         assert_eq!(ends(&[(false, 20), (false, 30)]), []);
         assert_eq!(ends(&[(false, 30), (false, 20)]), []);
     }
 
-    /// WP-1038: a name is before its path where every reader says so.
+    /// WP-1038 §1: the path is first where an instance of one reader needs it, and else the
+    /// name. A reader without an instance changes neither, and where no reader has one, the
+    /// name has no other form.
     #[test]
-    fn wp1038_a_name_is_first_where_no_reader_has_its_path_first() {
+    fn wp1038_a_reader_without_an_instance_has_no_say_in_the_first_form() {
         use slip_reduce::ladder::{Base, Proposals, Rung};
-        for (readers, first) in [
-            (&[(true, 20), (true, 20)][..], true),
-            (&[(true, 20), (false, 20)], false),
-            (&[(false, 20)], false),
+        const NAME: Option<(bool, u32)> = Some((true, 20));
+        const PATH: Option<(bool, u32)> = Some((false, 20));
+        for (readers, name_first) in [
+            (&[NAME][..], Some(true)),
+            (&[NAME, NAME], Some(true)),
+            (&[NAME, None], Some(true)),
+            (&[None, NAME], Some(true)),
+            (&[PATH], Some(false)),
+            (&[PATH, None], Some(false)),
+            (&[None, PATH], Some(false)),
+            (&[NAME, PATH], Some(false)),
+            (&[NAME, None, PATH], Some(false)),
+            (&[None], None),
+            (&[None, None], None),
         ] {
             let offers = nexts(readers);
             let names = offers.names_first();
-            assert_eq!(names.len(), usize::from(first), "{readers:?}");
+            assert_eq!(names.len(), usize::from(name_first == Some(true)), "{readers:?}");
             let mut proposals = Proposals::default();
             offers.propose(&mut proposals);
             let rank = |at: &_| if names.contains(at) { 0 } else { u32::MAX };
             let ladders = proposals.reduce(|at, _| Base { rank: rank(at), start: false });
-            for ladder in ladders.sites.values() {
-                assert_eq!(ladder.chosen() == &Rung::Base, first, "{readers:?}");
-                assert_eq!(ladder.goes_from_name(), first, "{readers:?}");
+            let ladders: Vec<_> = ladders.sites.values().collect();
+            assert_eq!(ladders.len(), usize::from(name_first.is_some()), "{readers:?}");
+            for ladder in ladders {
+                assert_eq!(Some(ladder.chosen() == &Rung::Base), name_first, "{readers:?}");
+                assert_eq!(Some(ladder.goes_from_name()), name_first, "{readers:?}");
             }
         }
     }

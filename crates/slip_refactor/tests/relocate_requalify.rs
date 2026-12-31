@@ -8156,7 +8156,9 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         }\n\
         namespace legacy { template <class A> long goes(long v) { return v; }\n\
         template <class T> long stays(T v) { return goes<int>(v); }\n\
-        }\n";
+        namespace proj { template <class T> long idle(T v) { return same(v); }\n\
+        inline long uses(long v) { return plain(v); }\n\
+        } }\n";
     let case = Case {
         name: "wp973-callees",
         files: &[("dep/lib.h", lib), ("a.cpp", main)],
@@ -8175,7 +8177,10 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let paths = s.rows.iter().filter(|r| r.class == RowClass::A && r.template_id);
     let paths = paths.filter(|r| r.proposal_text.starts_with("spell"));
     let lines: Vec<_> = paths.map(|r| r.line).collect();
+    // A plain name has one only where an instance needs it: `idle` has none.
     assert_eq!(lines, [6, 7], "{d}");
+    let row = s.row(24, "same");
+    assert_eq!((row.class, row.template_id), (RowClass::A, false), "{d}");
     // The text that stays has a path into the new namespace, and keeps the name.
     let row = s.row(22, "goes");
     assert_eq!((row.class, row.proposal_text.as_str()), (RowClass::A, "spell_m"), "{d}");

@@ -78,7 +78,17 @@ fn run<'a>(
 ) -> Ended<'a> {
     let lib = format!("#pragma once\n{lib}");
     let main = format!("#include \"dep/lib.h\"\n{body}");
-    let case = Case::new(&format!("wp973-{tag}"), &[("dep/lib.h", &lib), ("m.cpp", &main)]);
+    run_files(&format!("wp973-{tag}"), &[("dep/lib.h", &lib), ("m.cpp", &main)], by, options)
+}
+
+/// The same with these files. Each `.cpp` is a reader, and `m.cpp` is one of them.
+fn run_files<'a>(
+    tag: &str,
+    files: &[(&'static str, &str)],
+    by: (&'a Compiler, &'a str),
+    options: &[&str],
+) -> Ended<'a> {
+    let case = Case::new(tag, files);
     let options = [options, &["--rounds-dir", "ROOT/rounds"]].concat();
     let (code, _, ran) = case.run_beside(by.0, by.1, &options, "\"-c\"", &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
@@ -93,6 +103,17 @@ impl Ended<'_> {
         assert_eq!(self.code, 0, "{}: {}", self.ran.at, self.out);
         assert!(patch.lines().any(|l| l.starts_with('+') && l.contains(text)), "{text}\n{patch}");
         moved(&self.ran, self.by.0, self.by.1, [value; 2])
+    }
+
+    /// The image is published, no line with a call of `swab` is changed in it, and it returns 0
+    /// like the sources.
+    #[track_caller]
+    fn keeps_swab(&self) {
+        let patch = &self.ran.patch;
+        assert_eq!(self.code, 0, "{}: {}", self.ran.at, self.out);
+        let changed = |l: &str| l.starts_with(['+', '-']) && l.contains("swab(");
+        assert!(!patch.lines().any(changed), "{}: {patch}", self.ran.at);
+        moved(&self.ran, self.by.0, self.by.1, [0; 2]);
     }
 
     /// Only the template differs, and verify marks its row and does not accept it.
@@ -735,8 +756,8 @@ fn ranks(text: &str, value: &str) -> String {
     )
 }
 
-/// WP-1038: the plain callee of a dependent call gets the path of what its definition found,
-/// with an instantiation that selected it and without any. The argument can be a member.
+/// WP-1038: the plain callee of a dependent call gets the path of what its definition found
+/// where an instantiation selected it. The argument can be a member.
 #[test]
 fn wp1038_a_plain_callee_gets_its_path() {
     let member = "template <class T> struct W { T spun = 5; T f(); };\n\
@@ -744,7 +765,6 @@ fn wp1038_a_plain_callee_gets_its_path() {
     let cases = [
         ("used", ranks(RANK, "legacy::proj::rank(1) - 1"), "return ::legacy::swab(v);"),
         ("member", ranks(member, "legacy::proj::W<int>().f() - 5"), "return ::legacy::swab(spun);"),
-        ("unused", ranks(RANK, "0"), "return ::legacy::swab(v);"),
     ];
     everywhere(|by| {
         for (set, lib) in SWABS {
@@ -793,26 +813,27 @@ const TAGS: [(&str, &str); 2] = [
     ),
 ];
 
+const TYPED: &str = "template <class T> int rank(T v) { int a = swab(v); \
+                     using R = decltype(swab(v)); R r = swab(v); return a + r; }";
+const REQUIRED: &str = "template <class T> int rank(T v) { int a = swab(v); \
+                        if constexpr (requires { swab(v); }) a += swab(v); return a; }";
+const SUM: &str = "template <class T> int rank(T v) { return swab(v) + swab(v); }";
+const OF_TAG: &str = "legacy::proj::rank(legacy::Tag{3})";
+
 /// WP-1038: both lookups found what each instantiation selected, so the bare name keeps it, and
 /// it is the first form and the published one. The calls in a type and in a requirement are in
 /// one unit with the others, and an image with two forms of them would not compare equal.
 #[test]
 fn wp1038_a_plain_callee_that_the_arguments_find_too_keeps_its_name() {
-    let typed = "template <class T> int rank(T v) { int a = swab(v); \
-                 using R = decltype(swab(v)); R r = swab(v); return a + r; }";
-    let required = "template <class T> int rank(T v) { int a = swab(v); \
-                    if constexpr (requires { swab(v); }) a += swab(v); return a; }";
-    let value = "legacy::proj::rank(legacy::Tag{3}) - 6";
+    let value = format!("{OF_TAG} - 6");
     for compiler in compilers() {
         for (set, lib) in TAGS {
-            for (tag, text) in [("typed", typed), ("required", required)] {
+            for (tag, text) in [("typed", TYPED), ("required", REQUIRED)] {
                 for options in [ONE_PASS, RECORDS] {
                     let by = (&compiler, "gnu++23");
                     let tag = format!("plain-both-{tag}-{set}-{}", options.len());
-                    let ended = run(&tag, lib, &ranks(text, value), by, options);
-                    assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
-                    assert!(!ended.ran.patch.contains("::swab"), "{}", ended.ran.patch);
-                    moved(&ended.ran, by.0, by.1, [0; 2]);
+                    let ended = run(&tag, lib, &ranks(text, &value), by, options);
+                    ended.keeps_swab();
                 }
             }
         }
@@ -911,4 +932,114 @@ fn wp1038_an_error_at_an_argument_leads_to_the_inner_callee() {
     let compiler = clang();
     let ended = run("plain-nested", lib, &body, (&compiler, "gnu++23"), ONE_PASS);
     ended.lists_swab(0);
+}
+
+/// `text` in the namespace that moves, in the header `r.h`. Each of `readers` is a file with what
+/// stands behind the include of it.
+fn run_header<'a>(
+    tag: &str,
+    lib: &str,
+    text: &str,
+    readers: &[(&'static str, &str)],
+    by: (&'a Compiler, &'a str),
+) -> Ended<'a> {
+    let lib = format!("#pragma once\n{lib}");
+    let header = format!(
+        "#pragma once\n#include \"dep/lib.h\"\nnamespace legacy {{ namespace proj {{\n{text}\n}} }}\n"
+    );
+    let readers = readers.iter().map(|(file, text)| (*file, format!("#include \"r.h\"\n{text}\n")));
+    let readers: Vec<_> = readers.collect();
+    let mut files = vec![("dep/lib.h", lib.as_str()), ("r.h", &header)];
+    files.extend(readers.iter().map(|(file, text)| (*file, text.as_str())));
+    run_files(&format!("wp1038-{tag}"), &files, by, ONE_PASS)
+}
+
+const NO_INSTANCE: &str = "int other() { return 0; }";
+
+/// WP-1038 §1: a reader that includes the template and instantiates nothing says nothing about
+/// the first form. The instances of the other reader keep the name, so all calls keep it.
+#[test]
+fn wp1038_a_reader_without_an_instance_does_not_ask_for_the_path() {
+    let friend = "struct Own { int n; operator int() const { return n; }\n\
+                  friend long long swab(Own o) { return o.n; } };\n\
+                  template <class T> int rank(T v) { return (int)sizeof(swab(v)) + swab(v); }";
+    let of_own = "legacy::proj::rank(legacy::proj::Own{1}) - 9";
+    let of_tag = format!("{OF_TAG} - 6");
+    for compiler in compilers() {
+        for (tag, lib, text, value) in [
+            ("typed", TAGS[0].1, TYPED, &*of_tag),
+            ("required", TAGS[0].1, REQUIRED, &of_tag),
+            ("sum", TAGS[0].1, SUM, &of_tag),
+            ("friend", SWABS[0].1, friend, of_own),
+        ] {
+            let main = format!("int main() {{ return {value}; }}");
+            let readers = [("a.cpp", NO_INSTANCE), ("m.cpp", &main)];
+            let tag = format!("silent-{tag}");
+            run_header(&tag, lib, text, &readers, (&compiler, "gnu++23")).keeps_swab();
+        }
+    }
+}
+
+/// WP-1038 §1: of three readers one needs the path, one can keep the name, and one has no
+/// instance. The path is right for all, and each call of the template has it.
+#[test]
+fn wp1038_one_reader_that_needs_the_path_puts_it_first_for_all() {
+    let user = format!("int other() {{ return {OF_TAG} - 6; }}");
+    let main = "int other();\nint main() { return other() + legacy::proj::rank(2) - 4; }";
+    let readers = [("a.cpp", &*user), ("c.cpp", "int third() { return 0; }"), ("m.cpp", main)];
+    for compiler in compilers() {
+        let by = (&compiler, "gnu++23");
+        let ended = run_header("three-readers", TAGS[1].1, SUM, &readers, by);
+        ended.writes("return ::legacy::swab(v) + ::legacy::swab(v);", 0);
+    }
+}
+
+/// A member with the callee in its exception specification, in the class and again behind it.
+const NOEXCEPT: &str = "template <class T> struct S { int f(T v) noexcept(noexcept(swab(v))); };\n\
+                        template <class T> int S<T>::f(T v) noexcept(noexcept(swab(v))) \
+                        { return swab(v) + swab(v); }";
+
+/// WP-1038 §1: the front end records an instance at one declaration of a member. The other one
+/// has the same form, since the two have to match.
+#[test]
+fn wp1038_the_declarations_of_a_member_have_one_form() {
+    let unused = "template <class T> struct S { int used(T v) { return swab(v); }\n\
+                  auto unused(T v) -> decltype(swab(v)); };\n\
+                  template <class T> auto S<T>::unused(T v) -> decltype(swab(v)) \
+                  { return swab(v); }";
+    let object = "legacy::proj::S<legacy::Tag>{}";
+    for compiler in compilers() {
+        for (tag, text, value) in [
+            ("noexcept", NOEXCEPT, format!("{object}.f(legacy::Tag{{3}}) - 6")),
+            ("result", unused, format!("{object}.used(legacy::Tag{{3}}) - 3")),
+        ] {
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-declarations-{tag}");
+            run(&tag, TAGS[0].1, &ranks(text, &value), by, ONE_PASS).keeps_swab();
+        }
+    }
+}
+
+/// WP-1038 §1: no reader has an instance, so nothing asks for the path, and every call keeps the
+/// name. So does an unused member of a class template that is used.
+#[test]
+fn wp1038_a_plain_callee_without_an_instance_keeps_its_name() {
+    let class = "template <class T> struct S { static constexpr bool q = noexcept(swab(T{}));\n\
+                 int f(T v) noexcept(noexcept(swab(v))); };\n\
+                 template <class T> int S<T>::f(T v) noexcept(noexcept(swab(v))) \
+                 { return swab(v); }";
+    let member = "template <class T> struct S { int used(T) { return 0; }\n\
+                  int unused(T v) { return swab(v); } };";
+    for compiler in compilers() {
+        for (tag, text, value) in [
+            ("plain", RANK, "0"),
+            ("typed", TYPED, "0"),
+            ("class", class, "0"),
+            ("member", member, "legacy::proj::S<int>{}.used(1)"),
+        ] {
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-no-instance-{tag}");
+            run(&tag, TAGS[1].1, &ranks(text, value), by, ONE_PASS).keeps_swab();
+        }
+    }
 }
