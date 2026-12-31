@@ -230,6 +230,8 @@ fn render_wp245_macro_written_user_splits() {
 /// Probe "spec rows": the dependent `h(t)` in a member template of the staying `S` has no
 /// main-table path; its specialisation's row has the path through `in`'s directive (the
 /// render reads it: one row). Until WP-1074 it pinned the directive and kept the root whole.
+/// Now `h` gets R4 here; a whole run writes no spelling for it, and its judge refuses the
+/// image (`wp1074_what_only_a_pin_held_is_an_item`).
 #[test]
 fn render_wp245_spec_row() {
     let x = frame(
@@ -239,7 +241,7 @@ fn render_wp245_spec_row() {
         "template <class T> static constexpr int g(T t) { return h(t); }",
     );
     let r = frame_run("wp245_spec_row", &x, "static_assert(legacy::in::S::g(1) == 1);", STAY_S);
-    assert_du(&r, "x.h", &[("h", "Keep")]);
+    assert_du(&r, "x.h", &[("h", "R4 ::ext::h")]);
 }
 
 /// Probe "an operator found through a path" (`written_ops`): `a + a` in the staying `S`

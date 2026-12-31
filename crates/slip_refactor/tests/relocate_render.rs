@@ -16693,7 +16693,8 @@ fn wp319_definition_time_directive_candidate_in_owned_namespace_keeps_its_templa
     // so `unrelated` moves, as beside a dependency's directive.
     assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
     let e = engine(&done);
-    assert!(e.edited, "{}", done.summary());
+    // The engine alone does not write the directive for both sides.
+    assert!(!e.edited, "{}", done.summary());
 }
 
 #[test]
