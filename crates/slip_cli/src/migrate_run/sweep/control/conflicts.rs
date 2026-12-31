@@ -631,6 +631,11 @@ impl Row {
 }
 
 impl Row {
+    /// The item is of a unit that the tool cannot judge, whatever single entity stays.
+    fn stuck(&self) -> bool {
+        self.kind == NO_VERDICT || self.cause.as_ref().is_some_and(|cause| cause.of_source)
+    }
+
     /// What of the tool has no answer, if nothing can be done about the item.
     fn gap(&self) -> &'static str {
         match self.class {
@@ -2305,9 +2310,7 @@ impl Judged<'_> {
             evidence: &evidence,
             equal: item.equal,
         };
-        let of_source = item.row.cause.as_ref().is_some_and(|cause| cause.of_source);
-        let stuck = item.row.kind == NO_VERDICT || of_source;
-        let resolutions = if stuck { Vec::new() } else { rules.of(&cause) };
+        let resolutions = if item.row.stuck() { Vec::new() } else { rules.of(&cause) };
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
@@ -2354,9 +2357,7 @@ impl Judged<'_> {
             ("tried", Value::Array(tried.collect())),
         ]);
         fields.extend(self.front_end_words(item).map(|words| ("front_end", Value::Array(words))));
-        let steps = resolutions.iter().map(Resolution::json).collect();
-        fields.push(("resolutions", Value::Array(steps)));
-        fields.extend(resolutions.is_empty().then(|| no_step_of(item.row.gap())));
+        fields.extend(steps_of(&resolutions, item.row.gap()));
         fields.extend(item.row.keys.map(|keys| {
             let [rule, image] = keys.map(|key| Value::Str(key.to_string()));
             ("keys", json_obj(vec![("rule", rule), ("image", image)]))
@@ -2919,6 +2920,13 @@ const ALL_ITEMS: &str = "items_total";
 /// What says that an item has no step, and what in the tool is missing for one.
 fn no_step_of(gap: &str) -> (&'static str, Value) {
     (STEP, Value::Str(format!("none, a gap of the tool ({gap})")))
+}
+
+/// The steps of an item, or that it has none.
+fn steps_of(steps: &[Resolution], gap: &str) -> impl Iterator<Item = (&'static str, Value)> {
+    let none = steps.is_empty().then(|| no_step_of(gap));
+    let steps = steps.iter().map(Resolution::json).collect();
+    [("resolutions", Value::Array(steps))].into_iter().chain(none)
 }
 
 fn no_step_line(item: &Value) -> Option<String> {

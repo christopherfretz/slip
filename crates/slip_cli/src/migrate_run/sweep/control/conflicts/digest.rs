@@ -39,7 +39,8 @@ pub(super) struct OfDigest {
     /// count.
     cause: String,
     pub refused_move: bool,
-    /// The digest does not know something of the source as it is. No `stay` ends that.
+    /// The digest does not know something of the source as it is. A `stay` ends that only if
+    /// nothing that the reader reads moves any more.
     pub of_source: bool,
     /// The reasons of the reader that this item is not of.
     also: Vec<String>,
