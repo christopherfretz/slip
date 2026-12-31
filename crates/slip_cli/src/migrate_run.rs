@@ -4295,3 +4295,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod wp1050_no_text_without_a_compiler;

@@ -4702,6 +4702,15 @@ fn s2_1_still_there_and_as_recorded_on_unlistable_dir() {
     let ext_file = ext_dir.join("caf\u{e9}.h");
     let ext_bytes = b"int h;\n";
     write(&ext_file, std::str::from_utf8(ext_bytes).unwrap());
+    let mut pre = map.clone();
+    add_input(&mut pre, &ext_file, ext_bytes);
+    // On every host (WP-1058): each place leads to the input it led to, now one further on.
+    let leads_to = |of: &Shard| -> Vec<Vec<u8>> {
+        let (found, inputs) = (of.found.as_ref().unwrap(), of.inputs.as_ref().unwrap());
+        found.places.iter().map(|p| inputs[p.input as usize].path.clone()).collect()
+    };
+    assert!(!leads_to(&map).is_empty());
+    assert_eq!(leads_to(&pre), leads_to(&map), "the places were not moved with their inputs");
     let _g1 = Restore(ext_dir.clone());
     std::fs::set_permissions(&ext_dir, std::fs::Permissions::from_mode(0o311)).unwrap();
     if std::fs::read_dir(&ext_dir).is_ok() {
@@ -4711,8 +4720,6 @@ fn s2_1_still_there_and_as_recorded_on_unlistable_dir() {
         return;
     }
 
-    let mut pre = map.clone();
-    add_input(&mut pre, &ext_file, ext_bytes);
     tree.put_map(&o, &pre);
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));

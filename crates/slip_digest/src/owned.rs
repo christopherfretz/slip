@@ -1119,6 +1119,9 @@ impl Walk<'_> {
             return false;
         }
         for d in chain {
+            if self.declared_by_owned_opening(d) {
+                continue;
+            }
             let loc = self.ast.decls.get(d).loc();
             match self.buffer_of(self.sm.expansion_loc(loc)) {
                 Some(f) if !self.file_read_only(f) => {}
@@ -1142,11 +1145,48 @@ impl Walk<'_> {
     /// read-only file (a dependency macro's body that spells the name). A
     /// name spelled in no file (made by `##`, in scratch space) is decided
     /// by the expansion location alone, and so is a using-declaration at
-    /// namespace scope, whoever spells its name.
+    /// namespace scope, whoever spells its name. A declaration of a class that is
+    /// no definition is decided by the braces around it
+    /// ([`Self::declared_by_owned_opening`]).
     pub(crate) fn in_owned_file(&mut self, d: DeclId) -> bool {
         let [expansion, spelling] = self.ats_of(d);
         expansion == Some(At::Clear)
             && (spelling != Some(At::ReadOnly) || self.using_at_namespace_scope(d))
+            || self.declared_by_owned_opening(d)
+    }
+
+    /// `d` only declares a class (`class X;`, no definition and no
+    /// template), and the braces around it that open a namespace are all in
+    /// owned files (WP-1054, `spec/verify.md` §2.1). It defines nothing, and
+    /// the text that says of which namespace `X` is a member is that of the
+    /// braces, not that of the read-only file which spells the name (a list
+    /// of names that is included between them). What other openings the
+    /// namespace has, and where, does not matter.
+    fn declared_by_owned_opening(&mut self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        if n.kind() != DeclKind::CXXRecord
+            || n.has(DeclFlags::IMPLICIT)
+            || ast.definition(d) == Some(d)
+            // An explicit specialisation is a `CXXRecord` too. No test tells this line: no
+            // digest and no list showed a difference without it, since the key of a
+            // specialisation is that of its template, which is asked by itself (WP-1058).
+            || ast.templ_link(d).get().is_some()
+        {
+            return false;
+        }
+        let mut openings = 0usize;
+        let mut at = ast.decls.lexical_ctx(d);
+        while let Some(c) = at {
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace if self.ats_of(c) == [Some(At::Clear); 2] => openings += 1,
+                DeclKind::LinkageSpec | DeclKind::Export => {}
+                DeclKind::TranslationUnit => return openings > 0,
+                _ => return false,
+            }
+            at = ast.decls.lexical_ctx(c);
+        }
+        false
     }
 
     /// `d` is a using-declaration at namespace scope (WP-783). It declares
