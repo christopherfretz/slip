@@ -104,7 +104,8 @@ impl Ended {
         assert!(self.out.lines().any(|line| line == said), "no {said:?}: {self}");
     }
 
-    /// The image is accepted and changes no file, so no digest of the one reader is asked for.
+    /// The image is accepted and changes no file. The first line counts no digest for a reader
+    /// that reads no changed file.
     fn unchanged(&self, line: &str, state: &str) {
         let line = by_digest(line, 1, 0);
         assert_eq!((self.code, self.word("stop_reason")), (0, "base_verified"), "{self}");
