@@ -1042,6 +1042,13 @@ fn names_class(ast: &Ast, target: FriendTarget) -> bool {
     }
 }
 
+/// `friend T;` for a parameter `T` of the template: `T` is no member of a namespace, so it
+/// has no side. The line of each specialisation has the class that `T` is there (WP-1054).
+fn is_parameter(ast: &Ast, target: DeclId) -> bool {
+    let kind = ast.decls.get(target).kind();
+    matches!(kind, DeclKind::TemplateTypeParm | DeclKind::TemplateTemplateParm)
+}
+
 /// Collects the ties from Kiln's resolved friends in this observer.
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
@@ -1127,22 +1134,13 @@ fn friend_ties_of(
         };
 
         let mut tie_to = |target| {
-            // `friend T;` for a parameter `T` of the template: it is no member of a
-            // namespace, so it has no side. The line of each specialisation has the
-            // class that `T` is there (WP-1054).
-            if matches!(
-                ast.decls.get(target).kind(),
-                DeclKind::TemplateTypeParm | DeclKind::TemplateTemplateParm
-            ) {
-                return;
-            }
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = holder::unit_or_closure(ast, keys, &mut holders, target);
             // Only a unit with a declaration under `--from` has a side that the class
             // can share. Any other one never moves, and no members row lists it. One
             // C function has declarations in more than one namespace.
             let mut declarations = ast.redecls_of(ast.entity_key(friend_ent));
-            if !declarations.any(|d| ns_cache.under_from(ast, d)) {
+            if is_parameter(ast, target) || !declarations.any(|d| ns_cache.under_from(ast, d)) {
                 return;
             }
             record_friend_unit(
