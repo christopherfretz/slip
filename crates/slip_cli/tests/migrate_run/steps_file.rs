@@ -258,7 +258,7 @@ fn wp952_a_line_without_a_refusal_is_stale() {
 #[test]
 fn wp952_a_row_that_differs_is_accepted_by_no_line() {
     // With the digest as judge no reader is found equal by a compiler, and the line fails
-    // for that before its rows are asked.
+    // for that, since no row of the item says that it differs.
     let _judge = by_compiler();
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-differs-{standard}"));

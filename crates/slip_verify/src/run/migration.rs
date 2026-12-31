@@ -840,6 +840,49 @@ impl Report {
         input: JudgeInput<'_>,
         restored: &BTreeSet<Digest>,
     ) -> Option<MigrationReport> {
+        self.verdicts_of(input, restored, false)
+    }
+
+    /// The same for an image of which some readers have no verdict: the places, the
+    /// spellings and the ambiguity candidates are answered by the readers that have one,
+    /// as if the others were not selected (`spec/landed/migrate/WP-1072.md`). Every
+    /// reader keeps the reason `coverage`, so such an image is never published. An
+    /// answer `Confirmed` is that of the readers with a verdict alone.
+    pub fn migration_verdicts_heard(
+        &self,
+        input: JudgeInput<'_>,
+        restored: &BTreeSet<Digest>,
+    ) -> Option<MigrationReport> {
+        self.verdicts_of(input, restored, true)
+    }
+
+    /// How many readers the report is of.
+    pub fn migration_selected(&self) -> usize {
+        self.observers.len()
+    }
+
+    /// The overlay files that the image parse of a reader without a verdict read, by
+    /// reader. None if it is not known which ones it read.
+    pub fn migration_unheard(&self) -> BTreeMap<Digest, Option<BTreeSet<Vec<u8>>>> {
+        let overlay = self.overlay.as_deref();
+        let rows = self.migration_observers.iter().flat_map(BTreeMap::values);
+        rows.filter(|row| !can_scope(row.state))
+            .map(|row| {
+                let known = overlay.filter(|_| row.post_scope_known);
+                let read = known.map(|o| {
+                    row.post_files.iter().map(|&i| o.overlay.files[i].path.clone()).collect()
+                });
+                (row.id, read)
+            })
+            .collect()
+    }
+
+    fn verdicts_of(
+        &self,
+        input: JudgeInput<'_>,
+        restored: &BTreeSet<Digest>,
+        heard_alone: bool,
+    ) -> Option<MigrationReport> {
         let entries = self.migration_observers.as_ref()?;
         let readers: BTreeMap<_, _> = entries.values().map(|entry| (entry.id, entry)).collect();
         let overlay = self.overlay.as_deref().filter(|o| {
@@ -849,20 +892,29 @@ impl Report {
                 && self.header.round == input.round
         });
         let mut global = self.migration_global_reasons(overlay, &readers);
-        let site_overlay = overlay.filter(|_| !global.contains(&MigrationReason::Coverage));
-        let sites = CheckedSites::check(input.sites, site_overlay, &readers);
+        let heard = (heard_alone && self.selected == self.header.plan_observers)
+            .then(|| with_a_verdict(&readers));
+        let site_overlay =
+            overlay.filter(|_| heard.is_some() || !global.contains(&MigrationReason::Coverage));
+        let asked: Vec<CandidateSite>;
+        let (asked, answering) = match &heard {
+            Some(heard) => {
+                asked = asked_of(input.sites, heard, &readers);
+                (&asked[..], heard)
+            }
+            None => (input.sites, &readers),
+        };
+        let sites = CheckedSites::check(asked, site_overlay, answering);
         if sites.unknown_scope {
             global.insert(MigrationReason::Coverage);
         }
         let failed_spellings = self.failed_spelling_indices(&sites.candidate_only);
-        let spelling_files = failed_spellings
-            .iter()
-            .map(|&i| Some(overlay?.overlay.obligation(i)?.file() as usize))
-            .collect::<Option<BTreeSet<_>>>()
-            .unwrap_or_else(|| {
-                global.insert(MigrationReason::Spelling);
-                BTreeSet::new()
-            });
+        let file_of = |&i: &usize| Some(overlay?.overlay.obligation(i)?.file() as usize);
+        let spelling_files: Option<BTreeSet<_>> = failed_spellings.iter().map(file_of).collect();
+        let spelling_files = spelling_files.unwrap_or_else(|| {
+            global.insert(MigrationReason::Spelling);
+            BTreeSet::new()
+        });
         let closed_world_lost = self.pattern_premise && !self.closed_world_complete();
         let run_wide_failure = closed_world_lost
             || !global.is_empty()
@@ -898,12 +950,7 @@ impl Report {
                 }
                 for (site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
                 {
-                    reasons.insert(match answer {
-                        SiteAnswer::Refuted => MigrationReason::SiteRefuted,
-                        SiteAnswer::Blinded => MigrationReason::SiteBlinded,
-                        SiteAnswer::Unobserved => MigrationReason::SiteUnobserved,
-                        SiteAnswer::Confirmed => unreachable!("only rejected sites are listed"),
-                    });
+                    reasons.insert(site_reason(*answer));
                     rejected_sites.insert(Arc::clone(site));
                 }
                 if closed_world_lost && matches!(state, State::Verified | State::Mismatch) {
@@ -925,12 +972,7 @@ impl Report {
             })
             .collect();
         let (parsed_readers, unparsed_files) = parse_coverage(overlay, &readers);
-        let ambiguity_candidates = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter_map(|row| row.diagnostics.as_ref())
-            .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
-            .collect();
+        let ambiguity_candidates = ambiguity_candidates_of(site_overlay.map(|_| &readers));
         Some(MigrationReport {
             verdict,
             run_wide_failure,
@@ -1241,6 +1283,55 @@ impl<'a> CheckedSites<'a> {
         );
         true
     }
+}
+
+/// Those of the readers that have a verdict.
+fn with_a_verdict<'r>(
+    readers: &BTreeMap<Digest, &'r ObserverRow>,
+) -> BTreeMap<Digest, &'r ObserverRow> {
+    readers.iter().filter(|(_, row)| can_scope(row.state)).map(|(&id, &row)| (id, row)).collect()
+}
+
+fn site_reason(answer: SiteAnswer) -> MigrationReason {
+    match answer {
+        SiteAnswer::Refuted => MigrationReason::SiteRefuted,
+        SiteAnswer::Blinded => MigrationReason::SiteBlinded,
+        SiteAnswer::Unobserved => MigrationReason::SiteUnobserved,
+        SiteAnswer::Confirmed => unreachable!("only rejected sites are listed"),
+    }
+}
+
+fn ambiguity_candidates_of(
+    readers: Option<&BTreeMap<Digest, &ObserverRow>>,
+) -> BTreeSet<(usize, u64)> {
+    let rows = readers.into_iter().flat_map(BTreeMap::values);
+    rows.filter_map(|row| row.diagnostics.as_ref())
+        .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
+        .collect()
+}
+
+/// The sites with those of their readers that have a verdict. A reader that was not
+/// selected stays, and the site is of no known scope as before.
+fn asked_of(
+    sites: &[CandidateSite],
+    heard: &BTreeMap<Digest, &ObserverRow>,
+    selected: &BTreeMap<Digest, &ObserverRow>,
+) -> Vec<CandidateSite> {
+    let mut lists = ReaderLists::default();
+    let answers = |id: &Digest| heard.contains_key(id) || !selected.contains_key(id);
+    let of = |site: &CandidateSite| {
+        let readers = site.readers.as_ref().map(|readers| {
+            if readers.keys().all(answers) {
+                return readers.clone();
+            }
+            let left = readers.iter().filter(|(id, _)| answers(id));
+            let mut left: CandidateReaders = left.map(|(&id, &says)| (id, says)).collect();
+            left.share(&mut lists);
+            left
+        });
+        CandidateSite { location: site.location.clone(), ordinary: site.ordinary.clone(), readers }
+    };
+    sites.iter().map(of).collect()
 }
 
 fn can_scope(state: State) -> bool {
