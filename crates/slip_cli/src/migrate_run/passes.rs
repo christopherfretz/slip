@@ -527,6 +527,9 @@ fn carry_obligations(
                 for member in &mut h.members {
                     member.key = bank.first_key(member.key);
                 }
+                // The keys order the members of one spelling.
+                h.members.sort_unstable();
+                h.members.dedup();
             }
             h.file = overlay.find(path)? as u64;
             overlay.heads.push(h);

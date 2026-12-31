@@ -570,7 +570,8 @@ pub struct HeadObligation {
     /// The subject path of the file.
     pub file: Vec<u8>,
     pub hi: u32,
-    /// `(ident, key)`, ascending by `ident`, no `ident` twice, none empty.
+    /// `(ident, key)`, strictly ascending, no `ident` empty. A name with an
+    /// `ident` must denote one of the entities that this has for it (WP-1055).
     pub members: Vec<(Vec<u8>, Digest)>,
 }
 
@@ -1586,9 +1587,9 @@ impl Check<'_, '_> {
     ///   member's, fails the whole obligation (every member), with what the
     ///   first such name in unit order found;
     /// - otherwise a member **fails** when an answering name with its
-    ///   spelling has an origin with another key, or none; it **holds**
-    ///   when at least one answering name has its spelling and every one
-    ///   has its key; else it is not seen;
+    ///   spelling has an origin with a key that no member of that spelling
+    ///   has, or none; it **holds** when an answering name has its spelling
+    ///   and its key; else it is not seen;
     /// - a member holds only when the answers are **complete**: every
     ///   expansion in `expected` gives an answering name tied to it, and
     ///   every answering name in a replacement list is tied to one of
@@ -1642,23 +1643,34 @@ impl Check<'_, '_> {
             // whole, nothing is built from it. A span with no text is no
             // member's.
             let ident = self.unit.sm().span_text(c.name).map(str::as_bytes);
-            let Some(m) = ident.and_then(|t| {
-                ob.members.binary_search_by(|(ident, _)| ident.as_slice().cmp(t)).ok()
-            }) else {
+            let of = ident.map_or(0..0, |t| {
+                let lo = ob.members.partition_point(|(ident, _)| ident.as_slice() < t);
+                let n = ob.members[lo..].iter().take_while(|(ident, _)| ident == t).count();
+                lo..lo + n
+            });
+            if of.is_empty() {
                 if whole.is_none() {
                     let found_name = self.name(found.as_ref(), origin);
                     whole = Some((Spelling::Fails { found, found_name }, row));
                 }
                 continue;
             };
-            match &out[m] {
-                Spelling::Fails { .. } => {}
-                _ if found != Some(ob.members[m].1) => {
+            // One of the spelling's members is this expansion's. Another entity
+            // refutes each of them: which one was meant here is not known.
+            let one = of.clone().find(|&m| found == Some(ob.members[m].1));
+            match one {
+                Some(m) if !matches!(out[m], Spelling::Fails { .. }) => out[m] = Spelling::Holds,
+                Some(_) => {}
+                None => {
                     let found_name = self.name(found.as_ref(), origin);
-                    out[m] = Spelling::Fails { found, found_name };
-                    rows[m] = Some(row);
+                    for m in of {
+                        if !matches!(out[m], Spelling::Fails { .. }) {
+                            let found_name = found_name.clone();
+                            out[m] = Spelling::Fails { found, found_name };
+                            rows[m] = Some(row);
+                        }
+                    }
                 }
-                _ => out[m] = Spelling::Holds,
             }
         }
         if let Some((fail, row)) = whole {

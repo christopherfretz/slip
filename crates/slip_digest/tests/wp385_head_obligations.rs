@@ -581,3 +581,22 @@ fn wp385_command_line_definitions_leave_a_head_checked() {
     let got = run_with(true, &["WRAP=ID", "CFG=1"], &files, &[at]);
     assert_eq!(got, vec![vec![Spelling::Holds]]);
 }
+
+/// WP-1055: one place read as two entities of one spelling. Each expansion has to
+/// find one of them. What finds a third refutes both: which one was meant there is
+/// not known.
+#[test]
+fn wp1055_one_spelling_with_two_members_holds_for_either() {
+    let decl = format!("{DECL}{LATER}#define CALL(N, v) ::acme::N(v)\n");
+    let uses = "int a(int c) { return CALL(f_x, c); }\nint b(char c) { return CALL(f_x, c); }\n";
+    let other = "namespace acme { int f_x(long); }\nint d(long c) { return CALL(f_x, c); }\n";
+    let two = [FX, ("f_x", "acme::f_x(char)")];
+    let answers = |src: &str, members| one(src, "acme::N", members);
+    let src = format!("{decl}{uses}");
+    assert_eq!(answers(&src, &two), [Spelling::Holds, Spelling::Holds]);
+    assert!(fails(&answers(&src, &[FX])[0]));
+    for src in [format!("{decl}{uses}{other}"), format!("{decl}{other}{uses}")] {
+        let got = answers(&src, &two);
+        assert!(got.iter().all(fails), "{got:?}");
+    }
+}
