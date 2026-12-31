@@ -780,8 +780,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Keep
                         }
                         Decision::Edit(rung) => {
-                            // H2: a head site's edit is always rooted (a
-                            // reroot's written head led by `::`).
+                            // H2: the edit of a head in a replacement list is
+                            // always rooted (a reroot's written head led by `::`).
                             let rung = head_rung(row, rung);
                             let (view_side, view) = match row.proposal {
                                 Proposal::Spell { side, view } => (side, view),
@@ -3487,8 +3487,9 @@ fn body_fates(unit: &Unit<'_>, body: &BodySite) -> SiteFates {
 /// macro-viability §3.1, H1; §3.5): `pasted` when a head component is made
 /// by a paste, or is an argument token a paste also reads (R1, proof p6b;
 /// Kiln's `spelled_in` and fates); else where Kiln writes the head:
-/// `mixed_head` when not in one place, `arg_head` / `file_head` when in one
-/// argument or as file text (not head sites in this package). `None` for a
+/// `mixed_head` when not in one place, `arg_head` when in one argument,
+/// `file_head` when file text that is no site ([`rows::Classifier::file_head`]:
+/// a read-only file, or no `::` of the file after it). `None` for a
 /// name with no head, or a head written in one replacement list (the name
 /// is X for another reason).
 fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'static str> {
@@ -3540,9 +3541,9 @@ fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
 
 /// H2: the rung a head site's spelling takes: a reroot's written head led
 /// by `::` (`Rung::Reroot` in head mode), else the full path; a whole name's
-/// is `rung`.
+/// is `rung`, and so is that of a head in file text (WP-1034).
 fn head_rung(row: &Row, rung: spell::Rung) -> spell::Rung {
-    match (row.head, row.proposal) {
+    match (row.head.and(row.body), row.proposal) {
         (None, _) => rung,
         (Some(_), Proposal::Reroot) => spell::Rung::Reroot,
         (Some(_), _) => spell::Rung::Full,

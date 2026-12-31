@@ -274,6 +274,7 @@ impl Sweep {
         offers.propose(&mut self.proposals);
         self.survey.calls = offers.calls();
         self.proposals.reserve_definitions(&self.tokens);
+        self.proposals.join_qualifiers();
         for write in self.writes {
             self.proposals.add(write);
         }

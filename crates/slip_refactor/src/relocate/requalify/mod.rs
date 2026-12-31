@@ -588,8 +588,9 @@ fn claim_sites(
             found_refused,
             demanded: row.demanded.clone(),
             head: row.head.and_then(|h| {
+                let hi = h.carrier_hi?;
                 claims::head_member(unit, ast, keys, row).map(|(ident, key)| HeadProposal {
-                    hi: h.carrier_hi,
+                    hi,
                     ident,
                     key,
                 })

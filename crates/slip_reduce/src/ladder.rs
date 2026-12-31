@@ -145,6 +145,30 @@ impl Proposals {
         }
     }
 
+    /// In a header one reader can have the last name of `a::NAME` from a macro and
+    /// offer to write `a`, and another can have it from the file and offer to write the
+    /// whole name (WP-1034). A using-directive `a::B` through an alias in a moved opening gets
+    /// both from one reader. No image holds both, so only the wider one is written, which each
+    /// reader then judges. One that is in a unit, or that a copy of the wider one can hold,
+    /// stays.
+    pub fn join_qualifiers(&mut self) {
+        let mut wider: Option<Range> = None;
+        // Of the ranges with one start the widest is the last.
+        for (at, entry) in self.entries.iter_mut().rev() {
+            let Site::Range(r) = at else { continue };
+            if entry.candidates.is_empty() {
+                continue;
+            }
+            if wider.as_ref().is_some_and(|w| w.path == r.path && w.lo == r.lo) {
+                if self.ties.find(&at.id()).is_none() {
+                    entry.candidates.clear();
+                }
+            } else if entry.candidates.keys().all(|rung| rung.text().is_some()) {
+                wider = Some(r.clone());
+            }
+        }
+    }
+
     /// A comparison-only name consumes no bytes. Attribute it to the
     /// shared write without inventing a replacement or an unwritable rung.
     /// Real writes in this same replacement list move as one unit.

@@ -251,6 +251,55 @@ fn wp462_crossing_drops_only_the_lower_ranked_group_and_releases_its_ranges() {
     }
 }
 
+/// Of two offers with one start the wider is written, in either order of the readers. An offer
+/// with another start, one in a unit, and one beside a wider one that copies stay.
+#[test]
+fn wp1034_a_qualifier_gives_way_to_the_whole_name() {
+    let whole = |copies: bool| {
+        let mut whole = offer(&site(1, 9), 0, b"::a::b", 1);
+        if copies {
+            let copy = Range { path: b"/t.h".to_vec(), lo: 1, hi: 4 };
+            whole.rungs = vec![(0, Rung::replace(vec![Piece::Copy(copy)]))];
+        }
+        whole
+    };
+    let qualifier = || offer(&site(1, 4), 0, b"::a", 2);
+    for (swap, copies, unit) in
+        [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+    {
+        let mut p = Proposals::default();
+        let mut offers = [whole(copies), qualifier()];
+        if swap {
+            offers.reverse();
+        }
+        for offer in offers {
+            p.add(offer);
+        }
+        p.add(offer(&site(6, 8), 0, b"c", 3));
+        if unit {
+            p.tie([&site(1, 4), &site(20, 21)]);
+            p.add(offer(&site(20, 21), 0, b"d", 4));
+        }
+        p.join_qualifiers();
+        let ls = p.reduce(terminal);
+        let written = |lo, hi| ls.sites[&site(lo, hi)].chosen() != &Rung::Base;
+        assert!(written(1, 9) && written(6, 8), "{swap} {copies} {unit}");
+        assert_eq!(written(1, 4), copies || unit, "{swap} {copies} {unit}");
+    }
+}
+
+/// A wider range that a reader only observes has no write, so it is no whole name that the
+/// qualifier gives way to.
+#[test]
+fn wp1034_a_wider_place_without_a_write_takes_no_place() {
+    let mut p = Proposals::default();
+    p.add(offer(&site(1, 4), 0, b"::a", 1));
+    p.observe(site(1, 9), &[key(2)], Reason::None);
+    p.join_qualifiers();
+    let ls = p.reduce(terminal);
+    assert_ne!(ls.sites[&site(1, 4)].chosen(), &Rung::Base);
+}
+
 #[test]
 fn wp462_unit_starts_at_first_write_despite_base_rank_or_start_request() {
     let (a, b) = (site(1, 2), site(5, 6));
