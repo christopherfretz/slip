@@ -504,7 +504,6 @@ kiln = 435.0
 "slip_reduce::test::pieces" = 0.1
 "slip_reduce::test::pins" = 0.1
 "slip_reduce::test::reduce" = 0.1
-"slip_reduce::test::survey" = 0.1
 "slip_reduce::test::window" = 0.9
 "slip_refactor::lib::slip_refactor" = 1.7
 "slip_refactor::test::relocate_blocks" = 8.0
