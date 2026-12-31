@@ -568,7 +568,9 @@ fn run_steps(
                 ladder_survey.observe(&store, &shard)?;
             }
             track.pending_sites = pending::Survey::from_shard(&shard);
+            // WP-1028: a listed unit has no such record, and is asked for no evidence.
             if let Some(rows) = definitions.as_mut()
+                && !factless.contains(&obs.id)
                 && !shard
                     .made_by
                     .as_ref()
@@ -608,8 +610,10 @@ fn run_steps(
 
     // Before any judgment: a rename that was not done would be one more cause.
     // With too many such units no line is checked, and none is said to be.
+    // Those units are asked for evidence after all, and have no macro definitions.
     if too_many.is_some() {
         renames.clear();
+        definitions = None;
     } else {
         declared.check(&renames, (selected.len(), factless.len()), &rule, a)?;
     }

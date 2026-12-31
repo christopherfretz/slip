@@ -3,7 +3,7 @@
 use super::conflict_list::{entities, id, items, readers, strings, what};
 use super::emitted_images::{clang, gccs};
 use super::equal_undecided::{Case, moved};
-use super::plan_gaps::{ENGINE, FINE, Ran, TAKEN, count, file, run, run_after};
+use super::plan_gaps::{ENGINE, FINE, REFUSED, Ran, TAKEN, count, file, run, run_after};
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
 use super::*;
@@ -181,6 +181,17 @@ fn wp1028_a_line_about_what_only_that_unit_has_does_not_end_the_run() {
 
 /// `bad` units of `selected` do not parse, `m.cpp` among them.
 fn many(name: &str, bad: usize, selected: usize, steps: &str) -> Ran {
+    many_after(name, bad, selected, steps, |_| ())
+}
+
+/// `configure` can change the compile database before the run.
+fn many_after(
+    name: &str,
+    bad: usize,
+    selected: usize,
+    steps: &str,
+    configure: impl FnOnce(&Path),
+) -> Ran {
     let texts: Vec<_> = (0..selected)
         .map(|n| match n {
             0 => ("m.cpp".to_owned(), BROKEN.to_owned()),
@@ -189,7 +200,7 @@ fn many(name: &str, bad: usize, selected: usize, steps: &str) -> Ran {
         })
         .collect();
     let files: Vec<_> = texts.iter().map(|(file, text)| (&**file, &**text)).collect();
-    wp1028(name, steps, &files, &[])
+    run_after(&format!("wp1028-{name}"), STANDARD, steps, &files, &[], configure)
 }
 
 /// §4: more than half of the units, and at least ten, end the run before anything is judged,
@@ -258,38 +269,58 @@ const PLACED: &str = "#pragma once\n#ifdef A6_SCOPE\n#define WRAP namespace hidd
     inline int move() { return 1; }\nnamespace {\nint stay() { return 2; }\n\
     int other() { return 3; }\n}\n}\n";
 
+/// The line of the steps file for [`PLACED`].
+const STAY: &str = "stay legacy::(anonymous namespace)::stay()\n";
+
+/// A source that uses the header [`PLACED`].
+fn user(name: &str) -> String {
+    format!(
+        "#include \"h.h\"\nint {name}() {{ return legacy::move() + legacy::stay() + \
+         legacy::other(); }}\n"
+    )
+}
+
+/// The items of all readers but the one with a plan gap, the count of accepted readers, and
+/// what the run says of the placement assumptions.
+fn others(ran: &Ran) -> (Vec<String>, u64, String) {
+    let list = ran.list();
+    let root = ran.root.canonicalize().unwrap();
+    let others = items(&list).iter().filter(|i| get_str(i, "class") != Some("plan"));
+    let others = others.map(|item| {
+        let said = json::write_pretty(item).unwrap().replace(root.to_str().unwrap(), "ROOT");
+        said.replace(id(item), "ID").replace(get_str(item, "evidence").unwrap(), "EVIDENCE")
+    });
+    let line = ran.said.lines().find(|line| line.starts_with("migrate run: ")).unwrap();
+    let assumed = line.split("assumptions=").nth(1).unwrap().to_owned();
+    (others.collect(), count(&list, "accepted"), assumed)
+}
+
+/// Adds the empty file `x.S` to the database, with the command of `m.cpp` but for its
+/// standard. Slip does not take such an entry as a unit.
+fn with_assembly(db: &Path) {
+    fs::write(db.with_file_name("x.S"), "").unwrap();
+    let commands = fs::read_to_string(db).unwrap();
+    let one = commands.lines().find(|line| line.contains("m.cpp")).unwrap();
+    let other = one.replace("m.cpp", "x.S").replace(&format!("\"-std={STANDARD}\", "), "");
+    let other = format!("{},\n", other.trim_end_matches(','));
+    fs::write(db, commands.replacen("[\n", &format!("[\n{other}"), 1)).unwrap();
+}
+
 /// §2: the other readers are judged as they are without the unit, also where the plan needs
 /// the placement assumptions.
 #[test]
 fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
-    let user = |n: &str| {
-        format!(
-            "#include \"h.h\"\nint {n}() {{ return legacy::move() + legacy::stay() + \
-             legacy::other(); }}\n"
-        )
-    };
     let (first, second) = (user("first"), user("second"));
     let good = [("a.cpp", &*first), ("b.cpp", &*second), ("c.cpp", TAKEN), ("h.h", PLACED)];
     let header = format!("#include \"h.h\"\n{BROKEN}");
-    let steps = "stay legacy::(anonymous namespace)::stay()\n";
     let plain = [("b.cpp", FINE), ("c.cpp", TAKEN)];
     let seen = |name: &str, main: &str, steps: &str, good: &[(&str, &str)]| {
-        let ran = wp1028(name, steps, &[&[("m.cpp", main)][..], good].concat(), DIGEST);
-        let list = ran.list();
-        let root = ran.root.canonicalize().unwrap();
-        let others = items(&list).iter().filter(|i| get_str(i, "class") != Some("plan"));
-        let others = others.map(|item| {
-            let said = json::write_pretty(item).unwrap().replace(root.to_str().unwrap(), "ROOT");
-            said.replace(id(item), "ID").replace(get_str(item, "evidence").unwrap(), "EVIDENCE")
-        });
-        let line = ran.said.lines().find(|line| line.starts_with("migrate run: ")).unwrap();
-        let assumed = line.split("assumptions=").nth(1).unwrap().to_owned();
-        (others.collect::<Vec<_>>(), count(&list, "accepted"), assumed)
+        others(&wp1028(name, steps, &[&[("m.cpp", main)][..], good].concat(), DIGEST))
     };
     let fine = "int main() { return 0; }\n";
     for (tag, steps, good, bad) in [
         ("plain", "", &plain[..], &[("alone", BROKEN)][..]),
-        ("placed", steps, &good, &[("alone", BROKEN), ("header", &header)]),
+        ("placed", STAY, &good, &[("alone", BROKEN), ("header", &header)]),
     ] {
         let without = seen(&format!("{tag}-without"), fine, steps, good);
         for (name, main) in bad {
@@ -300,4 +331,99 @@ fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
             assert_eq!(with.1 + 1, without.1, "{at}");
         }
     }
+}
+
+/// §2: the same with an entry that is no unit, as an assembly file. It is asked which macros
+/// of the owned files it reads, and the listed unit has no record of those. A unit that the
+/// extract refused has none either.
+#[test]
+fn wp1028_an_excluded_entry_keeps_the_placement_assumptions_too() {
+    let (first, second) = (user("first"), user("second"));
+    let good = [("a.cpp", &*first), ("b.cpp", &*second), ("c.cpp", TAKEN), ("h.h", PLACED)];
+    let seen = |name: &str, main: &str| {
+        let files = [&[("m.cpp", main)][..], &good].concat();
+        let name = format!("wp1028-assembly-{name}");
+        let ran = run_after(&name, STANDARD, STAY, &files, DIGEST, with_assembly);
+        let assumed = get_field(&ran.summary, "assumptions").unwrap();
+        assert_eq!(rows(assumed, "excluded").len(), 1, "{}", ran.said);
+        others(&ran)
+    };
+    let without = seen("without", "int main() { return 0; }\n");
+    // The file is `x.S`, which is below an owned directory.
+    let on = "on(withheld 1 files, 0 macros)";
+    assert!(without.2.starts_with(on), "{}", without.2);
+    // An item that is there only if the header moves, for which the assumptions are needed.
+    assert!(without.0.iter().any(|item| item.contains("digest_unknown")), "{:?}", without.0);
+    for (name, main) in [("unparsed", BROKEN), ("refused", REFUSED)] {
+        let with = seen(name, main);
+        assert!(with.2.starts_with(on), "{name}: {}", with.2);
+        assert_eq!(with.0.join("\n"), without.0.join("\n"), "{name}");
+        assert_eq!(with.1 + 1, without.1, "{name}");
+    }
+}
+
+/// §2, §5: a run that lists nothing has no assumptions with such a unit, and says the same of
+/// the excluded entry as before.
+#[test]
+fn wp1028_an_excluded_entry_of_a_run_without_a_list_is_as_before() {
+    let root = test_root("wp1028-assembly-not-judged");
+    let options = ["--closed-world", "--placement-assumptions", "--site-ladders"];
+    let options = [&options[..], &["--unlisted-readonly"]].concat();
+    let files = [("b.cpp", FINE)];
+    let (code, said) =
+        run_text(&root, "40", BROKEN, "", &files, (&options, STANDARD), with_assembly);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("(fold_error), plan refused"), "{said}");
+    assert!(said.contains("assumptions=off(1 excluded, 0 unselected, 1 failed)"), "{said}");
+}
+
+/// §2: over the limit the assumptions are off, with an excluded entry and without one.
+#[test]
+fn wp1028_over_the_limit_the_placement_assumptions_are_off() {
+    let plain = many("off", 11, 20, "");
+    let beside = many_after("off-assembly", 11, 20, "", with_assembly);
+    for (ran, excluded) in [(plain, 0), (beside, 1)] {
+        assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{}", ran.said);
+        let off = format!(
+            "placement assumptions requested but disabled \
+             (assumptions=off({excluded} excluded, 0 unselected, 11 failed))"
+        );
+        assert!(ran.said.contains(&off), "{}", ran.said);
+    }
+}
+
+/// §4: a unit that the extract refused does not count toward the limit. With it these are 11
+/// of 11.
+#[test]
+fn wp1028_a_refused_unit_does_not_count_toward_the_limit() {
+    let texts: Vec<_> = (1..=10)
+        .map(|n| match n {
+            1..=5 => (format!("u{n}.cpp"), format!("int v{n} = nowhere;\n")),
+            _ => (format!("r{n}.cpp"), REFUSED.replace("int g()", &format!("int g{n}()"))),
+        })
+        .collect();
+    let mut files = vec![("m.cpp", BROKEN)];
+    files.extend(texts.iter().map(|(file, text)| (&**file, &**text)));
+    let ran = wp1028("refused", "", &files, &[]);
+    let list = ran.writes_nothing(11);
+    assert_eq!(get_u64(&ran.summary, "units_not_parsed"), Some(6), "{}", ran.said);
+    assert_eq!((count(&list, "total"), count(&list, "accepted")), (11, 0), "{list:?}");
+}
+
+/// §2: the survey that is made again with the placements asks a listed unit for no evidence.
+#[test]
+fn wp1028_the_placements_of_the_survey_are_checked_without_the_unit() {
+    let header = PLACED.replace(
+        "namespace {\n",
+        "#if 1\ninline int together() { return 4; }\ninline int guarded() { return 5; }\n\
+         #endif\ninline int later_hold() { return 6; }\nnamespace {\n",
+    );
+    let (first, second) = (user("first"), user("second"));
+    let files = [("m.cpp", BROKEN), ("a.cpp", &first), ("b.cpp", &second), ("h.h", &header)];
+    let steps = format!("{STAY}stay legacy::guarded()\nstay legacy::later_hold()\n");
+    let ran = wp1028("survey", &steps, &files, &[]);
+    assert!(!ran.said.contains("placement evidence changed"), "{}", ran.said);
+    unparsed(&ran, 1);
+    // The survey was made again, for this is written after its check.
+    assert!(ran.root.join("store/placement-hazards.0").is_file(), "{}", ran.said);
 }
