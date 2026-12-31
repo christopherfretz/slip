@@ -610,7 +610,7 @@ mod tests {
         let held = answered_for(Status::Ok, Some(&map), Some(&map));
         assert_eq!(held, Some(inputs_id(&map)));
         assert_ne!(inputs_id(&map), inputs_id(&other));
-        for status in [Status::OkWithErrors, Status::Failed] {
+        for status in [Status::Diagnosed, Status::Rejected, Status::Failed] {
             assert_eq!(answered_for(status, Some(&map), Some(&map)), None, "{status:?}");
         }
         assert_eq!(answered_for(Status::Ok, Some(&other), Some(&map)), None);
