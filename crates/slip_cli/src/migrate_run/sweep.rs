@@ -54,9 +54,14 @@ use crate::image::Image;
 use crate::transform::reduce::{Reduced, reduce_round_with_ladders};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
+/// The subjects of the names of a file, by range.
+type Names = BTreeMap<(u64, u64), BTreeSet<Digest>>;
+
 #[derive(Default)]
 pub(super) struct Sweep {
     proposals: Proposals,
+    /// The comparison points of the names, by file and range, until [`Sweep::join_names`].
+    names: BTreeMap<Vec<u8>, Names>,
     readers: BTreeMap<Vec<u8>, Digest>,
     bodies: BTreeMap<Range, Digest>,
     tokens: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
@@ -112,11 +117,11 @@ impl Sweep {
         self.survey.add_refused_names(raw)
     }
 
-    pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
+    pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
         }
-        self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+        self.proposals.add_shard(shard, 0);
         self.refusals.observe(shard);
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
@@ -153,7 +158,6 @@ impl Sweep {
             self.declarations.observe(s);
             self.observe_name(s);
         }
-        Ok(())
     }
 
     fn observe_name(&mut self, s: &SiteProposal) {
@@ -164,7 +168,20 @@ impl Sweep {
         } else {
             s.concerns().filter_map(|key| self.survey.unit(key)).collect()
         };
-        self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &subjects, Reason::None);
+        if !self.names.contains_key(&s.path) {
+            self.names.insert(s.path.clone(), BTreeMap::new());
+        }
+        let names = self.names.get_mut(&s.path).expect("just held");
+        names.entry((s.lo.into(), s.hi.into())).or_default().extend(subjects);
+    }
+
+    fn join_names(&mut self) {
+        for (path, names) in std::mem::take(&mut self.names) {
+            for ((lo, hi), subjects) in names {
+                let subjects: Vec<_> = subjects.into_iter().collect();
+                self.proposals.observe(site(&path, lo, hi), &subjects, Reason::None);
+            }
+        }
     }
 
     /// The units that a write of a macro body moves: [`Sweep::bodies`] adds the site.
@@ -182,6 +199,7 @@ impl Sweep {
     ) -> Result<()> {
         use slip_model::migrate::body::Delivery;
         use slip_reduce::ladder::{Piece, Proposal, Rung};
+        self.join_names();
         let text = |v: &[u8]| Value::Str(String::from_utf8_lossy(v).into_owned());
         let mut by_primary = BTreeMap::<Digest, Vec<Site>>::new();
         for (range, body) in &table.bodies.sites {
@@ -279,6 +297,7 @@ impl Sweep {
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
+        self.join_names();
         offers.propose(&mut self.proposals);
         self.survey.calls = offers.calls();
         self.proposals.reserve_definitions(&self.tokens);
@@ -345,7 +364,7 @@ pub(super) fn project(
     ladders: &Ladders,
     withheld: &BTreeSet<Digest>,
 ) -> Result<Reduced> {
-    commands::with_reduce_threads(run, |threads| {
+    commands::with_reduce_threads(run, selection.len(), |threads| {
         reduce_round_with_ladders(
             store, plan_id, plan, round, selection, request, threads, ladders, withheld,
         )
@@ -2332,6 +2351,30 @@ mod tests {
             pass.bodies(&table, b"acme", |k| stayers.contains(k)).unwrap();
             assert!(pass.bodies.is_empty());
         }
+    }
+
+    /// WP-1056 §2: the names wait to be joined, and a body definition is tied to a root name
+    /// by the subjects of that name. So they are there when the bodies are read.
+    #[test]
+    fn wp1056_a_definition_is_one_unit_with_the_name_observed_before_it() {
+        let [subject, other] = [1, 2].map(|n| Digest([n; 32]));
+        let row = retained_name(subject, other);
+        let name = Range { path: row.path.clone(), lo: row.lo.into(), hi: row.hi.into() };
+        let definition = Range { path: row.path.clone(), lo: 10, hi: 16 };
+        let mut table = Physical::default();
+        table.root_names.insert(name.clone());
+        let mut body = slip_reduce::fold::Body::default();
+        body.subjects.insert(subject);
+        table.bodies.sites.insert(definition.clone(), body);
+        let mut pass = Sweep::default();
+        pass.readers.insert(row.path.clone(), other);
+        pass.observe_name(&row);
+        pass.bodies(&table, b"acme", |_| false).unwrap();
+        let ladders = pass.finish(&Offers::default(), &ContestTally::default()).ladders;
+        let [name, definition] = [name, definition].map(Site::Range);
+        let unit = ladders.sites[&definition].unit.expect("the definition is in no unit");
+        assert_eq!(ladders.sites[&name].unit, Some(unit));
+        assert_eq!(ladders.units[&unit], [name, definition]);
     }
 
     #[test]
