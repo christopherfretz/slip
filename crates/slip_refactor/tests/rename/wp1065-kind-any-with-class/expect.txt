@@ -1,0 +1,8 @@
+subjects:
+  af74060e seed unsupported rule=yes n::T
+links:
+claims:
+  main.cpp:1:20+1 replace "U" t0 votes=1 none [af74060e]
+  main.cpp:2:4+1 refuse t0 votes=1 unsupported_role [af74060e]
+  main.cpp:2:22+1 refuse t0 votes=1 unsupported_role [af74060e]
+changed:

@@ -923,3 +923,28 @@ fn wp1005_an_unjudged_place_of_a_shared_old_name_is_left_in_a_file_with_one_or_n
         }
     }
 }
+
+/// WP-1065: an enumeration in a file of renames, asked for by its word; a line without
+/// it is refused, as the command without `--kind` is.
+#[test]
+fn wp1065_an_enumeration_in_a_file_of_renames() {
+    let text = "namespace n { enum E { A, B }; struct S { E e; }; int f(E e) { return e; } }\n\
+        int main() { n::S s{n::E::B}; return n::f(s.e) + n::f(n::A); }\n";
+    let case = Case {
+        name: "enumeration",
+        files: &[("src/a.cpp", text)],
+        units: ONE,
+        lines: &[("n::E", "Kind", "enum"), ("n::S", "Held", "class"), ("n::f", "of", "function")],
+        ..Case::default()
+    };
+    let (t, _) = case.as_the_sequence();
+    assert_eq!(
+        t.read("src/a.cpp"),
+        "namespace n { enum Kind { A, B }; struct Held { Kind e; }; int of(Kind e) { return e; } }\n\
+         int main() { n::Held s{n::Kind::B}; return n::of(s.e) + n::of(n::A); }\n"
+    );
+    let lines = &[("n::E", "Kind", ""), ("n::S", "Held", "class")];
+    let out = Case { name: "enumeration-no-word", lines, ..case }.refused(1);
+    assert!(out.has_line("refused subject_unsupported 1"), "{out:?}");
+    assert!(out.stdout.contains("renamed under the kind `enum` alone"), "{out:?}");
+}

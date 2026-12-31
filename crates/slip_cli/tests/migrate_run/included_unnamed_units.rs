@@ -10,7 +10,14 @@ use super::wp571_split::listed_first;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const ENGINE: &[&str] = &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
+/// [`ONE_PASS`](super::one_pass::ONE_PASS) with what these programs need.
+const ENGINE: &[&str] = &[
+    "--placement-assumptions",
+    "--judged-control",
+    "--outcome-digest",
+    "only",
+    "--unlisted-readonly",
+];
 
 const REG: &str = "namespace reg { int registered = 0; \
                    int add(int code) { registered += code; return code; } }";
@@ -89,6 +96,8 @@ fn declared(name: &str, standard: &str, main: &str, entries: [&str; 2]) -> Ran {
 
 #[test]
 fn header_that_writes_an_unnamed_namespace_is_published() {
+    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    let _judge = one_pass::by_compiler();
     let assertion = "namespace {\nstatic_assert(sizeof(int) >= 2, \"int has at least 16 bits\");\n\
                      int alpha_entry = reg::add(1);\n}\n";
     let inside = "using namespace reg;\nstatic_assert(sizeof(int) >= 2, \"16 bits\");\n";
@@ -118,6 +127,8 @@ fn header_that_writes_an_unnamed_namespace_is_published() {
 /// key at one span and two files, so they are two units.
 #[test]
 fn two_headers_of_one_include_write_two_units() {
+    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    let _judge = one_pass::by_compiler();
     let other = "namespace {\nusing namespace reg;\nint beta_entry = add(2);\n}\n";
     let files = [
         ("all.h", "#include \"part.h\"\n#include \"other.h\"\n"),
@@ -136,6 +147,8 @@ fn two_headers_of_one_include_write_two_units() {
 /// made with the header's file.
 #[test]
 fn two_sources_of_one_header_have_one_unit() {
+    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    let _judge = one_pass::by_compiler();
     let reg = "#pragma once\nnamespace legacy { namespace proj { namespace reg {\n\
                inline int registered = 0;\n\
                inline int add(int code) { registered += code; return code; }\n} } }\n";
@@ -234,6 +247,8 @@ fn macro_list_with_an_unnamed_unit_stays_whole() {
 /// The patches of two programs with no such unit, byte for byte as they were.
 #[test]
 fn program_with_no_included_unnamed_unit_keeps_its_patch() {
+    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    let _judge = one_pass::by_compiler();
     let moved = "--- m.cpp\n+++ m.cpp\n";
     for standard in STANDARDS {
         let main = listed("int NAME##_entry = reg::add(CODE);", true);

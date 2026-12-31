@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use slip_cdb::plan::{self as cdb_plan, PlanError, Source, Tool};
 use slip_exec::admission::{self, Config};
@@ -199,38 +199,79 @@ pub(crate) fn token_pool(jobs: Option<usize>) -> Pool {
 /// `tokens` that can be had without waiting, at least one
 /// (`spec/exec.md` §3). The tokens go back when `f` ends, however it ends.
 pub(crate) fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
+    with_threads_within(tokens, Duration::ZERO, f)
+}
+
+/// The same, but the asking ends only when no token has come for `refill`.
+fn with_threads_within<T>(tokens: &Pool, refill: Duration, f: impl FnOnce(usize) -> T) -> T {
     let mut held = Vec::new();
+    let mut last = Instant::now();
     while held.len() < tokens.jobs() {
-        match tokens.try_acquire() {
-            Some(t) => held.push(t),
-            None => break,
+        if let Some(token) = tokens.try_acquire() {
+            held.push(token);
+            last = Instant::now();
+        } else if last.elapsed() < refill {
+            std::thread::sleep(Duration::from_millis(1));
+        } else {
+            break;
         }
     }
     f(held.len().max(1))
 }
 
-/// The environment variable that names a directory where `migrate run`
-/// appends one line per reduce: the number of threads it was given. Unset or
-/// empty: nothing is written. A measuring aid for tests, which can see
-/// threads that live for milliseconds only by chance; no result depends on it.
-const REDUCE_THREADS_ENV: &str = "SLIP_REDUCE_THREADS";
+/// The most threads that read a round's shards. The shards of as many readers are held at once.
+const READERS: usize = 8;
 
-/// [`with_threads`] for a reduce of `migrate run`, which without `-j` uses
-/// one thread.
-pub(crate) fn with_reduce_threads<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
-    with_threads(&token_pool(Some(run.jobs.unwrap_or(1))), |threads| {
-        if let Some(dir) = std::env::var_os(REDUCE_THREADS_ENV).filter(|d| !d.is_empty()) {
-            record_reduce_threads(Path::new(&dir), threads);
-        }
+/// How long a step over a round's shards waits for one more slot. A jobserver may keep
+/// few of its free slots in the pipe and look only now and then whether they are gone.
+const REFILL: Duration = Duration::from_millis(150);
+
+/// The threads of a step over a round's shards: at most `most` and [`READERS`].
+fn with_round_threads<T>(tokens: Pool, most: usize, f: impl FnOnce(usize) -> T) -> T {
+    let most = tokens.jobs().min(READERS).min(most).max(1);
+    with_threads_within(&tokens.with_jobs(most), REFILL, f)
+}
+
+/// Runs `f` with the threads that may read `shards` of a round: one for each, and the
+/// caller's.
+pub(crate) fn with_readers<T>(run: &RunArgs, shards: usize, f: impl FnOnce(usize) -> T) -> T {
+    with_round_threads(token_pool(run.jobs), shards.saturating_add(1), |threads| {
+        record_threads("read", threads);
         f(threads)
     })
 }
 
-/// Appends the line of one reduce to `<dir>/<pid>.tsv` ([`REDUCE_THREADS_ENV`]).
+/// The environment variable that names a directory where `migrate run`
+/// appends one line per reduce, and one per step that reads a round's shards:
+/// the number of threads it was given. Unset or
+/// empty: nothing is written. A measuring aid for tests, which can see
+/// threads that live for milliseconds only by chance; no result depends on it.
+const REDUCE_THREADS_ENV: &str = "SLIP_REDUCE_THREADS";
+
+/// The same for a reduce of `migrate run` over `shards`: no more than it has first runs.
+pub(crate) fn with_reduce_threads<T>(
+    run: &RunArgs,
+    shards: usize,
+    f: impl FnOnce(usize) -> T,
+) -> T {
+    with_round_threads(token_pool(run.jobs), shards.div_ceil(slip_reduce::FAN_IN), |threads| {
+        record_threads("reduce", threads);
+        f(threads)
+    })
+}
+
+/// Records the threads of one `step` where [`REDUCE_THREADS_ENV`] says.
+fn record_threads(step: &str, threads: usize) {
+    if let Some(dir) = std::env::var_os(REDUCE_THREADS_ENV).filter(|d| !d.is_empty()) {
+        record_threads_in(Path::new(&dir), step, threads);
+    }
+}
+
+/// Appends the line of one step to `<dir>/<pid>.<step>.tsv`.
 /// A line that cannot be written is dropped.
-fn record_reduce_threads(dir: &Path, threads: usize) {
+fn record_threads_in(dir: &Path, step: &str, threads: usize) {
     // test-scratch: one case owner: the CLI test supplies a private output tree.
-    let path = dir.join(format!("{}.tsv", std::process::id()));
+    let path = dir.join(format!("{}.{step}.tsv", std::process::id()));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(format!("{threads}\n").as_bytes());
     }
@@ -783,10 +824,13 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{record_reduce_threads, with_threads};
+    use super::{record_threads_in, with_round_threads, with_threads, with_threads_within};
     use slip_exec::jobserver::Pool;
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     /// `spec/exec.md` §3: `-j` threads only where the jobserver gives a
     /// token for each, and every token is back however the work ends.
@@ -807,8 +851,53 @@ mod tests {
         drop(held);
     }
 
+    /// A jobserver whose pipe has one slot at a time gives all of them to a step that
+    /// waits for the next. A step that does not wait has its own and the one that is there.
+    #[test]
+    fn slots_that_come_one_by_one_are_all_taken() {
+        let (read, mut write) = std::io::pipe().unwrap();
+        let flags = format!("--jobserver-auth=fifo:/proc/self/fd/{}", read.as_raw_fd());
+        let pool = Pool::from_makeflags(&flags).with_jobs(4);
+        write.write_all(b"+").unwrap();
+        assert_eq!(with_threads(&pool, |n| n), 2);
+        let threads = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..2 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    (&write).write_all(b"+").unwrap();
+                }
+            });
+            with_threads_within(&pool, Duration::from_secs(20), |n| n)
+        });
+        assert_eq!(threads, 4);
+    }
+
+    /// `spec/exec.md` §3: a step over a round's shards has at most 8 threads, however many
+    /// jobs and shards there are, and no more than either.
+    #[test]
+    fn a_step_over_a_rounds_shards_has_at_most_8_threads() {
+        for (jobs, most, threads) in [(64, 100, 8), (9, 9, 8), (64, 3, 3), (2, 100, 2), (4, 0, 1)] {
+            let pool = Pool::from_makeflags("").with_jobs(jobs);
+            assert_eq!(with_round_threads(pool, most, |n| n), threads, "-j {jobs}, {most}");
+        }
+    }
+
+    /// `spec/exec.md` §3: such a step begins with fewer threads than it asks for only when
+    /// no slot has come for at least 150 ms. A slow machine makes the wait longer, never shorter.
+    #[test]
+    fn a_step_over_a_rounds_shards_waits_for_more_slots() {
+        let (read, write) = std::io::pipe().unwrap();
+        let flags = format!("--jobserver-auth=fifo:/proc/self/fd/{}", read.as_raw_fd());
+        let pool = Pool::from_makeflags(&flags).with_jobs(4);
+        let start = Instant::now();
+        let (threads, waited) = with_round_threads(pool, 4, |n| (n, start.elapsed()));
+        assert_eq!(threads, 1);
+        assert!(waited >= Duration::from_millis(150), "{waited:?}");
+        drop(write);
+    }
+
     #[test]
     fn a_record_that_cannot_be_written_is_dropped() {
-        record_reduce_threads(Path::new("/dev/null/no-directory"), 3);
+        record_threads_in(Path::new("/dev/null/no-directory"), "reduce", 3);
     }
 }

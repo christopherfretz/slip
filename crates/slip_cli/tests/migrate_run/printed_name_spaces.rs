@@ -2,7 +2,8 @@
 //! space inside. The program reads a part of the text that the rename does not touch, so it
 //! keeps its value only if the image has the white space where the source has it.
 use super::emitted_images::{Compiler, clang, gccs};
-use super::equal_undecided::{Case, ENGINE, LADDERS, moved};
+use super::equal_undecided::{Case, LADDERS, moved};
+use super::one_pass::ONE_PASS;
 use super::*;
 
 /// The value is 7 where the character behind the last `:` of the text is an `o`.
@@ -27,8 +28,8 @@ fn stays_there(tag: &str, body: &str, name: &str) {
     let case = Case::new(tag, &[("m.cpp", &main)]);
     for compiler in compilers() {
         for standard in ["c++17", "c++23"] {
-            for mode in [ENGINE, LADDERS] {
-                let ran = case.run(&compiler, standard, &[mode]);
+            for mode in [ONE_PASS, &[LADDERS]] {
+                let ran = case.run(&compiler, standard, mode);
                 let [_, image] = moved(&ran, &compiler, standard, [7, 7]);
                 let image = fs::read_to_string(image.join("m.cpp")).unwrap();
                 assert!(image.contains(name), "{}:\n{image}", ran.at);

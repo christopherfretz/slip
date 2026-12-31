@@ -1,0 +1,4 @@
+spec: edits.md §9.1 (WP-1065: the kind `any_with_class`, what the command line stores without a word, takes in no enumeration: a seed with unsupported, as before)
+from: n::T
+to: U
+kind: any_with_class
