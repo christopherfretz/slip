@@ -89,7 +89,10 @@ const BEFORE: &[(&str, bool)] = &[
     ("dependent-call-step", true),
     ("using-declaration-step", true),
     ("kept-overload-step", true),
+    ("caller-alone", true),
 ];
+/// Published by that build, and an item of the list since WP-1075.
+const TURNED: &[&str] = &["caller-alone"];
 
 /// `before`, then `unnamed` in an unnamed namespace of `legacy::proj` that
 /// follows `near`, and a function `run` that calls `use`.
@@ -188,7 +191,7 @@ fn run_with(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str
     let ran = Ran { root, code, said, summary, patch };
     let known = BEFORE.iter().find(|(program, _)| *program == name);
     let (_, published) = known.unwrap_or_else(|| panic!("{name}: no end of the build before"));
-    if *published {
+    if *published && !TURNED.contains(&name) {
         let end = (ran.code, ran.stop());
         assert_eq!(end, (0, "refusal_free"), "{name} {standard} was published: {}", ran.said);
     }
@@ -497,7 +500,7 @@ const OWN: &str = r#"
 /// name, and the program was published only with the `stay` that its item offered. The
 /// declaration moves with the use now, and no step is needed. A person who keeps the use
 /// keeps the function with a second `stay`; the first alone leaves a name that nothing
-/// declares, which is an item of the list.
+/// declares, and the item of the list offers the second.
 #[test]
 fn uses_in_a_header_that_can_get_no_path_need_no_step() {
     let kept = "stay legacy::proj::ext_count_(char)\n";
@@ -550,11 +553,15 @@ fn uses_in_a_header_that_can_get_no_path_need_no_step() {
             ran.is_published(&at, UNITS, standard, 6);
             if name == "macro-body" {
                 let alone = format!("{stay}\n");
-                let ran = run_header("alone", standard, &alone, &files, DEFINITION, &[]);
+                let ran = run_header("caller-alone", standard, &alone, &files, DEFINITION, &[]);
                 assert_eq!(ran.stop(), "conflicts", "{at}: {}", ran.said);
-                let list = items(&ran.root);
-                let [item] = &list[..] else { panic!("{at}: {list:?}") };
-                assert_eq!(what(item), ("spelling", "sema_undeclared_var_use"), "{at}");
+                let list = fs::read(ran.root.join("rounds/conflicts.json")).unwrap();
+                let list = json::parse(&list).unwrap();
+                let [item] = items(&list) else { panic!("{at}: {list:?}") };
+                assert_eq!(what(item)[..2], ["spelling", "sema_undeclared_var_use"], "{at}");
+                // It offers the line that is missing.
+                let offered = ran.root.join("rounds/steps.proposed");
+                assert_eq!(fs::read_to_string(offered).unwrap(), format!("{function}\n"), "{at}");
             }
         }
     }
