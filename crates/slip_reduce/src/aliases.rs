@@ -8,6 +8,10 @@
 //! view, and its target is respelled. An alias that is not listed is kept, and a use
 //! through it whose referent moves is respelled in full (R3).
 //!
+//! Extension 43 ([`SplitAliases`]) has the aliases for which two observers recorded
+//! two targets, with their re-declarations: the rows never write the target of such
+//! an alias (WP-1036).
+//!
 //! The decision is a union over observers of the alias (its file and offset) and
 //! over its re-declarations that one observer sees in the same file:
 //!
@@ -24,7 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::migrate::{
-    AliasMove, AliasMoves, AliasesFact, BASIS_EXT_ALIASES, FACT_KIND_ALIASES, FactRow, StayReason,
+    AliasMove, AliasMoves, AliasesFact, BASIS_EXT_ALIASES, FACT_KIND_ALIASES, FactRow,
+    SplitAliases, StayReason,
 };
 
 use crate::directives::Sides;
@@ -132,12 +137,18 @@ impl FoldRule for U3Aliases {
                 Some(AliasMove { lo, subjects: Sides::named(ctx, [key]) })
             })
             .collect();
-        if entries.is_empty() {
-            return Ok(Vec::new());
+        let split = head.iter().filter(|(_, first)| joined[first].targets.len() > 1);
+        let split = SplitAliases(split.map(|(&lo, _)| lo).collect());
+        let mut rows = Vec::new();
+        if !entries.is_empty() {
+            let moves = AliasMoves { entries };
+            moves.validate().map_err(str::to_owned)?;
+            rows.push(FactRow { kind: BASIS_EXT_ALIASES, payload: moves.to_bytes() });
         }
-        let moves = AliasMoves { entries };
-        moves.validate().map_err(str::to_owned)?;
-        Ok(vec![FactRow { kind: BASIS_EXT_ALIASES, payload: moves.to_bytes() }])
+        if !split.0.is_empty() {
+            rows.push(split.into_row());
+        }
+        Ok(rows)
     }
 }
 
@@ -167,7 +178,7 @@ mod tests {
     use super::*;
     use crate::fold::EntityInfo;
     use slip_model::keys::KeyKind;
-    use slip_model::migrate::{AliasEntry, MigrateRule, Policy};
+    use slip_model::migrate::{AliasEntry, BASIS_FILE_EXT_SPLIT_ALIASES, MigrateRule, Policy};
 
     fn k(n: u8) -> Digest {
         Digest([n; 32])
@@ -195,6 +206,17 @@ mod tests {
     /// (`legacy::in::b`) and, with `below`, 3 (`legacy::in::sub::c`). 9 is declared by a
     /// dependency in `dep`.
     fn decide(facts: &[Vec<AliasEntry>], dep: &str, stay: &[u8]) -> Vec<(u64, u8)> {
+        let (moved, split) = decide_split(facts, dep, stay);
+        assert_eq!(split, [], "one target in each observer");
+        moved
+    }
+
+    /// [`decide`], and the offsets of the aliases with two targets.
+    fn decide_split(
+        facts: &[Vec<AliasEntry>],
+        dep: &str,
+        stay: &[u8],
+    ) -> (Vec<(u64, u8)>, Vec<u64>) {
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let entity = |n: u8, namespace: &str, ever_dependency| EntityInfo {
             key: k(n),
@@ -232,16 +254,20 @@ mod tests {
             fold.ingest(b"/a.h", row.kind, &row.payload, 1).unwrap();
         }
         assert!(fold.finish_file(b"/other.h", &ctx).unwrap().is_empty());
-        let rows = fold.finish_file(b"/a.h", &ctx).unwrap();
-        let entries = rows.iter().flat_map(|row| {
-            assert_eq!(row.kind, BASIS_EXT_ALIASES);
-            AliasMoves::from_bytes(&row.payload).unwrap().entries
-        });
+        let (mut entries, mut split) = (Vec::new(), Vec::new());
+        for row in fold.finish_file(b"/a.h", &ctx).unwrap() {
+            if row.kind == BASIS_FILE_EXT_SPLIT_ALIASES {
+                split.extend(SplitAliases::from_bytes(&row.payload).unwrap().0);
+            } else {
+                assert_eq!(row.kind, BASIS_EXT_ALIASES);
+                entries.extend(AliasMoves::from_bytes(&row.payload).unwrap().entries);
+            }
+        }
         let subject = |e: AliasMove| {
             let [(key, _)] = &e.subjects[..] else { panic!("{e:?}") };
             (e.lo, key.0[0])
         };
-        entries.map(subject).collect()
+        (entries.into_iter().map(subject).collect(), split)
     }
 
     #[test]
@@ -301,7 +327,8 @@ mod tests {
     fn observers_that_read_another_target_keep_the_alias() {
         let mut other = alias("L", 10, &[]);
         other.target = path("legacy");
-        assert_eq!(decide(&[vec![alias("L", 10, &[1])], vec![other]], "other", &[]), []);
+        let facts = [vec![alias("L", 10, &[1]), alias("K", 50, &[1])], vec![other]];
+        assert_eq!(decide_split(&facts, "other", &[]), (vec![(50, 1)], vec![10]));
     }
 
     /// A use without a key that only a re-declaration reaches keeps the alias.
@@ -334,6 +361,6 @@ mod tests {
         let mut other = alias("L", 30, &[]);
         other.target = path("legacy::in::sub");
         let both = vec![alias("L", 10, &[1]), alias("L", 30, &[])];
-        assert_eq!(decide(&[both, vec![other]], "other", &[]), []);
+        assert_eq!(decide_split(&[both, vec![other]], "other", &[]), (vec![], vec![10, 30]));
     }
 }
