@@ -1249,12 +1249,11 @@ impl Walk<'_> {
             return;
         };
         ur.has_pending_site |= resolved.is_some();
-        ur.pending_edits.push(match resolved {
-            Some(function) => PendingEdit::Resolved { start, end, callee: e, function },
-            None => {
-                let mark = crate::expr_core::FORM_LEFT_OUT;
-                PendingEdit::CallForm { start, end, callee: e, mark }
-            }
+        let mark = crate::expr_core::FORM_LEFT_OUT;
+        ur.pending_edits.push(if let Some(function) = resolved {
+            PendingEdit::Resolved { start, end, callee: e, function }
+        } else {
+            PendingEdit::CallForm { start, end, callee: e, mark }
         });
     }
 
