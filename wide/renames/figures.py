@@ -32,8 +32,10 @@ f['worker_peak_mib'] = max(r[5] for r in rows)
 f['all_peak_mib'] = max(r[6] for r in rows)
 f['places'], f['files'] = num(r'^edit (\d+) in '), num(r'^edit \d+ in (\d+) file')
 each = re.findall(r'^(?:line (\d+): )?renamed (\d+) places?; (\d+) written unjudged; (\d+) left', text, re.M)
-f['written_unjudged'], f['left'] = sum(int(e[2]) for e in each), sum(int(e[3]) for e in each)
-if any(e[0] for e in each):  # several renames in one run: the lines of each
+whole = [e for e in each if not e[0]] or each  # a run of several renames has a line for each, and one for all
+f['written_unjudged'], f['left'] = sum(int(e[2]) for e in whole), sum(int(e[3]) for e in whole)
+each = [e for e in each if e[0]]
+if each:
     f['names'] = [{'line': int(e[0]), 'places': int(e[1]), 'written_unjudged': int(e[2]), 'left': int(e[3])} for e in each]
     f['per_name'] = re.findall(r'^rename \d+ (.*: accepted in \d+ readers, refused in \d+)', text, re.M)
 f['spellings_passed'], f['spellings_failed'] = num(r'^spellings: passed (\d+)'), num(r'^spellings: .*failed (\d+)')
