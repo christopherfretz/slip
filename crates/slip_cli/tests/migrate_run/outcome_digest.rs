@@ -718,5 +718,10 @@ mod wp1046;
 #[path = "outcome_digest/wp1047.rs"]
 mod wp1047;
 
+<<<<<<< fc41c0fc0babb4169b7cb5be021bf3dbdf531563
 #[path = "outcome_digest/wp1055.rs"]
 mod wp1055;
+=======
+#[path = "outcome_digest/wp1061.rs"]
+mod wp1061;
+>>>>>>> 12711910d9f0b8f24573cfc5dc2d71407bbc65df
