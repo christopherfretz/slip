@@ -2447,15 +2447,7 @@ impl Post {
     /// The notes of `keys` (ascending, each with a names digest in step
     /// 1), with the file and name of the key's unit (§4.4).
     fn note(&mut self, keys: &[Digest]) {
-        let strings = &self.name_strings;
-        self.names.notes = keys
-            .iter()
-            .filter_map(|k| {
-                let i = strings.binary_search_by(|n| n.key.cmp(k)).ok()?;
-                let n = &strings[i];
-                Some(NameNote { key: n.key, file: n.file.clone(), name: n.name.clone() })
-            })
-            .collect();
+        self.names.notes = name_notes(&self.name_strings, keys);
     }
 
     /// The post shard of §5.4: step 1's outcome and inputs (already in
@@ -2743,6 +2735,17 @@ fn substitutions_alone(
         && open.equal == findings.len() as u64
         && findings.iter().all(|f| outcome::substitution_alone(f, pre, post));
     if all { open.equal } else { 0 }
+}
+
+/// The note of each of `keys` that `strings` has, in their order. The key says which
+/// unit it is; the name is for people, so a long one is cut (`spec/model.md` §8.7).
+fn name_notes(strings: &[NamesUnit], keys: &[Digest]) -> Vec<NameNote> {
+    let note = |key: &Digest| {
+        let i = strings.binary_search_by(|n| n.key.cmp(key)).ok()?;
+        let NamesUnit { key, file, name, .. } = &strings[i];
+        Some(NameNote { key: *key, file: file.clone(), name: clip_message(name).to_owned() })
+    };
+    keys.iter().filter_map(note).collect()
 }
 
 /// The cause of the key of each indeterminate finding of `findings`
@@ -3791,6 +3794,34 @@ mod tests {
         );
     }
 
+    /// WP-1027 (`spec/model.md` §8.7): the name of a note is cut to what the format
+    /// takes, at a character boundary. Two names with one beginning stay two notes.
+    #[test]
+    fn wp1027_the_name_of_a_note_is_cut_at_the_limit() {
+        use slip_model::formats::MESSAGE_MAX;
+        let exact = "n".repeat(MESSAGE_MAX);
+        // The last character starts in front of the limit and ends behind it.
+        let across = "n".repeat(MESSAGE_MAX - 1) + "\u{e9}";
+        let names = [exact.clone(), format!("{exact}a"), format!("{exact}b"), across];
+        let digest = |i: usize| Digest([u8::try_from(i).unwrap(); 32]);
+        let unit = |(i, name): (usize, &String)| NamesUnit {
+            key: digest(i),
+            names: digest(9),
+            file: b"/s/a.h".to_vec(),
+            name: name.clone(),
+        };
+        let strings: Vec<_> = names.iter().enumerate().map(unit).collect();
+        let note = |(i, name): (usize, &str)| NameNote {
+            key: digest(i),
+            file: b"/s/a.h".to_vec(),
+            name: name.to_owned(),
+        };
+        let cut = [&*exact, &*exact, &*exact, &exact[1..]];
+        let want: Vec<_> = cut.into_iter().enumerate().map(note).collect();
+        let keys: Vec<_> = (0..5).map(digest).collect();
+        assert!(name_notes(&strings, &keys) == want, "a name is not cut as it should be");
+    }
+
     // §5.2 step 5: a `CompareError` fails the job, with the observer and
     // its main file; a comparison passes through.
     #[test]
@@ -4675,6 +4706,28 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 total,
                 findings: vec![finding(1), finding(2)],
             }
+        }
+
+        /// WP-1027: two causes that are equal after the cut are one name of the
+        /// `causes` section, and both findings point at it.
+        #[test]
+        fn wp1027_causes_that_are_equal_after_the_cut_are_one_name() {
+            let long = "c".repeat(slip_model::formats::MESSAGE_MAX);
+            let fact = |key, end: &str| outcome::KeyFacts {
+                key: d(key),
+                pending_defaults: Vec::new(),
+                kinds: vec![KeyKind::Function],
+                causes: vec![format!("{long}{end}")],
+                subst_kind: String::new(),
+                template: String::new(),
+                choices: Vec::new(),
+            };
+            let causes =
+                finding_causes(&[finding(1), finding(2)], &[], &[fact(1, "a"), fact(2, "b")]);
+            let section = causes_section(&mismatch(2), &causes, Vec::new()).unwrap();
+            assert!(section.names == [long], "{} names", section.names.len());
+            let at = |finding| FindingCause { finding, cause: 0 };
+            assert_eq!(section.findings, [at(0), at(1)]);
         }
 
         #[test]

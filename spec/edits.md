@@ -118,8 +118,7 @@ about.
   `--readonly`, or `--rebuilt` that declares an entity under `--from`,
   so the S1 stay set is an explicit statement of the user rather than an
   accident of an omitted build directory (`migrate.md` §10). Passing
-  `--unlisted-readonly` restores the read-only default and lists such
-  files in the survey report.
+  `--unlisted-readonly` restores the read-only default.
 
 `owned` must not be empty. Entries are made real paths when the
 request is built (§10.1); an entry that does not exist is an `Input`

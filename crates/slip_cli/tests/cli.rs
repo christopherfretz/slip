@@ -1266,7 +1266,7 @@ fn wp482_standalone_parse_and_verify_perform_zero_image_hashes() {
     );
 }
 
-fn parsing_switch_commands(id: &str) -> [(&'static str, Vec<&str>); 12] {
+fn parsing_switch_commands(id: &str) -> [(&'static str, Vec<&str>); 11] {
     [
         ("parse", vec!["parse", "--db", "cdb.json", "--store", "store", "-j1"]),
         ("verify", vec!["verify", "--plan", id, "--store", "store", "-j1"]),
@@ -1323,13 +1323,6 @@ fn parsing_switch_commands(id: &str) -> [(&'static str, Vec<&str>); 12] {
         (
             "check",
             vec!["check", "--plan", id, "--round", "1", "--edits", id, "--store", "store", "-j1"],
-        ),
-        (
-            "migrate survey",
-            vec![
-                "migrate", "survey", "--db", "cdb.json", "--from", "legacy", "--to", "acme",
-                "--owned", "src", "--store", "store", "-j1",
-            ],
         ),
         (
             "migrate run",

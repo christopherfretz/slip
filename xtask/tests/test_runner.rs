@@ -126,10 +126,10 @@ fn verify_wp653_target(krate: &str, target: &str, kind: &str, profile: &str) -> 
     test_runner::parse_cargo_messages(&stream).unwrap().verify_gate_profiles(&meta)
 }
 
-/// `slip_model` passes at opt-level 3 only, with both compiler checks; every
-/// other workspace crate passes at 0 only.
+/// `slip_model` passes at opt-level 3 only and `slip_digest` at 1 only, with
+/// both compiler checks; every other workspace crate passes at 0 only.
 #[test]
-fn wp653_only_slip_model_is_optimised_and_keeps_its_checks() {
+fn wp653_only_the_rows_are_optimised_and_keep_their_checks() {
     const ON: &str = r#""debug_assertions":true,"overflow_checks":true"#;
     for (krate, profile, required) in [
         ("slip_model", format!(r#""opt_level":"3",{ON}"#), None),
@@ -149,6 +149,19 @@ fn wp653_only_slip_model_is_optimised_and_keeps_its_checks() {
             r#""opt_level":"3","debug_assertions":true,"overflow_checks":false"#.to_owned(),
             Some("overflow_checks=true."),
         ),
+        ("slip_digest", format!(r#""opt_level":"1",{ON}"#), None),
+        ("slip_digest", format!(r#""opt_level":"0",{ON}"#), Some("opt_level=1 (")),
+        ("slip_digest", format!(r#""opt_level":"3",{ON}"#), Some("opt_level=1 (")),
+        (
+            "slip_digest",
+            r#""opt_level":"1","debug_assertions":false,"overflow_checks":true"#.to_owned(),
+            Some("debug_assertions=true."),
+        ),
+        (
+            "slip_digest",
+            r#""opt_level":"1","debug_assertions":true,"overflow_checks":false"#.to_owned(),
+            Some("overflow_checks=true."),
+        ),
         ("slip_diff", format!(r#""opt_level":"0",{ON}"#), None),
         ("slip_diff", format!(r#""opt_level":"3",{ON}"#), Some("opt_level=0.")),
         ("slip_model_extra", format!(r#""opt_level":"3",{ON}"#), Some("opt_level=0.")),
@@ -164,11 +177,11 @@ fn wp653_only_slip_model_is_optimised_and_keeps_its_checks() {
                     "{krate} {profile}: {error}"
                 );
                 // A level that is not the row's is set, not removed.
-                let set = "Set exactly this level in `[profile.dev.package.slip_model]`";
-                assert_eq!(error.contains(set), need.starts_with("opt_level=3"), "{error}");
+                let set = format!("Set exactly this level in `[profile.dev.package.{krate}]`");
+                assert_eq!(error.contains(&set), need.ends_with(" ("), "{error}");
                 assert_eq!(
                     error.contains("Remove the Cargo profile override"),
-                    !error.contains(set)
+                    !error.contains(&set)
                 );
             }
         }
@@ -177,9 +190,13 @@ fn wp653_only_slip_model_is_optimised_and_keeps_its_checks() {
 
 /// A new row fails here, so it cannot arrive with only its profile line.
 #[test]
-fn wp653_the_opt_level_table_has_one_row() {
+fn wp653_the_opt_level_table_has_two_rows() {
     let rows: Vec<_> = OPT_LEVEL_EXCEPTIONS.iter().map(|r| (r.krate, r.opt_level)).collect();
-    assert_eq!(rows, [("slip_model", "3")], "spec/harness.md §2 names every row and its cost");
+    assert_eq!(
+        rows,
+        [("slip_model", "3"), ("slip_digest", "1")],
+        "spec/harness.md §2 names every row and its cost"
+    );
 }
 
 /// The row is of the package, not of a target's name.
