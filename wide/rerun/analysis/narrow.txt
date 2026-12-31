@@ -1,0 +1,13 @@
+survey: 1236 jobs, 2 s with one worker
+survey, placements: discover: 1236 jobs, 2 s with one worker
+survey, placements: check: 1236 jobs, 2 s with one worker
+survey, placements: rediscover: 176 jobs, 3 s with one worker
+survey, with placements: 1236 jobs, 3 s with one worker
+plan, placements: discover: 2472 jobs, 4 s with one worker
+plan, placements: check: 2472 jobs, 2 s with one worker
+plan, placements: rediscover: 576 jobs, 2 s with one worker
+plan 1: 1236 jobs, 8 s with one worker
+plain map: 1236 jobs, 1 s with one worker
+plan 2: 1236 jobs, 8 s with one worker
+definition sets, re-read 1: 12 jobs, 2 s with one worker
+judgment 1: 1256 jobs, 3 s with one worker

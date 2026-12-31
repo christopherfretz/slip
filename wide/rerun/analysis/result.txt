@@ -1,0 +1,11 @@
+left out, the front end refuses them: 6
+  src/clang/lib/Interpreter/CodeCompletion.cpp
+  src/clang/lib/Interpreter/IncrementalParser.cpp
+  src/clang/lib/Interpreter/Value.cpp
+  src/clang/tools/clang-fuzzer/ClangFuzzer.cpp
+  src/clang/tools/clang-fuzzer/ClangObjectiveCFuzzer.cpp
+  src/clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp
+joined: 1237 units, 189 owned paths
+start 12:59:19 UTC, 1798721959
+exit 1; end 15:06:20 UTC, 1798729580
+OUT: 54768 MiB

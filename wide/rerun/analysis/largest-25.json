@@ -1,0 +1,1774 @@
+[
+ {
+  "id": "77ce14b04492b44a",
+  "class": "spelling",
+  "kind": "sema_invalid_operands",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 862,
+   "first": [
+    "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+    "src/clang/examples/Attribute/Attribute.cpp",
+    "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/examples/PluginsOrder/PluginsOrder.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ASTConsumer.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/AST/Decl.h",
+   "line": 526,
+   "column": 45
+  },
+  "symbol": null,
+  "message": "invalid operands to binary expression ('const SourceLocation' and 'SourceLocation')",
+  "entities": [
+   {
+    "name": "clang::getFunctionExtInfo(const clang::Type &)",
+    "kind": "function",
+    "key": "10e91482615b45db2e68f85da135c6343cfb04517daa433d1e6b45de2849c36f",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::SyncScope",
+    "kind": "enumeration",
+    "key": "402735e7d8dfadba677c6741b8e687029fc6730e34673431262b286a11f6a4c9",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::TargetOptions",
+    "kind": "class",
+    "key": "493aa4291c68a1c42de1564cba5c2ab2fd3c2647c691f09351c8ab01e83cd95c",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::BuiltinTypeLoc",
+    "kind": "class",
+    "key": "998ce6a9c21cddbf302dbfc3a15948829a0d1c7fec930e505286d8b5f3099216",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::CodeGen::CodeGenTypeCache",
+    "kind": "class",
+    "key": "b926d6ec47c9393407e3596abcd6fe9b8228b329e89807863409920da08f7c03",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::CodeGen::ABIInfo",
+    "kind": "class",
+    "key": "c39f2c5f31ecf561c46122eb34532c964a99af7514dff918830a85883eec3494",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "6c29c5ad3885f40eb4269f59b3ee34084cc673ec1ac63507dce8968ca02c92f2",
+  "tried": [
+   {
+    "spelling": "!",
+    "refuted_by": [
+     "sema_invalid_operands"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: sema_invalid_operands\nplace: src/clang/include/clang/AST/Decl.h:526:45\nwitness: src/clang/lib/AST/ASTConsumer.cpp\nsaid: invalid operands to binary expression ('const SourceLocation' and 'SourceLocation')\ntried: `!`, refuted by sema_invalid_operands"
+ },
+ {
+  "id": "9c0507cbb0ce5a2a",
+  "class": "spelling",
+  "kind": "sema_undeclared_var_use",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 808,
+   "first": [
+    "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+    "src/clang/examples/Attribute/Attribute.cpp",
+    "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/examples/PluginsOrder/PluginsOrder.cpp"
+   ],
+   "witness": "src/clang/lib/Frontend/MultiplexConsumer.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/AST/Type.h",
+   "line": 8524,
+   "column": 24,
+   "image": {
+    "file": "src/clang/include/clang/AST/Type.h",
+    "line": 8556,
+    "column": 24
+   }
+  },
+  "symbol": null,
+  "message": "use of undeclared identifier 'dyn_cast'",
+  "entities": [
+   {
+    "name": "clang::getFunctionExtInfo(const clang::Type &)",
+    "kind": "function",
+    "key": "10e91482615b45db2e68f85da135c6343cfb04517daa433d1e6b45de2849c36f",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "afdfceb4bd562c757c1dba656bb6b793fa6e47a94747c4a1e0be56a83eaee21a",
+  "tried": [
+   {
+    "spelling": "d",
+    "refuted_by": [
+     "sema_not_found_by_two_phase_lookup",
+     "sema_undeclared_var_use"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: sema_undeclared_var_use\nplace: src/clang/include/clang/AST/Type.h:8524:24\nwitness: src/clang/lib/Frontend/MultiplexConsumer.cpp\nsaid: use of undeclared identifier 'dyn_cast'\ntried: `d`, refuted by sema_not_found_by_two_phase_lookup, sema_undeclared_var_use"
+ },
+ {
+  "id": "09b02f5ffcef6a86",
+  "class": "spelling",
+  "kind": "sema_invalid_operands",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 806,
+   "first": [
+    "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+    "src/clang/examples/Attribute/Attribute.cpp",
+    "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/examples/PluginsOrder/PluginsOrder.cpp"
+   ],
+   "witness": "src/clang/lib/Sema/TypeLocBuilder.cpp"
+  },
+  "place": {
+   "file": "/usr/include/c++/13/bits/stl_algobase.h",
+   "line": 238,
+   "column": 15
+  },
+  "symbol": null,
+  "message": "invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')",
+  "entities": [
+   {
+    "name": "clang::BuiltinTypeLoc",
+    "kind": "class",
+    "key": "998ce6a9c21cddbf302dbfc3a15948829a0d1c7fec930e505286d8b5f3099216",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "711d809654b336c30b6019f06567ab8a483f1c427e9311455ee391c54c21aebf",
+  "tried": [
+   {
+    "spelling": "<",
+    "refuted_by": [
+     "sema_invalid_operands"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: sema_invalid_operands\nplace: /usr/include/c++/13/bits/stl_algobase.h:238:15\nwitness: src/clang/lib/Sema/TypeLocBuilder.cpp\nsaid: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')\ntried: `<`, refuted by sema_invalid_operands"
+ },
+ {
+  "id": "4b9cbfdf054c9b21",
+  "class": "spelling",
+  "kind": "sema_invalid_operands",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 707,
+   "first": [
+    "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+    "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/examples/PluginsOrder/PluginsOrder.cpp",
+    "src/clang/examples/PrintFunctionNames/PrintFunctionNames.cpp"
+   ],
+   "witness": "src/clang/lib/AST/CommentBriefParser.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/Basic/SourceManager.h",
+   "line": 1232,
+   "column": 28
+  },
+  "symbol": null,
+  "message": "invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')",
+  "entities": [
+   {
+    "name": "clang::getFunctionExtInfo(const clang::Type &)",
+    "kind": "function",
+    "key": "10e91482615b45db2e68f85da135c6343cfb04517daa433d1e6b45de2849c36f",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::edit::EditedSource",
+    "kind": "class",
+    "key": "1f66c089a146d5f29c474cd95aeb5e27cfb054901df40d4fe062887afd2405ef",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::TargetOptions",
+    "kind": "class",
+    "key": "493aa4291c68a1c42de1564cba5c2ab2fd3c2647c691f09351c8ab01e83cd95c",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::isASCII(char)",
+    "kind": "function",
+    "key": "56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::BuiltinTypeLoc",
+    "kind": "class",
+    "key": "998ce6a9c21cddbf302dbfc3a15948829a0d1c7fec930e505286d8b5f3099216",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::detail::MacroExpansionRangeRecorder",
+    "kind": "class",
+    "key": "a97106f04b1a14c999c04a7ab54c9e374d64d9aac2160f81afcbd3689b252194",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::CodeGen::CodeGenTypeCache",
+    "kind": "class",
+    "key": "b926d6ec47c9393407e3596abcd6fe9b8228b329e89807863409920da08f7c03",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "f8ef5f8cab67543fdbf9ef484a948cbe6937b5d42955f2ae8bf5052d311635a2",
+  "tried": [
+   {
+    "spelling": "=",
+    "refuted_by": [
+     "sema_invalid_operands"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: sema_invalid_operands\nplace: src/clang/include/clang/Basic/SourceManager.h:1232:28\nwitness: src/clang/lib/AST/CommentBriefParser.cpp\nsaid: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')\ntried: `=`, refuted by sema_invalid_operands"
+ },
+ {
+  "id": "8b247476f9ef9d14",
+  "class": "collision/declaration",
+  "kind": "sema_redefinition",
+  "label": "conflict",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 517,
+   "first": [
+    "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+    "src/clang/examples/Attribute/Attribute.cpp",
+    "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/examples/PluginsOrder/PluginsOrder.cpp"
+   ],
+   "witness": "src/clang/lib/Driver/ToolChains/Clang.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/Basic/CharInfo.h",
+   "line": 41,
+   "column": 27
+  },
+  "symbol": null,
+  "message": "redefinition of 'isASCII'",
+  "entities": [
+   {
+    "name": "clang::isASCII(char)",
+    "kind": "function",
+    "key": "56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6",
+    "role": "subject",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "llvm::isASCII(char)",
+    "kind": "function",
+    "key": "f861f49ace52d466bc1b00165ad39361497991da361031c1b88ba65b4b2b44f3",
+    "role": "other",
+    "side": "read_only",
+    "owned": null
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "2f601538c3b56ee2634b008dd1cfbb487f63b47aa35d2507b3312e5adeaa23d6",
+  "tried": [],
+  "resolutions": [
+   {
+    "step": "rename",
+    "line": "rename clang::isASCII isASCII_clang function",
+    "command": "slip rename --from clang::isASCII --to isASCII_clang --kind function --free-in llvm --db OUT/section.json --owned src/clang/lib/AST --owned src/clang/include/clang/AST --owned src/clang/unittests/AST --owned src/clang/lib/Basic --owned src/clang/include/clang/Basic --owned src/clang/unittests/Basic --owned src/clang/lib/Sema --owned src/clang/include/clang/Sema --owned src/clang/unittests/Sema --owned src/clang/lib/Support --owned src/clang/include/clang/Support --owned src/clang/unittests/Support --owned src/clang/include/clang/Config --owned src/clang/include/clang/CIR --owned src/clang/tools/clang-check --owned src/clang/tools/clang-diff --owned src/clang/tools/clang-import-test --owned build/tools/clang/lib/AST --owned build/tools/clang/include/clang/AST --owned build/tools/clang/unittests/AST --owned build/tools/clang/lib/Basic --owned build/tools/clang/include/clang/Basic --owned build/tools/clang/unittests/Basic --owned build/tools/clang/lib/Sema --owned build/tools/clang/include/clang/Sema --owned build/tools/clang/unittests/Sema --owned build/tools/clang/lib/Support --owned build/tools/clang/unittests/Support --owned build/tools/clang/include/clang/Config --owned build/tools/clang/tools/clang-check --owned build/tools/clang/tools/clang-diff --owned build/tools/clang/tools/clang-import-test --owned src/clang/lib/Analysis --owned src/clang/include/clang/Analysis --owned src/clang/unittests/Analysis --owned src/clang/lib/CrossTU --owned src/clang/include/clang/CrossTU - ... (cut)",
+    "effect": "each function `clang::isASCII` is named `isASCII_clang`, and the two names do not meet"
+   },
+   {
+    "step": "stay",
+    "line": "stay clang::isASCII(char)",
+    "command": null,
+    "effect": "clang::isASCII(char) does not move"
+   }
+  ]
+ },
+ {
+  "id": "4000e2b98855c828",
+  "class": "collision/declaration",
+  "kind": "sema_redefinition",
+  "label": "conflict",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 470,
+   "first": [
+    "src/clang/examples/AnnotateFunctions/AnnotateFunctions.cpp",
+    "src/clang/examples/CallSuperAttribute/CallSuperAttrInfo.cpp",
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/examples/PluginsOrder/PluginsOrder.cpp",
+    "src/clang/examples/PrintFunctionNames/PrintFunctionNames.cpp"
+   ],
+   "witness": "src/clang/lib/Basic/Attributes.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/Basic/TargetOptions.h",
+   "line": 26,
+   "column": 7
+  },
+  "declaration": {
+   "file": "src/llvm/include/llvm/Target/TargetOptions.h",
+   "line": 135,
+   "column": 9
+  },
+  "symbol": null,
+  "message": "redefinition of 'TargetOptions'",
+  "entities": [
+   {
+    "name": "clang::TargetOptions",
+    "kind": "class",
+    "key": "493aa4291c68a1c42de1564cba5c2ab2fd3c2647c691f09351c8ab01e83cd95c",
+    "role": "subject",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "llvm::TargetOptions",
+    "kind": "class",
+    "key": "1e28c7540ed0ef44c7e16446e8c665dd52c21cff0fdea9d6eefcd7e79e92ed1d",
+    "role": "other",
+    "side": "read_only",
+    "owned": null
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "028307038a018fa35cf8c8f8f15bff5cb399c735bf922e7ca6ceac9d2f5a1e71",
+  "tried": [],
+  "resolutions": [
+   {
+    "step": "rename",
+    "line": "rename clang::TargetOptions TargetOptions_clang class",
+    "command": "slip rename --from clang::TargetOptions --to TargetOptions_clang --kind class --free-in llvm --db OUT/section.json --owned src/clang/lib/AST --owned src/clang/include/clang/AST --owned src/clang/unittests/AST --owned src/clang/lib/Basic --owned src/clang/include/clang/Basic --owned src/clang/unittests/Basic --owned src/clang/lib/Sema --owned src/clang/include/clang/Sema --owned src/clang/unittests/Sema --owned src/clang/lib/Support --owned src/clang/include/clang/Support --owned src/clang/unittests/Support --owned src/clang/include/clang/Config --owned src/clang/include/clang/CIR --owned src/clang/tools/clang-check --owned src/clang/tools/clang-diff --owned src/clang/tools/clang-import-test --owned build/tools/clang/lib/AST --owned build/tools/clang/include/clang/AST --owned build/tools/clang/unittests/AST --owned build/tools/clang/lib/Basic --owned build/tools/clang/include/clang/Basic --owned build/tools/clang/unittests/Basic --owned build/tools/clang/lib/Sema --owned build/tools/clang/include/clang/Sema --owned build/tools/clang/unittests/Sema --owned build/tools/clang/lib/Support --owned build/tools/clang/unittests/Support --owned build/tools/clang/include/clang/Config --owned build/tools/clang/tools/clang-check --owned build/tools/clang/tools/clang-diff --owned build/tools/clang/tools/clang-import-test --owned src/clang/lib/Analysis --owned src/clang/include/clang/Analysis --owned src/clang/unittests/Analysis --owned src/clang/lib/CrossTU --owned src/clang/include/clang/ ... (cut)",
+    "effect": "each class `clang::TargetOptions` is named `TargetOptions_clang`, and the two names do not meet"
+   },
+   {
+    "step": "stay",
+    "line": "stay clang::TargetOptions",
+    "command": null,
+    "effect": "clang::TargetOptions does not move"
+   }
+  ]
+ },
+ {
+  "id": "a25052979e3c5c2b",
+  "class": "collision/declaration",
+  "kind": "sema_redefinition_different_kind",
+  "label": "conflict",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 105,
+   "first": [
+    "src/clang/examples/LLVMPrintFunctionNames/LLVMPrintFunctionNames.cpp",
+    "src/clang/lib/AST/ASTContext.cpp",
+    "src/clang/lib/CodeGen/ABIInfo.cpp",
+    "src/clang/lib/CodeGen/ABIInfoImpl.cpp",
+    "src/clang/lib/CodeGen/BackendUtil.cpp"
+   ],
+   "witness": "src/clang/lib/Interpreter/IncrementalExecutor.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/Basic/Specifiers.h",
+   "line": 275,
+   "column": 8
+  },
+  "declaration": {
+   "file": "src/llvm/include/llvm/IR/CallingConv.h",
+   "line": 21,
+   "column": 11
+  },
+  "symbol": null,
+  "message": "redefinition of 'CallingConv' as different kind of symbol",
+  "entities": [
+   {
+    "name": "clang::CallingConv",
+    "kind": "enumeration",
+    "key": "7b15987cf3cfe2811d8ff0a4815f1646aae993e07744414ae60d0de7bb5bf9e2",
+    "role": "subject",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "llvm::CallingConv",
+    "kind": "namespace",
+    "key": "2b15f143b9304ae06d380f673ce9d58e2810b04ee17fb73cee481156c4913ca9",
+    "role": "other",
+    "side": "read_only",
+    "owned": null
+   },
+   {
+    "name": "clang::SyncScope",
+    "kind": "enumeration",
+    "key": "402735e7d8dfadba677c6741b8e687029fc6730e34673431262b286a11f6a4c9",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "clang::CodeGen::CodeGenTypeCache",
+    "kind": "class",
+    "key": "b926d6ec47c9393407e3596abcd6fe9b8228b329e89807863409920da08f7c03",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "3c06fcb450e21237aaa9312707be2f8f089bf16366f28287c9bd322d70b4db98",
+  "tried": [],
+  "resolutions": [
+   {
+    "step": "stay",
+    "line": "stay clang::CallingConv",
+    "command": null,
+    "effect": "clang::CallingConv does not move"
+   }
+  ]
+ },
+ {
+  "id": "0d65e86500f53007",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 78,
+   "first": [
+    "src/clang/lib/ARCMigrate/TransEmptyStatementsAndDealloc.cpp",
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 40,
+   "column": 20
+  },
+  "read_by": 78,
+  "texts": [
+   {
+    "entity": "clang::Expr",
+    "text": "Expr",
+    "edit": false,
+    "readers": 78
+   },
+   {
+    "entity": "clang::Expr",
+    "text": "::clang::Expr",
+    "edit": false,
+    "readers": 25
+   },
+   {
+    "entity": "clang::Expr",
+    "text": "::clang::Expr",
+    "edit": true,
+    "readers": 78
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::Expr needs `::clang::Expr`; clang::Expr needs `Expr`",
+  "entities": [
+   {
+    "name": "clang::Expr",
+    "kind": "class",
+    "key": "a6dab947d455d8087e691af5514e93f698989fbfe27b0a3a7228e501b3b4822d",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "382f87abf6165d2696a06fdb88cbfb11281fee665c05d8e9095381bfb1b191ba",
+  "tried": [
+   {
+    "spelling": "Expr",
+    "refuted_by": [
+     "sema_undeclared_var_use"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:40:20\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::Expr needs `::clang::Expr`; clang::Expr needs `Expr`\ntried: `Expr`, refuted by sema_undeclared_var_use"
+ },
+ {
+  "id": "bac8e4d328f5e571",
+  "class": "collision/declaration",
+  "kind": "sema_redefinition_different_kind",
+  "label": "conflict",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 72,
+   "first": [
+    "src/clang/lib/Format/AffectedRangeManager.cpp",
+    "src/clang/lib/Format/BreakableToken.cpp",
+    "src/clang/lib/Format/DefinitionBlockSeparator.cpp",
+    "src/clang/lib/Format/Format.cpp",
+    "src/clang/lib/Format/FormatToken.cpp"
+   ],
+   "witness": "src/clang/unittests/Format/ConfigParseTest.cpp"
+  },
+  "place": {
+   "file": "src/clang/include/clang/Format/Format.h",
+   "line": 33,
+   "column": 11
+  },
+  "declaration": {
+   "file": "src/llvm/include/llvm/Support/Format.h",
+   "line": 125,
+   "column": 29
+  },
+  "openings": 80,
+  "opening_files": 80,
+  "symbol": null,
+  "message": "redefinition of 'format' as different kind of symbol",
+  "entities": [
+   {
+    "name": "clang::format",
+    "kind": "namespace",
+    "key": "fbeb769577bd04b6badcae1354d77e62529295bf4da9c9c84cb7fb3102387572",
+    "role": "subject",
+    "side": "moves",
+    "owned": true
+   },
+   {
+    "name": "llvm::format",
+    "kind": "function_template",
+    "key": "42891e12083d931085f20c08ff3c6cb0b2d0faafc10bb2e54328021d8eedd1f6",
+    "role": "other",
+    "side": "read_only",
+    "owned": null
+   },
+   {
+    "name": "clang::isASCII(char)",
+    "kind": "function",
+    "key": "56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6",
+    "role": "near",
+    "side": "moves",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "80ae5e1f0628755e75d62c45204b8d9bc0a9071418e730700f0af3f8af080637",
+  "tried": [],
+  "resolutions": [
+   {
+    "step": "rename",
+    "line": null,
+    "command": null,
+    "effect": "rename the namespace in the source by hand, then run again"
+   },
+   {
+    "step": "stay",
+    "line": "stay clang::format::*",
+    "command": null,
+    "effect": "clang::format does not move",
+    "when": "only if the namespace has to keep its old root"
+   }
+  ]
+ },
+ {
+  "id": "df4e07b57a744128",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 59,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 34,
+   "column": 11
+  },
+  "read_by": 59,
+  "texts": [
+   {
+    "entity": "clang::LabelStmt",
+    "text": "LabelStmt",
+    "edit": false,
+    "readers": 59
+   },
+   {
+    "entity": "clang::LabelStmt",
+    "text": "::clang::LabelStmt",
+    "edit": false,
+    "readers": 23
+   },
+   {
+    "entity": "clang::LabelStmt",
+    "text": "::clang::LabelStmt",
+    "edit": true,
+    "readers": 59
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::LabelStmt needs `::clang::LabelStmt`; clang::LabelStmt needs `LabelStmt`",
+  "entities": [
+   {
+    "name": "clang::LabelStmt",
+    "kind": "class",
+    "key": "147aed2b4497e5404f3c31e48083a2270d8045dc6ae052a2886a25ba866e377f",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "139ea27a18caaf85145a046a95cd6e50a31abd6cb409fc576c9bcf03c6d89495",
+  "tried": [
+   {
+    "spelling": "LabelStmt",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:34:11\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::LabelStmt needs `::clang::LabelStmt`; clang::LabelStmt needs `LabelStmt`\ntried: `LabelStmt`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "2ed16ab8b2e55249",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 59,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 836,
+   "column": 15
+  },
+  "read_by": 59,
+  "texts": [
+   {
+    "entity": "clang::AddrLabelExpr",
+    "text": "AddrLabelExpr",
+    "edit": false,
+    "readers": 59
+   },
+   {
+    "entity": "clang::AddrLabelExpr",
+    "text": "::clang::AddrLabelExpr",
+    "edit": false,
+    "readers": 24
+   },
+   {
+    "entity": "clang::AddrLabelExpr",
+    "text": "::clang::AddrLabelExpr",
+    "edit": true,
+    "readers": 59
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::AddrLabelExpr needs `::clang::AddrLabelExpr`; clang::AddrLabelExpr needs `AddrLabelExpr`",
+  "entities": [
+   {
+    "name": "clang::AddrLabelExpr",
+    "kind": "class",
+    "key": "4390dd3c015f721810433deb284f6b7177dc156e28c4226acdd409ab8d877e5c",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "c4c8c0f95d991ca4e0426cce3c96815b68ed8d42eabec933651c4434891e5339",
+  "tried": [
+   {
+    "spelling": "AddrLabelExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:836:15\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::AddrLabelExpr needs `::clang::AddrLabelExpr`; clang::AddrLabelExpr needs `AddrLabelExpr`\ntried: `AddrLabelExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "1bd19f63e53ae7d6",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 58,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 1550,
+   "column": 14
+  },
+  "read_by": 58,
+  "texts": [
+   {
+    "entity": "clang::CompoundStmt",
+    "text": "CompoundStmt",
+    "edit": false,
+    "readers": 58
+   },
+   {
+    "entity": "clang::CompoundStmt",
+    "text": "::clang::CompoundStmt",
+    "edit": false,
+    "readers": 23
+   },
+   {
+    "entity": "clang::CompoundStmt",
+    "text": "::clang::CompoundStmt",
+    "edit": true,
+    "readers": 58
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CompoundStmt needs `::clang::CompoundStmt`; clang::CompoundStmt needs `CompoundStmt`",
+  "entities": [
+   {
+    "name": "clang::CompoundStmt",
+    "kind": "class",
+    "key": "1612205f2806d3596a1b432528dbdcf0fc6b8a0a889e9b14119899fce14a6cb0",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "3faa0d48ff8fc5de0e1aeaf55b7a785fe7d6c6299ef06b6da0d3ee5fd3a0e7ae",
+  "tried": [
+   {
+    "spelling": "CompoundStmt",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:1550:14\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CompoundStmt needs `::clang::CompoundStmt`; clang::CompoundStmt needs `CompoundStmt`\ntried: `CompoundStmt`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "a5aa8531b982c441",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 58,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 86,
+   "column": 15
+  },
+  "read_by": 58,
+  "texts": [
+   {
+    "entity": "clang::StringLiteral",
+    "text": "StringLiteral",
+    "edit": false,
+    "readers": 58
+   },
+   {
+    "entity": "clang::StringLiteral",
+    "text": "::clang::StringLiteral",
+    "edit": false,
+    "readers": 24
+   },
+   {
+    "entity": "clang::StringLiteral",
+    "text": "::clang::StringLiteral",
+    "edit": true,
+    "readers": 58
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::StringLiteral needs `::clang::StringLiteral`; clang::StringLiteral needs `StringLiteral`",
+  "entities": [
+   {
+    "name": "clang::StringLiteral",
+    "kind": "class",
+    "key": "554ab75b23631b97c4eadd78867a1853a25effe84bb405e60c723645c95c4258",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "33ad65a6a9aa112673f08867d7aa5cc17c413ac92e860ba92bcf2faa4e1187f4",
+  "tried": [],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:86:15\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::StringLiteral needs `::clang::StringLiteral`; clang::StringLiteral needs `StringLiteral`\ntried: no spelling at this place"
+ },
+ {
+  "id": "97360cd8f303ca89",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 24,
+   "column": 11
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::WhileStmt",
+    "text": "WhileStmt",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::WhileStmt",
+    "text": "::clang::WhileStmt",
+    "edit": false,
+    "readers": 18
+   },
+   {
+    "entity": "clang::WhileStmt",
+    "text": "::clang::WhileStmt",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::WhileStmt needs `::clang::WhileStmt`; clang::WhileStmt needs `WhileStmt`",
+  "entities": [
+   {
+    "name": "clang::WhileStmt",
+    "kind": "class",
+    "key": "3fe5f3b92cdf2af5264e0775ddf3807528a2319764b22155c312d362348e0367",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "bee73c1f2808d10ecbf60a26f241afa88e66e028094a51f366615d76064ff638",
+  "tried": [
+   {
+    "spelling": "WhileStmt",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:24:11\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::WhileStmt needs `::clang::WhileStmt`; clang::WhileStmt needs `WhileStmt`\ntried: `WhileStmt`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "f6a579a1a32a0495",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 812,
+   "column": 20
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::ArraySubscriptExpr",
+    "text": "ArraySubscriptExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::ArraySubscriptExpr",
+    "text": "::clang::ArraySubscriptExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::ArraySubscriptExpr",
+    "text": "::clang::ArraySubscriptExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::ArraySubscriptExpr needs `::clang::ArraySubscriptExpr`; clang::ArraySubscriptExpr needs `ArraySubscriptExpr`",
+  "entities": [
+   {
+    "name": "clang::ArraySubscriptExpr",
+    "kind": "class",
+    "key": "bb826bca74b17f2cd857e81eeb0f0eec610db307d9acc21c486f619543346976",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "4217e529fb1ee6c6b10310a75bf43010743fbc46d7b968530dd63c3c263edd44",
+  "tried": [
+   {
+    "spelling": "ArraySubscriptExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:812:20\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::ArraySubscriptExpr needs `::clang::ArraySubscriptExpr`; clang::ArraySubscriptExpr needs `ArraySubscriptExpr`\ntried: `ArraySubscriptExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "8a1ef049c4346190",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 794,
+   "column": 12
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::AtomicExpr",
+    "text": "AtomicExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::AtomicExpr",
+    "text": "::clang::AtomicExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::AtomicExpr",
+    "text": "::clang::AtomicExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::AtomicExpr needs `::clang::AtomicExpr`; clang::AtomicExpr needs `AtomicExpr`",
+  "entities": [
+   {
+    "name": "clang::AtomicExpr",
+    "kind": "class",
+    "key": "c24cf568ca6abca8e0ecd5d09492be63a4ac4155e2bcb7e63f96e2f7771ec64a",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "c3dc8de7c4f3e30d6d26dc98c20deb8ce090de2d8add676444bfd4c975f7534c",
+  "tried": [
+   {
+    "spelling": "AtomicExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:794:12\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::AtomicExpr needs `::clang::AtomicExpr`; clang::AtomicExpr needs `AtomicExpr`\ntried: `AtomicExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "6dbf4e7c05e0b725",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 866,
+   "column": 16
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::AttributedStmt",
+    "text": "AttributedStmt",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::AttributedStmt",
+    "text": "::clang::AttributedStmt",
+    "edit": false,
+    "readers": 18
+   },
+   {
+    "entity": "clang::AttributedStmt",
+    "text": "::clang::AttributedStmt",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::AttributedStmt needs `::clang::AttributedStmt`; clang::AttributedStmt needs `AttributedStmt`",
+  "entities": [
+   {
+    "name": "clang::AttributedStmt",
+    "kind": "class",
+    "key": "32a9a6be24becae68512f70ccc8458cb8ac83a797a162e0552485c75d4e2e80f",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "f088d34d0e6fe3d4d2300259fd7ed3233a9290c50924833bb2150dd60dc40a4d",
+  "tried": [
+   {
+    "spelling": "AttributedStmt",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:866:16\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::AttributedStmt needs `::clang::AttributedStmt`; clang::AttributedStmt needs `AttributedStmt`\ntried: `AttributedStmt`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "21c82e72ef6172be",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 780,
+   "column": 16
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::BinaryOperator",
+    "text": "BinaryOperator",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::BinaryOperator",
+    "text": "::clang::BinaryOperator",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::BinaryOperator",
+    "text": "::clang::BinaryOperator",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::BinaryOperator needs `::clang::BinaryOperator`; clang::BinaryOperator needs `BinaryOperator`",
+  "entities": [
+   {
+    "name": "clang::BinaryOperator",
+    "kind": "class",
+    "key": "b38e1338553b03e043a724f6aa99a85b944cdb6f04adabd185a2de6a3253e24d",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "ccf9b33bafd1c32a3a211af34fae7b0bbd8bd2e74de4ebf615990ad0da9edf51",
+  "tried": [
+   {
+    "spelling": "BinaryOperator",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:780:16\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::BinaryOperator needs `::clang::BinaryOperator`; clang::BinaryOperator needs `BinaryOperator`\ntried: `BinaryOperator`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "1e8c17cb6993d131",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 1580,
+   "column": 11
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::BreakStmt",
+    "text": "BreakStmt",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::BreakStmt",
+    "text": "::clang::BreakStmt",
+    "edit": false,
+    "readers": 18
+   },
+   {
+    "entity": "clang::BreakStmt",
+    "text": "::clang::BreakStmt",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::BreakStmt needs `::clang::BreakStmt`; clang::BreakStmt needs `BreakStmt`",
+  "entities": [
+   {
+    "name": "clang::BreakStmt",
+    "kind": "class",
+    "key": "a108583d6633dcaeeebb41706213606f3c5004a30ca19f119e0e788e6ed66fb7",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "7c26091b8a990cd222b6bab915225d07e1df8fb707470a161c0c0ce06018fed6",
+  "tried": [
+   {
+    "spelling": "BreakStmt",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:1580:11\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::BreakStmt needs `::clang::BreakStmt`; clang::BreakStmt needs `BreakStmt`\ntried: `BreakStmt`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "2381d00ae48e44d4",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 762,
+   "column": 20
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::CXXBoolLiteralExpr",
+    "text": "CXXBoolLiteralExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::CXXBoolLiteralExpr",
+    "text": "::clang::CXXBoolLiteralExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::CXXBoolLiteralExpr",
+    "text": "::clang::CXXBoolLiteralExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXBoolLiteralExpr needs `::clang::CXXBoolLiteralExpr`; clang::CXXBoolLiteralExpr needs `CXXBoolLiteralExpr`",
+  "entities": [
+   {
+    "name": "clang::CXXBoolLiteralExpr",
+    "kind": "class",
+    "key": "ea336e2a01311b9a82c910e9677dae75be0d7f567236605f1c4724b36438fb4a",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "43de686f3fbd4c988ae4a034ba896341cd2ba81a29eec97c5b422a026b765302",
+  "tried": [
+   {
+    "spelling": "CXXBoolLiteralExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:762:20\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXBoolLiteralExpr needs `::clang::CXXBoolLiteralExpr`; clang::CXXBoolLiteralExpr needs `CXXBoolLiteralExpr`\ntried: `CXXBoolLiteralExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "4bd83d0a9c189bc2",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 748,
+   "column": 18
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::CXXConstructExpr",
+    "text": "CXXConstructExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::CXXConstructExpr",
+    "text": "::clang::CXXConstructExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::CXXConstructExpr",
+    "text": "::clang::CXXConstructExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXConstructExpr needs `::clang::CXXConstructExpr`; clang::CXXConstructExpr needs `CXXConstructExpr`",
+  "entities": [
+   {
+    "name": "clang::CXXConstructExpr",
+    "kind": "class",
+    "key": "228384f9e54cad21c661e20828f66f3e9cb7e6605e89d7b8dc7bcd93f2deb53f",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "058ca5817bfff966549dc855e9a25d9ea8c34ed357bf38a9f0f73c882f9cbf84",
+  "tried": [
+   {
+    "spelling": "CXXConstructExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:748:18\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXConstructExpr needs `::clang::CXXConstructExpr`; clang::CXXConstructExpr needs `CXXConstructExpr`\ntried: `CXXConstructExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "bd9d1ebd16155809",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 742,
+   "column": 19
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::CXXDefaultArgExpr",
+    "text": "CXXDefaultArgExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::CXXDefaultArgExpr",
+    "text": "::clang::CXXDefaultArgExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::CXXDefaultArgExpr",
+    "text": "::clang::CXXDefaultArgExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDefaultArgExpr needs `::clang::CXXDefaultArgExpr`; clang::CXXDefaultArgExpr needs `CXXDefaultArgExpr`",
+  "entities": [
+   {
+    "name": "clang::CXXDefaultArgExpr",
+    "kind": "class",
+    "key": "6b6104a2623bca2d1741a65f315a3d44046ac5ce53e8d1fc738c2d6be583034c",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "89b1f847c00ab2d75b45dc79e1114b326e8e40e65cf6487a6fd38dd6ad40ee2f",
+  "tried": [
+   {
+    "spelling": "CXXDefaultArgExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:742:19\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDefaultArgExpr needs `::clang::CXXDefaultArgExpr`; clang::CXXDefaultArgExpr needs `CXXDefaultArgExpr`\ntried: `CXXDefaultArgExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "38f82316685e7409",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 736,
+   "column": 20
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::CXXDefaultInitExpr",
+    "text": "CXXDefaultInitExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::CXXDefaultInitExpr",
+    "text": "::clang::CXXDefaultInitExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::CXXDefaultInitExpr",
+    "text": "::clang::CXXDefaultInitExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDefaultInitExpr needs `::clang::CXXDefaultInitExpr`; clang::CXXDefaultInitExpr needs `CXXDefaultInitExpr`",
+  "entities": [
+   {
+    "name": "clang::CXXDefaultInitExpr",
+    "kind": "class",
+    "key": "4091566634b07604b23d3cbd3bb882f78541584c7b10ce28dbbe2ca13e8555d1",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "3370b716659d7940c83654a33559e97951c7e1984144486d27325687c742ea31",
+  "tried": [
+   {
+    "spelling": "CXXDefaultInitExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:736:20\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDefaultInitExpr needs `::clang::CXXDefaultInitExpr`; clang::CXXDefaultInitExpr needs `CXXDefaultInitExpr`\ntried: `CXXDefaultInitExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "843b9d96dacd3f54",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 730,
+   "column": 15
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::CXXDeleteExpr",
+    "text": "CXXDeleteExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::CXXDeleteExpr",
+    "text": "::clang::CXXDeleteExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::CXXDeleteExpr",
+    "text": "::clang::CXXDeleteExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDeleteExpr needs `::clang::CXXDeleteExpr`; clang::CXXDeleteExpr needs `CXXDeleteExpr`",
+  "entities": [
+   {
+    "name": "clang::CXXDeleteExpr",
+    "kind": "class",
+    "key": "668db6c71cea5bb43b818ba23b1ef57f54a7a55f6adc3b09949b73b30cf250f5",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "d65148a89cafa0de123fb5ea3e338bb84f8dabe8fd3613ca9111306feac1ef6d",
+  "tried": [
+   {
+    "spelling": "CXXDeleteExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:730:15\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDeleteExpr needs `::clang::CXXDeleteExpr`; clang::CXXDeleteExpr needs `CXXDeleteExpr`\ntried: `CXXDeleteExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ },
+ {
+  "id": "a3c63ab8ed73d5c8",
+  "class": "spelling",
+  "kind": "place_read_two_ways",
+  "label": "gap",
+  "state": "open",
+  "order": 1,
+  "blocks": "not_parsed",
+  "readers": {
+   "count": 49,
+   "first": [
+    "src/clang/lib/AST/ASTImporter.cpp",
+    "src/clang/lib/AST/Expr.cpp",
+    "src/clang/lib/AST/ExprConstant.cpp",
+    "src/clang/lib/AST/Interp/Compiler.cpp",
+    "src/clang/lib/AST/Interp/Context.cpp"
+   ],
+   "witness": "src/clang/lib/AST/ExprConstant.cpp"
+  },
+  "place": {
+   "file": "build/tools/clang/include/clang/AST/StmtNodes.inc",
+   "line": 724,
+   "column": 29
+  },
+  "read_by": 49,
+  "texts": [
+   {
+    "entity": "clang::CXXDependentScopeMemberExpr",
+    "text": "CXXDependentScopeMemberExpr",
+    "edit": false,
+    "readers": 49
+   },
+   {
+    "entity": "clang::CXXDependentScopeMemberExpr",
+    "text": "::clang::CXXDependentScopeMemberExpr",
+    "edit": false,
+    "readers": 19
+   },
+   {
+    "entity": "clang::CXXDependentScopeMemberExpr",
+    "text": "::clang::CXXDependentScopeMemberExpr",
+    "edit": true,
+    "readers": 49
+   }
+  ],
+  "symbol": null,
+  "message": "one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDependentScopeMemberExpr needs `::clang::CXXDependentScopeMemberExpr`; clang::CXXDependentScopeMemberExpr needs `CXXDependentScopeMemberExpr`",
+  "entities": [
+   {
+    "name": "clang::CXXDependentScopeMemberExpr",
+    "kind": "class",
+    "key": "211397b5f4c236a0edf035f8ea84e6072d002e4dca53f6a81fb1b27e53c4a13a",
+    "role": "subject",
+    "side": "stays",
+    "owned": true
+   }
+  ],
+  "entities_omitted": 0,
+  "evidence": "d985690ad5b5672afd4b6777f035be2f7ab81d18c7a629161c33b7a843839e48",
+  "tried": [
+   {
+    "spelling": "CXXDependentScopeMemberExpr",
+    "refuted_by": [
+     "sema_undeclared_var_use",
+     "sema_unknown_typename"
+    ]
+   }
+  ],
+  "resolutions": [],
+  "report": "class: spelling\nkind: place_read_two_ways\nplace: build/tools/clang/include/clang/AST/StmtNodes.inc:724:29\nwitness: src/clang/lib/AST/ExprConstant.cpp\nsaid: one place of a macro is read as entities that need different text, so it keeps its own: clang::CXXDependentScopeMemberExpr needs `::clang::CXXDependentScopeMemberExpr`; clang::CXXDependentScopeMemberExpr needs `CXXDependentScopeMemberExpr`\ntried: `CXXDependentScopeMemberExpr`, refuted by sema_undeclared_var_use, sema_unknown_typename"
+ }
+]
