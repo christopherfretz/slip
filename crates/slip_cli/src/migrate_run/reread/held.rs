@@ -166,6 +166,10 @@ impl Held {
                 }
             }
         }
+        #[cfg(test)]
+        if super::fault::loses_held() {
+            self.answers.clear();
+        }
         let used: BTreeSet<_> = keys.iter().flatten().map(|key| key.movement).collect();
         self.forget(&used);
         let answered = keys.into_iter().map(|keys| {

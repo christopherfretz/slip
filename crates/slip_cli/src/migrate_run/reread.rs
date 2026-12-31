@@ -33,6 +33,8 @@ use super::placement::publish_file;
 use crate::commands::{self, Failure, Result};
 
 mod held;
+#[cfg(test)]
+pub(super) use fault::loses_held;
 pub(super) use held::{Answered, Held, Question, ask};
 
 const REQUEST: &str = "request";
@@ -560,11 +562,18 @@ fn run<'a>(
     Ok(answers)
 }
 
-/// Jobs that end without an answer, for the `wp530_driver` test executable only.
+/// Jobs that end without an answer, and answers that are not held, for the
+/// `wp530_driver` test executable only.
 #[cfg(test)]
 mod fault {
     use super::*;
     use std::time::Duration;
+
+    /// With `WP1048_HELD=lose` no answer is held for a later question. So each unit of a
+    /// refuted batch has an open one, and waits.
+    pub(in super::super) fn loses_held() -> bool {
+        std::env::var_os("WP1048_HELD").is_some_and(|how| how == "lose")
+    }
 
     /// `WP1015_LOSE` is `<how>:<end of the reader's path>`. The directory where the
     /// answer is to be written, if the job gets that far.
@@ -724,17 +733,27 @@ template<class T> int f(T t) { return legacy::pick(t); }
             store: &'a Store,
             overlay: &[(&[u8], &[u8])],
         ) -> Answers<'a> {
+            self.begin_with(name, store, overlay, (vec![BTreeSet::new()], &self.parts()))
+        }
+
+        /// The same with these movements and questions.
+        fn begin_with<'a>(
+            &'a self,
+            name: &str,
+            store: &'a Store,
+            overlay: &[(&[u8], &[u8])],
+            (movements, parts): (Vec<BTreeSet<Digest>>, &[Part]),
+        ) -> Answers<'a> {
             let dir = self.scratch.join(name);
             for part in [SITES, ANSWERS] {
                 std::fs::create_dir_all(dir.join(part)).unwrap();
             }
             let overlay = overlay.iter().map(|(p, b)| (p.to_vec(), Arc::from(*b))).collect();
-            let movements = vec![BTreeSet::new()];
             let store_dir = store.root().to_path_buf();
             let request = Request { store: store_dir, plan: PLAN, movements, overlay };
             publish_file(&dir, REQUEST, request.encode()).unwrap();
             let id = self.reader.id.to_string();
-            publish_file(&dir.join(SITES), &id, encode_parts(&self.parts())).unwrap();
+            publish_file(&dir.join(SITES), &id, encode_parts(parts)).unwrap();
             Answers { dir, request, store, rule: &self.rule, round: 1, lost: BTreeMap::new() }
         }
 
@@ -784,6 +803,45 @@ template<class T> int f(T t) { return legacy::pick(t); }
             let again = worker.job(&step.reader, 1);
             assert_eq!(again, Err("the reader was read before".to_owned()));
         }
+    }
+
+    /// WP-1048, `spec/landed/migrate/WP-1048.md` section 2. One job is asked in two
+    /// movements, not in their order in the request. Each question has the answer of a
+    /// job that is asked it alone, and the two differ: the key names where `pick` is.
+    #[test]
+    fn wp1048_each_part_of_a_job_is_answered_in_its_own_movement() {
+        let step = Step::new("wp1048-movements");
+        let mut options = slip_kiln::ParseOptions::default();
+        options.written = true;
+        let units = |unit: &slip_kiln::Unit<'_>| {
+            slip_digest::map::with_input(unit, &<[u8]>::to_vec, |input| {
+                let mut keys = slip_digest::query::Keys::new(input);
+                unit.ast().decls.ids().filter_map(|d| keys.unit_id(d).ok()).collect()
+            })
+        };
+        let (map, all) =
+            slip_kiln::parse_observer_with(&step.reader, Phase::Map, 1, options, units).unwrap();
+        let movements: [BTreeSet<Digest>; 2] = [BTreeSet::new(), all.unwrap().unwrap()];
+        let store = step.store("store", Some(&map));
+        let ask = |name: &str, movements: &[BTreeSet<Digest>], parts: &[Part]| {
+            let answers = step.begin_with(name, &store, &[], (movements.to_vec(), parts));
+            step.worker(&answers).job(&step.reader, 1).unwrap();
+            let mut said = Vec::new();
+            let answer = answers.of(&step.reader, parts, &mut said).unwrap();
+            assert!(said.is_empty());
+            let read = |(part, (_, sites)): (&Vec<u8>, &Part)| decode_read(part, sites).unwrap();
+            answer.parts.iter().zip(parts).map(read).collect::<Vec<_>>()
+        };
+        let [stays, moves] = [0, 1].map(|n| {
+            let [read] = &ask(&format!("alone{n}"), &movements[n..=n], &step.parts())[..] else {
+                panic!("one answer to one question")
+            };
+            assert_eq!(read.1.as_ref().unwrap().len(), 1);
+            read.clone()
+        });
+        assert_ne!(stays, moves);
+        let parts = [1, 0, 1].map(|n| (n, step.sites.clone()));
+        assert_eq!(ask("together", &movements, &parts), [moves.clone(), stays, moves]);
     }
 
     /// WP-1015, `spec/landed/migrate/WP-1015.md` section 1. Whatever keeps a job from

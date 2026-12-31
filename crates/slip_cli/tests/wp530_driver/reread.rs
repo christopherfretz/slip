@@ -6,7 +6,7 @@ use std::{env, fs, path::Path};
 
 /// As in `migrate_run/reread_definitions.rs`: `zero` is held, because `Common` stays,
 /// and each reader of the header reads the set of `pick` again.
-const HEADER: &str = "#pragma once
+pub(super) const HEADER: &str = "#pragma once
 namespace legacy { inline struct Common { int v; } zero{0};
 template<class T> int pick(T t) { return int(t); }
 inline int pick(int t) { return t; } }
@@ -17,11 +17,11 @@ const UNITS: [&str; 8] = ["a.cpp", "b.cpp", "c.cpp", "d.cpp", "e.cpp", "f.cpp", 
 const SAID: &str = "slip: definition sets: ";
 
 #[derive(PartialEq, Debug)]
-struct Ended {
-    code: Option<i32>,
-    /// The output, the patch, the image, the list and the summary without its times
-    /// and sizes.
-    files: [Option<String>; 5],
+pub(super) struct Ended {
+    pub code: Option<i32>,
+    /// The output, the patch, the image, the list, its text and the summary without its
+    /// times and sizes.
+    pub files: [Option<String>; 6],
 }
 
 fn without_measures(v: &Value) -> Value {
@@ -40,16 +40,24 @@ fn without_measures(v: &Value) -> Value {
 
 /// What the run ends with, and the lines of the step.
 fn run(root: &Path, lose: &str) -> (Ended, Vec<String>) {
+    let (ended, stderr) = run_driven(root, ("WP1015_LOSE", lose), &[]);
+    let said = stderr.lines().filter_map(|l| l.strip_prefix(SAID)).map(str::to_owned).collect();
+    (ended, said)
+}
+
+/// What the run of the program in `root` ends with, and its error output.
+pub(super) fn run_driven(root: &Path, drive: (&str, &str), more: &[&str]) -> (Ended, String) {
     let out = root.join("out");
     if out.exists() {
         fs::remove_dir_all(&out).unwrap();
     }
     fs::create_dir(&out).unwrap();
     let mut command = proc::program(env::current_exe().unwrap());
-    command.env_remove("MAKEFLAGS").env("SLIP_HARNESS", "1").env("WP1015_LOSE", lose);
+    command.env_remove("MAKEFLAGS").env("SLIP_HARNESS", "1").env(drive.0, drive.1);
     command.args(["migrate", "run", "--from", "legacy", "--to", "acme", "--judged-control"]);
     command.args(["--closed-world", "--outcome-digest", "only", "-j", "8"]);
     // Room for every reader of the program, and none for one that holds 1 GiB.
+    command.args(more);
     command.args(["--memory", "3G", "--observer-memory", "768M", "--observer-timeout", "15"]);
     for (option, path) in [
         ("--policy", root.join("policy")),
@@ -66,27 +74,42 @@ fn run(root: &Path, lose: &str) -> (Ended, Vec<String>) {
     let ran = command.output().unwrap();
     let [stdout, stderr] = [ran.stdout, ran.stderr].map(|b| String::from_utf8(b).unwrap());
     let read = |name: &str| fs::read_to_string(out.join(name)).ok();
-    let summary = read("summary.json").unwrap_or_else(|| panic!("{lose}: {stdout}\n{stderr}"));
+    let summary = read("summary.json").unwrap_or_else(|| panic!("{drive:?}: {stdout}\n{stderr}"));
     let summary = without_measures(&json::parse(summary.as_bytes()).unwrap());
     let files = [
         Some(stdout),
         read("final.patch"),
         read("vfs.json"),
         read("rounds/conflicts.json"),
+        read("rounds/conflicts.txt"),
         Some(format!("{summary:?}")),
     ];
-    let said = stderr.lines().filter_map(|l| l.strip_prefix(SAID)).map(str::to_owned).collect();
-    (Ended { code: ran.status.code(), files }, said)
+    (Ended { code: ran.status.code(), files }, stderr)
+}
+
+/// The program of these files, in which `Common` stays.
+pub(super) fn program(tag: &str, files: &[(String, String)]) -> case_scratch::Scratch {
+    let root = case_scratch::Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let (cc, dir) = (oracle::oracle().as_command_word(), src.display());
+    let mut db = Vec::new();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+        if name.ends_with(".cpp") {
+            db.push(format!(
+                r#"{{"directory":"{dir}","file":"{dir}/{name}","arguments":["{}","-std=c++20","-c","{dir}/{name}"]}}"#,
+                cc.display()
+            ));
+        }
+    }
+    fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+    fs::write(root.join("policy"), "stay legacy::Common\n").unwrap();
+    root
 }
 
 pub(super) fn check() {
-    let root = case_scratch::Scratch::in_test_root_or_temp("wp1015").unwrap();
-    let root = root.canonicalized().unwrap();
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("common.h"), HEADER).unwrap();
-    let (cc, dir) = (oracle::oracle().as_command_word(), src.display());
-    let mut db = Vec::new();
+    let mut files = vec![("common.h".to_owned(), HEADER.to_owned())];
     for unit in UNITS {
         let name = unit.strip_suffix(".cpp").unwrap();
         let main = if name == "m" { "int main() { return 0; }\n" } else { "" };
@@ -94,14 +117,10 @@ pub(super) fn check() {
             "#include \"common.h\"\nnamespace legacy {{ int of_{name}(int x) {{ Common c{{x}}; \
              return c.v + pick(x) + use(2L); }} }}\n{main}"
         );
-        fs::write(src.join(unit), text).unwrap();
-        db.push(format!(
-            r#"{{"directory":"{dir}","file":"{dir}/{unit}","arguments":["{}","-std=c++20","-c","{dir}/{unit}"]}}"#,
-            cc.display()
-        ));
+        files.push((unit.to_owned(), text));
     }
-    fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
-    fs::write(root.join("policy"), "stay legacy::Common\n").unwrap();
+    let root = program("wp1015", &files);
+    let src = root.join("src");
 
     let all = UNITS.len();
     let (want, said) = run(&root, "write:/no reader");

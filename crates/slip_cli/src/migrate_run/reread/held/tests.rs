@@ -174,6 +174,42 @@ fn wp1048_what_is_held_is_bounded_by_movements() {
     assert_eq!(table.calls.len(), 62);
 }
 
+/// The bound in numbers: 8 more than the largest call asked for, which is one after
+/// single calls.
+#[test]
+fn wp1048_nine_movements_are_held_after_single_calls() {
+    let asked: &[(u8, &[u32])] = &[(0, &[1])];
+    let mut table = Table::new();
+    for n in 0..20_u8 {
+        table.ask(&[(&[n], asked)]);
+    }
+    assert_eq!((table.held.movements.len(), table.held.answers.len()), (9, 9));
+    // The ninth last is held, and the one before it is not.
+    table.ask(&[(&[11], asked)]);
+    assert_eq!(table.calls.len(), 20);
+    table.ask(&[(&[10], asked)]);
+    assert_eq!(table.calls.len(), 21);
+}
+
+/// After one call for 40 movements 48 are held, for the rest of the run.
+#[test]
+fn wp1048_forty_eight_movements_are_held_after_a_call_of_forty() {
+    let asked: &[(u8, &[u32])] = &[(0, &[1])];
+    let mut table = Table::new();
+    let many: Vec<[u8; 2]> = (0..40).map(|n| [n, 250]).collect();
+    let images: Vec<_> = many.iter().map(|live| (&live[..], asked)).collect();
+    table.ask(&images);
+    for n in 0..100_u8 {
+        table.ask(&[(&[n, 251], asked)]);
+    }
+    assert_eq!((table.held.movements.len(), table.held.answers.len()), (48, 48));
+    assert_eq!(table.calls.len(), 101);
+    table.ask(&[(&[52, 251], asked)]);
+    assert_eq!(table.calls.len(), 101);
+    table.ask(&[(&[51, 251], asked)]);
+    assert_eq!(table.calls.len(), 102);
+}
+
 /// An error of a parse is that of every image that asked, and is asked again.
 #[test]
 fn wp1048_an_error_is_not_held() {

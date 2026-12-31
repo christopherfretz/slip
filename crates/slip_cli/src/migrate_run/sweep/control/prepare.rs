@@ -144,6 +144,8 @@ impl<'b> Engine<'_, 'b> {
                 }
             }
             let image = self.alone(unit, answered, control)?;
+            #[cfg(test)]
+            fault::waited(self.p, image.as_ref(), (n, units.len()), self.err);
             each(self, n, image);
         }
         ended
@@ -188,6 +190,8 @@ impl<'b> Engine<'_, 'b> {
         };
         let question = (!applied.is_empty()).then(|| self.question(&applied));
         let held = self.p.held.clone();
+        #[cfg(test)]
+        let held = fault::marked(held, set_id);
         Ok(Ok(Edited { set_id, set, unchanged, holds, applied, held, question }))
     }
 
@@ -256,5 +260,34 @@ impl<'b> Engine<'_, 'b> {
             unchanged,
             unkeyed: offers.unkeyed.clone(),
         }))
+    }
+}
+
+/// For the `wp530_driver` test executable only, where every unit waits
+/// ([`reread::loses_held`]).
+#[cfg(test)]
+mod fault {
+    use super::*;
+
+    /// What a unit's edits hold back, with an entry that no other edits have. Nothing
+    /// reads it but [`waited`].
+    pub(super) fn marked(mut held: BTreeMap<Digest, Hold>, set: Digest) -> BTreeMap<Digest, Hold> {
+        if reread::loses_held() {
+            held.insert(set, Hold::shared(&site(b"", 0, 0), set));
+        }
+        held
+    }
+
+    /// The image of a unit that waited was built with what its own edits hold back.
+    pub(super) fn waited(
+        p: &Projection,
+        image: Option<&Prepared>,
+        (n, of): (usize, usize),
+        err: &mut dyn Write,
+    ) {
+        if reread::loses_held() {
+            assert!(image.is_none_or(|image| p.held.contains_key(&image.set_id)), "unit {n}");
+            let _ = writeln!(err, "slip: waited: unit {n} of {of}");
+        }
     }
 }
