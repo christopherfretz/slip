@@ -7768,7 +7768,9 @@ fn rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified() {
             ("names.def", "DECL(c_fn)\n"),
             ("main.cpp", main.as_str()),
         ];
-        let s = one(name, &files, None, "stay legacy::sys::run\n");
+        // Without its `stay` the function moves since WP-1075, and both readings keep the name.
+        let policy = "stay legacy::sys::run\nstay legacy::sys::c_fn(int)\n";
+        let s = one(name, &files, None, policy);
         let c = s.claim("names.def", "c_fn");
         assert_eq!(
             (c.stance, c.reason, c.tiers, c.votes),

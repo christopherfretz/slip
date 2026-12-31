@@ -401,7 +401,7 @@ pub(super) fn run(
                     judged.for_texts = &in_core;
                     let applied = judged.apply(lines, result.stop)?;
                     if let conflicts::Applied::Refused(list, ..)
-                    | conflicts::Applied::Wrong(list, _) = &applied
+                    | conflicts::Applied::Wrong(list, ..) = &applied
                         && !looks_past
                     {
                         driver.spelling_query.uses.gaps_by_word =
@@ -439,7 +439,11 @@ pub(super) fn run(
                             driver.note_waived(image, by_rule);
                             unpublished = Some((why, list));
                         }
-                        conflicts::Applied::Wrong(list, why) => {
+                        conflicts::Applied::Wrong(mut list, why, refused) => {
+                            let mut held = rejected.clone();
+                            held.retain(|id| refused.contains(&Digest(*id)));
+                            let end = (result.stop, result.forward_stop);
+                            conflicts::say_why(&mut list.0, m.why_stopped(end, &held));
                             p.list_alone(list, basis)?;
                             return Err(Failure::Input(why));
                         }

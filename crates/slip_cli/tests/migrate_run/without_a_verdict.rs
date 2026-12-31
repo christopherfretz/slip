@@ -4,7 +4,7 @@
 use super::conflict_list::{items, readers, strings, what};
 use super::one_pass::ONE_PASS;
 use super::unplanned_reader::{apply, value_of};
-use super::wp438_judge::run_to_end;
+use super::wp438_judge::{run_text, run_to_end};
 use super::wp463_ladders::rows;
 use super::wp636_stays::control;
 use super::*;
@@ -23,6 +23,8 @@ const CALL: &str = "int g(){return legacy::k();}\n";
 const MAIN: &str = "int b(); int c();\nint main(){return g()+b()+c();}\n";
 const B: &str = "namespace legacy { int one(){return 1;} }\nint b(){return legacy::one();}\n";
 const C: &str = "namespace legacy { int two(){return 2;} }\nint c(){return legacy::two();}\n";
+/// The one unit of a program in which every reader is lost.
+const ALONE: &str = "int main(){return g();}\n";
 const UNITS: &[&str] = &["m.cpp", "b.cpp", "c.cpp"];
 
 thread_local! {
@@ -206,4 +208,70 @@ fn wp1072_the_switch_needs_the_harness() {
     let (code, out, err) = ask(Some("1"));
     assert_eq!(code, 1, "{out}\n{err}");
     assert!(format!("{out}{err}").contains("its digests are not those of the map shard"));
+}
+
+/// WP-1072 §2: the one reader refuses the control, which it does not parse, and is lost in the
+/// trial of the second spelling. Nothing refutes that, so the edit is `unconfirmed` and not
+/// `declined`. No reader is left that could see the two names of the image, so each is an item
+/// too, beside that of the reader: that is as it was before WP-1072. No `stay` is proposed
+/// from a place that nobody saw (WP-1083).
+#[test]
+fn wp1083_a_refusing_reader_that_is_lost_in_the_trial_leaves_it_unconfirmed() {
+    let main = [AMBIGUOUS, CALL, ALONE].concat();
+    let ran = run("alone", "c++17", (&main, &[]), Some("m.cpp"));
+    let stop = get_str(&ran.summary, "stop_reason");
+    assert_eq!((ran.code, stop), (1, Some("conflicts")), "{}", ran.said);
+    for file in ["final.patch", "vfs.json", "declared"] {
+        assert!(!ran.root.join(file).exists(), "{file}: {}", ran.said);
+    }
+    assert_eq!((ran.judgments(), ran.standing()), (Some(2), vec!["unconfirmed"]));
+    let [unit] = rows(ran.control(), "units") else { panic!("{:?}", ran.control()) };
+    let history = rows(unit, "history").iter().map(|step| get_str(step, "state").unwrap());
+    assert_eq!(history.collect::<Vec<_>>(), ["proposed", "in_trial", "unconfirmed"]);
+
+    let list = ran.list();
+    let [gap, unseen @ ..] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(what(gap), ["unattributed", "no_verdict", "gap", "refused"]);
+    let [call, main] = unseen else { panic!("{list:?}") };
+    for (item, line) in [(call, 4), (main, 5)] {
+        assert_eq!(what(item), ["proof", "spelling", "gap", "refused"]);
+        assert_eq!(get_str(item, "message"), Some("spelling: unseen"));
+        assert_eq!(get_u64(readers(item), "count"), Some(0));
+        assert_eq!(get_u64(get_field(item, "place").unwrap(), "line"), Some(line));
+        assert!(rows(item, "resolutions").is_empty(), "{item:?}");
+        // WP-1084 §4.
+        assert_eq!(get_str(item, "step"), Some("none, a gap of the tool (no verdict)"));
+    }
+    // The control had a verdict: its reader refuted the first spelling.
+    let [tried] = rows(call, "tried") else { panic!("{call:?}") };
+    assert_eq!(strings(tried, "refuted_by"), ["sema_ambiguous_reference"]);
+    for file in ["steps.proposed", "steps.next"] {
+        assert_eq!(fs::read_to_string(ran.root.join("rounds").join(file)).unwrap(), "");
+    }
+}
+
+/// WP-1072 §3: the head of the list says why the search stopped also where a line of the steps
+/// file cannot be applied, which ends the run without a summary.
+#[test]
+fn wp1083_the_head_says_so_beside_a_line_that_cannot_be_applied() {
+    let main = [AMBIGUOUS, CALL, MAIN].concat();
+    let root = test_root("wp1083-stale-line");
+    let rounds = root.join("rounds");
+    let options = [ONE_PASS, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let steps = "waive 0123456789abcdef 01234567 \"no such item\"\n";
+    let extra = [("b.cpp", B), ("c.cpp", C)];
+    let (code, said) = failing(Some("c.cpp"), || {
+        run_text(&root, "3", &main, steps, &extra, (&options, "c++17"), |_| {})
+    });
+    assert_eq!(code, 3, "{said}");
+    assert!(said.contains("stale: the list has no such item; nothing is published"), "{said}");
+    assert!(!root.join("final.patch").exists(), "{said}");
+    let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
+    let why = "readers without a verdict: 1, and nothing is published while there is one (each \
+               has an item); no other reader rejects the image";
+    assert_eq!(get_str(&list, "why_stopped"), Some(why));
+    assert_eq!(get_u64(&list, "readers_without_a_verdict"), Some(1));
+    let text = fs::read_to_string(rounds.join("conflicts.txt")).unwrap();
+    let head = text.split("\n\n").next().unwrap();
+    assert!(head.contains(&format!("why the search stopped: {why}")), "{text}");
 }

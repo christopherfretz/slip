@@ -142,7 +142,8 @@ fn check_retained(tag: &str, definition: &str, test_wrong_binding: bool) {
     fs::write(&main, &pre).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
     let policy = root.join("policy.txt");
-    fs::write(&policy, "stay legacy::sys::run\n").unwrap();
+    // Since WP-1075 the C function stays only if the policy says so.
+    fs::write(&policy, "stay legacy::sys::run\nstay legacy::sys::c_fn(int)\n").unwrap();
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     paths(
         &mut args,
@@ -248,7 +249,8 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
         &root,
         "3",
         source,
-        "stay legacy::sys::run\n",
+        // Since WP-1075 the C function stays only if the policy says so.
+        "stay legacy::sys::run\nstay legacy::sys::c_fn(int)\n",
         &[("lookup.h", header)],
         &flags,
     );
