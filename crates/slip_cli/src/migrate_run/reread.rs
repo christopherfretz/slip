@@ -360,6 +360,13 @@ fn carry_peaks(from: &Store, to: &Store, plan: &Digest) -> Result<()> {
     Ok(())
 }
 
+/// The store of the step in `dir`, with the peaks of `plan` that `from` has.
+fn step_store(dir: &Path, from: &Store, plan: &Digest) -> Result<Store> {
+    let store = commands::open_store(&dir.join(STORE), Access::Shared)?;
+    carry_peaks(from, &store, plan)?;
+    Ok(store)
+}
+
 /// Reads every reader of `asked` once, as many at once as the run's `-j`, its job
 /// slots and its memory budget allow.
 pub(super) fn run<'a>(
@@ -404,8 +411,7 @@ pub(super) fn run<'a>(
         readers.push((*observer).clone());
     }
 
-    let store = commands::open_store(&dir.join(STORE), Access::Shared)?;
-    carry_peaks(basis.store, &store, &basis.plan_id)?;
+    let store = step_store(dir, basis.store, &basis.plan_id)?;
     let args = &basis.args.run;
     let tokens = commands::token_pool(args.jobs);
     let mut options = commands::pool_options(args, tokens.jobs(), err);
@@ -543,8 +549,7 @@ mod tests {
         const MIB: u64 = 1 << 20;
         let plan = Digest([1; 32]);
         let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp1052-peaks").unwrap();
-        let [from, to] =
-            ["from", "to"].map(|name| Store::open(&scratch.join(name), Access::Shared).unwrap());
+        let from = Store::open(&scratch.join("from"), Access::Shared).unwrap();
         let reader = |name: &str| {
             let argv = vec![b"c++".to_vec(), name.as_bytes().to_vec()];
             let command = Command { directory: b"/".to_vec(), argv, env: vec![] };
@@ -591,7 +596,8 @@ mod tests {
             let record = RunRecord { run, jobs: readers.iter().zip(peaks).map(job).collect() };
             from.publish_run(&plan, Phase::Map, 0, ns, &record.to_bytes()).unwrap();
         }
-        assert!(carry_peaks(&from, &to, &plan).is_ok());
+        // As the step does (WP-1057): it opens its store with the peaks in it.
+        let to = step_store(&scratch.join("step"), &from, &plan).ok().unwrap();
 
         let admission =
             Config { estimate_base: MIB, estimate_per_byte: 0, ..Config::with_budget(0) };
