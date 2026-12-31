@@ -496,7 +496,7 @@ fn wp1085_only_a_place_that_no_heard_reader_reads_has_no_step() {
         of(&m, &Physical::default(), |judged| {
             let basis = &Basis { tracks: &tracks, ..*judged.basis };
             let (root, refused, spaces) = (Root::default(), BTreeSet::new(), OnceCell::new());
-            Judged { basis, root, refused, spaces, ..*judged }.unheard(&items[0])
+            Judged { refused, basis, root, spaces, ..*judged }.unheard(&items[0])
         })
     };
     assert!(unheard(&[missing], None));
