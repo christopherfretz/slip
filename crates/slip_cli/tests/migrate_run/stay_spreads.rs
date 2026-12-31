@@ -192,9 +192,11 @@ fn wp1068_a_stay_of_a_plan_that_looks_past_a_collision_is_no_item() {
 /// the first ones and count all.
 #[test]
 fn wp1068_the_item_names_three_members_and_five_that_are_tied_to_it() {
-    let friends: String = (0..7).map(|n| format!("friend class F{n}; ")).collect();
-    let classes: String =
-        (0..7).map(|n| format!("class F{n} {{ public: int v = {n}; }};\n")).collect();
+    let friends = (0..7).map(|n| format!("friend class F{n}; ")).collect::<Vec<_>>().concat();
+    let classes = (0..7)
+        .map(|n| format!("class F{n} {{ public: int v = {n}; }};\n"))
+        .collect::<Vec<_>>()
+        .concat();
     let header = format!(
         "#pragma once\nnamespace legacy {{\nclass M {{ {friends}\n\
          public: void a(); void b(); void c(); void d(); void e(); }};\n{classes}}}\n"
@@ -227,8 +229,8 @@ fn wp1068_the_item_names_three_members_and_five_that_are_tied_to_it() {
 #[test]
 fn wp1068_the_summary_has_at_most_fifty_roots() {
     let class = |n| format!("class C{n:02} {{ public: void go(); }};\n");
-    let classes: String = (0..55).map(class).collect();
-    let calls: String = (0..55).map(|n| format!("legacy::C{n:02}().go();\n")).collect();
+    let classes = (0..55).map(class).collect::<Vec<_>>().concat();
+    let calls = (0..55).map(|n| format!("legacy::C{n:02}().go();\n")).collect::<Vec<_>>().concat();
     let main = format!("namespace legacy {{\n{classes}}}\nint main() {{\n{calls}}}\n");
     let ran = wp1068("fifty", &[("m.cpp", &main), ("t.cpp", TAKEN)], |_| ());
     assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
