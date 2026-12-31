@@ -272,6 +272,7 @@ impl Sweep {
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
         offers.propose(&mut self.proposals);
+        self.survey.calls = offers.calls();
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {
             self.proposals.add(write);
@@ -284,8 +285,9 @@ impl Sweep {
                 .or_default()
                 .extend(comparisons.into_iter().map(|r| (r.path, r.lo, r.hi)));
         }
-        let mut ladders = self.proposals.reduce(|_, _| Base {
-            rank: u32::MAX,
+        let names_first = offers.names_first();
+        let mut ladders = self.proposals.reduce(|at, _| Base {
+            rank: if names_first.contains(at) { 0 } else { u32::MAX },
             // The bridge-free migration pass ranks the original last.
             // The whole-image comparison checks stringized copies too.
             start: false,
