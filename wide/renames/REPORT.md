@@ -1,4 +1,4 @@
-all of clang renames, tool 6939326278fe, 64 CPUs: by slip rename 5 of 5 (refused: none; tool defects sidestepped: 454 readers in 5 renames); by hand 2 (Slip gaps: enumeration 2, namespace n); units that parse before -> after 1,240 -> 1242 of 1,242; per rename wall 27.5 to 35.7 minutes, top process peak 0.04 GiB, all processes peak 60.28 GiB; patches 8, applied in order on the stand-in of wide/rerun they give tree a2ddd68dfeb1957b1157ed34795ce1bec2be6bbd
+all of clang renames, tool 6939326278fe, 64 CPUs: by slip rename 5 of 5 (refused: none; tool defects sidestepped: 454 readers in 5 renames); by hand 2 (Slip gaps: enumeration 2, namespace n); units that parse before -> after 1,240 -> 1,242 of 1,242; per rename wall 27.5 to 35.7 minutes, top process peak 0.04 GiB, all processes peak 60.28 GiB; patches 8, applied in order on the stand-in of wide/rerun they give tree a2ddd68dfeb1957b1157ed34795ce1bec2be6bbd
 
 # Can Slip rename the names that clash?
 
@@ -6,6 +6,9 @@ all of clang renames, tool 6939326278fe, 64 CPUs: by slip rename 5 of 5 (refused
 namespace `clang::format`, and proposed edits with which every unit still parses. Each run then ended `not_verified`, because its
 judge did not accept a few readers. In each case Slip's own proposal (`--candidate-patch`) was applied. The enumerations
 `clang::CallingConv` and `clang::SyncScope` cannot be renamed by the tool and were done by hand.
+
+The 454 readers of the first line are the sum over the five runs; they are 172 different ones (42 of `format` and the same
+130 of the others). The five names of the list took four of the runs; the fifth is the namespace.
 
 **Two tool defects refuse the readers, and neither shows a wrong edit** (every listed finding has equal hashes before and after):
 
