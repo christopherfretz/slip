@@ -7,7 +7,7 @@
 //!              n1, n2, n3, records, others: Condition
 //!                                               others holds when keys is not 0
 //!              skipped_group: uv, unexpanded_body: uv, dropped_argument: uv
-//!              stringized: uv, pasted: uv
+//!              stringized: uv, pasted: uv, feature_test: uv
 //! Condition := state: uv                        0 holds, 1 fails, 2 unknown
 //!              why: str, name: str              why empty exactly when it holds
 //!              file: bytes, line: uv, column: uv
@@ -114,6 +114,7 @@ pub(super) fn encode(e: &mut Encoder, f: &FreshName) {
     e.uv(f.dropped_argument);
     e.uv(f.stringized);
     e.uv(f.pasted);
+    e.uv(f.feature_test);
 }
 
 /// The section and the offset it starts at.
@@ -141,7 +142,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
     let (n1, n2, n3, records) = (condition()?, condition()?, condition()?, condition()?);
     let others = condition()?;
     let (skipped_group, unexpanded_body, dropped_argument) = (d.uv()?, d.uv()?, d.uv()?);
-    let (stringized, pasted) = (d.uv()?, d.uv()?);
+    let (stringized, pasted, feature_test) = (d.uv()?, d.uv()?, d.uv()?);
     let f = FreshName {
         keys,
         beside,
@@ -157,6 +158,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
         dropped_argument,
         stringized,
         pasted,
+        feature_test,
     };
     Ok((f, start))
 }
@@ -187,6 +189,7 @@ pub(super) fn render(f: &FreshName) -> Value {
     fields.push(("dropped_argument", json_uv(f.dropped_argument)));
     fields.push(("stringized", json_uv(f.stringized)));
     fields.push(("pasted", json_uv(f.pasted)));
+    fields.push(("feature_test", json_uv(f.feature_test)));
     object(fields)
 }
 
@@ -224,6 +227,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
         dropped,
         stringized,
         pasted,
+        feature_test,
     ] = read_record(
         v,
         at,
@@ -242,6 +246,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
             "dropped_argument",
             "stringized",
             "pasted",
+            "feature_test",
         ],
     )?;
     Ok(FreshName {
@@ -259,5 +264,6 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
         dropped_argument: read_uv(dropped, &at.key("dropped_argument"))?,
         stringized: read_uv(stringized, &at.key("stringized"))?,
         pasted: read_uv(pasted, &at.key("pasted"))?,
+        feature_test: read_uv(feature_test, &at.key("feature_test"))?,
     })
 }
