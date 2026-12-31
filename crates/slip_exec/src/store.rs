@@ -1181,6 +1181,17 @@ impl Store {
         read_optional(&self.object_path(object, id))
     }
 
+    /// The file of `object` `id`, if the store has it (not validated), for one who does not
+    /// want all its bytes in memory.
+    pub fn open_object(&self, object: Object, id: &Digest) -> Result<Option<fs::File>> {
+        let path = self.object_path(object, id);
+        match fs::File::open(&path) {
+            Ok(file) => Ok(Some(file)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(StoreError::Io { path, error }),
+        }
+    }
+
     /// Every `object` whose id starts with `hex_prefix`, ascending; as
     /// [`Store::find_plan`].
     pub fn find_object(&self, object: Object, hex_prefix: &str) -> Result<Vec<Digest>> {
