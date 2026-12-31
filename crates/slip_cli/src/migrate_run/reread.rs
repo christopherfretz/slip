@@ -169,6 +169,16 @@ fn inputs_id(inputs: &[FileRef]) -> Digest {
     tagged_digest("slip.reread.inputs.v1", e.as_bytes())
 }
 
+/// The files that an answer is held for: all that a whole parse read, if they are those
+/// of the map. A parse that ended early may have met a limit, which the next one need not.
+fn answered_for(
+    status: Status,
+    inputs: Option<&[FileRef]>,
+    original: Option<&[FileRef]>,
+) -> Option<Digest> {
+    inputs.filter(|_| status == Status::Ok && inputs == original).map(inputs_id)
+}
+
 /// One key or none for each site, in their order.
 fn encode_read((files, keys): &Read, sites: &BTreeSet<DefinitionSite>) -> Vec<u8> {
     let mut e = Encoder::new();
@@ -385,9 +395,7 @@ fn read_again(
         encode_read(&(files.cloned().collect(), keys), sites)
     };
     let parts = parts.iter().map(read).collect();
-    // A parse that ended early may have met a limit, which the next one need not.
-    let whole = shard.outcome.status == Status::Ok && inputs == original;
-    let inputs = inputs.filter(|_| whole).map(inputs_id);
+    let inputs = answered_for(shard.outcome.status, inputs, original);
     // The answer has what the run needs of them.
     shard.inputs = None;
     Ok((shard, Answer { inputs, parts }))
@@ -589,6 +597,25 @@ mod tests {
     fn sites() -> BTreeSet<DefinitionSite> {
         let at = |path: &[u8], lo| (path.to_vec(), lo, lo + 3);
         BTreeSet::from([at(b"/a.h", 7), at(b"/a.h", 90), at(b"/b\xff.h", 0)])
+    }
+
+    /// `spec/landed/migrate/WP-1048.md` §1.
+    #[test]
+    fn wp1048_only_a_whole_parse_of_the_files_of_the_map_is_held() {
+        let files = |byte| {
+            let content = Digest([byte; 32]);
+            [FileRef { path: b"/a.h".to_vec(), size: 3, content }]
+        };
+        let (map, other) = (files(1), files(2));
+        let held = answered_for(Status::Ok, Some(&map), Some(&map));
+        assert_eq!(held, Some(inputs_id(&map)));
+        assert_ne!(inputs_id(&map), inputs_id(&other));
+        for status in [Status::OkWithErrors, Status::Failed] {
+            assert_eq!(answered_for(status, Some(&map), Some(&map)), None, "{status:?}");
+        }
+        assert_eq!(answered_for(Status::Ok, Some(&other), Some(&map)), None);
+        assert_eq!(answered_for(Status::Ok, Some(&map), None), None);
+        assert_eq!(answered_for(Status::Ok, None, None), None);
     }
 
     #[test]
