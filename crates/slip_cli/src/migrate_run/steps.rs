@@ -1,20 +1,10 @@
 //! WP-952. The steps file: the policy, and what else was decided for a run
 //! (`spec/landed/migrate/WP-952.md`). Here is what is asked of it before a
 //! judgment; `renames` and `waive` have the rest.
-use std::path::Path;
-
 use slip_model::migrate::{ClassWaiver, RenameStep, Steps};
 
 use super::{Failure, Result};
 use crate::args::{DigestUse, MigrateRunArgs};
-
-/// The steps file at `path`, or one without a line.
-pub(crate) fn read(path: Option<&Path>) -> Result<Steps> {
-    let Some(path) = path else { return Ok(Steps::default()) };
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-    parse(&text)
-}
 
 pub(super) fn parse(text: &str) -> Result<Steps> {
     Steps::parse(text).map_err(|e| Failure::Input(e.to_string()))

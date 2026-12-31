@@ -945,11 +945,8 @@ fn wp420_closed_world_scoped_elements() {
     let pre = group(GroupClass::Declared, b"/owned/in.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/owned/in.h", vec![u(1, 0x11)]);
     let foreign = group(GroupClass::Declared, b"/outside/in.h", vec![u(1, 0x11)]);
-    let files = slip_model::transform::Ownership {
-        owned: vec![b"/owned".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let files =
+        slip_model::transform::Ownership { owned: vec![b"/owned".to_vec()], readonly: vec![] };
     for (scoped, lost, allowed) in [
         (SCOPED_RULE, true, true),
         (SCOPED_RULE, false, true),
@@ -1587,7 +1584,6 @@ fn verify_shard_with_relaxed(
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         existing_use: None,
         ownership: has_rules.then_some(Vec::new()),
         token_use: None,
@@ -2554,11 +2550,8 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
             vec![first, string_site(payload, vec![8])],
         )]
     };
-    let files = slip_model::transform::Ownership {
-        owned: vec![b"/a.h".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let files =
+        slip_model::transform::Ownership { owned: vec![b"/a.h".to_vec()], readonly: vec![] };
     let compare_in = |closed_world, a, b, held| {
         let ru_pre = pair(a, 0x10, b"before");
         let ru_post = pair(b, 0x11, b"after");

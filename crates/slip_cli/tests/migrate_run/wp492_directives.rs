@@ -14,7 +14,7 @@ const USER: &str = "int go() {return moves() + x() + y();}\n";
 fn check(tag: &str, dep: &str, src: &str, expected: &[(&str, u64)]) -> (String, Value) {
     let root = test_root(tag);
     let (patch, report, summary) =
-        wp343_run_at(&root, tag, &[("dep/keep.h", dep), ("a.cpp", src)], &["a.cpp"], true, None);
+        wp343_run_at(&root, tag, &[("dep/keep.h", dep), ("a.cpp", src)], &["a.cpp"], true);
     let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
     let unit = &summary.get("units").unwrap().as_array().unwrap()[0];
     let observer = Digest::from_hex(get_str(unit, "observer").unwrap()).unwrap();
@@ -161,7 +161,7 @@ fn wp492_one_wrong_added_key_is_not_accepted() {
     let root = test_root(tag);
     let source = format!("{ROOT}{SUB}{DIRECTIVES}{CONVERSION}{USER}");
     let files = [("dep/keep.h", STAYS), ("a.cpp", source.as_str())];
-    let (_, _, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], true, None);
+    let (_, _, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], true);
     let id = |value: &Value, name| Digest::from_hex(get_str(value, name).unwrap()).unwrap();
     let plan = id(&summary, "plan");
     let reader = id(unit(&summary, "/a.cpp"), "observer");

@@ -1870,10 +1870,7 @@ enclosing classes and from each class specialisation to its template to
 the first class or class template keyed directly under a namespace,
 `Walk::instantiating_class`; not existing when there is none). The
 definition and the reason are `verify.md` §2.1 "Rules rename
-owned entities only" and "Entities that were already there". A file may
-also be **rebuilt** (`verify.md` §2.1, WP-118): for everything in this
-section it is read as an owned file, except that an entity with C
-language linkage declared in one is a dependency entity. "Map its parent"
+owned entities only" and "Entities that were already there". "Map its parent"
 above is therefore: a parent that is not a namespace has its own key; a
 namespace parent is mapped from the point of view of the entity being
 keyed: the same namespace can have two keys in one walk, one in the
@@ -3070,7 +3067,7 @@ no `RelaxedUnit` is emitted.
 - **Strict-walk invariance.** Set-site joins during the walk are strictly
   read-only; `sel`, `scoped`, `hider`, `stream'`, `list'`, `frame`, and
   `relaxed` are finalized only after all strict outputs (`digests`, `counters`,
-  `causes`, `names`, `rule_use`, `made`, `fixed`, `rebuilt`, `existing_use`,
+  `causes`, `names`, `rule_use`, `made`, `fixed`, `existing_use`,
   `owned_lists`) are frozen.
 
 **Proof that the relaxed encoding is one-to-one (node kind by node kind).**

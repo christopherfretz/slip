@@ -85,7 +85,6 @@ fn answer_with(main: &str, marker: &str, dep: (&str, &str)) -> Spelling {
         let o = Ownership {
             owned: vec![ROOT.as_bytes().to_vec()],
             readonly: vec![format!("{ROOT}/{}", dep.0).into_bytes()],
-            rebuilt: Vec::new(),
         };
         let subject = |f| {
             let p = (input.subject_path)(f);

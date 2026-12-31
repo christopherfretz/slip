@@ -28,7 +28,7 @@ fn declared() -> Declared {
         to_parent: Parent::Root,
         to_name: Name::Identifier(b"acme".to_vec()),
     };
-    let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
+    let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![] };
     Declared::new(vec![rule], vec![], vec![], vec![]).unwrap().with_files(Some(files))
 }
 
@@ -98,7 +98,6 @@ fn shard(r: &Reader, rules: Digest) -> Shard {
         names: Some(Names::default()),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: Some(vec![]),

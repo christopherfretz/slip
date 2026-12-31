@@ -216,39 +216,7 @@ pub(super) fn rows() -> impl Iterator<Item = String> {
         .into_iter()
         .flatten()
         .map(crate::wraps_driver::observe)
-        .chain(REBUILT.iter().map(|(case, rebuilt)| {
-            if case.name == "fr6-rebuilt-unjudged" {
-                unjudged_row(case, rebuilt)
-            } else {
-                crate::wraps_driver::observe_rebuilt(case, rebuilt)
-            }
-        }))
-}
-
-fn unjudged_row(case: &Variant<'_>, rebuilt: &[&str]) -> String {
-    crate::wraps_driver::assert_pre_clang(case);
-    let error = crate::common::migrate_driver::run_inline_case_wraps(
-        case.name,
-        crate::wraps_driver::rule(),
-        case.policy,
-        case.files,
-        &[],
-        "verified",
-        &[],
-        case.views,
-        slip_reduce::fold::Wraps::Unwired,
-        rebuilt,
-    )
-    .expect_err("the earlier H-M guard must refuse this keyless rebuilt unit");
-    let message = error.to_string();
-    let (diagnostic, location) = message.split_once("root opening at ").unwrap();
-    let (scratch, detail) = location.split_once("/gen/u.h:2:1").unwrap();
-    let root = error.input_root().expect("the failed pipeline retains its input tree");
-    assert_eq!(std::path::Path::new(scratch), root, "the diagnostic names this run's input tree");
-    format!(
-        "{}\t{}\tmap-refused\t{diagnostic}root opening at gen/u.h:2:1{detail}",
-        case.class, case.name,
-    )
+        .chain(GENERATED.iter().map(|case| crate::wraps_driver::observe_read_only(case, &["gen"])))
 }
 
 const RA_A1: &str = concat!(
@@ -685,16 +653,11 @@ const HM_SHAPES: &[Variant] = &[
     },
 ];
 
-type RebuiltFixture = (Variant<'static>, &'static [&'static str]);
-
-const fn with_rebuilt_gen(case: Variant<'static>) -> RebuiltFixture {
-    (case, &["gen"])
-}
-
-const REBUILT: &[RebuiltFixture] = &[
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-rebuilt-ok",
+/// Generated headers are not edited: `gen/` is read-only in these cases.
+const GENERATED: &[Variant<'_>] = &[
+    Variant {
+        class: "generated",
+        name: "fr6-generated-ok",
         policy: "",
         files: &[
             ("gen/g.h", "#pragma once\nnamespace legacy {\nint gen_m();\n}\n"),
@@ -707,16 +670,16 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-rebuilt-macro-ok",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-macro-ok",
         policy: "",
         files: &[
-            ("gen/m.h", "#pragma once\n#define REBUILT_OPEN namespace legacy {\n"),
+            ("gen/m.h", "#pragma once\n#define GENERATED_OPEN namespace legacy {\n"),
             (
                 "a.cpp",
-                "#include \"gen/m.h\"\nREBUILT_OPEN\nint gen_macro_m();\n}\n\
+                "#include \"gen/m.h\"\nGENERATED_OPEN\nint gen_macro_m();\n}\n\
              namespace legacy {\ninline int own_m() { return 2; }\nint gen_macro_m() { return 1; }\ninline int own_m2() { return 4; }\n}\n",
             ),
         ],
@@ -724,10 +687,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-rebuilt-unjudged",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-unjudged",
         policy: "stay legacy::own_s()\n",
         files: &[
             (
@@ -743,10 +706,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-rebuilt-beside-stayer",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-beside-stayer",
         policy: "stay legacy::s()\n",
         files: &[
             (
@@ -762,10 +725,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-rebuilt-beside-inc-stayer",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-beside-inc-stayer",
         policy: "stay legacy::inc_s()\n",
         files: &[
             ("gen/g.h", "#pragma once\nnamespace legacy {\ninline int g1() { return 10; }\n}\n"),
@@ -779,10 +742,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-hm-gap-c01",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-c01",
         policy: "",
         files: &[
             ("api.h", "#pragma once\nnamespace legacy { int q(); int mv(); }\n"),
@@ -797,10 +760,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-hm-gap-d04-macro-refuse",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-d04-macro-refuse",
         policy: "",
         files: &[
             ("n.h", "#pragma once\n#define LNAME legacy\n#define OPEN_LEG namespace legacy {\n"),
@@ -814,10 +777,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-hm-gap-d04-owned",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-d04-owned",
         policy: "",
         files: &[
             ("n.h", "#pragma once\n#define LNAME legacy\n"),
@@ -831,10 +794,10 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
-    with_rebuilt_gen(Variant {
-        class: "rebuilt",
-        name: "fr6-hm-gap-d04-readonly",
+    },
+    Variant {
+        class: "generated",
+        name: "fr6-generated-d04-readonly",
         policy: "",
         files: &[
             ("dep/n.h", "#pragma once\n#define LNAME legacy\n"),
@@ -848,7 +811,7 @@ const REBUILT: &[RebuiltFixture] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    }),
+    },
 ];
 
 // The repeated typedefs are well-formed and leave a movable declaration in

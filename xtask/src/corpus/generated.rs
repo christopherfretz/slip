@@ -42,7 +42,6 @@ pub(crate) fn check_entries(
     generated: &[String],
     owned: &[String],
     readonly: &[String],
-    rebuilt: &[String],
     unobserved: &[String],
 ) -> Vec<String> {
     let mut problems = Vec::new();
@@ -63,9 +62,7 @@ pub(crate) fn check_entries(
     if generated.is_empty() {
         return problems;
     }
-    for (key, list) in
-        [("owned", owned), ("readonly", readonly), ("rebuilt", rebuilt), ("unobserved", unobserved)]
-    {
+    for (key, list) in [("owned", owned), ("readonly", readonly), ("unobserved", unobserved)] {
         for other in list {
             let path = other.strip_suffix('/').unwrap_or(other);
             if !plain(path) {
@@ -82,8 +79,7 @@ pub(crate) fn check_entries(
             for g in generated {
                 let inside = Path::new(path).starts_with(g);
                 let covers = Path::new(g).starts_with(path);
-                // A `rebuilt` entry may cover a generated one: the longer entry decides.
-                if inside || (covers && key != "rebuilt") {
+                if inside || covers {
                     problems.push(format!("`generated` lists `{g}`, and `{key}` lists `{other}`"));
                 }
             }
@@ -222,7 +218,8 @@ pub(crate) struct Owned {
 impl Owned {
     /// Reads the files `generated` names, before the migration runs. `None`
     /// without an entry. The registry checked the entries ([`check_entries`]).
-    /// `readonly` is the run's, resolved.
+    /// `readonly` is the run's, resolved; the whole build directory in it (what a run
+    /// takes by default) covers no file here.
     pub(crate) fn take(
         c: &Corpus,
         layout: &Layout,
@@ -234,6 +231,7 @@ impl Owned {
         }
         let readonly = readonly
             .iter()
+            .filter(|p| **p != layout.build)
             .map(|p| p.strip_prefix(&layout.dir).unwrap_or(p).display().to_string())
             .collect();
         check_configure(c)?;

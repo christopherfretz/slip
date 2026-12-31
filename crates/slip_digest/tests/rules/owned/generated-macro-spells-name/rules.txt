@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 A12 (row 5): a generated file's macro whose body spells Mine, invoked in an owned file. With gen.h owned Mine is mapped; read-only, the name token is spelled in a read-only file, so Mine is a dependency entity.

@@ -141,7 +141,7 @@ fn walk_observer(
     let ownership = with_rule.then(|| {
         let owned = std::env::var("SLIP_OWNED")
             .map_or_else(|_| observer.command.directory.clone(), String::into_bytes);
-        Ownership { owned: vec![owned], readonly: Vec::new(), rebuilt: Vec::new() }
+        Ownership { owned: vec![owned], readonly: Vec::new() }
     });
     let mut parse_opts = ParseOptions::default();
     parse_opts.pp_record = pp_record;

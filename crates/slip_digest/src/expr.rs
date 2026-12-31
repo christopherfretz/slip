@@ -1129,8 +1129,8 @@ mod tests {
     /// [`NODE_LIMIT`] takes (`child`, `walk`, `walk_items` and a kind's
     /// function calling `child`) and the bytes the walk takes at [`DEPTH_LIMIT`] levels of
     /// types and keys, and checks that [`STACK_SIZE`] holds four times
-    /// both limits at those sizes. Run in the test profile, whose frames
-    /// are larger than the release profile's.
+    /// both limits at those sizes. Run in the test profile, which
+    /// builds this crate at opt-level 1.
     #[test]
     fn frames_fit_the_stack() {
         const LEVELS_MEASURED: u32 = 200;

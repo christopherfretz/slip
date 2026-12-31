@@ -120,17 +120,8 @@ fn ran_with(
     };
     let root = test_root(&format!("wp580-{tag}"));
     let files = [("a.cpp", source.as_str()), ("dep/dep.h", dependency)];
-    let (patch, report, summary) = wp343_run_standard(
-        &root,
-        tag,
-        standard,
-        &files,
-        &["a.cpp"],
-        false,
-        None,
-        &options,
-        &on_image,
-    );
+    let (patch, report, summary) =
+        wp343_run_standard(&root, tag, standard, &files, &["a.cpp"], false, &options, &on_image);
     Ran { patch, report, summary }
 }
 

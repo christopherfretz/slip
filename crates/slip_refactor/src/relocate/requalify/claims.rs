@@ -42,7 +42,7 @@
 //!   delivered row (else `stringized_only`). A class D landing refuses
 //!   `macro_body` (cause `declarative`). In the judged search a whole name
 //!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]).
-//! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
+//! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
 //!   the fold's (`h_ro`).
@@ -516,7 +516,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // does not certify (`declarator_placement_unknown`) through a pair is walked
     // again with that pair not written (`unpaired`): pinning the pair's subjects
     // cannot cure it, since a pair stands while its nominee has a movers' part.
-    // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
     let mut allow_covered_nominations = true;
     // WP-264: the holders whose names are walked with every bringer held.
@@ -1499,18 +1498,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     else {
                         continue;
                     };
-                    // WP-379: the build writes a rebuilt name's bytes, so no
-                    // round can respell it. A pair on its routes makes the
-                    // namespace it finds through the directive have a second
-                    // side (`Intrinsic` at file scope under `using namespace
-                    // llvm;` finds `llvm::Intrinsic` and, through the pair,
-                    // `mason::Intrinsic`), and no pin can take that away while
-                    // the nominee keeps a movers' part (WP-351). The unit is
-                    // walked again with those pairs not written; the name is
-                    // still refused when it would be edited without them.
-                    if reason == Reason::Rebuilt {
-                        unpair.extend(route_pairs(row, after_image));
-                    }
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
                     let pins = with_bringers(
                         row,
@@ -2648,7 +2635,7 @@ fn record_old_name(
     {
         return;
     }
-    // A rebuilt claim may cover only its first token. Join a diagnostic
+    // A claim may cover only its first token. Join a diagnostic
     // on any other component of the same written chain to that claim.
     let components: Vec<_> = chain
         .iter()
@@ -2792,8 +2779,7 @@ fn with_bringers(row: &Row, mut pins: Pins) -> Pins {
 
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
 /// recorded routes), which the claims walk again unpaired when `row` is a
-/// declarator Kiln does not certify through them, or (WP-379) a name in a
-/// rebuilt file P0 would edit.
+/// declarator Kiln does not certify through them.
 fn route_pairs(row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
     row.route_decls
         .iter()
@@ -3194,7 +3180,6 @@ fn x_arm(
             Located::Refused { reason: why, at, .. } => {
                 reason = Some(match why {
                     SiteReason::MacroBody => Reason::MacroBody,
-                    SiteReason::Rebuilt => Reason::Rebuilt,
                     SiteReason::NotOwned => return None,
                     _ => Reason::Crossing,
                 });
@@ -4891,7 +4876,7 @@ using namespace legacy::fs;
         use slip_kiln::ParseOptions;
         use slip_kiln::tree::Tree;
         use slip_reduce::Shards;
-        use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+        use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 
         use crate::case_scratch::Scratch;
         use crate::relocate::blocks::plan_blocks;
@@ -4953,7 +4938,6 @@ using namespace legacy::fs;
         let ownership = Ownership {
             owned: vec![root.as_bytes().to_vec()],
             readonly: vec![format!("{root}/dep").into_bytes()],
-            rebuilt: vec![],
         };
         let rule = MigrateRule { from: vec![b"legacy".to_vec()], to: vec![b"acme".to_vec()] };
         let inc = format!("-I{root}");
@@ -4981,8 +4965,7 @@ using namespace legacy::fs;
                 .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
                 .collect(),
         );
-        let mut fopts =
-            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+        let mut fopts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
         let folded = fold(&MemShards(shards), &store, &mem_files, &mut fopts).unwrap();
 
         let run_claims = |decline_detail_udir: bool| -> Vec<String> {

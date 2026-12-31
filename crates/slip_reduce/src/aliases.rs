@@ -204,7 +204,6 @@ mod tests {
             designator: None,
             ever_dependency,
             ever_owned: !ever_dependency,
-            ever_rebuilt_opening: false,
             ever_unit: true,
             units: BTreeSet::new(),
         };

@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 A8b: owned own.h includes the generated fragment frag.inc inside `namespace legacy {`, edited to `namespace acme {`. The fragment is the same bytes on both sides. With frag.inc owned its G is mapped, equal; read-only, G is a dependency entity whose name the edit changed.
