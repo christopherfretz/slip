@@ -2198,7 +2198,7 @@ fn file_head_pieces(
     } else {
         let image = image_path(ask, side, view)?;
         image.lookup.map_err(ImageLookupError::reason)?;
-        image_spelling(ask, form, !global, &image.components)?
+        image_spelling(ask, form, !global, (view, &image.components))?
     };
     let rung = if form == Form::Written && lead { JudgeRung::Rooted } else { form.rung() };
     let mut replacement = head_replacement(lead, path, space);
