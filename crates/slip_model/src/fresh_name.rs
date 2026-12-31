@@ -162,10 +162,13 @@ impl FreshCondition {
 /// received them, or only a token made of them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FreshName {
-    /// How many findings the reader has, when each is a key that both images
-    /// have indeterminate and equal, for the causes `unaccounted
-    /// substitution/...` alone; 0 when any other finding speaks against it.
+    /// How many findings of the reader are a key that both images have
+    /// indeterminate and equal, for the causes `unaccounted substitution/...`
+    /// alone; 0 when any other finding speaks against the reader.
     pub keys: u64,
+    /// How many other findings it has beside them, each accepted by the tier
+    /// (`spec/landed/verify/WP-1066.md`).
+    pub beside: u64,
     /// The name before (A) and after (B).
     pub was: String,
     pub now: String,
@@ -180,6 +183,10 @@ pub struct FreshName {
     /// No A or B acts on the reader without an entry of the records, and
     /// the reader is one that the rule covers.
     pub records: FreshCondition,
+    /// The tier accepts the findings beside `keys` as it does those of a
+    /// reader that has no others, and no key differs. It fails with the
+    /// finding that stops the reader, and `keys` is 0 then.
+    pub others: FreshCondition,
     /// The A and B written in a conditional group that the reader skips.
     pub skipped_group: u64,
     /// Those in the body of a macro that the reader never expands.
@@ -195,8 +202,19 @@ pub struct FreshName {
 
 impl FreshName {
     /// The conditions with their words, in the order of the report.
-    pub fn conditions(&self) -> [(&'static str, &FreshCondition); 4] {
-        [("n1", &self.n1), ("n2", &self.n2), ("n3", &self.n3), ("records", &self.records)]
+    pub fn conditions(&self) -> [(&'static str, &FreshCondition); 5] {
+        [
+            ("n1", &self.n1),
+            ("n2", &self.n2),
+            ("n3", &self.n3),
+            ("records", &self.records),
+            ("others", &self.others),
+        ]
+    }
+
+    /// Whether every condition on the two names holds: all but `others`.
+    pub fn names_held(&self) -> bool {
+        [&self.n1, &self.n2, &self.n3, &self.records].iter().all(|c| c.is_held())
     }
 
     /// Whether every condition holds.
@@ -210,6 +228,12 @@ impl FreshName {
     pub(crate) fn fault(&self) -> Option<&'static str> {
         if self.was.is_empty() || self.now.is_empty() || self.was == self.now {
             return Some("was and now are not two names");
+        }
+        if self.keys == 0 && self.beside > 0 {
+            return Some("findings beside no key");
+        }
+        if self.keys > 0 && !self.others.is_held() {
+            return Some("keys beside a finding that stops the reader");
         }
         for (_, c) in self.conditions() {
             if c.is_held() != c.why.is_empty() {

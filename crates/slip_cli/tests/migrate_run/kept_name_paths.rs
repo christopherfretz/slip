@@ -5,6 +5,7 @@
 //! In these programs `app::tok` stays whole and in blocks of its own, so the planner
 //! finds one `tok` and keeps the names. `lib::tok` of the read-only header is the
 //! second, and `using namespace app;` gets `using namespace ::lib;` beside it.
+use super::one_pass::ONE_PASS;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::same_value;
 use super::*;
@@ -69,7 +70,7 @@ fn run_within(
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "app", "--to", "lib", "-j", "1"]);
-    command.args(["--judged-control", "--judge-rounds", rounds]);
+    command.args(one_pass::given(&os(ONE_PASS))).args(["--judge-rounds", rounds]);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -221,7 +222,7 @@ int main() { return Scan().k + Scan().l + app::other(); }
 /// refused and the run ends as it did: what the file declares is held.
 #[test]
 fn wp896_a_kept_name_without_another_spelling_is_held_as_before() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     // The only such name, and one beside names that have one.
     let alone = (
         "#pragma once\n#define SIZE_OF(x) int(x)\nnamespace lib { namespace tok { enum Kind : char { z }; } }\n",
@@ -252,7 +253,7 @@ fn wp896_a_kept_name_without_another_spelling_is_held_as_before() {
 /// not take the judgment that the hold needs, however few there are.
 #[test]
 fn wp896_the_judgments_that_a_hold_needs_are_left() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "#include \"dep/lib.h\"
 namespace app::in { inline int f() { return 0; } }
 #define NS app::in
@@ -447,7 +448,7 @@ fn wp896_a_kept_name_in_many_functions_still_publishes() {
 /// what uses the names stays.
 #[test]
 fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let names = [(24, Cure::Nothing)];
     let users = users(&names, |_| true);
     let stayers: Vec<_> = users.iter().map(|s| &**s).collect();
@@ -464,7 +465,7 @@ fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
 #[test]
 fn wp896_the_names_that_a_failed_trial_does_not_name_keep_their_spelling() {
     use Cure::{Nothing, Path, Rooted};
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for (tag, names, plans, judgments) in [
         ("apart", [(6, Rooted), (6, Path), (6, Rooted), (6, Path)], 1, 3),
         ("one-gone", [(6, Rooted), (6, Nothing), (6, Rooted), (6, Path)], 3, 8),
@@ -491,7 +492,7 @@ fn wp896_the_names_that_a_failed_trial_does_not_name_keep_their_spelling() {
 /// as they are without them, which takes two judgments at least.
 #[test]
 fn wp896_few_judgments_publish_what_they_did() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for cure in [Cure::Rooted, Cure::Nothing] {
         let names = [(6, cure)];
         let users = users(&names, |_| true);
