@@ -2619,8 +2619,10 @@ pub(super) mod tests {
             let of = |kind| findings.iter().filter(|f| f.kind == kind).count() as u64;
             c.value = match &*c.name {
                 "verify.findings" => findings.len() as u64,
+                "verify.findings.added" => of(FindingKind::Added),
                 "verify.findings.changed" => of(FindingKind::Changed),
                 "verify.findings.indeterminate" => of(FindingKind::Indeterminate),
+                "verify.findings.removed" => of(FindingKind::Removed),
                 _ => 0,
             };
         }

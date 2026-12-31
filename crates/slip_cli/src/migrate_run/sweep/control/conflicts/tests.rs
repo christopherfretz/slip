@@ -1,6 +1,8 @@
 //! `spec/landed/migrate/WP-945.md`, "An item is a cause", on rows alone.
 use super::super::compare::tests::rows_of as judged_rows;
-use super::super::tests::{READER, measured, projection};
+use super::super::tests::{
+    READER, at, measured, one_directive, projection, second_name, with_table,
+};
 use super::*;
 use crate::migrate_run::issues::tests::fold_with_movers;
 use crate::migrate_run::judge::tests::with_basis;
@@ -215,6 +217,7 @@ fn with<R>(
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
+            unsettled: &Unsettled::new(),
             front_end: None,
         })
     })
@@ -925,6 +928,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 basis: &basis,
                 root: Root::default(),
                 tried: &Tried::new(),
+                unsettled: &Unsettled::new(),
                 front_end: None,
                 accepted: false,
                 for_texts: &[],
@@ -1057,6 +1061,7 @@ fn with_refused<R>(
             basis,
             root: Root::default(),
             tried: &Tried::new(),
+            unsettled: &Unsettled::new(),
             front_end: None,
             accepted: false,
             for_texts: &[],
@@ -1591,4 +1596,49 @@ fn wp997_an_entity_that_does_not_move_is_no_mover_beside_a_namespace() {
     let moves = beside(vec![opening.clone(), other(OTHER)]);
     assert_eq!(moves, Some((BTreeSet::from([OTHER]), vec!["acme::format".into()])));
     assert_eq!(beside(vec![opening, other(FOUND)]), None);
+}
+
+/// WP-1045: an entity that is found in another way comes after the directive only for the
+/// readers that the directive concerns. One more reader has another cause.
+#[test]
+fn wp1045_an_item_comes_after_a_directive_only_with_no_reader_of_its_own() {
+    let row = |n, kind: &str, lo| {
+        let mut row = Row::new(Some(reader(n)), Class::Proof, kind);
+        row.at = Some(At::Offset(b"/s/a".to_vec(), lo));
+        row
+    };
+    let after = |users: &[u8]| {
+        let directive = [1, 2].map(|n| {
+            let nominees = BTreeSet::from(["neu".to_owned()]);
+            Row { nominees, ..row(n, DIRECTIVE, 7) }
+        });
+        let user = |n: &u8| Row { subjects: BTreeSet::from([MOVER]), ..row(*n, "function", 20) };
+        let mut items = group(directive.into_iter().chain(users.iter().map(user)).collect(), &name);
+        assert_eq!(items.len(), 2);
+        // The entity is `neu::f`.
+        let m = Measured { found: vec![found(MOVER)], ..nothing() };
+        of(&m, &Physical::default(), |judged| judged.after_directives(&mut items));
+        let of = |kind| items.iter().find(|item| item.row.kind == kind).unwrap();
+        assert_eq!(of(DIRECTIVE).after, None);
+        of("function").after.as_ref().map(|id| *id == of(DIRECTIVE).id)
+    };
+    assert_eq!(after(&[1]), Some(true));
+    assert_eq!(after(&[1, 2]), Some(true));
+    assert_eq!(after(&[1, 3]), None);
+    assert_eq!(after(&[3]), None);
+}
+
+/// WP-1045: what a name of a directive finds is no other entity: neither of the two names of
+/// a pair says so. Any other name does.
+#[test]
+fn wp1045_what_a_directive_finds_is_no_other_entity() {
+    let names = [16, 23, 40].map(|at| {
+        let path = b"/src/n.cpp".to_vec();
+        Found { path, at, image: at, ..found(FOUND) }
+    });
+    let places = with_table(&one_directive(), projection(), |engine| {
+        let names = engine.of_names(names.into(), &[at(16), second_name(), at(40)]);
+        names.iter().map(|name| name.at).collect::<Vec<_>>()
+    });
+    assert_eq!(places, [40]);
 }

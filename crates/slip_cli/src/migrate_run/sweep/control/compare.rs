@@ -458,7 +458,7 @@ impl Engine<'_, '_> {
             requests,
             rows,
             refutations: judged.blame.refutations,
-            found: self.found(&report, &image.overlay, &slots),
+            found: self.of_names(found(&report, &image.overlay), &slots),
             verdict: judged.verdict,
             // The diagnostics are rows by now.
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
@@ -483,13 +483,7 @@ impl Engine<'_, '_> {
     }
 
     /// What the names of the image find, without those of a directive (WP-1045).
-    fn found(
-        &self,
-        report: &slip_verify::run::Report,
-        overlay: &Overlay,
-        slots: &[Site],
-    ) -> Vec<Found> {
-        let mut names = found(report, overlay);
+    pub(super) fn of_names(&self, mut names: Vec<Found>, slots: &[Site]) -> Vec<Found> {
         let directives: Vec<_> = slots.iter().filter(|at| self.is_directive(at)).collect();
         names.retain(|name| !directives.iter().any(|at| name.is_at(at)));
         names

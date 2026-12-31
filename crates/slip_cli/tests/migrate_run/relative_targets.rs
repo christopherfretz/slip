@@ -158,11 +158,22 @@ fn left(
 ) {
     let source = header(dep[0].0, before, inside);
     let files = [dep, &[("u.h", &*source), ("b.cpp", b)]].concat();
+    left_of(name, &files, (class, kind, reader), forms);
+}
+
+/// [`left`] of these files.
+#[track_caller]
+fn left_of(
+    name: &str,
+    files: &[(&str, &str)],
+    (class, kind, reader): (&str, &str, &str),
+    forms: &[(&str, &[&str], &[&str])],
+) -> Value {
     let root = test_root(&format!("wp1045-{name}"));
     let rounds = root.join("rounds");
     let options = [ONE_PASS, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
     let (code, said, summary) =
-        run_to_end(&root, "40", MAIN, "", &files, (&options, "c++23"), |_| ());
+        run_to_end(&root, "40", MAIN, "", files, (&options, "c++23"), |_| ());
     let stop = get_str(&summary, "stop_reason");
     assert_eq!((code, stop), (1, Some("conflicts")), "{name}: {said}");
     assert!(!root.join("final.patch").exists(), "{name}: {said}");
@@ -189,13 +200,55 @@ fn left(
     // What a person files with the owner of the tool names them too.
     let letter = get_str(item, "report");
     assert_eq!(letter.is_some(), class == "spelling", "{name}: {item:?}");
-    let Some(letter) = letter else { return };
+    let Some(letter) = letter else { return list };
     for (form, by, of) in &forms {
         let said = format!("\ntried: `{form}`, refuted by {} in ", by.join(", "));
         let line = letter.split_once(&said).unwrap_or_else(|| panic!("{name}: {letter}")).1;
         let line = line.lines().next().unwrap();
         let named: Vec<_> = line.split(", ").map(|r| r.rsplit('/').next().unwrap()).collect();
         assert_eq!(named, *of, "{name}: {letter}");
+    }
+    list
+}
+
+/// WP-1045: a use in the block of the directive is written from the root, so `b.cpp` accepts the
+/// new name alone, and `m.cpp` refuses only the use. The directive is the cause all the same, and
+/// the use comes after it. In the second program the part that stays hides a global function,
+/// which `m.cpp` calls.
+#[test]
+fn wp1045_a_directive_in_a_block_is_an_item_where_its_use_is_refused() {
+    let part = |name: &str, of: &str| {
+        format!(
+            "#pragma once\nnamespace legacy::proj::inst {{ inline int {name}({of}) {{ return 6; }} }}\n"
+        )
+    };
+    let user = |name: &str| {
+        format!(
+            "#pragma once\n#include \"inst.h\"\nnamespace legacy::proj::unit {{\n\
+             using namespace inst;\ninline int h() {{ return {name}(5L); }}\n}}\n"
+        )
+    };
+    let own = "#pragma once\nnamespace legacy::proj::inst { inline int f(int) { return 1; } }\n";
+    let global = "#pragma once\ninline int g(long) { return 1; }\n\
+                  namespace legacy::proj::inst { inline int f(int) { return 1; } }\n";
+    let b =
+        "#include \"dep/part.h\"\n#include \"u.h\"\nint b() { return legacy::proj::unit::h(); }\n";
+    let undeclared: &[_] = &["sema_no_member"];
+    let forms: &[(_, &[_], &[_])] = &[
+        ("::legacy::proj::inst; using namespace ::acme::proj::inst", undeclared, &["m.cpp"]),
+        ("::acme::proj::inst", undeclared, &["m.cpp"]),
+    ];
+    for (name, inst, of) in [("f", own, "long"), ("g", global, "int")] {
+        let (part, u) = (part(name, of), user(name));
+        let files = [("inst.h", inst), ("dep/part.h", &*part), ("u.h", &*u), ("b.cpp", b)];
+        let tag = format!("block-use-{name}");
+        let list = left_of(&tag, &files, ("spelling", "sema_no_member", "m.cpp"), forms);
+        let [directive, used] = items(&list) else { panic!("{tag}: {list:?}") };
+        let said = get_str(directive, "message").unwrap();
+        let (_, by_digest) = said.split_once("the outcome digest alone accepts it, in ").unwrap();
+        assert!(by_digest.ends_with("/b.cpp") && !by_digest.contains(", "), "{tag}: {said}");
+        assert_eq!(at(used).1, 5, "{tag}: {used:?}");
+        assert_eq!(get_str(used, "after"), get_str(directive, "id"), "{tag}: {list:?}");
     }
 }
 

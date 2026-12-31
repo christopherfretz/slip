@@ -40,6 +40,13 @@ pub(super) fn name_of_directive(table: &Physical, path: &[u8], lo: u64) -> Optio
     Some(Site::Range(Range { path: path.to_vec(), lo, hi }))
 }
 
+/// Where the using-directive begins that has this name.
+pub(super) fn start_of_directive(table: &Physical, name: &Range) -> Option<u64> {
+    let of_name = |owner: &(u64, u64, _, _)| (owner.0, owner.1) == (name.lo, name.hi);
+    let mut written = table.directives.get(&name.path)?.iter();
+    written.find(|(_, owners)| owners.iter().any(of_name)).map(|(&(lo, _), _)| lo)
+}
+
 /// What a directive says in an image: the text at its name, and the companion after its
 /// semicolon where a pair writes one.
 pub(super) type Form = (Rung, Option<Rung>);
@@ -139,7 +146,7 @@ impl Engine<'_, '_> {
     /// WP-1045: for each pair whose old name a reader refutes and whose new one none does, the
     /// new name alone. The reader has no part that stays, and the others may not need it. It is
     /// one step of the two sites, and goes before what is left for the old name.
-    fn new_alone(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Step>> {
+    pub(super) fn new_alone(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Step>> {
         let (table, ladders) = (self.context.table, &self.p.ladders);
         let refuted = refuted(m);
         let free = |at: &Site| {
@@ -176,7 +183,7 @@ impl Engine<'_, '_> {
     /// WP-1045: for each directive that says the new name alone while the reader that asked for
     /// that is still refused, the old name in full with the new one after it. What the reader
     /// says now is at the names it does not find, so no row asks at the directive.
-    fn whole(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Unit> {
+    pub(super) fn whole(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Unit> {
         let (table, ladders) = (self.context.table, &self.p.ladders);
         let mut out = Vec::new();
         for (delta, &reader) in &self.alone {
@@ -187,11 +194,7 @@ impl Engine<'_, '_> {
             }
             let asked = m.requests.values().filter_map(|readers| readers.get(&reader.0));
             let rows: protocol::Readers = asked.flatten().copied().collect();
-            let mut written = table.directives.get(&name.path).into_iter().flatten();
-            let of_name = |owner: &(u64, u64, _, _)| (owner.0, owner.1) == (name.lo, name.hi);
-            let Some((&(lo, _), _)) = written.find(|(_, owners)| owners.iter().any(of_name)) else {
-                continue;
-            };
+            let Some(lo) = start_of_directive(table, name) else { continue };
             let old = self.p.survey.directives.get(&(name.path.clone(), lo));
             let Some(old) = old.filter(|names| names.len() == 1).and_then(|n| n.first()) else {
                 continue;

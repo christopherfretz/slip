@@ -26,6 +26,7 @@ use slip_reduce::ladder::Piece;
 use slip_refactor::declared_twice::beside_namespace;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::ffi::OsStr;
@@ -982,8 +983,43 @@ pub(super) fn lost(
     }
 }
 
-fn add_refuted(tried: &mut Tried, at: &Site, form: &Form, mut by: Refuted) {
-    let forms = tried.entry(at.clone()).or_default();
+/// The directives that say in the last image what a reader had asked for ([`Engine::new_alone`],
+/// [`Engine::whole`]) while it is still refused (WP-1045). It has no row there any more: what it
+/// says is at the names that it does not find.
+pub(super) type Unsettled = BTreeMap<Site, (Form, BTreeMap<Digest, Refuted>)>;
+
+/// `chosen` are the steps that wrote such a form. Each reader has what it refused before.
+pub(super) fn unsettled<'a>(
+    tried: &Tried,
+    (m, refused): (&Measured, &BTreeSet<Digest>),
+    table: &Physical,
+    chosen: impl Iterator<Item = &'a (Site, Rung)>,
+) -> Unsettled {
+    let mut out = Unsettled::new();
+    for (at, rung) in chosen {
+        let form = proposals::form(table, |at| m.frame.sites.get(at), at);
+        let (Some(form), Some(forms)) = (form.filter(|form| form.0 == *rung), tried.get(at)) else {
+            continue;
+        };
+        let here = |id: &Digest| m.requests.get(at).is_some_and(|all| all.contains_key(&id.0));
+        let readers = refused.iter().filter(|id| !m.overruled.contains(&id.0) && !here(id));
+        let before = readers.filter_map(|id| {
+            let mut others = forms.iter().filter(|(other, _)| *other != form);
+            Some((*id, others.find(|(_, by)| by.readers.contains(id))?.1.clone()))
+        });
+        let before: BTreeMap<_, _> = before.collect();
+        if !before.is_empty() {
+            out.insert(at.clone(), (form, before));
+        }
+    }
+    out
+}
+
+fn add_refuted(tried: &mut Tried, at: &Site, form: &Form, by: Refuted) {
+    add_form(tried.entry(at.clone()).or_default(), form, by);
+}
+
+fn add_form(forms: &mut Vec<(Form, Refuted)>, form: &Form, mut by: Refuted) {
     match forms.iter_mut().find(|(other, _)| other == form) {
         Some((_, all)) => {
             all.kinds.append(&mut by.kinds);
@@ -1025,7 +1061,9 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured, table: &Physical) {
             }
         }
         if by.kinds.is_empty() {
-            if m.requests.contains_key(at) && !m.failures.contains(at) {
+            // A directive has no binding answer: the readers that name it accept it (WP-1045).
+            let answers = m.failures.contains(at) && !directive(table, at);
+            if m.requests.contains_key(at) && !answers {
                 continue;
             }
             by.kinds.insert("not_confirmed".into());
@@ -1039,6 +1077,7 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured, table: &Physical) {
 pub(super) struct Judged<'a> {
     pub m: &'a Measured,
     pub tried: &'a Tried,
+    pub unsettled: &'a Unsettled,
     /// What came of the front end's texts, with `--spelling-query use`.
     pub front_end: Option<&'a front_end::FrontEnd>,
     /// The readers that did not accept it.
@@ -1331,7 +1370,10 @@ impl Judged<'_> {
             out.push(row);
         }
         out.extend(bound.into_iter().map(|(_, _, row)| row));
-        out
+        // Where that error is the reader's first, the row of the directive goes before it.
+        let mut rows = self.at_directives(reader, &out);
+        rows.append(&mut out);
+        rows
     }
 
     /// The one row of a reader against which nothing speaks but that strings which the
@@ -1509,6 +1551,66 @@ impl Judged<'_> {
         Some((name, nominees.collect()))
     }
 
+    /// The namespaces that have these entities, by their names.
+    fn spaces_of(&self, subjects: &BTreeSet<Digest>) -> BTreeSet<String> {
+        let names = subjects.iter().filter_map(|key| self.name(key));
+        names
+            .filter_map(|name| {
+                let path = name.split(['(', '<']).next()?;
+                Some(path.rsplit_once("::")?.0.to_owned())
+            })
+            .collect()
+    }
+
+    /// A row at each directive of [`Self::unsettled`] for the reader, if one of its errors, which
+    /// are in `rows`, is at a name after the directive that has an entity of the namespace. No
+    /// form of the directive cured that error, so it follows from the directive.
+    fn at_directives(&self, reader: Digest, rows: &[Row]) -> Vec<Row> {
+        let mut out = Vec::new();
+        for (at, (_, readers)) in self.unsettled {
+            let (Some(by), Site::Range(name)) = (readers.get(&reader), at) else { continue };
+            let Some(start) = proposals::start_of_directive(self.table, name) else { continue };
+            let paths = self.p.survey.directives.get(&(name.path.clone(), start));
+            let nominees: BTreeSet<_> =
+                paths.into_iter().flatten().map(|path| MigrateRule::format_path(path)).collect();
+            let place = self.at(&name.path, name.lo);
+            let after = |row: &&Row| {
+                matches!((&row.at, &place), (Some(At::Offset(file, lo)), At::Offset(path, of))
+                    if file == path && lo > of)
+                    && !self.spaces_of(&row.subjects).is_disjoint(&nominees)
+            };
+            let errors = rows.iter().filter(|row| row.error.is_some());
+            let Some(first) = errors.filter(after).min_by_key(|row| row.error) else { continue };
+            let Some(kind) = by.kinds.first() else { continue };
+            let mut row = Row::new(Some(reader), Class::Spelling, kind);
+            row.message =
+                format!("no form of the directive that was judged is right: {}", first.message);
+            // They accept the last form for what they find of the namespace beside it.
+            let mut readers: BTreeSet<_> =
+                self.m.requests.get(at).into_iter().flat_map(BTreeMap::keys).copied().collect();
+            readers.retain(|id| self.m.overruled.contains(id));
+            let readers = readers.into_iter().map(Digest).collect();
+            let by_digest = Refuted { kinds: BTreeSet::new(), readers };
+            let by_digest = by_digest.first(&|id| self.main(id));
+            if !by_digest.is_empty() {
+                let who = by_digest.join(", ");
+                row.message
+                    .push_str("; its rows differ, and the outcome digest alone accepts it, in ");
+                row.message.push_str(&who);
+            }
+            row.at = Some(place);
+            row.sites = BTreeSet::from([at.clone()]);
+            row.subjects =
+                self.p.ladders.sites.get(at).map(|l| l.subjects.clone()).unwrap_or_default();
+            row.enclosing = self.enclosing(&name.path, name.lo);
+            row.nominees = nominees;
+            row.evidence.clone_from(&first.evidence);
+            row.error = first.error;
+            out.push(row);
+        }
+        out
+    }
+
     /// An entity that a reader finds in another way because a directive names another
     /// namespace is no cause of its own: its item comes after that of the directive. The
     /// readers, the file and the namespace of the entity say so.
@@ -1525,13 +1627,7 @@ impl Judged<'_> {
             if item.row.class != Class::Proof || item.not_parsed || item.row.kind == DIRECTIVE {
                 continue;
             }
-            let names = item.subjects.iter().filter_map(|key| self.name(key));
-            let spaces: BTreeSet<_> = names
-                .filter_map(|name| {
-                    let path = name.split(['(', '<']).next()?;
-                    Some(path.rsplit_once("::")?.0.to_owned())
-                })
-                .collect();
+            let spaces = self.spaces_of(&item.subjects);
             let root = roots.iter().find(|(path, lo, readers, nominees, _)| {
                 path == file
                     && lo < at
@@ -1915,7 +2011,19 @@ impl Judged<'_> {
         let path = self.root.whole(path);
         let mut out = Vec::new();
         for (at, forms) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
-            for ((rung, companion), by) in forms {
+            let mut forms = Cow::Borrowed(forms);
+            // What the last form leaves is at other names, as with a form that was undone.
+            if let Some((form, readers)) = self.unsettled.get(at) {
+                let readers = item.readers.iter().filter(|id| readers.contains_key(id)).copied();
+                let readers: BTreeSet<_> = readers.collect();
+                let rows = readers.iter().flat_map(|id| self.m.rows.of(*id));
+                let errors = rows.filter(|(_, reason, ..)| *reason == "diagnostic");
+                let kinds = errors.filter_map(|(.., about)| Some(about?.kind.clone())).collect();
+                if !readers.is_empty() {
+                    add_form(forms.to_mut(), form, Refuted { kinds, readers });
+                }
+            }
+            for ((rung, companion), by) in &*forms {
                 let mut text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
                 if let Some(more) = companion.as_ref().and_then(|rung| texts.spelling(at, rung)) {
                     text = format!("{text}; {}", more.trim().trim_end_matches(';'));
