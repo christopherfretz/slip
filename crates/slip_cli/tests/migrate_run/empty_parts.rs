@@ -352,7 +352,11 @@ fn beside_other(tag: &str, dep: &str, body: &str, policy: &str, uses: &str) -> j
 /// namespace that is no longer inline. The judge refuses it, and all that the reader reads
 /// would be held. With the cuts inside the map refuses to write the opening again: `h.h`
 /// stays as it is, and the other header moves.
+///
+/// The compiler judges the one with the unnamed namespace: the digest refuses its reader,
+/// `StayInUnnamedNamespace`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of nine programs")]
 fn an_opening_of_an_inline_namespace_is_not_cut_around() {
     let dep = |path: &str, close: &str| {
         format!(
@@ -452,6 +456,7 @@ fn an_opening_of_an_inline_namespace_is_not_cut_around() {
             "0",
         ),
     ] {
+        let _judge = (tag == "inline-unnamed").then(one_pass::by_compiler);
         let ran = beside_other(tag, dep, &body, policy, uses);
         let patch = ran.patch();
         assert!(patch.contains("+namespace acme { struct Other"), "{tag}: {}", ran.out);

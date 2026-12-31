@@ -5665,6 +5665,17 @@ declaration; on a declaration written in source, an entry naming a
 friend's pattern (a declaration lexically in a class and semantically in
 a namespace), which an instantiation set there, is written absent.
 
+### `kiln_ast::templates::SkippedCheck`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `at` | location | out | - |  |
+| `ty` | type | out | - | the class as the diagnostic prints it: text made from a name (digest §9) |
+| `request` | location | out | - |  |
+| `referrers` | bookkeeping | out | - | the functions that refer to the check, none of them used |
+
 ### `kiln_ast::templates::PatternMemInits`
 
 `kind=struct; pin=schema`
@@ -5762,6 +5773,8 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `spec_written_args` | written | unsupported | - | per-declaration written template arguments of explicit specializations and instantiations in source order (Kiln WP-3766): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
 | `explicit_member_insts` | bookkeeping | out | - | where an explicitly instantiated member is emitted; that it is explicitly instantiated is its `MemberSpecInfo` `kind` or its class's `SpecInfo` `kind` |
 | `end_of_tu_defs` | bookkeeping | demand | - | §11: the definitions instantiated at the end of the translation unit, in instantiation order |
+| `skipped_checks` | bookkeeping | out | - | the completeness checks that stay uninstantiated at the end of the translation unit because nothing uses what refers to them (Kiln WP-6973): such a check has no body, and a use of a function that refers to it is read where the use is |
+| `skipped_by_referrer` | bookkeeping | out | - | an index derived from `skipped_checks` |
 | `ref_var_insts` | bookkeeping | demand | - | §11: the variables instantiated at a reference, with the declaration each is emitted beside |
 | `moved_class_insts` | bookkeeping | out | - | the classes whose members are emitted at an explicit instantiation definition that follows a declaration; both are `SpecInfo` `kind`, of which the last is written |
 | `written_args` | written | out | - | how many arguments were written before defaults filled the rest: text made from a name (digest §9) |
