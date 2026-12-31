@@ -3,6 +3,7 @@
 use super::emitted_images::{Compiler, clang, gccs};
 use super::equal_undecided::Case;
 use super::kept_callee::apply;
+use super::one_pass::by_digest;
 use super::*;
 
 const OPTIONS: [&str; 1] = ["--judged-control"];
@@ -40,6 +41,7 @@ fn printed(compiler: &Compiler, standard: &str, root: &Path) -> String {
 /// publishes, and the image prints what the source prints.
 #[test]
 fn wp989_a_macro_right_after_a_literal_is_read() {
+    let _judge = by_digest();
     for compiler in gccs("a macro right after a literal") {
         for standard in STANDARDS {
             let case = case("macro", HEADER);
@@ -60,6 +62,7 @@ fn wp989_a_macro_right_after_a_literal_is_read() {
 /// it where it is the compiler of the command, and nothing is published.
 #[test]
 fn wp989_where_clang_compiles_the_source_is_refused() {
+    // digest accepts: see WP-1063.
     for standard in STANDARDS {
         let case = case("clang", HEADER);
         let (code, out, ran) = case.run_beside(&clang(), standard, &OPTIONS, FOUND, &[]);
@@ -76,6 +79,7 @@ fn wp989_where_clang_compiles_the_source_is_refused() {
 /// as g++ has: the name is taken as the suffix of the literal.
 #[test]
 fn wp989_a_name_that_is_no_macro_is_an_error() {
+    let _judge = by_digest();
     let header = HEADER.replace("#define VFMT_LU", "#define VFMT_LX");
     for compiler in gccs("a name that is no macro right after a literal") {
         for standard in STANDARDS {
