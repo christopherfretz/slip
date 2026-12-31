@@ -329,7 +329,7 @@ fn wp585_length_of_the_literal_is_a_conflict_in_every_shape() {
             assert_eq!(ended.0, 1, "{standard}: {}", ended.1);
             let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
             let items = get_field(&list, "items").and_then(Value::as_array).unwrap();
-            let [item] = &items[..] else { panic!("{standard}: {list:?}") };
+            let [item] = items else { panic!("{standard}: {list:?}") };
             assert_eq!(get_str(item, "kind"), Some("digest_different"), "{standard}: {item:?}");
             let records = get_field(item, "records").unwrap();
             assert_eq!(get_u64(records, "count"), Some(24), "{standard}: {item:?}");
