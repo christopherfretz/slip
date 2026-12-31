@@ -415,9 +415,10 @@ is a **dependency entity** if
   matter, and another declaration of `X` in a read-only opening is a
   read-only declaration as before. A name spelled in a read-only macro's
   body also does not count if the front end says that the declaration's
-  namespace-scope unit is **local to the translation unit** (no binary has a
-  symbol for it), each opening of a namespace around the declaration is in an
-  owned file, and the name of one of them is spelled there (WP-1075). A declaration with
+  namespace-scope unit is **local to the translation unit** (no other
+  translation unit can refer to it), each opening of a namespace around the
+  declaration is in an owned file, and the name of one of them is spelled there
+  (WP-1075). A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -1017,8 +1018,8 @@ came from, and nothing about the rest:
   to the translation unit (`#define CELL namespace { static int cell(int)
   { return 1; } }`, used in an owned opening) declares an owned entity
   (WP-1075, `dependency-macro-local-in-unnamed-namespace`,
-  `dependency-macro-static-function`): no binary of the dependency has a symbol
-  for it. If the same body also names the old namespace, the image is
+  `dependency-macro-static-function`): no other translation unit can refer
+  to it. If the same body also names the old namespace, the image is
   what is judged. An entity with external linkage that the macro writes beside it
   (`dependency-macro-external-beside-local`), and a local one in an opening
   that the macro writes too (`dependency-macro-local-in-its-own-opening`), stay
