@@ -516,6 +516,9 @@ pub fn run_with(
     if let Some(what) = refused_extra(phase, extra) {
         return Err(PoolError::Refused(what));
     }
+    if let Some(kept) = kept::replay(phase, round, observers, worker) {
+        return kept.map_err(PoolError::Io)?.ok_or(PoolError::Cancelled);
+    }
     let t0 = Instant::now();
     let started_unix_ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -555,11 +558,110 @@ pub fn run_with(
         peak_rss_sum: 0,
     };
     match c.main_loop(&rx) {
-        Ok(()) => c.summary(),
+        Ok(()) => {
+            let summary = c.summary()?;
+            kept::record(phase, round, worker, &summary).map_err(PoolError::Io)?;
+            Ok(summary)
+        }
         Err(e) => {
             c.abandon();
             Err(e)
         }
+    }
+}
+
+/// TRIAL ONLY: `SLIP_KEEP=<dir>` keeps what each pool left outside the store;
+/// `SLIP_REPLAY=<dir>` answers a pool from it and starts no worker. A pool that was not
+/// kept ends the run as cancelled.
+mod kept {
+    use super::*;
+    use std::fs;
+
+    fn place(root: OsString, phase: Phase, round: u64) -> PathBuf {
+        PathBuf::from(root).join(format!("{}-{round}", phase as usize))
+    }
+
+    fn sites(worker: &WorkerCommand) -> Option<PathBuf> {
+        let at = worker.args.iter().position(|a| a == "--migrate-sites-dir")?;
+        worker.args.get(at + 1).map(PathBuf::from)
+    }
+
+    /// Hard links, so that the reader may remove its own; a file that is there stays.
+    fn link(from: &Path, to: &Path) -> io::Result<()> {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let there = to.join(entry.file_name());
+            if entry.file_type()?.is_file() && !there.exists() {
+                fs::hard_link(entry.path(), there)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn record(
+        phase: Phase,
+        round: u64,
+        worker: &WorkerCommand,
+        summary: &Summary,
+    ) -> io::Result<()> {
+        let Some(root) = std::env::var_os("SLIP_KEEP") else { return Ok(()) };
+        let dir = place(root, phase, round);
+        fs::create_dir_all(&dir)?;
+        if let Some(sites) = sites(worker) {
+            link(&sites, &dir.join("sites"))?;
+        }
+        let mut rows = String::new();
+        for o in &summary.outcomes {
+            rows.push_str(&format!("{} {} {}\n", o.observer, o.status as usize, o.message));
+        }
+        fs::write(dir.join("outcomes"), rows)?;
+        fs::write(dir.join("run"), summary.run.to_bytes())
+    }
+
+    pub(super) fn replay(
+        phase: Phase,
+        round: u64,
+        observers: &[Observer],
+        worker: &WorkerCommand,
+    ) -> Option<io::Result<Option<Summary>>> {
+        let dir = place(std::env::var_os("SLIP_REPLAY")?, phase, round);
+        if !dir.join("run").is_file() {
+            return Some(Ok(None));
+        }
+        Some(read(&dir, observers, worker).map(Some))
+    }
+
+    fn read(dir: &Path, observers: &[Observer], worker: &WorkerCommand) -> io::Result<Summary> {
+        let bad = |what: &str| io::Error::other(format!("{}: {what}", dir.display()));
+        if let Some(sites) = sites(worker) {
+            link(&dir.join("sites"), &sites)?;
+        }
+        let run = RunRecord::from_bytes(&fs::read(dir.join("run"))?).map_err(|_| bad("run"))?;
+        let text = fs::read_to_string(dir.join("outcomes"))?;
+        let mut statuses = [0u64; 4];
+        let mut outcomes = Vec::new();
+        for line in text.lines() {
+            let mut words = line.splitn(3, ' ');
+            let observer = words.next().and_then(Digest::from_hex).ok_or_else(|| bad("id"))?;
+            let status = match words.next() {
+                Some("0") => Status::Ok,
+                Some("1") => Status::Diagnosed,
+                Some("2") => Status::Rejected,
+                _ => Status::Failed,
+            };
+            statuses[status as usize] += 1;
+            let message = words.next().unwrap_or_default().to_owned();
+            outcomes.push(ObserverOutcome { observer, status, message });
+        }
+        if !outcomes.iter().map(|o| o.observer).eq(observers.iter().map(|o| o.id)) {
+            return Err(bad("other observers"));
+        }
+        let mut ends = [0u64; 5];
+        for j in &run.jobs {
+            ends[j.end as usize] += 1;
+        }
+        Ok(Summary { run, run_path: dir.join("run"), statuses, ends, outcomes })
     }
 }
 
