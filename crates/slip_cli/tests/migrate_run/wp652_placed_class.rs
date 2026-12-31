@@ -86,9 +86,12 @@ pub(super) fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
 }
 
 /// The same, but the compiled code accepts the image, and verify leaves a row open.
+/// The run opens the destination in a line that it adds: `namespace acme {` alone would also
+/// stand in a line that the patch only shows.
 pub(super) fn publishes_by_code(tag: &str, run: &Run, [before, after]: [i32; 2]) {
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
-    assert!(run.patch.contains("namespace acme {"), "{tag}: {}", run.patch);
+    let opens = |line: &str| line.starts_with("+namespace acme");
+    assert!(run.patch.lines().any(opens), "{tag}: {}", run.patch);
     let row = |value| vec![value; run.values[0].len()];
     assert_eq!(run.values, [row(before), row(after)], "{tag}");
 }
