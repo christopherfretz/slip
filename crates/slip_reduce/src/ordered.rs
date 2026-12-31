@@ -157,24 +157,29 @@ mod tests {
         }
     }
 
-    /// The first item is ready only after the second: the order of use is the same.
+    /// The first item is ready some time after the second, whose thread is at the third by
+    /// then: the order of use is the same.
     #[test]
     fn a_later_item_that_is_ready_first_waits() {
-        let (tell, second) = std::sync::mpsc::sync_channel(1);
-        let second = std::sync::Mutex::new(second);
+        let (tell, third) = std::sync::mpsc::sync_channel(1);
+        let third = std::sync::Mutex::new(third);
         let make = |i| {
             match i {
-                0 => second.lock().unwrap().recv().unwrap(),
+                0 => {
+                    third.lock().unwrap().recv().unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                1 => (),
                 _ => tell.send(()).unwrap(),
             }
             i
         };
         let mut seen = Vec::new();
-        let done = in_order(3, 2, make, |i, item| {
+        let done = in_order(3, 3, make, |i, item| {
             seen.push((i, *item));
             Ok::<_, ()>(())
         });
-        assert_eq!((done, seen), (Ok(()), vec![(0, 0), (1, 1)]));
+        assert_eq!((done, seen), (Ok(()), vec![(0, 0), (1, 1), (2, 2)]));
     }
 
     #[test]
