@@ -3,6 +3,7 @@
 //! Coordinates and copies use paths in one checked base, never map indices.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use slip_model::Digest;
 use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange};
@@ -140,6 +141,30 @@ impl Proposals {
                 entry.candidates.clear();
                 entry.late.clear();
                 entry.reasons.remove(&Reason::MacroBody);
+            }
+        }
+    }
+
+    /// In a header one reader can have the last name of `a::NAME` from a macro and
+    /// offer to write `a`, and another can have it from the file and offer to write the
+    /// whole name (WP-1034). A using-directive `a::B` through an alias in a moved opening gets
+    /// both from one reader. No image holds both, so only the wider one is written, which each
+    /// reader then judges. One that is in a unit, or that a copy of the wider one can hold,
+    /// stays.
+    pub fn join_qualifiers(&mut self) {
+        let mut wider: Option<Range> = None;
+        // Of the ranges with one start the widest is the last.
+        for (at, entry) in self.entries.iter_mut().rev() {
+            let Site::Range(r) = at else { continue };
+            if entry.candidates.is_empty() {
+                continue;
+            }
+            if wider.as_ref().is_some_and(|w| w.path == r.path && w.lo == r.lo) {
+                if self.ties.find(&at.id()).is_none() {
+                    entry.candidates.clear();
+                }
+            } else if entry.candidates.keys().all(|rung| rung.text().is_some()) {
+                wider = Some(r.clone());
             }
         }
     }
@@ -338,6 +363,7 @@ impl Proposals {
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
             }
+            let (rungs, subjects) = (Arc::new(rungs), Arc::new(subjects));
             let mut ladder =
                 Ladder { rungs, proposed, chosen_late: 0, subjects, reasons, unit, current: 0 };
             if unit.is_some() {
@@ -403,13 +429,14 @@ pub struct Base {
 /// except for a forced return to the original bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ladder {
-    /// The proposed rungs with the base among them, then the late ones.
-    rungs: Vec<(u32, Rung)>,
+    /// The proposed rungs with the base among them, then the late ones. Copies of a
+    /// ladder share them (WP-1050).
+    rungs: Arc<Vec<(u32, Rung)>>,
     /// How many are proposed. The late rungs begin here.
     proposed: usize,
     /// How many of the last ones came by [`Ladders::choose_late`].
     chosen_late: usize,
-    pub subjects: BTreeSet<Digest>,
+    pub subjects: Arc<BTreeSet<Digest>>,
     pub reasons: BTreeSet<Reason>,
     pub unit: Option<Digest>,
     current: usize,
@@ -456,6 +483,17 @@ impl Ladder {
         path.zip(name).is_some_and(|(path, name)| {
             path.strip_suffix(name.as_slice()).is_some_and(|scope| scope.ends_with(b"::"))
         })
+    }
+
+    /// WP-1038: whether the text of the source is chosen, and a proposed form comes
+    /// after it.
+    pub fn goes_from_name(&self) -> bool {
+        self.chosen() == &Rung::Base && self.current + 1 < self.proposed
+    }
+
+    /// WP-1038: whether a proposed form is chosen that comes after the text of the source.
+    pub fn came_from_name(&self) -> bool {
+        (self.base() + 1..self.proposed).contains(&self.current)
     }
 
     pub fn chosen(&self) -> &Rung {
@@ -598,7 +636,7 @@ impl Ladders {
         }
         let rank = ladder.rungs.iter().map(|(rank, _)| *rank).max().unwrap_or_default();
         ladder.current = ladder.rungs.len();
-        ladder.rungs.push((rank, rung.clone()));
+        Arc::make_mut(&mut ladder.rungs).push((rank, rung.clone()));
         ladder.chosen_late += 1;
         true
     }

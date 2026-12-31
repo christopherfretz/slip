@@ -10,14 +10,16 @@
 //! causes remain byte-identical to a walk without `Relax`. The operator list of
 //! a dependent range-for is a candidate too, with the byte `4` (WP-876). Where
 //! the set of a call's callee is a site, what the strict stream says of the
-//! callee's form, bare or with a path, is left out too (WP-973).
+//! callee's form, bare or with a path, is left out too (WP-973). Of a callee that is
+//! a plain name nothing but the name and the site stays (WP-1038).
 //!
 //! In production (WP-187), [`Relax::production`] installs no site predicate
 //! (every candidate gets byte `0`, so no `RelaxedUnit` is ever produced and no
 //! verdict changes). Tests drive the splice via [`Relax::with_predicate`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
+use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId, StringLitId};
 use slip_kiln::kiln::pp::PpRecord;
@@ -26,8 +28,8 @@ use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 pub use slip_model::relaxed::{CallForm, Gap, RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
-    SCOPED_UNRELATED, frame_digest, frame_with_forms, payload_digest, relaxed_digest,
-    set_payload_digest_checked, spelling_digest, text_digest,
+    CallPicks, SCOPED_UNRELATED, frame_digest, frame_with_forms, payload_digest, picks_digest,
+    relaxed_digest, set_payload_digest_checked, spelling_digest, text_digest,
 };
 use slip_model::wire::Encoder;
 
@@ -660,6 +662,15 @@ pub(crate) enum PendingEdit {
         callee: ExprId,
         mark: u8,
     },
+    /// The callee of a dependent call that the front end resolved at the definition
+    /// to `function`, by its path (WP-1038). It is a site like the bare callee, of
+    /// which `stream'` has the name and the set alone.
+    Resolved {
+        start: usize,
+        end: usize,
+        callee: ExprId,
+        function: DeclId,
+    },
     /// The operator list of a dependent range-for (WP-876).
     Statement {
         start: usize,
@@ -756,7 +767,22 @@ pub(crate) struct UnitRelax {
     has_pending_site: bool,
     /// The callees of the calls written so far whose set can be a site
     /// (production G-pat mode).
-    callees: HashSet<ExprId>,
+    callees: HashMap<ExprId, Callee>,
+}
+
+/// What of a callee `stream'` leaves out.
+#[derive(Clone, Copy, Debug)]
+enum Callee {
+    /// With written template arguments: the qualifier and whether it is open.
+    TemplateId,
+    /// A plain name: the whole node but the name and the set, since with a path it
+    /// can be another node (WP-1038).
+    Plain {
+        /// The function, if the front end has resolved the callee.
+        resolved: Option<DeclId>,
+        /// Where what is left out next starts.
+        start: Option<usize>,
+    },
 }
 
 /// Finalized relaxed digests and sites of a unit (before class/key/digest are
@@ -764,6 +790,7 @@ pub(crate) struct UnitRelax {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelaxedDraft {
     pub relaxed: Digest,
+    pub open: Digest,
     pub frame: Digest,
     pub sites: Vec<RelaxedSite>,
 }
@@ -784,7 +811,7 @@ impl UnitRelax {
             pending_facts: Vec::new(),
             pending_list_due: false,
             has_pending_site: false,
-            callees: HashSet::new(),
+            callees: HashMap::new(),
         }
     }
 
@@ -874,7 +901,7 @@ impl UnitRelax {
         let sel = encode_sel(&self.set_sels);
         let frame = frame_digest(&stream_prime, &self.list_prime);
         let relaxed = relaxed_digest(&stream_prime, &self.list_prime, &sel);
-        Some(UnitRelaxOut::Ready(RelaxedDraft { relaxed, frame, sites: self.sites }))
+        Some(UnitRelaxOut::Ready(RelaxedDraft { relaxed, open: relaxed, frame, sites: self.sites }))
     }
 }
 
@@ -1116,6 +1143,9 @@ impl Walk<'_> {
             let callee = path.map(|path| (expr, path));
             let join = self.eval_production_set_join(kind, expr, decls, s6);
             let Some(ur) = &mut self.unit.relax else { return };
+            if let Some(Callee::Plain { start: from, .. }) = ur.callees.get_mut(&expr) {
+                *from = Some(end);
+            }
             match join {
                 SetJoin::NotSite | SetJoin::NotAdmitted => {
                     ur.pending_edits.push(PendingEdit::Strict { start, end });
@@ -1169,7 +1199,7 @@ impl Walk<'_> {
 
     /// Whether `e` is the callee of a call that the unit's own stream has.
     fn is_relax_callee(&self, e: ExprId) -> bool {
-        self.unit.relax.as_ref().is_some_and(|ur| ur.callees.contains(&e))
+        self.unit.relax.as_ref().is_some_and(|ur| ur.callees.contains_key(&e))
     }
 
     /// Records that the flags of a call whose callee is `callee` are at the end
@@ -1178,20 +1208,73 @@ impl Walk<'_> {
         if !self.relax_in_unit_stream(s) {
             return;
         }
-        if let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) {
-            ur.callees.insert(callee);
-            self.relax_callee_part(s, callee, start, mark);
+        let ast = self.ast;
+        let resolved = (ast.exprs.get(callee).kind() == ExprKind::DeclRefExpr)
+            .then(|| DeclId::try_new(ast.exprs.get(callee).a()).map(|d| ast.strip_shadow(d)))
+            .flatten();
+        // A resolved callee is no candidate that `join_set_entries` sees.
+        if resolved.is_some()
+            && (self.is_s6_excluded()
+                || self.relax.as_ref().is_none_or(|r| !r.config.tables.has_set_tables()))
+        {
+            return;
+        }
+        let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) else { return };
+        let plain = !ast.templates.expr_targs.contains(callee);
+        let what = if plain { Callee::Plain { resolved, start: None } } else { Callee::TemplateId };
+        ur.callees.insert(callee, what);
+        let end = s.as_bytes().len();
+        ur.pending_edits.push(PendingEdit::CallForm { start, end, callee, mark });
+    }
+
+    /// Called where the rows of `e` start. Whether it is a callee that is a plain
+    /// name, for which [`Walk::relax_callee_end`] is called where they end.
+    pub(crate) fn relax_callee_start(&mut self, s: &Stream, e: ExprId) -> bool {
+        if !self.is_relax_callee(e) || !self.relax_in_unit_stream(s) {
+            return false;
+        }
+        match self.unit.relax.as_mut().and_then(|ur| ur.callees.get_mut(&e)) {
+            Some(Callee::Plain { start, .. }) => {
+                *start = Some(s.as_bytes().len());
+                true
+            }
+            _ => false,
         }
     }
 
+    /// [`Walk::relax_callee_start`]
+    pub(crate) fn relax_callee_end(&mut self, s: &Stream, e: ExprId) {
+        let end = s.as_bytes().len();
+        let Some(ur) = &mut self.unit.relax else { return };
+        let Some(Callee::Plain { resolved, start: Some(start) }) = ur.callees.get(&e).copied()
+        else {
+            return;
+        };
+        ur.has_pending_site |= resolved.is_some();
+        let mark = crate::expr_core::FORM_LEFT_OUT;
+        ur.pending_edits.push(if let Some(function) = resolved {
+            PendingEdit::Resolved { start, end, callee: e, function }
+        } else {
+            PendingEdit::CallForm { start, end, callee: e, mark }
+        });
+    }
+
     /// As [`Walk::relax_call`], for a part of the expression `e` itself, if it is
-    /// such a callee.
+    /// such a callee. Of a plain name everything is left out before its name, which
+    /// follows `is_open`, and after its set.
     pub(crate) fn relax_callee_part(&mut self, s: &Stream, e: ExprId, start: usize, mark: u8) {
         if !self.is_relax_callee(e) || !self.relax_in_unit_stream(s) {
             return;
         }
         let end = s.as_bytes().len();
         let Some(ur) = &mut self.unit.relax else { return };
+        let start = match ur.callees.get_mut(&e) {
+            Some(Callee::Plain { start: from, .. }) => match from.take() {
+                Some(from) => from,
+                None => return,
+            },
+            _ => start,
+        };
         ur.pending_edits.push(PendingEdit::CallForm { start, end, callee: e, mark });
     }
 
@@ -1471,8 +1554,8 @@ pub(crate) fn collect_relaxed(
             None
         };
 
-    // The relaxed digest of each assertion, which the list of its class takes.
-    let mut asserted: HashMap<Digest, Digest> = HashMap::new();
+    // The relaxed digests of each assertion, which the list of its class takes.
+    let mut asserted: HashMap<Digest, Asserted> = HashMap::new();
     let lists = |&i: &usize| {
         matches!(written[i].relaxed(), Some(UnitRelaxOut::Pending(p))
             if p.edits.iter().any(|e| matches!(e, PendingEdit::Members { .. })))
@@ -1491,7 +1574,8 @@ pub(crate) fn collect_relaxed(
                 };
                 if let Some(draft) = finalize_pending_unit(w, pending, scope, &asserted) {
                     if written[i].kind == KeyKind::StaticAssert {
-                        asserted.insert(written[i].key, draft.relaxed);
+                        let RelaxedDraft { relaxed, open, .. } = draft;
+                        asserted.insert(written[i].key, Asserted { open, relaxed });
                     }
                     finalized.push((i, draft));
                 }
@@ -1524,6 +1608,7 @@ pub(crate) fn collect_relaxed(
                 key: u.key,
                 digest: u.digest,
                 relaxed: draft.relaxed,
+                open: draft.open,
                 frame: draft.frame,
                 sites: draft.sites,
                 entity: u.code_of(),
@@ -1552,7 +1637,7 @@ fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,
     scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
-    asserted: &HashMap<Digest, Digest>,
+    asserted: &HashMap<Digest, Asserted>,
 ) -> Option<RelaxedDraft> {
     let strict = &pending.strict_stream;
     let mut stream_prime = Vec::with_capacity(strict.len() + pending.edits.len());
@@ -1562,6 +1647,11 @@ fn finalize_pending_unit(
     let mut has_stream_site = false;
     // The flags of a call stand before the set of its callee.
     let callees = callee_sites(w, pending, scope);
+    // The places in `set_sels` of the callees that are a plain name.
+    let mut plain = Vec::new();
+    // Where `stream'` has the relaxed digest of an assertion, with its `open`.
+    let mut opens: Vec<(usize, Digest)> = Vec::new();
+    let is_plain = |e: ExprId, ast: &Ast| !ast.templates.expr_targs.contains(e);
 
     for edit in &pending.edits {
         match edit {
@@ -1613,6 +1703,9 @@ fn finalize_pending_unit(
                         st.sites_sets += 1;
                     }
                     stream_prime.push(1);
+                    if callee.is_some_and(|(callee, _)| is_plain(callee, w.ast)) {
+                        plain.push(set_sels.len());
+                    }
                     sites.push(site);
                     set_sels.push(sel_rows);
                     has_stream_site = true;
@@ -1622,6 +1715,31 @@ fn finalize_pending_unit(
                     }
                     stream_prime.push(0);
                     stream_prime.extend_from_slice(payload_bytes);
+                }
+                cursor = *end;
+            }
+            PendingEdit::Resolved { start, end, callee, function } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                if let Some((site, sel_rows)) = callees.get(callee).cloned() {
+                    if let Some(st) = &mut w.relax {
+                        st.sites_sets += 1;
+                    }
+                    let mut name = Stream::new();
+                    w.write_name(&mut name, *function);
+                    // What stays of a bare callee: the name and the mark of its set.
+                    stream_prime.push(crate::expr_core::FORM_LEFT_OUT);
+                    stream_prime.extend_from_slice(name.as_bytes());
+                    stream_prime.extend_from_slice(&[1, crate::expr_core::FORM_LEFT_OUT]);
+                    plain.push(set_sels.len());
+                    sites.push(site);
+                    set_sels.push(sel_rows);
+                    has_stream_site = true;
+                } else {
+                    stream_prime.extend_from_slice(&strict[*start..*end]);
                 }
                 cursor = *end;
             }
@@ -1658,9 +1776,13 @@ fn finalize_pending_unit(
                     "relaxed splice out of order"
                 );
                 stream_prime.extend_from_slice(&strict[cursor..*start]);
-                if let Some((list, keys)) = member_sites(members, asserted) {
+                if let Some((list, keys, open)) = member_sites(members, asserted) {
                     stream_prime.push(3);
                     stream_prime.extend_from_slice(&list);
+                    // The digests are the end of the list.
+                    let first = stream_prime.len() - open.len() * size_of::<Digest>();
+                    let places = (first..).step_by(size_of::<Digest>());
+                    opens.extend(places.zip(open));
                     sites.extend(keys.into_iter().map(RelaxedSite::member));
                     has_stream_site = true;
                 } else {
@@ -1757,7 +1879,18 @@ fn finalize_pending_unit(
     let sel = encode_sel(&set_sels);
     let frame = frame_with_forms(frame_digest(&stream_prime, &list_prime), &sites);
     let relaxed = relaxed_digest(&stream_prime, &list_prime, &sel);
-    Some(RelaxedDraft { relaxed, frame, sites })
+    let open = if plain.is_empty() && opens.is_empty() {
+        relaxed
+    } else {
+        for at in plain {
+            set_sels[at].clear();
+        }
+        for (at, open) in opens {
+            stream_prime[at..at + size_of::<Digest>()].copy_from_slice(open.as_bytes());
+        }
+        relaxed_digest(&stream_prime, &list_prime, &encode_sel(&set_sels))
+    };
+    Some(RelaxedDraft { relaxed, open, frame, sites })
 }
 
 /// The sites of the callees of `pending` with their selection rows, each with
@@ -1771,27 +1904,52 @@ fn callee_sites(
     let Some((rule_scope, specs_by_entry)) = scope else { return out };
     let mut parts: HashMap<ExprId, Vec<&[u8]>> = HashMap::new();
     for edit in &pending.edits {
-        if let PendingEdit::CallForm { start, end, callee, .. } = edit {
+        if let PendingEdit::CallForm { start, end, callee, .. }
+        | PendingEdit::Resolved { start, end, callee, .. } = edit
+        {
             parts.entry(*callee).or_default().push(&pending.strict_stream[*start..*end]);
         }
     }
     for edit in &pending.edits {
-        if let PendingEdit::Candidate { start, end, decls, join, callee: Some((e, path)) } = edit
-            && let Some((mut site, sel_rows)) = finalize_set_site(
-                w,
-                &pending.strict_stream[*start..*end],
-                decls,
-                join,
-                rule_scope,
-                specs_by_entry,
-            )
-        {
-            let spelling = spelling_digest(parts.get(e).into_iter().flatten().copied());
-            site.call = Some(CallForm { path: *path, spelling });
-            out.insert(*e, (site, sel_rows));
-        }
+        let (e, path, sole, site) = match edit {
+            PendingEdit::Candidate { start, end, decls, join, callee: Some((e, path)) } => {
+                let payload = &pending.strict_stream[*start..*end];
+                let sole = matches!(join, SetJoin::Pattern { entries, .. }
+                    if crate::gpat::selects_the_only_function(w.ast, decls, entries, specs_by_entry));
+                let site = finalize_set_site(w, payload, decls, join, rule_scope, specs_by_entry);
+                (*e, *path, sole, site)
+            }
+            PendingEdit::Resolved { callee, function, .. } => {
+                (*callee, true, true, resolved_site(w, *function).map(|s| (s, Vec::new())))
+            }
+            _ => continue,
+        };
+        let Some((mut site, sel_rows)) = site else { continue };
+        let spelling = spelling_digest(parts.get(&e).into_iter().flatten().copied());
+        let rows = picks_digest(&encode_sel(std::slice::from_ref(&sel_rows)));
+        site.call = Some(CallForm { path, spelling, picks: CallPicks { rows, sole } });
+        out.insert(e, (site, sel_rows));
     }
     out
+}
+
+/// The site of a callee that the front end resolved to `function`: the set that its
+/// bare name finds at the definition. No element has a class by which another set
+/// could pass.
+fn resolved_site(w: &mut Walk<'_>, function: DeclId) -> Option<RelaxedSite> {
+    let mut set = Stream::new();
+    w.write_refs_sorted(&mut set, &[function]);
+    let payload = payload_digest(set.as_bytes());
+    let elems = set_elems(w, &[function], payload, |_, _, _| SCOPED_UNRELATED)?;
+    Some(RelaxedSite { kind: SiteKind::Set, elems, ..RelaxedSite::member(payload) })
+}
+
+/// What the list of a class has of an assertion: [`RelaxedUnit::open`] and
+/// [`RelaxedUnit::relaxed`] of its unit.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Asserted {
+    open: Digest,
+    relaxed: Digest,
 }
 
 /// The member list of a class with its assertions as sites (`spec/digest.md`
@@ -1800,12 +1958,16 @@ fn callee_sites(
 /// An assertion without a relaxed digest stays among the keys, and so do two
 /// of one relaxed digest: which of them is which in the other image cannot be
 /// said. `None` without a site.
+///
+/// The order is by [`Asserted::open`] first, which is one in both images where a
+/// callee has a path in one alone (WP-1038). These are the last part of the answer.
+#[allow(clippy::type_complexity, reason = "the list, and two digests of each site")]
 fn member_sites(
     members: &[Listed],
-    asserted: &HashMap<Digest, Digest>,
-) -> Option<(Vec<u8>, Vec<Digest>)> {
-    // The relaxed digest, the key, how many have it.
-    let mut found: Vec<(Digest, Digest, usize)> = members
+    asserted: &HashMap<Digest, Asserted>,
+) -> Option<(Vec<u8>, Vec<Digest>, Vec<Digest>)> {
+    // The relaxed digests, the key, how many have it.
+    let mut found: Vec<(Asserted, Digest, usize)> = members
         .iter()
         .filter(|m| m.assertions > 0)
         .filter_map(|m| {
@@ -1814,10 +1976,10 @@ fn member_sites(
         })
         .collect();
     found.sort_unstable();
-    let sites: Vec<(Digest, Digest)> = found
+    let sites: Vec<(Asserted, Digest)> = found
         .chunk_by(|a, b| a.0 == b.0)
         .filter_map(|alike| match alike {
-            [(relaxed, key, 1)] => Some((*relaxed, *key)),
+            [(of, key, 1)] => Some((*of, *key)),
             _ => None,
         })
         .collect();
@@ -1832,10 +1994,11 @@ fn member_sites(
         }
     }
     list.count(sites.len());
-    for (relaxed, _) in &sites {
-        list.digest(relaxed);
+    for (of, _) in &sites {
+        list.digest(&of.relaxed);
     }
-    Some((list.into_bytes(), sites.into_iter().map(|(_, key)| key).collect()))
+    let (of, keys): (Vec<_>, Vec<_>) = sites.into_iter().unzip();
+    Some((list.into_bytes(), keys, of.into_iter().map(|of| of.open).collect()))
 }
 
 #[allow(clippy::too_many_lines, reason = "one site: its joined elements, classes and flags")]
@@ -2137,10 +2300,11 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
     fn member_sites_are_the_assertions_with_a_relaxed_digest_of_their_own() {
         let key = |k: u8| Digest([k; 32]);
         let listed = |k: u8, assertions| Listed { key: key(k).0.to_vec(), assertions };
-        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), key(r))).collect();
+        let same = |r: u8| Asserted { open: key(r), relaxed: key(r) };
+        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), same(r))).collect();
         // The keys, and the sites as `(relaxed, key)`.
         let sites = |members: &[Listed], of: &[(u8, u8)]| {
-            member_sites(members, &relaxed(of)).map(|(list, sites)| {
+            member_sites(members, &relaxed(of)).map(|(list, sites, open)| {
                 let mut d = slip_model::wire::Decoder::new(&list);
                 let mut run = || -> Vec<u8> {
                     let n = d.uv().unwrap();
@@ -2148,6 +2312,7 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
                 };
                 let (keys, digests) = (run(), run());
                 assert_eq!(d.remaining(), 0, "nothing after the two lists");
+                assert_eq!(open.iter().map(|k| k.0[0]).collect::<Vec<_>>(), digests);
                 (keys, digests.into_iter().zip(sites.iter().map(|k| k.0[0])).collect::<Vec<_>>())
             })
         };
@@ -2163,5 +2328,11 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
         let three = [listed(2, 1), listed(3, 1), listed(4, 1)];
         let found = sites(&three, &[(2, 9), (3, 9), (4, 5)]);
         assert_eq!(found, Some((vec![2, 3], vec![(5, 4)])));
+        // WP-1038: the order is that of `open`, which both images have.
+        let both =
+            |k: u8, open, relaxed| (key(k), Asserted { open: key(open), relaxed: key(relaxed) });
+        let of = HashMap::from([both(2, 6, 9), both(3, 7, 8)]);
+        let (_, sites, open) = member_sites(&two, &of).unwrap();
+        assert_eq!((sites, open), (vec![key(2), key(3)], vec![key(6), key(7)]));
     }
 }

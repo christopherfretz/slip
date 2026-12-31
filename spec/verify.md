@@ -2739,6 +2739,14 @@ with another spelling or another set, and a form in one image alone. The selecti
 instantiations are in the relaxed digests as for every set site. An instantiation that selects another
 function makes them unequal, wherever it is needed, and the row is not marked.
 
+For a plain name (WP-1038) the image with the path can have no record of the selections. So where a
+callee has a path in one image alone, the pair compares `open` and not `relaxed` (`digest.md` §8.1).
+A class compares `open` too where such a callee is in one of its assertions, which are a pair by
+their `open` then. In any other pair another selection of a plain callee is an unequal relaxed digest. The
+selections are in the form too (`picks`). Their rows have to be equal in
+both images, or `sole` holds in both: each instantiation then calls the only function of the one set.
+Two callees of one form have to have equal rows.
+
 A pair of `V` is never marked. Where only the classes of the elements, or a
 statement site that differs, refuse one, its row is a `derived_changed` like any
 other (counted in `.refused.site`), and its key is **not** in
