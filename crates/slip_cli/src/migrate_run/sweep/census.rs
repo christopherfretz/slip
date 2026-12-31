@@ -231,7 +231,7 @@ impl Census {
                     // A refusal may address the opening keyword rather
                     // than its namespace token. It records the subjects
                     // whose declaration could not be written there.
-                    for &key in &ladder.subjects {
+                    for &key in &*ladder.subjects {
                         reasons.entry((file, key, span.0)).or_insert(reason.name());
                     }
                 }

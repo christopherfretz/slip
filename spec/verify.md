@@ -406,7 +406,14 @@ is a **dependency entity** if
   only one that has it. Linkage specifications and `export` are no
   scopes here. Every other declaration keeps the rule, one that also
   declares no entity (a namespace alias, a using-enum-declaration, a
-  using-declaration of a class) included. A declaration with
+  using-declaration of a class) included. A **declaration of a class that
+  is no definition and no template** (`class X;`) is decided by the braces
+  around it, whoever writes it (WP-1054): if they open namespaces, and each
+  of these openings is in an owned file with its name spelled there, it lies
+  in an owned file. It defines nothing, and the braces alone say of which
+  namespace `X` is a member. What other openings that namespace has does not
+  matter, and another declaration of `X` in a read-only opening is a
+  read-only declaration as before. A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -1020,6 +1027,15 @@ came from, and nothing about the rest:
   block a using-declaration is part of the class or of the function,
   which decide as before (`dependency-macro-using-class-scope`,
   `dependency-macro-using-block-scope`).
+- A read-only list of names that an owned opening reads with a macro of its
+  own (`#define ITEM(C) class C;`, then `#include "list.inc"`, whose lines are
+  `ITEM(Gen)`) declares classes of the owned opening (WP-1054,
+  `list-declares-class-owned-definition`, `list-declares-class-never-defined`):
+  after the move the same list declares them in `acme`. A list that defines the
+  class (`generated-fragment-in-moved-block`), a class that a read-only opening
+  declares or defines too (`list-declares-class-read-only-definition`), a
+  function (`list-declares-function`) and a template
+  (`list-declares-class-template`) stay the dependency's.
 - An owned explicit specialisation of a dependency template, an owned
   definition of a function the dependency declares, a function a
   dependency class befriends: dependency entities. They cannot move, and
@@ -2738,6 +2754,14 @@ and else `gained`. Any other difference of the form refuses the row for good: a 
 with another spelling or another set, and a form in one image alone. The selections of the
 instantiations are in the relaxed digests as for every set site. An instantiation that selects another
 function makes them unequal, wherever it is needed, and the row is not marked.
+
+For a plain name (WP-1038) the image with the path can have no record of the selections. So where a
+callee has a path in one image alone, the pair compares `open` and not `relaxed` (`digest.md` §8.1).
+A class compares `open` too where such a callee is in one of its assertions, which are a pair by
+their `open` then. In any other pair another selection of a plain callee is an unequal relaxed digest. The
+selections are in the form too (`picks`). Their rows have to be equal in
+both images, or `sole` holds in both: each instantiation then calls the only function of the one set.
+Two callees of one form have to have equal rows.
 
 A pair of `V` is never marked. Where only the classes of the elements, or a
 statement site that differs, refuse one, its row is a `derived_changed` like any

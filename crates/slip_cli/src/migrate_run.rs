@@ -3960,6 +3960,14 @@ fn self_hwm() -> u64 {
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_file_atomic_by(path, |file| file.write_all(bytes).map(Ok))
+}
+
+/// The same with what `write` writes. An error of the file itself is the outer one.
+fn write_file_atomic_by(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> std::io::Result<Result<()>>,
+) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -3974,7 +3982,12 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     // test-scratch: one case owner: the CLI test supplies a private output tree.
     tmp_name.push(format!(".slip-tmp.{}", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
-    fs::write(&tmp, bytes).map_err(|e| Failure::Input(format!("{}: {e}", tmp.display())))?;
+    let written = fs::File::create(&tmp).and_then(|file| {
+        let mut file = std::io::BufWriter::new(file);
+        let written = write(&mut file)?;
+        file.flush().map(|()| written)
+    });
+    written.map_err(|e| Failure::Input(format!("{}: {e}", tmp.display())))??;
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(Failure::Input(format!("{}: {e}", path.display())));

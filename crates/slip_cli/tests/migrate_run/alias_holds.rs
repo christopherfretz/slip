@@ -653,14 +653,28 @@ fn limit_an_alias_declared_again_in_another_file_holds_its_unit() {
     ends("again", &Program(main, &files, ""), all(3));
 }
 
-/// A STATED LIMIT, not wanted behaviour. A using-directive through an alias that is declared
-/// in a moved opening gets two edits that overlap. The same before aliases
-/// moved.
+/// A using-directive through an alias that is declared in a moved opening gets two edits, of
+/// `legacy` and of `legacy::L`. The wider one is written (WP-1034 §1).
+#[test]
+fn a_directive_through_an_alias_in_a_moved_opening_is_written_once() {
+    let _back_out = back_out::back_out();
+    let main = "#include \"h.h\"\nnamespace legacy { namespace L = in; }\n\
+                int main() { using namespace legacy::L; return f(); }\n";
+    let program = Program(main, &[("h.h", OWNED)], "");
+    let moved = ("refusal_free", 5);
+    let [judged, ladders] = ends("joined", &program, [moved, moved]);
+    for run in [&judged, &ladders] {
+        assert!(run.patch.contains("+int main() { using namespace acme::L;"), "{}", run.patch);
+    }
+}
+
+/// A STATED LIMIT, not wanted behaviour. After a leading `::` the two edits of such a directive
+/// do not begin at one place. The same before aliases moved.
 #[test]
 fn limit_a_directive_through_an_alias_in_a_moved_opening_publishes_nothing() {
     let _back_out = back_out::back_out();
     let main = "#include \"h.h\"\nnamespace legacy { namespace L = in; }\n\
-                int main() { using namespace legacy::L; return f(); }\n";
+                int main() { using namespace ::legacy::L; return f(); }\n";
     let stopped = ("pass_abandoned", 0);
     let program = Program(main, &[("h.h", OWNED)], "");
     ends("buried", &program, [stopped; 2]);

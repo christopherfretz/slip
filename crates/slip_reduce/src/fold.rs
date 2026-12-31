@@ -51,7 +51,7 @@ pub use body::{Bodies, Body};
 mod plan_gaps;
 pub use plan_gaps::{LeftOut, PlanGap, PlanGapKind, left_out};
 mod physical;
-pub use physical::{DeclarationRoot, Physical, Written};
+pub use physical::{DeclarationRoot, Holder, Physical, Written};
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
@@ -3140,6 +3140,7 @@ fn fold_from_summary(
             for b in 0..n {
                 subtrees[root_of[b]].push(b);
             }
+            let mut holders: BTreeMap<usize, BTreeSet<Holder>> = BTreeMap::new();
             for (r, subtree) in subtrees.iter().enumerate() {
                 if root_of[r] != r || dispositions[r] == BlockDisposition::AllStayers {
                     continue;
@@ -3159,6 +3160,9 @@ fn fold_from_summary(
                                     .is_some_and(|&(lo, _)| lo <= m.lo));
                         if !covered {
                             uncovered = true;
+                            let unkeyed = Default::default();
+                            let holder = Holder { lo: m.lo, key: Some(m.key), unkeyed };
+                            holders.entry(r).or_default().insert(holder);
                             hf_uncovered_stayers += 1;
                             if ordered[b].1.barriers.contains(&MemberBarrier {
                                 lo: m.lo,
@@ -3252,6 +3256,21 @@ fn fold_from_summary(
                         }
                         names
                     };
+                    let mut held = holders.remove(&r).unwrap_or_default();
+                    held.extend(subtree.iter().flat_map(|&b| &ordered[b].1.unkeyed).map(|u| {
+                        Holder { lo: u.lo, key: None, unkeyed: (u.name.clone(), u.cause.clone()) }
+                    }));
+                    if held.is_empty() {
+                        let stay = subtree.iter().flat_map(|&b| &direct_stayers[b]);
+                        held.extend(stay.map(|m| Holder {
+                            lo: m.lo,
+                            key: Some(m.key),
+                            unkeyed: Default::default(),
+                        }));
+                    }
+                    if !held.is_empty() {
+                        table.holders.entry(file.clone()).or_default().insert(open, held);
+                    }
                     table.roots.entry(file.clone()).or_default().push(DeclarationRoot {
                         open,
                         end: acc.close_offset,
