@@ -3583,3 +3583,6 @@ mod unsearched_places;
 mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;
+
+#[path = "migrate_run/wp1054_opening_with_a_list.rs"]
+mod wp1054_opening_with_a_list;

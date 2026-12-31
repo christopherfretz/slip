@@ -200,7 +200,7 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
-    if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
+    if complete && p.keep_unwritten(basis, first_id, (context.table, &plan.stay_why), driver)? {
         let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }

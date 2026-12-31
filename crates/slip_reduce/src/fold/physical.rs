@@ -53,6 +53,21 @@ pub struct Physical {
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
+    /// What keeps the old name of a root opening, by file and opening (WP-1054).
+    pub holders: BTreeMap<Vec<u8>, BTreeMap<u64, BTreeSet<Holder>>>,
+}
+
+/// A declaration that stays in an opening which holds movers. Where the fold refuses
+/// the opening for some of them alone, it is one of these.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Holder {
+    /// Where the text of the opening has it: itself, or the `#include` or the macro
+    /// that writes it.
+    pub lo: u64,
+    /// None for a unit that has no key.
+    pub key: Option<Digest>,
+    /// The name and the cause of a unit without a key, else empty.
+    pub unkeyed: (String, String),
 }
 
 /// One member extent, regardless of observer count or template expansion
@@ -285,6 +300,14 @@ impl Physical {
         residents: impl Iterator<Item = (Digest, KeyKind, String)>,
     ) {
         self.residents.extend(residents.map(|(key, kind, name)| (key, (kind, name))));
+    }
+
+    /// The first written declaration of a unit, by its file and its first byte.
+    pub fn declared(&self, key: &Digest) -> Option<(&[u8], u64)> {
+        self.declarations.iter().find_map(|(file, rows)| {
+            let row = rows.iter().find(|row| row.keys.contains(key))?;
+            Some((file.as_slice(), row.lo))
+        })
     }
 
     pub fn kind(&self, key: &Digest) -> Option<KeyKind> {

@@ -1127,6 +1127,15 @@ fn friend_ties_of(
         };
 
         let mut tie_to = |target| {
+            // `friend T;` for a parameter `T` of the template: it is no member of a
+            // namespace, so it has no side. The line of each specialisation has the
+            // class that `T` is there (WP-1054).
+            if matches!(
+                ast.decls.get(target).kind(),
+                DeclKind::TemplateTypeParm | DeclKind::TemplateTemplateParm
+            ) {
+                return;
+            }
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = holder::unit_or_closure(ast, keys, &mut holders, target);
             // Only a unit with a declaration under `--from` has a side that the class
