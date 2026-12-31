@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-1054. The same with a class that nothing defines.
+relocate legacy => :: acme

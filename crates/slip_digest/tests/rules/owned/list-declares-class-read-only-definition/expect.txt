@@ -1,0 +1,10 @@
+# list.inc and dep.h read-only: a difference. dep.h opens the namespace with an owned macro, which
+# names another namespace now.
+removed use(legacy::Gen &)
+removed legacy
+removed legacy::Gen
+removed legacy::Gen::v
+added use(acme::Gen &)
+added acme
+added acme::Gen
+added acme::Gen::v
