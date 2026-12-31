@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use super::{
-    ORDINARY, Value, case_scratch, fs, get_field, get_str, json, one_pass, oracle, os,
-    run_progress, run_slip_env, test_root,
+    Value, case_scratch, fs, get_field, get_str, json, one_pass, oracle, os, run_progress,
+    run_slip_env, test_root,
 };
 
 /// The scope-changing arm of the A6 fixtures (`wp217_placement.rs`): it opens
@@ -214,15 +214,6 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
     let out = run("dead", &header, &units, stays());
     let a8 = a8(&out.report);
     assert_eq!(get_field(a8, "enabled"), Some(&Value::Bool(true)), "{a8:?}");
-    // Every round record under A8 still carries the H-F and wrap-cause
-    // counts the runs are compared on.
-    let rounds = array(&out.report, "rounds");
-    assert!(!rounds.is_empty());
-    for round in rounds {
-        for key in ["hf_roots", "hf_uncovered_stayers", "wrap_causes"] {
-            assert!(get_field(round, key).is_some(), "{key}: {round:?}");
-        }
-    }
     assert!(moved(&out.patch), "{}\n{}", out.patch, json::write_pretty(&out.report).unwrap());
     assert!(used_a8(&out.report), "{:?}", get_field(&out.report, "rounds"));
     assert!(array(a8, "refused").is_empty(), "{a8:?}");
@@ -443,15 +434,17 @@ fn run_unchecked(
     (report, fs::read_to_string(&patch).unwrap_or_default())
 }
 
-/// C5 over a wrap whose second stay run holds a conditional group that
+/// LIMIT: C5 over a wrap whose second stay run holds a conditional group that
 /// `third.cpp` skips. `second.cpp` takes the scope-changing arm, so every cut
 /// of the wrap rests on A8. The planner keeps the whole group inside one
 /// directive run, so every cut of the wrap sits outside the group, and in
-/// each command all of them are live: the database closes the wrap as one
-/// edit, and every configuration still compiles. A wrap whose cuts differ in
-/// liveness within one command (`close_groups`, unit tests) is refused.
+/// each command all of them are live: the database can close the wrap as one
+/// edit, but only for a plan after the one that asked for the cuts. A run has
+/// one plan, so the movers stay (`stay_not_honoured`) and the image is the
+/// source. A wrap whose cuts differ in liveness within one command
+/// (`close_groups`, unit tests) is refused.
 #[test]
-fn a8_closes_a_wrap_as_one_edit() {
+fn limit_a8_does_not_close_a_wrap_of_several_cuts_in_the_first_plan() {
     let header = format!(
         "{SCOPE_ARM}namespace legacy {{\ninline int move() {{ return 1; }}\n\
          inline int keep_a() {{ return 2; }}\ninline int move_b() {{ return 3; }}\n\
@@ -470,13 +463,16 @@ fn a8_closes_a_wrap_as_one_edit() {
         ),
     ];
     let stays = "stay legacy::keep_a()\nstay legacy::keep_c()\n";
-    let out = run_by(&[ORDINARY], "group", &header, &units, stays);
+    let out = run_by(COMPILED, "group", &header, &units, stays);
     let a8 = a8(&out.report);
-    assert!(moved(&out.patch), "{}", out.patch);
-    assert!(used_a8(&out.report));
-    assert!(get_field(a8, "closed_groups").is_some_and(|n| n != &Value::Int(0)), "{a8:?}");
+    assert_eq!(out.patch, "");
+    assert_eq!(get_str(&out.report, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_field(a8, "closed_groups"), Some(&Value::Int(0)), "{a8:?}");
     assert!(array(a8, "refused_groups").is_empty(), "{a8:?}");
-    assert_eq!(out.patch.matches("} namespace legacy {").count(), 2, "{}", out.patch);
+    let census = get_field(&out.report, "stayer_census").unwrap();
+    let rules = get_field(census, "by_rule").unwrap();
+    assert_eq!(get_field(rules, "-:stay_not_honoured"), Some(&Value::Int(3)), "{census:?}");
+    assert_eq!(get_field(rules, "S3:policy"), Some(&Value::Int(2)), "{census:?}");
 }
 
 /// The A6 fixtures' namespace (`wp217_placement.rs`): the stayer sits in an

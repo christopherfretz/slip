@@ -240,7 +240,8 @@ inline int g() { return 4; }
 int main() { return legacy::stay() + legacy::g() - 7; }\n";
     let policy = "stay legacy::(anonymous namespace)::stay()\n";
     let case = Case::with_policy("wp956-unnamed-stay", policy, &[("m.cpp", main)]);
-    unknown_for("unnamed-stay", &case, "StayInUnnamedNamespace");
+    let why = "StayInUnnamedNamespace: `legacy::(anonymous namespace)::stay()`";
+    unknown_for("unnamed-stay", &case, why, "m.cpp:2");
 }
 
 /// WP-958 §1. A namespace can merge into one that already has members.
@@ -253,16 +254,28 @@ int main() { return acme::there() + legacy::g() - 7; }\n";
     assert_eq!(ended.table("accepted", "equal"), 1);
 }
 
-/// The front end refuses the map of the reader with `error`. The records accept the
+/// The reason of a source whose move the front end refuses with `words`, which name what is
+/// at `places` below `src` (WP-1047).
+fn placed(ended: &Ended, words: &str, places: &[&str]) -> String {
+    placed_in(&format!("{}/", ended.ran.root.join("src").display()), words, places)
+}
+
+/// [`placed`] with `src` before each place. The list has them below the root.
+fn placed_in(src: &str, words: &str, places: &[&str]) -> String {
+    let places: Vec<_> = places.iter().map(|at| format!("{src}{at}")).collect();
+    let at = places.join(" and ");
+    format!("source: the front end refuses the move of the plan: {words}, at {at}")
+}
+
+/// The front end refuses the map of the reader with `error` at `place`. The records accept the
 /// reader, and the compiler has the last word as without the digest.
-fn unknown_for(tag: &str, case: &Case, error: &str) {
+fn unknown_for(tag: &str, case: &Case, error: &str, place: &str) {
     let clang = |_: &Path| clang().path.display().to_string();
     let ended = run_by(tag, case, clang, &FIRST);
     ended.published();
     assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
     assert_eq!(ended.table("accepted", "unknown"), 1, "{}", ended.out);
-    let why = format!("source: the front end refuses the move of the plan: {error}");
-    assert_eq!(ended.reasons(), [why]);
+    assert_eq!(ended.reasons(), [placed(&ended, error, &[place])]);
 }
 
 /// The digest accepts the reader, with `first` and a compiler that fails if it runs.
@@ -723,3 +736,6 @@ mod wp990;
 
 #[path = "outcome_digest/wp1046.rs"]
 mod wp1046;
+
+#[path = "outcome_digest/wp1047.rs"]
+mod wp1047;

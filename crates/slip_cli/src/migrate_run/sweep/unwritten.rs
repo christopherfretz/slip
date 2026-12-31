@@ -165,7 +165,6 @@ impl Projection {
         basis: &Basis<'_>,
         first_id: Digest,
         table: &Physical,
-        driver: &Driver,
     ) -> Result<bool> {
         self.trace.unwritten_off = basis.args.passes > 1;
         let Ok((_, set, _)) = self.edits(basis, Some(first_id))? else { return Ok(false) };
@@ -206,7 +205,7 @@ impl Projection {
             Pins::Add(self.pins.iter().chain(unwritten.keys()).copied().collect())
         };
         let Some(refold) = basis.refold else { return Ok(false) };
-        let (follows, refused) = match refold(&pins, driver) {
+        let (follows, refused) = match refold(&pins) {
             Ok(follows) => (follows, None),
             Err(why) => (Follows::new(), Some(why)),
         };

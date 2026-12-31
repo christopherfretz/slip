@@ -3,8 +3,8 @@
 //!
 //! Diagnostic only: a sub-reason changes nothing that is refused. A claim
 //! refused `spell_rejected` carries its code as a note at its site
-//! ([`SPELL_NOTE`] then the code's [`SpellRejected::name`]), which the run reads
-//! from the edit set (`pins-explain.<round>`, `sites_by_reason`).
+//! ([`SPELL_NOTE`] then the code's [`SpellRejected::name`]), which the edit
+//! set keeps among its reports.
 //!
 //! Every emission names its code: the requalifier's refusal is a [`Why`], and a
 //! `spell_rejected` [`Why`] is built only as [`Why::Spell`], which holds a code.

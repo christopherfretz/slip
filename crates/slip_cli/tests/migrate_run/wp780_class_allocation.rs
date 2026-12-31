@@ -381,7 +381,7 @@ fn a_class_that_is_only_placed_moves_in_a_closed_world() {
             assert!(!text.contains("legacy"), "{tag}: {text}");
         }
         for round in rounds_of(&ran.summary) {
-            assert_eq!(get_u64(round, "stay_not_honoured"), Some(0), "{tag}: {round:?}");
+            assert_eq!(get_u64(round, "stayers"), Some(0), "{tag}: {round:?}");
         }
     });
 }

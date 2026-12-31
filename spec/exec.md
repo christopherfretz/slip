@@ -1092,6 +1092,9 @@ pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub
 pub fn run_with(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64, extra: &JobExtra,
                 worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
                 -> Result<Summary, PoolError>;
+/// The records of §6.1 "Estimate": the newest 8 of `phase`, those that decode, the newest first.
+pub fn peak_records(store: &Store, plan: &Digest, phase: Phase)
+                    -> Result<impl Iterator<Item = Result<RunRecord, StoreError>>, StoreError>;
 pub fn cleanup_on_signal(store: &Store) -> impl FnOnce() + Send + 'static;   // §7.1
 ```
 

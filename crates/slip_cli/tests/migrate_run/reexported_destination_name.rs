@@ -368,7 +368,7 @@ fn compared(summary: &Value) -> Vec<(String, String)> {
 /// `using acme::red;` of an enumerator is lost, and its whole file with it, so
 /// that nothing is published. The image would be right: it compiles and has the
 /// same value. The comparison counts the using-declaration as one key removed and
-/// another one added. The ordinary mode does the same with nothing that stays.
+/// another one added.
 #[test]
 fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
     let _back_out = back_out::back_out();
@@ -404,7 +404,6 @@ fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
             ),
         ],
     };
-    let ordinary = ("ordinary", &["--closed-world", "--placement-assumptions"][..]);
     for std in STANDARDS {
         let (root, summary, published) = judge(&alone, MODES[0], std);
         assert!(!published, "{std}");
@@ -412,15 +411,6 @@ fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
         let kinds: Vec<_> = found.iter().map(|(kind, _)| kind.as_str()).collect();
         assert_eq!(kinds, ["Removed", "Added"], "{std}: {found:?}");
         assert_ne!(found[0].1, found[1].1, "{std}");
-
-        let (_root, summary, published) = judge(&alone, ordinary, std);
-        assert!(!published, "{std}");
-        let first = &get_field(&summary, "rounds").and_then(Value::as_array).unwrap()[0];
-        let rejected = get_field(first, "publication").and_then(|p| get_field(p, "rejected"));
-        let [rejected] = rejected.and_then(Value::as_array).unwrap() else { panic!("{std}") };
-        let findings = get_field(rejected, "findings").unwrap();
-        let count = ["added", "removed"].map(|side| get_u64(findings, side));
-        assert_eq!(count, [Some(1), Some(1)], "{std}: {findings:?}");
 
         for (path, text) in &alone.files {
             let to = root.join("hand").join(path);

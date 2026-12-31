@@ -464,20 +464,7 @@ impl<D: Driver> Search<'_, D> {
         // see *exactly* their input bytes on its own projection? Do not
         // retain the projected images, or judge them here.
         let mut matching = BTreeMap::<UnitId, Readers>::new();
-        for unit in batch {
-            let projected = if batch.len() == 1 {
-                None
-            } else {
-                self.driver.project(control, std::slice::from_ref(unit))?
-            };
-            let solo = if batch.len() == 1 {
-                Some(full)
-            } else {
-                projected
-                    .as_ref()
-                    .filter(|i| self.driver.identity(i).plan == control.id.plan)
-                    .map(|i| self.driver.files(i))
-            };
+        let mut prove = |unit: &Unit, solo: Option<&Files>| {
             let proof = matching.entry(unit.deltas.clone()).or_default();
             for &reader in trial.regressed.union(&trial.improved) {
                 let inputs = &answer.readers[&reader].inputs;
@@ -493,6 +480,15 @@ impl<D: Driver> Search<'_, D> {
                     trial.suspects.entry(reader).or_default().insert(unit.deltas.clone());
                 }
             }
+        };
+        if let [unit] = batch {
+            prove(unit, Some(full));
+        } else {
+            self.driver.project_each(control, batch, &mut |driver, n, image| {
+                let image = image.as_ref();
+                let image = image.filter(|i| driver.identity(i).plan == control.id.plan);
+                prove(&batch[n], image.map(|i| driver.files(i)));
+            })?;
         }
         let mut charged = BTreeMap::<UnitId, Readers>::new();
         for &reader in &trial.regressed {

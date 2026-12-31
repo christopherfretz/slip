@@ -5,8 +5,8 @@
 //! out of the text of a class that stayed, and no file that read that text was
 //! edited.
 //!
-//! Each program runs in the engine, with the site ladders and in ordinary
-//! mode, at C++17, C++20 and C++23. The three modes write the same patch. The
+//! Each program runs in the engine and with the site ladders, at C++17,
+//! C++20 and C++23. The two modes write the same patch. The
 //! program returns 7 before and after it with clang++, g++ 13 and g++.
 
 use std::collections::BTreeSet;
@@ -15,10 +15,9 @@ use super::wp438_judge::run_with_standard;
 use super::wp631_friend::exit;
 use super::*;
 
-const MODES: [(&str, &[&str]); 3] = [
+const MODES: [(&str, &[&str]); 2] = [
     ("engine", &["--closed-world", "--judged-control", "--judge-rounds", "10"]),
     ("ladders", &["--closed-world", "--site-ladders"]),
-    ("ordinary", &["--closed-world"]),
 ];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 

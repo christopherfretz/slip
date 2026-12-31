@@ -142,7 +142,7 @@ pub(super) fn run_to_end(
         command.arg(flag).arg(path);
     }
     back_out::add_to(&mut command);
-    command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS");
+    command.env("SLIP_HARNESS", "1");
     let out = command.output().unwrap();
     let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
     said += &String::from_utf8_lossy(&out.stderr);

@@ -547,7 +547,7 @@ fn next_plan(
 ) -> (bool, Option<BTreeSet<Digest>>) {
     let asked = std::cell::RefCell::new(None);
     let again = with_basis("wp636-next-plan", |basis| {
-        let refold = |pins: &Pins, _: &Driver| {
+        let refold = |pins: &Pins| {
             *asked.borrow_mut() = Some(all(pins));
             Ok(crate::migrate_run::census::Follows::new())
         };
@@ -600,7 +600,7 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
         let m = Measured { unread: BTreeMap::from([(READER, why)]), ..measured(&p, &[], &[]) };
         let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
         let round = with_basis("wp793-unread", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, mut driver) = (Physical::default(), Driver::default());
@@ -628,7 +628,7 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     let m = Measured { unread, ..measured(&p, &[], &[]) };
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp793-pinned", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, mut driver) = (Physical::default(), Driver::default());
@@ -665,7 +665,7 @@ fn stays_for_obligation(
     m.verdict.issues = vec![issues::Issue::new("spelling", source, fields)];
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp897-obligation", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let far = track(Digest([9; 32]), &["/src/far.cpp"]);
         let tracks = [track(READER, &["/src/m.cpp", "/src/h.h", "/src/o.h"]), far];
         assert_eq!(basis.args.judge_rounds, 2);
@@ -768,7 +768,7 @@ fn stays_after(refusals: &[&[&str]]) -> Vec<Digest> {
         let movers = movers.filter(|unit| !p.pins.contains(unit)).collect();
         let before = p.pins.clone();
         let round = with_basis("wp863-stays", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, mut driver) = (Physical::default(), Driver::default());
@@ -820,7 +820,7 @@ fn stays_in(
     let m = Measured { around, unread, ..measured(p, failed, &[]) };
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp884-refuted-name", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let movers = BTreeSet::from([UNIT, OWN, NEAR]);
@@ -1185,7 +1185,7 @@ fn wp820_the_origin_leaves_out_the_readers_that_a_step_does_not_answer() {
         judgment.readers =
             readers.iter().map(|(id, ..)| (id.0, protocol::Reader::default())).collect();
         let round = with_basis("wp820-origin", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
             let tracks: Vec<_> = readers.iter().map(|(id, main, _)| track(*id, &[main])).collect();
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, mut driver) = (Physical::default(), Driver::default());
@@ -1233,7 +1233,7 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
     let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
     let asked = std::cell::RefCell::new(vec![]);
     let round = with_basis("wp636-refused-plan", |basis| {
-        let refold = |pins: &Pins, _: &Driver| {
+        let refold = |pins: &Pins| {
             asked.borrow_mut().push(all(pins));
             Err(words.to_owned())
         };
@@ -1612,7 +1612,7 @@ fn written_after(
     m.verdict.emitted.insert(READER, refusal);
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     with_basis("wp919-written", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, mut driver) = (Physical::default(), Driver::default());

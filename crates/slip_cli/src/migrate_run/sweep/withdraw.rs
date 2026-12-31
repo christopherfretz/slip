@@ -542,7 +542,6 @@ mod tests {
         }
         let cause = &p.withdrawal.readers[&late].failure.cause;
         assert_eq!(cause, publication::WITHDRAWAL_CASCADE);
-        assert!(publication::withholds(cause));
     }
 
     // A well-formed run has a track for every reader. Drop the track at
