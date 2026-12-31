@@ -272,7 +272,9 @@ fn wp1034_a_qualifier_gives_way_to_the_whole_name() {
         if swap {
             offers.reverse();
         }
-        offers.into_iter().for_each(|offer| p.add(offer));
+        for offer in offers {
+            p.add(offer);
+        }
         p.add(offer(&site(6, 8), 0, b"c", 3));
         if unit {
             p.tie([&site(1, 4), &site(20, 21)]);

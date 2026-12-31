@@ -1119,23 +1119,7 @@ fn pieces_of(
         return Err(R::QualifierCountMismatch.into());
     }
     if ask.head {
-        if ask.tier == Tier::File {
-            return file_head_pieces(
-                ask,
-                &components[..components.len() - 1],
-                global,
-                form,
-                (side, view),
-            );
-        }
-        // A head's replacement is always led by `::`, and Kiln has no
-        // exact-site declarator proof for a head site.
-        if !global && function_or_variable_declarator(ast, ask.terminal) {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
-        }
-        let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
-        return head_pieces(ask, &components[..components.len() - 1], global, form, side, view)
-            .map(|spelling| BuiltSpelling::certified(spelling, rung));
+        return head_spelling(ask, &components[..components.len() - 1], global, form, (side, view));
     }
     let definition =
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
@@ -2168,6 +2152,27 @@ fn head_pieces(
     }
     let path = image.into_iter().map(|c| c.text).collect();
     Ok(Spelled::Replace(head_replacement(true, path, space)))
+}
+
+/// The spelling of a head site, whose qualifier is `qualifiers`.
+fn head_spelling(
+    ask: &Ask<'_>,
+    qualifiers: &[WrittenRefId],
+    global: bool,
+    form: Form,
+    (side, view): (Side, DeclId),
+) -> Result<BuiltSpelling, Why> {
+    if ask.tier == Tier::File {
+        return file_head_pieces(ask, qualifiers, global, form, (side, view));
+    }
+    // This head's replacement is always led by `::`, and Kiln has no
+    // exact-site declarator proof for a head site.
+    if !global && function_or_variable_declarator(ask.unit.ast(), ask.terminal) {
+        return Err(Reason::DeclaratorPlacementUnknown.into());
+    }
+    let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
+    head_pieces(ask, qualifiers, global, form, side, view)
+        .map(|spelling| BuiltSpelling::certified(spelling, rung))
 }
 
 /// WP-1034: the pieces of a head in file text, the path that the whole name
