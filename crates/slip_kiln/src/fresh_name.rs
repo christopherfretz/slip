@@ -29,9 +29,11 @@
 //! source. One that acts on the unit without an entry of the tables (a
 //! macro's name, a directive, a label, a symbol name) fails the condition
 //! [`FreshName::records`], and so does every token whose way the records do
-//! not tell. Two words with the
+//! not tell. Three words with the
 //! letters are no use of the name at all: the header name of an inclusion,
-//! which is a file's, and a parameter of a macro.
+//! which is a file's, a parameter of a macro, and the operand of a feature test
+//! (`__has_attribute(A)`), which is an attribute's, a builtin's or the like
+//! (`spec/landed/verify/WP-1079.md`).
 
 use std::collections::BTreeSet;
 
@@ -45,7 +47,7 @@ use kiln_lex::{LexMode, Lexer, Std, Symbol, TokKind};
 use kiln_parse::ParseOptions;
 use kiln_parse::fixed_names::{NameClass, classify};
 use kiln_pp::{Builtin, ExpIx, Fate, PpRecord};
-use kiln_source::{FileId, Loc, Span};
+use kiln_source::{FileId, Loc, SourceManager, Span};
 use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
 
 use crate::Unit;
@@ -73,6 +75,7 @@ type Literal = (u32, bool);
 const UNTOLD: &str = "the preprocessing record does not say what became of the name";
 const PASTED: &str = "a macro pastes the name to another token";
 const DIRECTIVE: &str = "a directive names it";
+const TESTED: &str = "a feature test asks for a token of the rename";
 
 /// The extents of directives that a name's letters are looked up in.
 struct Directives {
@@ -183,6 +186,7 @@ pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
             dropped_argument: 0,
             stringized: 0,
             pasted: 0,
+            feature_test: 0,
         },
     };
     f.unit_as_a_whole();
@@ -494,12 +498,19 @@ impl Facts<'_, '_> {
         } else if fates.iter().all(|(_, f)| matches!(f, Fate::Dropped { .. })) {
             self.out.dropped_argument += 1;
         }
-        let (mut stringized, mut pasted) = (false, false);
+        let (mut stringized, mut pasted, mut tested) = (false, false, false);
         for (of, fate) in fates {
             if is_header_name(pp, &directives.headers, self.read_at(pp, at, of), fate) {
                 continue;
             }
             let why = match fate {
+                _ if is_feature_operand(self.unit.sm(), pp, fate) => {
+                    if !written {
+                        tested = true;
+                        continue;
+                    }
+                    TESTED
+                }
                 Fate::Delivered { at: got } => {
                     self.deliver(got, at, new, written);
                     continue;
@@ -530,6 +541,7 @@ impl Facts<'_, '_> {
         }
         self.out.stringized += u64::from(stringized);
         self.out.pasted += u64::from(pasted);
+        self.out.feature_test += u64::from(tested);
     }
 
     /// Why the token made at `made` of an A or B, or one made of it by further
@@ -767,6 +779,72 @@ fn is_header_name(pp: &PpRecord, headers: &[Span], at: Loc, fate: Fate) -> bool 
                 && pp.query(exp).is_some_and(|q| within(&[q.name], at))
         }
         _ => false,
+    }
+}
+
+/// Whether the preprocessor read the token as the operand of a feature test.
+/// The record says which builtin consumed a token of the test's own text or of
+/// an argument of the macro that has the test. Of a token that an expansion
+/// put into a directive it names the expansion: it is the operand when that
+/// one, or one around it, was invoked between the test's name and its `)`.
+fn is_feature_operand(sm: &SourceManager, pp: &PpRecord, fate: Fate) -> bool {
+    let tests = |e: ExpIx| pp.def(pp.exp(e).def).def.builtin().is_some_and(is_feature_test);
+    match fate {
+        Fate::Invoked { exp } => tests(exp),
+        Fate::Directive { exp: Some(exp) } => std::iter::successors(Some(exp), |&e| pp.parent(e))
+            .any(|e| {
+                let at = pp.exp(e).name;
+                pp.queries().any(|q| {
+                    let test = pp.exp(q.exp);
+                    tests(q.exp)
+                        && sm.same_entry_distance(test.name, at).is_some()
+                        && sm.same_entry_distance(at, test.end).is_some()
+                })
+            }),
+        _ => false,
+    }
+}
+
+/// Whether `asked` is a feature test: its operand is the name of an attribute,
+/// a builtin, a feature, a warning, a part of the target or a module, or a word
+/// that is asked whether it is a keyword. The front end answers each from its
+/// own tables and looks the word up neither as an entity nor as a macro. Of the
+/// others, those with a header name are [`is_header_name`]'s, `_Pragma` is a
+/// directive, and the rest have no operand. No `_`, so that a new one is
+/// decided here.
+fn is_feature_test(asked: Builtin) -> bool {
+    match asked {
+        Builtin::HasFeature
+        | Builtin::HasExtension
+        | Builtin::HasBuiltin
+        | Builtin::HasConstexprBuiltin
+        | Builtin::HasAttribute
+        | Builtin::HasCppAttribute
+        | Builtin::HasCAttribute
+        | Builtin::HasDeclspecAttribute
+        | Builtin::HasWarning
+        | Builtin::IsIdentifier
+        | Builtin::IsTargetArch
+        | Builtin::IsTargetVendor
+        | Builtin::IsTargetOs
+        | Builtin::IsTargetEnvironment
+        | Builtin::IsTargetVariantOs
+        | Builtin::IsTargetVariantEnvironment
+        | Builtin::BuildingModule => true,
+        Builtin::HasInclude
+        | Builtin::HasIncludeNext
+        | Builtin::HasEmbed
+        | Builtin::Pragma
+        | Builtin::Line
+        | Builtin::File
+        | Builtin::Date
+        | Builtin::Time
+        | Builtin::Counter
+        | Builtin::IncludeLevel
+        | Builtin::BaseFile
+        | Builtin::FileName
+        | Builtin::Timestamp
+        | Builtin::FltEvalMethod => false,
     }
 }
 

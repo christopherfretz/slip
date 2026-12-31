@@ -5,6 +5,7 @@
 //! members row has it, and the whole run ended as `fold_error`.
 use std::fs;
 
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_fixture, run_that_stops};
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
@@ -448,6 +449,7 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
 /// lists the unit (WP-1028).
 #[test]
 fn wp791_limit_a_friend_template_through_a_using_declaration_ends_the_run() {
+    let _judge = by_digest();
     let p = Program {
         name: "template-using",
         before: "using acme::Trailing;",
