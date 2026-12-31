@@ -1,0 +1,241 @@
+From dc4723ed7fd313161480f7ceb2ca933b2c5727c9 Mon Sep 17 00:00:00 2001
+From: slip-implementer-300
+ <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 12:55:28 -0500
+Subject: [PATCH] slip rename: clang::isASCII is called isASCII_clang
+
+---
+ src/clang/include/clang/AST/Expr.h            |  4 +--
+ src/clang/include/clang/Basic/CharInfo.h      |  8 +++---
+ src/clang/lib/AST/APValue.cpp                 |  2 +-
+ src/clang/lib/Lex/Lexer.cpp                   | 26 +++++++++----------
+ src/clang/lib/Tooling/Transformer/Parsing.cpp |  4 +--
+ src/clang/unittests/Basic/CharInfoTest.cpp    | 16 ++++++------
+ 6 files changed, 30 insertions(+), 30 deletions(-)
+
+diff --git a/src/clang/include/clang/AST/Expr.h b/src/clang/include/clang/AST/Expr.h
+index 5b813bfc..66805cd9 100644
+--- a/src/clang/include/clang/AST/Expr.h
++++ b/src/clang/include/clang/AST/Expr.h
+@@ -1909,14 +1909,14 @@ public:
+ 
+   bool containsNonAscii() const {
+     for (auto c : getString())
+-      if (!isASCII(c))
++      if (!isASCII_clang(c))
+         return true;
+     return false;
+   }
+ 
+   bool containsNonAsciiOrNull() const {
+     for (auto c : getString())
+-      if (!isASCII(c) || !c)
++      if (!isASCII_clang(c) || !c)
+         return true;
+     return false;
+   }
+diff --git a/src/clang/include/clang/Basic/CharInfo.h b/src/clang/include/clang/Basic/CharInfo.h
+index 87626eeb..f225bc92 100644
+--- a/src/clang/include/clang/Basic/CharInfo.h
++++ b/src/clang/include/clang/Basic/CharInfo.h
+@@ -38,15 +38,15 @@ namespace charinfo {
+ } // end namespace charinfo
+ 
+ /// Returns true if a byte is an ASCII character.
+-LLVM_READNONE inline bool isASCII(char c) {
++LLVM_READNONE inline bool isASCII_clang(char c) {
+   return static_cast<unsigned char>(c) <= 127;
+ }
+ 
+-LLVM_READNONE inline bool isASCII(unsigned char c) { return c <= 127; }
++LLVM_READNONE inline bool isASCII_clang(unsigned char c) { return c <= 127; }
+ 
+ /// Returns true if a codepoint is an ASCII character.
+-LLVM_READNONE inline bool isASCII(uint32_t c) { return c <= 127; }
+-LLVM_READNONE inline bool isASCII(int64_t c) { return 0 <= c && c <= 127; }
++LLVM_READNONE inline bool isASCII_clang(uint32_t c) { return c <= 127; }
++LLVM_READNONE inline bool isASCII_clang(int64_t c) { return 0 <= c && c <= 127; }
+ 
+ /// Returns true if this is a valid first character of a C identifier,
+ /// which is [a-zA-Z_].
+diff --git a/src/clang/lib/AST/APValue.cpp b/src/clang/lib/AST/APValue.cpp
+index d8e33ff4..318825ee 100644
+--- a/src/clang/lib/AST/APValue.cpp
++++ b/src/clang/lib/AST/APValue.cpp
+@@ -660,7 +660,7 @@ static bool TryPrintAsStringLiteral(raw_ostream &Out,
+     if (!Val.isInt())
+       return false;
+     int64_t Char64 = Val.getInt().getExtValue();
+-    if (!isASCII(Char64))
++    if (!isASCII_clang(Char64))
+       return false; // Bye bye, see you in integers.
+     auto Ch = static_cast<unsigned char>(Char64);
+     // The diagnostic message is 'quoted'
+diff --git a/src/clang/lib/Lex/Lexer.cpp b/src/clang/lib/Lex/Lexer.cpp
+index ef1e1f4b..1de0dac7 100644
+--- a/src/clang/lib/Lex/Lexer.cpp
++++ b/src/clang/lib/Lex/Lexer.cpp
+@@ -1739,7 +1739,7 @@ static void maybeDiagnoseUTF8Homoglyph(DiagnosticsEngine &Diags, uint32_t C,
+ static void diagnoseInvalidUnicodeCodepointInIdentifier(
+     DiagnosticsEngine &Diags, const LangOptions &LangOpts, uint32_t CodePoint,
+     CharSourceRange Range, bool IsFirst) {
+-  if (isASCII(CodePoint))
++  if (isASCII_clang(CodePoint))
+     return;
+ 
+   bool IsExtension;
+@@ -1772,7 +1772,7 @@ bool Lexer::tryConsumeIdentifierUCN(const char *&CurPtr, unsigned Size,
+   }
+   bool IsExtension = false;
+   if (!isAllowedIDChar(CodePoint, LangOpts, IsExtension)) {
+-    if (isASCII(CodePoint) || isUnicodeWhitespace(CodePoint))
++    if (isASCII_clang(CodePoint) || isUnicodeWhitespace(CodePoint))
+       return false;
+     if (!isLexingRawMode() && !ParsingPreprocessorDirective &&
+         !PP->isPreprocessedOutput())
+@@ -1824,7 +1824,7 @@ bool Lexer::tryConsumeIdentifierUTF8Char(const char *&CurPtr, Token &Result) {
+   bool IsExtension = false;
+   if (!isAllowedIDChar(static_cast<uint32_t>(CodePoint), LangOpts,
+                        IsExtension)) {
+-    if (isASCII(CodePoint) || isUnicodeWhitespace(CodePoint))
++    if (isASCII_clang(CodePoint) || isUnicodeWhitespace(CodePoint))
+       return false;
+ 
+     if (!isLexingRawMode() && !ParsingPreprocessorDirective &&
+@@ -1876,7 +1876,7 @@ bool Lexer::LexUnicodeIdentifierStart(Token &Result, uint32_t C,
+   }
+ 
+   if (!isLexingRawMode() && !ParsingPreprocessorDirective &&
+-      !PP->isPreprocessedOutput() && !isASCII(*BufferPtr) &&
++      !PP->isPreprocessedOutput() && !isASCII_clang(*BufferPtr) &&
+       !isUnicodeWhitespace(C)) {
+     // Non-ASCII characters tend to creep into source code unintentionally.
+     // Instead of letting the parser complain about the unknown token,
+@@ -1958,7 +1958,7 @@ bool Lexer::LexIdentifierContinue(Token &Result, const char *CurPtr) {
+     }
+     if (C == '\\' && tryConsumeIdentifierUCN(CurPtr, Size, Result))
+       continue;
+-    if (!isASCII(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result))
++    if (!isASCII_clang(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result))
+       continue;
+     // Neither an expected Unicode codepoint nor a UCN.
+     break;
+@@ -2084,7 +2084,7 @@ bool Lexer::LexNumericConstant(Token &Result, const char *CurPtr) {
+   // If we have a UCN or UTF-8 character (perhaps in a ud-suffix), continue.
+   if (C == '\\' && tryConsumeIdentifierUCN(CurPtr, Size, Result))
+     return LexNumericConstant(Result, CurPtr);
+-  if (!isASCII(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result))
++  if (!isASCII_clang(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result))
+     return LexNumericConstant(Result, CurPtr);
+ 
+   // Update the location of token as well as BufferPtr.
+@@ -2108,7 +2108,7 @@ const char *Lexer::LexUDSuffix(Token &Result, const char *CurPtr,
+   if (!isAsciiIdentifierStart(C)) {
+     if (C == '\\' && tryConsumeIdentifierUCN(CurPtr, Size, Result))
+       Consumed = true;
+-    else if (!isASCII(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result))
++    else if (!isASCII_clang(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result))
+       Consumed = true;
+     else
+       return CurPtr;
+@@ -2178,7 +2178,7 @@ const char *Lexer::LexUDSuffix(Token &Result, const char *CurPtr,
+     if (isAsciiIdentifierContinue(C)) {
+       CurPtr = ConsumeChar(CurPtr, Size, Result);
+     } else if (C == '\\' && tryConsumeIdentifierUCN(CurPtr, Size, Result)) {
+-    } else if (!isASCII(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result)) {
++    } else if (!isASCII_clang(C) && tryConsumeIdentifierUTF8Char(CurPtr, Result)) {
+     } else
+       break;
+   }
+@@ -2590,13 +2590,13 @@ bool Lexer::SkipLineComment(Token &Result, const char *CurPtr,
+   while (true) {
+     C = *CurPtr;
+     // Skip over characters in the fast loop.
+-    while (isASCII(C) && C != 0 &&   // Potentially EOF.
++    while (isASCII_clang(C) && C != 0 &&   // Potentially EOF.
+            C != '\n' && C != '\r') { // Newline or DOS-style newline.
+       C = *++CurPtr;
+       UnicodeDecodingAlreadyDiagnosed = false;
+     }
+ 
+-    if (!isASCII(C)) {
++    if (!isASCII_clang(C)) {
+       unsigned Length = llvm::getUTF8SequenceSize(
+           (const llvm::UTF8 *)CurPtr, (const llvm::UTF8 *)BufferEnd);
+       if (Length == 0) {
+@@ -2891,7 +2891,7 @@ bool Lexer::SkipBlockComment(Token &Result, const char *CurPtr,
+         !(PP && PP->getCodeCompletionFileLoc() == FileLoc)) {
+       // While not aligned to a 16-byte boundary.
+       while (C != '/' && (intptr_t)CurPtr % 16 != 0) {
+-        if (!isASCII(C))
++        if (!isASCII_clang(C))
+           goto MultiByteUTF8;
+         C = *CurPtr++;
+       }
+@@ -2960,7 +2960,7 @@ bool Lexer::SkipBlockComment(Token &Result, const char *CurPtr,
+     // if the corresponding warning is enabled, emitting a diagnostic only once
+     // per sequence that cannot be decoded.
+     while (C != '/' && C != '\0') {
+-      if (isASCII(C)) {
++      if (isASCII_clang(C)) {
+         UnicodeDecodingAlreadyDiagnosed = false;
+         C = *CurPtr++;
+         continue;
+@@ -4427,7 +4427,7 @@ LexStart:
+     break;
+ 
+   default: {
+-    if (isASCII(Char)) {
++    if (isASCII_clang(Char)) {
+       Kind = tok::unknown;
+       break;
+     }
+diff --git a/src/clang/lib/Tooling/Transformer/Parsing.cpp b/src/clang/lib/Tooling/Transformer/Parsing.cpp
+index 53a78e8d..40bbe521 100644
+--- a/src/clang/lib/Tooling/Transformer/Parsing.cpp
++++ b/src/clang/lib/Tooling/Transformer/Parsing.cpp
+@@ -147,7 +147,7 @@ static ParseState advance(ParseState S, size_t N) {
+ }
+ 
+ static StringRef consumeWhitespace(StringRef S) {
+-  return S.drop_while([](char c) { return isASCII(c) && isWhitespace(c); });
++  return S.drop_while([](char c) { return isASCII_clang(c) && isWhitespace(c); });
+ }
+ 
+ // Parses a single expected character \c c from \c State, skipping preceding
+@@ -164,7 +164,7 @@ static ExpectedProgress<std::nullopt_t> parseChar(char c, ParseState State) {
+ static ExpectedProgress<std::string> parseId(ParseState State) {
+   State.Input = consumeWhitespace(State.Input);
+   auto Id = State.Input.take_while(
+-      [](char c) { return isASCII(c) && isAsciiIdentifierContinue(c); });
++      [](char c) { return isASCII_clang(c) && isAsciiIdentifierContinue(c); });
+   if (Id.empty())
+     return makeParseError(State, "failed to parse name");
+   return makeParseProgress(advance(State, Id.size()), Id.str());
+diff --git a/src/clang/unittests/Basic/CharInfoTest.cpp b/src/clang/unittests/Basic/CharInfoTest.cpp
+index 491c9afc..e26e7f3e 100644
+--- a/src/clang/unittests/Basic/CharInfoTest.cpp
++++ b/src/clang/unittests/Basic/CharInfoTest.cpp
+@@ -40,14 +40,14 @@ TEST(CharInfoTest, validateInfoTable) {
+ 
+ // Check various predicates.
+ TEST(CharInfoTest, isASCII) {
+-  EXPECT_TRUE(isASCII('\0'));
+-  EXPECT_TRUE(isASCII('\n'));
+-  EXPECT_TRUE(isASCII(' '));
+-  EXPECT_TRUE(isASCII('a'));
+-  EXPECT_TRUE(isASCII('\x7f'));
+-  EXPECT_FALSE(isASCII('\x80'));
+-  EXPECT_FALSE(isASCII('\xc2'));
+-  EXPECT_FALSE(isASCII('\xff'));
++  EXPECT_TRUE(isASCII_clang('\0'));
++  EXPECT_TRUE(isASCII_clang('\n'));
++  EXPECT_TRUE(isASCII_clang(' '));
++  EXPECT_TRUE(isASCII_clang('a'));
++  EXPECT_TRUE(isASCII_clang('\x7f'));
++  EXPECT_FALSE(isASCII_clang('\x80'));
++  EXPECT_FALSE(isASCII_clang('\xc2'));
++  EXPECT_FALSE(isASCII_clang('\xff'));
+ }
+ 
+ TEST(CharInfoTest, isAsciiIdentifierStart) {
