@@ -136,6 +136,9 @@ pub struct FoldContext<'a> {
     pub local_entities: &'a BTreeMap<(Digest, Vec<u8>), EntityInfo>,
     pub residents: &'a BTreeMap<Digest, ExistingEntry>,
     pub local_residents: &'a BTreeMap<(Digest, Vec<u8>), ExistingEntry>,
+    /// The fold only proposes ([`FoldOptions::physical_only`]): the image is parsed again
+    /// and judged, so a rule need not hold back what a resident might change (WP-1088).
+    pub proposes: bool,
 }
 
 /// Extension trait through which later packages (S4 ADL, S5 collision, …) add
@@ -2288,6 +2291,7 @@ fn fold_from_summary(
                 local_entities: &local_entities,
                 residents: &residents,
                 local_residents: &local_residents,
+                proposes: options.physical_only,
             };
             for (i, rule) in options.rules.iter_mut().enumerate() {
                 let extra = rule
@@ -2514,6 +2518,7 @@ fn fold_from_summary(
         local_entities: &local_entities,
         residents: &residents,
         local_residents: &local_residents,
+        proposes: options.physical_only,
     };
 
     let mut unkeyed_blocks: u64 = 0;

@@ -58,9 +58,12 @@
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
-//!   on the nominated namespace, or the destination already holds entities (a
-//!   resident could be found through the image directive: a reach limit, `SF-1` of
-//!   the WP-245 review).
+//!   on the nominated namespace.
+//! - Entities already in the destination (residents) could be found through the image
+//!   directive. A fold that only proposes (`FoldContext::proposes`, every
+//!   `slip migrate run`) decides by the rules above all the same: the image is parsed
+//!   again, and the digest judges what a resident changes (WP-1088). A fold that nothing
+//!   judges keeps every directive then (`SF-1` of the WP-245 review).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -208,7 +211,8 @@ impl U1Directives {
 pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
 /// The decision for one directive from its observers' records under `stays`
-/// (module docs). `residents`: the destination already holds entities.
+/// (module docs). `residents`: the destination already holds entities, and nothing
+/// judges the image.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
@@ -424,7 +428,9 @@ impl FoldRule for U1Directives {
     #[allow(clippy::too_many_lines, reason = "U1 reads the converged fold and emits its decisions")]
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
-        let residents = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
+        // Where the image is judged, a resident that a lookup finds is the judge's to see.
+        let residents =
+            !ctx.proposes && !(ctx.residents.is_empty() && ctx.local_residents.is_empty());
         let sides = self.sides.get_or_insert_with(|| Sides::new(ctx));
         let stays = |k: &Digest| sides.stays(ctx, k);
         let movers_below = |ns: &[Vec<u8>], cap: usize| sides.movers_below(ns, cap);
@@ -643,6 +649,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            proposes: false,
         };
         let row = DirectivesFact {
             entries: vec![DirectiveEntry {
@@ -943,6 +950,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            proposes: false,
         };
         let decide_with = |witnesses: DirectiveWitnessRecord| {
             let row = DirectivesFact {
