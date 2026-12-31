@@ -458,10 +458,11 @@ section says.
   the tokens that can be had without waiting, at most `-j` of them, and
   uses one thread for each, at least one. They go back when that work ends.
   `migrate run` reads and reduces the shards of a round and of its judge on at
-  most 8, and there it takes tokens until none has come for 150 ms.
+  most 8, and there it takes tokens until none has come for at least 150 ms.
   No result depends on the number of threads. A measuring aid, not an option: when
   `SLIP_REDUCE_THREADS` names a directory, `migrate run` appends the number of
-  threads of each reduce to a file there; what cannot be written is dropped.
+  threads of each reduce to a file there, and that of each step that reads a
+  round's shards to a second one; what cannot be written is dropped.
 - **Release** is by `Drop`, on every path: normal completion, error, panic,
   a job killed by a cap or a timeout.
 - **No jobserver announced** (no `MAKEFLAGS`, or none of the words above):
@@ -2274,7 +2275,8 @@ to standard output, exiting with status 0.
   exits included; the jobs at once; `SIGKILL`, `SIGTERM` and `SIGINT` while
   slots are held; a server that ends during a run; an unusable jobserver,
   plain and strict; other character devices; the controlling terminal, and
-  the `SIGTTIN` of a background process group; the reduce threads and the
+  the `SIGTTIN` of a background process group; the threads of `migrate run`
+  that read shards, beside 0, 2 and 12 slots; the reduce threads and the
   jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with that
   and with `-j 1`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
