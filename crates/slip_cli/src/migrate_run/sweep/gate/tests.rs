@@ -254,6 +254,7 @@ fn wp1072_the_readers_with_a_verdict_are_attributed_as_without_the_lost_one() {
         let both = judge(&[HEARD, LOST], Some(failed), true);
         assert_eq!(blamed(&both), blamed(&alone), "place {failed}");
         assert!(both.judged.blame.failures.contains_key(&at(failed)));
+        assert_eq!(both.judged.blame.around.keys().collect::<Vec<_>>(), [&ENTITY]);
         assert_eq!(both.judged.bindings.keys().collect::<Vec<_>>(), [&at(failed)]);
         assert_eq!(both.slots[&at(failed)], SiteAnswer::Refuted);
         assert_eq!(both.judged.verdict.rejected.keys().collect::<Vec<_>>(), [&HEARD]);
