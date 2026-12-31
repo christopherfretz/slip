@@ -718,18 +718,14 @@ fn wp945_a_run_that_fails_early_leaves_no_list() {
     let files = [("dep/neu.h", TAKEN), ("t.h", T_H)];
     let rounds = root.join("rounds");
     let names = ["conflicts.json", "conflicts.txt"];
-    for judged in [true, false] {
-        listed(&root, main, &files, "", &[]);
-        assert!(names.iter().all(|name| rounds.join(name).exists()));
-        let mut options =
-            vec!["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
-        options.extend(ONE_PASS.iter().filter(|_| judged));
-        let parse = (&options[..], "c++17");
-        let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
-        assert_ne!(code, 0, "{out}");
-        assert!(names.iter().all(|name| !rounds.join(name).exists()), "{judged}: {out}");
-        fs::remove_dir_all(root.join("store")).unwrap();
-    }
+    listed(&root, main, &files, "", &[]);
+    assert!(names.iter().all(|name| rounds.join(name).exists()));
+    let options = ["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
+    let options = [&options[..], ONE_PASS].concat();
+    let parse = (&options[..], "c++17");
+    let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
+    assert_ne!(code, 0, "{out}");
+    assert!(names.iter().all(|name| !rounds.join(name).exists()), "{out}");
 }
 
 /// The call of `g` finds another function because the type of its argument

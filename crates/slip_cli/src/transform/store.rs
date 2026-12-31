@@ -2,7 +2,7 @@
 //! (`spec/edits.md` §5.7, §7.4, §10.4), and the round a stage command
 //! works on: its request and the observers its map phase selected.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -12,7 +12,6 @@ use std::sync::{Mutex, PoisonError};
 use slip_exec::store::{Store, StoreError};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard};
-use slip_reduce::ClaimAlternative;
 
 use super::{CommandError, read_request, store_error};
 
@@ -26,8 +25,6 @@ pub struct StoreShards<'a> {
     round: u64,
     observers: Vec<Digest>,
     files: Vec<String>,
-    alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
-    judge_preview: bool,
     ladders: Option<&'a slip_reduce::ladder::Ladders>,
     /// Observers read as unparsed whatever their shard holds (WP-250: a
     /// reader the publication gate froze).
@@ -60,8 +57,6 @@ impl<'a> StoreShards<'a> {
             round,
             observers,
             files,
-            alternatives: None,
-            judge_preview: false,
             ladders: None,
             withheld: None,
             line: 0,
@@ -76,20 +71,13 @@ impl<'a> StoreShards<'a> {
     }
 
     /// Read the shards of `withheld` observers as unparsed.
-    pub(crate) fn withholding(mut self, withheld: Option<&'a BTreeSet<Digest>>) -> Self {
-        self.withheld = withheld;
+    pub(crate) fn withholding(mut self, withheld: &'a BTreeSet<Digest>) -> Self {
+        self.withheld = Some(withheld);
         self
     }
 
-    pub(crate) fn with_alternatives(
-        mut self,
-        alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
-        judge_preview: bool,
-        ladders: Option<&'a slip_reduce::ladder::Ladders>,
-    ) -> Self {
-        self.alternatives = alternatives;
-        self.judge_preview = judge_preview;
-        self.ladders = ladders;
+    pub(crate) fn with_ladders(mut self, ladders: &'a slip_reduce::ladder::Ladders) -> Self {
+        self.ladders = Some(ladders);
         self
     }
 
@@ -128,16 +116,6 @@ impl slip_reduce::Shards for StoreShards<'_> {
 
     fn site_ladders(&self) -> Option<&slip_reduce::ladder::Ladders> {
         self.ladders
-    }
-
-    fn judge_preview(&self) -> bool {
-        self.judge_preview
-    }
-
-    fn claim_alternatives(&self, index: usize) -> &[ClaimAlternative] {
-        self.alternatives
-            .and_then(|alternatives| alternatives.get(&self.observers[index]))
-            .map_or(&[], Vec::as_slice)
     }
 }
 

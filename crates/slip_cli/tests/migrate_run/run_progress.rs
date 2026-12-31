@@ -6,6 +6,10 @@ use super::wp463_ladders::rows;
 use super::*;
 use std::cell::Cell;
 
+#[path = "../common/progress_lines.rs"]
+mod progress_lines;
+use progress_lines::by_the_clock;
+
 const H: &str = "#pragma once\nnamespace legacy {\ninline int one() { return 1; }\n\
     inline int two() { return one() + 1; }\n}\n";
 /// Four sources. Nothing speaks against it.
@@ -99,9 +103,10 @@ impl Ran {
         ["end", "last_step"].map(|key| get_str(&self.times, key).unwrap())
     }
 
-    /// The lines of standard error that are of the run's steps.
+    /// The lines of standard error that are of the run's steps, but for those of the clock.
     fn said(&self) -> Vec<&str> {
-        self.err.lines().filter(|line| line.starts_with("slip: [")).collect()
+        let of_steps = self.err.lines().filter(|line| line.starts_with("slip: ["));
+        of_steps.filter(|line| !by_the_clock(line)).collect()
     }
 }
 
@@ -242,8 +247,8 @@ fn wp1009_quiet_says_nothing_and_changes_nothing() {
         let (all, of_all) = run(&["-v"]);
         assert_eq!(of_all, result);
         assert!(all.said().iter().any(|line| line.contains("h.cpp") || line.contains("m.cpp: ")));
-        let of_log = all.log.lines().filter(|line| line[9..].starts_with("slip: [")).count();
-        assert_eq!(all.said().len(), of_log);
+        let of_log = all.log.lines().filter(|line| line[9..].starts_with("slip: ["));
+        assert_eq!(all.said().len(), of_log.filter(|line| !by_the_clock(line)).count());
         assert_eq!(said.code, i32::from(name == "listed"), "{}", said.err);
     }
 }

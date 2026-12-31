@@ -1,6 +1,6 @@
 //! An unpaired written using-directive whose nominee moves whole is
 //! respelled to the moved namespace (`spec/migrate.md` §11.5).
-use super::wp438_judge::{once, refused_once, run_with_options};
+use super::wp438_judge::{once, refused_once};
 use super::*;
 
 const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
@@ -49,7 +49,6 @@ fn case_source(edits: &[(&str, &str)]) -> String {
     source.replace("marker_9;", &format!("marker_{line};"))
 }
 
-/// The one pass, or with [`ORDINARY`] the old loop without a judge.
 fn run_case(
     tag: &str,
     edits: &[(&str, &str)],
@@ -58,11 +57,7 @@ fn run_case(
 ) -> (Value, String, case_scratch::Scratch) {
     let source = case_source(edits);
     let root = test_root(tag);
-    let summary = if options.contains(&ORDINARY) {
-        run_with_options(&root, "0", &source, policy, &[], options)
-    } else {
-        once(&root, &source, policy, &[], options)
-    };
+    let summary = once(&root, &source, policy, &[], options);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     eprintln!("WP263 {summary:?}\n{patch}");
     (summary, patch, root)
@@ -155,13 +150,6 @@ fn split_case(
     run_case(tag, &[(FUNCTION_SCOPE, directive.as_str())], POLICY, options)
 }
 
-/// In a function body no pair can be written: the directive keeps no
-/// required edit, the session refuses, and the site pins.
-fn assert_refused(summary: &Value, patch: &str, moved: &str) {
-    assert!(pinned(summary).is_some(), "{summary:?}");
-    assert!(!patch.contains(moved), "{patch}");
-}
-
 /// At namespace scope the plan writes the directive's pair (WP-361), which
 /// keeps the retained nominee and adds the moved one: the moved-nominee
 /// respelling is not used, and the image compiles and verifies.
@@ -178,12 +166,6 @@ fn assert_paired(tag: &str, case: (Value, String, case_scratch::Scratch), retain
 }
 
 #[test]
-fn wp263_nominee_with_a_staying_member_refuses() {
-    let (summary, patch, _) = stayer_case("wp263-staying-member", FUNCTION_SCOPE, &[ORDINARY]);
-    assert_refused(&summary, &patch, "::acme::sys::fs");
-}
-
-#[test]
 fn wp263_nominee_with_a_staying_member_is_paired_at_file_scope() {
     let tag = "wp263-staying-member-file";
     assert_paired(tag, stayer_case(tag, FILE_SCOPE, &[]), "::legacy::sys::fs");
@@ -193,12 +175,6 @@ fn wp263_nominee_with_a_staying_member_is_paired_at_file_scope() {
 fn wp263_nominee_with_a_staying_member_is_paired_in_a_namespace_body() {
     let tag = "wp263-staying-member-namespace";
     assert_paired(tag, stayer_case(tag, NAMESPACE_QUALIFIED, &[]), "::legacy::sys::fs");
-}
-
-#[test]
-fn wp263_split_nominee_refuses() {
-    let (summary, patch, _) = split_case("wp263-split-nominee", FUNCTION_SCOPE, &[ORDINARY]);
-    assert_refused(&summary, &patch, "using namespace ::acme::sys;");
 }
 
 #[test]

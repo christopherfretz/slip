@@ -7,7 +7,7 @@
 //! The programs whose answer is the point run at C++17, C++20 and C++23
 //! ([`Program::full`]), the others, which vary only what the walk of one
 //! reader records, at C++20 alone; each on the judged engine, then with site
-//! ladders, then in the ordinary mode. Each is built with the library's own
+//! ladders. Each is built with the library's own
 //! source, and its exit code is taken before and after the published change,
 //! with clang and, where one is installed, g++.
 use super::wp636_stays::{control, stays};
@@ -16,7 +16,7 @@ use super::*;
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
-const MODES: [&[&str]; 3] = [&ENGINE, &LADDERS, &[]];
+const MODES: [&[&str]; 2] = [&ENGINE, &LADDERS];
 
 const OWN_H: &str = "#pragma once\nnamespace legacy { int size(int v); }\n";
 const OWN_CPP: &str = "#include \"own/own.h\"\nint legacy::size(int v) { return v + 3; }\n";
@@ -303,7 +303,7 @@ impl Program<'_> {
                 let what = format!("{name} {std} {mode:?} {options:?}");
                 // A run that compares needs every compiler, or the word that
                 // it goes on without one (WP-713).
-                let without = self.unread_command && !mode.is_empty();
+                let without = self.unread_command;
                 let without: &[&str] = if without { &["--allow-not-compiled=cl"] } else { &[] };
                 check(&what, &self.migrate(name, std, &[mode, options, without].concat()));
             }

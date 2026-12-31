@@ -1327,8 +1327,20 @@ fn parsing_switch_commands(id: &str) -> [(&'static str, Vec<&str>); 11] {
         (
             "migrate run",
             vec![
-                "migrate", "run", "--db", "cdb.json", "--from", "legacy", "--to", "acme",
-                "--owned", "src", "--store", "store", "-j1",
+                "migrate",
+                "run",
+                "--judged-control",
+                "--db",
+                "cdb.json",
+                "--from",
+                "legacy",
+                "--to",
+                "acme",
+                "--owned",
+                "src",
+                "--store",
+                "store",
+                "-j1",
             ],
         ),
     ]

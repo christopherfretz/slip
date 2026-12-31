@@ -15,7 +15,6 @@ use closures::beside_another;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const LADDERS: (&str, &[&str]) = ("ladders", &["--site-ladders", "--judge-rounds", "20"]);
-const OLD_LOOP: (&str, &[&str]) = ("ordinary", &[ORDINARY]);
 const ENGINE: (&str, &[&str]) = ("engine", &["--judged-control", "--judge-rounds", "40"]);
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
@@ -69,13 +68,6 @@ fn run_in(
     let ran = run_mode(standard, tag, names, files, policy, LADDERS);
     ran.assert_values(standard, after, files, tag);
     ran
-}
-
-/// The old loop moves nothing in `files` either.
-fn unmoved_by_the_old_loop(standard: &str, tag: &str, files: &[(&str, &str)]) {
-    let ran = run_mode(standard, tag, LL, files, None, OLD_LOOP);
-    ran.assert_values(standard, 7, files, tag);
-    ran.assert_unmoved(files, tag);
 }
 
 /// One migration in the mode with this name and these options. A dependency
@@ -263,7 +255,7 @@ impl Ran {
 /// `llvm::w::msys::f`, and verify said nothing, because nothing used the name.
 /// The wrong image is gone. The ladder tries no other text there, so the unit
 /// is withdrawn and nothing moves: a limit of the ladder. The one pass publishes
-/// these images, which the old loop refuses (WP-1018).
+/// these images (WP-1018).
 #[test]
 fn a_block_scope_name_of_another_entity_is_not_published() {
     for (tag, function) in [
@@ -277,10 +269,6 @@ fn a_block_scope_name_of_another_entity_is_not_published() {
         let ran = run(tag, LL, &files, None);
         ran.assert_unmoved(&files, tag);
         assert_eq!(ran.frozen(), ["verify_rejected"], "{tag}");
-        let ran = run_mode("c++20", tag, LL, &files, None, OLD_LOOP);
-        ran.assert_values("c++20", 7, &files, tag);
-        ran.assert_unmoved(&files, tag);
-        assert!(ran.frozen().is_empty(), "{tag}: {:?}", ran.frozen());
     }
 }
 
@@ -349,15 +337,13 @@ fn a_defaulted_comparison_beside_a_qualified_use_is_not_rebound() {
 }
 
 /// Nothing is found through the directive, and it still names `llvm::sys`. The
-/// one pass publishes the second image, which the old loop refuses (WP-1018).
+/// one pass publishes the second image (WP-1018).
 #[test]
 fn a_block_scope_directive_keeps_its_nominee() {
     let inner = "namespace msys { } int g() { using namespace sys; return llvm::sys::f(); }";
     let header = "#pragma once\nnamespace llvm { namespace sys { int f(); } }\n";
     let programs = in_both(inner, "g()").map(|s| (s, header));
     never_moves("nominee", &programs);
-    let files = [("a.h", header), ("d.cpp", F), ("m.cpp", programs[1].0.as_str())];
-    unmoved_by_the_old_loop("c++20", "nominee-lexical", &files);
 }
 
 /// `f` moves and `s` stays in one namespace. Each image names one half where
@@ -448,8 +434,7 @@ fn a_block_scope_directive_may_follow_the_movers_of_a_split_namespace() {
 
 /// A function that is indeterminate for a reason of its own never is
 /// `changed`, and its directive still has a finding, which freezes the
-/// command. The one pass publishes the images of the last three, which the old
-/// loop refuses (WP-1018).
+/// command.
 #[test]
 fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_published() {
     for (tag, first, function) in [
@@ -474,15 +459,12 @@ fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_publishe
         for standard in &STANDARDS[first..] {
             let ran = run_in(standard, 7, &tag, LL, &files, None);
             ran.assert_unmoved(&files, &tag);
-            if !["indeterminate-array", "indeterminate-sizeof"].contains(&tag.as_str()) {
-                unmoved_by_the_old_loop(standard, &tag, &files);
-            }
         }
     }
 }
 
 /// Beside a `using enum` a templated function is not indeterminate. The one pass
-/// publishes this image, which the old loop refuses (WP-1018).
+/// publishes this image (WP-1018).
 #[test]
 fn a_directive_of_another_namespace_beside_a_using_enum_is_not_published() {
     let function =
@@ -492,7 +474,6 @@ fn a_directive_of_another_namespace_beside_a_using_enum_is_not_published() {
     for standard in ["c++20", "c++23"] {
         let ran = run_in(standard, 7, "beside-using-enum", LL, &files, None);
         ran.assert_unmoved(&files, "beside-using-enum");
-        unmoved_by_the_old_loop(standard, "beside-using-enum", &files);
     }
 }
 

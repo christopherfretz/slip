@@ -3008,96 +3008,17 @@ combines their pin sets per site as a commutative, associative join:
   the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
   payload.
 
-A `pin none` site does not end the pin loop while other sites of the round
-still offer new pins (WP-295, R-loop; design 09 §11.3).
+**Residue.** An accepted edit set and its overlay can carry admitted residue
+sites as content-bound data (`edits.md` §6). `slip migrate run` admits none
+(WP-1032): a site refusal that no pin cures blocks the set. A reader of such a
+container still gives each observer of a residue file the outcome
+`unverified: residue` (`verify.md` §10.2).
 
-**Bounded rollback (WP-474).** At a fixed point (`pin_none` or
-`stuck`), the run first pins any live mover the refusal names as its
-subject. If none is available and no explicit residue budget applies,
-the run withholds the reporting readers. A complete observer list
-identifies them. For a sampled list or one without an observer, the
-recorded inputs identify every reader of the refused physical file.
-This applies to range and insertion refusals and to unproved guarded
-pairs and stringized splits. A choice deferred by the judge remains
-available once the hard refusal is repaired.
-
-For a file-less subject refusal whose reporting set is sampled, read
-the contributing maps again. A mixed follower uses every record of the
-subject, including an unselected follower. A flag refusal uses the
-records carrying that flag. The recovered population must match the
-recorded observer count. A discrepancy loses the bound and withholds the
-whole selection, even if every sampled observer was recovered. The set's
-sample and bytes are unchanged.
-
-For `header_units`, withdraw the selected G1 readers and the insertion
-writers. G1 remains in force for the plan, so even an unrelated writer
-cannot insert. A global refusal without a narrower bound, or a refused
-file with no known reader, covers the whole selection. The result still
-requires a complete verify of the base. The round records the original
-cause. A withheld reader is frozen by S8 and contributes no claims.
-No edit may survive in any of its inputs, even through another reader.
-A shared write pins its live subjects, or withholds its remaining readers
-if no subject is left. The run re-folds and checks the surviving image.
-The pin and round limits apply before joining a repair.
-
-With no surviving mover or write, a bounded repair can leave only
-`no_edit`, plus `no_observer` if the run withheld every selected reader.
-The run may then offer the base itself to the publication gate. The base
-overlay binds the selected main files to their plan content and changes
-no bytes. The refused edit set stays refused and is never applied.
-A successful check of that candidate gives `base_verified`. Both the
-identity candidate and any image after a fixed-point withdrawal require
-a checked verdict without a rejected reader, a pre-image gap or an
-unverified reader. Under the judged control a reader that is `unchanged`
-(`spec/landed/migrate/WP-623.md`) is not an unverified reader: no edit
-reaches any reader of the identity candidate. If the ordinary gate would
-publish and this stricter check fails, withdraw the still-contributing readers that verify marked
-unverified, including those with only a cleared nomination. Their causes
-are `unverified` and `nomination_only` respectively. Re-fold and verify the
-remainder, including the inputs of every withdrawn reader. Only a new
-withdrawal earns another gate round. A reader already withheld may still
-see a shared write, so try the shared-write repair above before concluding
-there is no repair. A repeated unverified result alone cannot release the
-image or earn another round. Readers without a pre-image remain separate.
-
-An ordinary publication-gate repair alone does not impose that requirement
-on later non-identity images. A nomination-only reader on such an image
-continues to be reported as unverified.
-
-**D-3, residue budget.** After the ordinary pin and directive fallback loop
-settles, `slip migrate run --residue-budget N` may accept the remaining image
-with up to N distinct incurable physical sites. With no option the run
-admits no residue and can withhold readers as above. Corpus targets may
-set a positive budget. With explicit zero, or if the list exceeds the
-explicit budget, the ordinary refusal and withheld image are returned. Sites that can still
-grow the pin or directive fallback set are processed before this decision.
-
-A residue site is a located final site refusal for which the migration has no
-usable pin (§11.9). Count it once per canonical pre-image file and byte range
-(regardless of the number of observers or reasons). At an insertion the end
-equals the start. The budget never admits a refusal of a subject or of the
-whole edit set, an invalid edit geometry, a failed ownership check, or an
-unresolved failure to map. All accepted namespace edits still form one
-indivisible move. The other ordinary checks, including the check for edits in
-files without a successful mapping reader, still apply.
-
-The accepted run reports `residue` entries with `path`, `lo`, `hi`,
-`expected_entities` (recorded keys, empty if no key was recorded), `reasons`
-and `observers` (pre-image readers and reporting observers). The entries are
-sorted by physical location and their lists are sorted and unique. The accepted
-edit set and its overlay carry the residue evidence as content-bound data.
-Every observer that reads a residue file in either image, or reported the
-site, gets the outcome `unverified: residue` (§10.2 of `verify.md`). Corpus
-reports include the sites and count beside movement and judge counts.
-
-For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
-observers whose maps failed in earlier rounds (§4.3, S8). After the map,
-join its newly failed observers and new pins before the next fold. Every
-observer is mapped again, even after it freezes. A round may finish
-`refusal_free` with failed maps when they are all represented in the frozen
-set of its basis. A last round with a newly failed map stops
-`map_incomplete`. The final edit set must have no replacement or insertion
-in an unvouched file when all of its readers still fail to map.
+For `slip migrate run` (Design 11 U4), the fold uses the set of observers whose
+maps failed (§4.3, S8). A run may finish `refusal_free` with failed maps when
+they are all represented in the frozen set of its basis. The final edit set must
+have no replacement or insertion in an unvouched file when all of its readers
+still fail to map.
 
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
@@ -3110,7 +3031,7 @@ written; only its instantiation differs, so the derived row is the only
 witness. No derived unit is exempt. An operand or a substitution unit is no
 entity, but it names the entities an answer was made of, and for a lambda in
 an unevaluated operand it is the one unit that says what the lambda calls.
-The rule is one predicate over the report, the same for an ordinary run, the
+The rule is one predicate over the report, the same for the
 site ladders, the judge's image and the repairs below. A conservative row
 costs a move, as a conservative `changed` row of plain code does: verify
 compares an entity by what it names, so a changed callee inside `sizeof`
@@ -3183,7 +3104,7 @@ publishes the rest, if anything is left.
 `wp609_gate::reflected_template_argument`:
 
 - a reflection of the global namespace (`^^::`) in a read-only header: the engine
-  and the ladders publish nothing, and the ordinary mode publishes
+  and the ladders publish nothing
   (`known_loss_a_reflection_of_the_global_namespace_holds_the_file`);
 - `^^legacy::n` of a namespace that moves keeps its text, and no mode publishes
   the image (`known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file`);
@@ -3196,9 +3117,7 @@ publishes the rest, if anything is left.
   is declared: the front end has one reflection for all declarations, g++ 16.1
   one for each namespace. The engine and the ladders publish no image that moves
   the declaration that has it. One reader that reflects a system function holds
-  back its whole file in the engine, and the whole run with the ladders. The
-  ordinary mode publishes the image, also when it is wrong, and names the file as
-  not verified;
+  back its whole file in the engine, and the whole run with the ladders;
 - a declaration of the moved namespace that has such a reflection in its name has
   an undecided key. No mode moves a specialisation with it as an argument. A
   function with it in a parameter's type (`int g(Key<^^::cv> *)`) ends the whole
@@ -3257,9 +3176,8 @@ directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
 Outside the outcome tier a reader whose only definite findings are cleared
-nominations is unverified. Outside the strict rollback above, and without
-[site ladders](landed/migrate/WP-477.md), it may be published and is counted as
-`nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
+nominations is unverified and is counted as `nomination_only` (`verify.md`
+§7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias that `verify.md` §4 step 5
 R1 does not accept, a directive with witnesses
@@ -3279,8 +3197,8 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    did: the name is spelled first, and only a refused spelling pins the
    bringer, through its refusal.
 3. With no subject left, the reader is frozen with cause `verify_rejected`:
-   its shards are read as unparsed and the bounded rollback above protects
-   all of its inputs.
+   its shards are read as unparsed and no edit may survive in any of its
+   inputs.
 4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
 5. In the last round, a reader not yet frozen is frozen instead of pinned.
@@ -3300,8 +3218,7 @@ reader is checked, it is frozen with cause `pre_image_unavailable`, so it
 claims nothing and its own unvouched files keep their text, and it is listed
 under `no_pre_image`. This holds too for a reader frozen earlier for a failed
 round map: that freeze keeps its unvouched files, but it is mapped every round
-and a recovered map contributes claims unless the gate or a bounded rollback
-has also withheld it. Verify reads the image only when every
+and a recovered map contributes claims unless the gate has also withheld it. Verify reads the image only when every
 reader without a pre-image is withheld, and the image publishes only when
 verify read it, rejected no reader and found no outstanding ownership
 or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
@@ -3727,11 +3644,7 @@ then each command's instances in them, streamed one command at a time. The
 summary's `assumptions.a8` gives the closed and refused cuts with reasons,
 the closed and refused groups, the number of records and their bytes, and
 at most 64 records (those read by the most commands), with the number left
-out. Beside it, the refusal-chain census (`requal-chains.N`,
-`spec/harness.md` §6.6) records, per refused site, what each later
-requalification step answers as if the earlier refusal had admitted, and
-changes no decision.
-
+out. 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
 skips) fails P-place there.
@@ -3773,8 +3686,7 @@ and this observer writes nothing else of the root: no rename and no half
 
 Design 09 §5.3's wrap reasons are these notes. The edit set's refusals carry
 no notes, so the map also writes each one as a `note` report at the root's
-anchor, with the message `stay_not_honoured: <note>`; the census counts them
-by note (`wrap_causes`, `spec/harness.md` §6.6). A refusal by the fold (H-F,
+anchor, with the message `stay_not_honoured: <note>`. A refusal by the fold (H-F,
 §4.4) has no cause note.
 
 Counters (registered per `spec/model.md` §8; written only when nonzero, so a
@@ -4732,8 +4644,7 @@ are skipped. A refusal to certify lookup alone admits a provisional candidate
 if its expected binding and exact physical range are known. The ordinary
 refusals still apply to a site with no such candidate or expected binding.
 Before certification, write a provisional candidate only to the judge
-overlay. Only the residue decision can admit its site without a
-certificate. Rung 0 can require a spelling obligation even though it
+overlay. Rung 0 can require a spelling obligation even though it
 writes no replacement bytes.
 
 A **site** is the canonical pre-image file and its content ID and half-open
@@ -4806,18 +4717,10 @@ checks establish that all of that reader's proof inputs are unchanged.
 `slip migrate run --judge-rounds N` takes a nonnegative integer. The default
 is 4. It bounds the number of provisional verify passes for the invocation,
 including passes of later folded bases. Zero uses C-plan alone. A judge pass
-keeps the basis fixed and does not count toward the outer `--max-rounds` fold
-limit. If no eligible rung or budget remains for a site without a certificate,
+keeps the basis fixed. If no eligible rung or budget remains for a site without a certificate,
 follow §11.9. The ordinary final verification may reuse the final judge pass
 when the analyzed image and verification inputs are identical. Final
 verification cannot spend another judge pass to admit a provisional spelling.
-
-After the ladder has exhausted its certified choices and §11.9 has no
-usable pin, §8.3 may admit the site as residue. The ordinary claim and its
-reason remain available for the residue report. Admission keeps the site's
-written bytes when there is no eligible candidate to emit. It starts no
-new spelling attempt by itself. A proposed spelling that was not emitted
-still blocks the plan unless its exact file and range are admitted as residue.
 
 Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
 `refuse(macro_body)` (tier 2) or `refuse(crossing)`, by the
@@ -4920,12 +4823,6 @@ route). Unchanged: a using-declaration of one class, variable or enumerator
 is its class qualifier, not the `UsingDecl` row; an operator
 using-declarator (its piece is keyed, below); and an anchor in a macro body
 (tier 2), whose landings combine by key into one edit of the body.
-
-Residue is recorded separately from spelling obligations. If an
-uncertified candidate is available from the existing ladder and independent
-placement checks permit it, the candidate may be emitted as residue. Its
-bytes carry no certificate of the expected binding. Without such a candidate,
-keep the site as written.
 
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
@@ -5079,7 +4976,7 @@ rooted. A nomination that is not contiguous tier-0 file text has no such
 edit. A directive written by a macro, whole or in part, never reaches this
 point: the directive classification refuses it first (`macro_body`, or
 `crossing` for a macro argument), before any projected session forms. When
-the refusal pins nothing, the run can withhold its readers under §8.3.
+the refusal pins nothing, the run publishes nothing.
 The macro keeps its written spelling.
 
 The plan must deliver the edit as this directive's own claim. The claim
@@ -5222,20 +5119,10 @@ under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
 
-The final `pin none` sites are eligible for the budget in §8.3. A site
-with one or more recorded pins does not become residue because those pins
-failed to make progress.
-
 After D-1 exhausts the rungs or the judge budget, apply this same pin order
-using the site's recorded facts and refusal. Only an ordinary new pin or
-directive fallback triggers another fold. A judge failure without an exact
-site association supplies no pin and cannot spend residue budget. The
-migration preserves the failure under the ordinary verification rules.
-After the pin loop settles, an eligible located `pin none` can fall through
-to D-3 (§8.3). Only the configured residue budget may admit that site. If it
-does, use the lowest admissible unrefuted rung of the site's ladder if
-available, or keep the original bytes as §8.3 permits. D-2 forwarders are
-outside this decision.
+using the site's recorded facts and refusal. A judge failure without an exact
+site association supplies no pin. The migration preserves the failure under
+the ordinary verification rules.
 
 ### 11.10 Floor and placement
 
@@ -5246,11 +5133,6 @@ reparses a replacement at its original written site. If an existing query
 would require floor or placement evidence to establish lexical or structural
 admissibility, establish it before proposing that replacement. A C-post
 certificate answers binding only.
-
-Residue does not relax placement, group, or overlap checks. Keeping a
-site as written requires the accepted edits to preserve that site's bytes.
-If a necessary move would instead break the accepted edit geometry, the
-ordinary refusal stands.
 
 ### 11.11 Counters (K2)
 

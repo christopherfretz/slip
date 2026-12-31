@@ -21,6 +21,47 @@ fn texts(lines: Vec<Line>) -> Vec<String> {
     lines.into_iter().map(|line| line.text).collect()
 }
 
+/// `line` with `#` for what the machine gives: the seconds, with one digit after the point,
+/// and the memory of the top process. A figure of another form stays.
+fn unmeasured(line: &str) -> String {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let tenths = |text: &str| {
+        text.split_once('.')
+            .is_some_and(|(all, tenth)| digits(all) && digits(tenth) && tenth.len() == 1)
+    };
+    let mut words: Vec<_> = line.split(' ').collect();
+    for at in 1..words.len() {
+        let (before, unit) = words.split_at_mut(at);
+        let seconds = matches!(unit[0], "s" | "s,") && tenths(before[at - 1]);
+        let top = before.ends_with(&["top", "process", before[at - 1]]);
+        if seconds || (top && unit[0] == "MiB" && digits(before[at - 1])) {
+            before[at - 1] = "#";
+        }
+    }
+    words.join(" ")
+}
+
+/// §1: only a figure of the right form in its place is left out of a comparison.
+#[test]
+fn wp1051_a_figure_of_another_form_is_compared() {
+    let line = "slip: [survey] done: 2 units, 10.1 s, top process 5 MiB";
+    assert_eq!(unmeasured(line), "slip: [survey] done: 2 units, # s, top process # MiB");
+    assert_eq!(unmeasured("map /src/b.cpp: 0.0 s, ok"), "map /src/b.cpp: # s, ok");
+    for other in [
+        "0.12 s",
+        "1 s",
+        ".1 s",
+        "0. s",
+        "-0.1 s",
+        "0.1 ms",
+        "peak 9 MiB",
+        "top process MiB",
+        "top process 5.5 MiB",
+    ] {
+        assert_eq!(unmeasured(other), other);
+    }
+}
+
 /// §1: a step says at its start what it is about, and at its end how long it took.
 #[test]
 fn wp1009_a_step_says_when_it_starts_and_when_it_is_done() {
@@ -199,7 +240,11 @@ fn wp1009_a_run_writes_its_log_and_its_times() {
     }
     let to =
         To { quiet: true, log: Some(log.clone()), times: Some(times.clone()), ..To::default() };
-    let run = Run::start(To { first: "not read yet".into(), ..to });
+    let mut run = Run::start(To { first: "not read yet".into(), ..to });
+    // This test says when a line is due, and not the thread of the run, which has the clock.
+    let (stop, thread) = run.thread.take().unwrap();
+    drop(stop);
+    thread.join().unwrap();
     begin("survey", 2, "units");
     // Until the run has the store, both can be those of a run that goes on.
     for file in [&log, &times] {
@@ -213,7 +258,10 @@ fn wp1009_a_run_writes_its_log_and_its_times() {
     describe("tool, -j 2");
     drop(jobs().begin("map", b"/src/a.cpp"));
     jobs().begin("map", b"/src/b.cpp").end(true, || "ok".into());
-    let due = run.shared.lock().steps.due(s(30) + run.shared.began.elapsed(), || None);
+    let mut state = run.shared.lock();
+    let since = state.steps.open.as_ref().unwrap().since;
+    let due = state.steps.due(since + s(30), || None);
+    drop(state);
     assert_eq!(texts(due), ["slip: [survey] 1 of 2, 0 running, 30 s"]);
     // Another thread can still have something to say then.
     let (shared, late) = (Arc::clone(&run.shared), jobs());
@@ -221,16 +269,17 @@ fn wp1009_a_run_writes_its_log_and_its_times() {
     shared.interrupted();
     late.note(|| "late".into());
     let text = std::fs::read_to_string(&log).unwrap();
-    let lines: Vec<_> = text.lines().map(|line| &line[9..]).collect();
-    let starts = [
-        "tool, -j 2, started ",
+    let mut lines = text.lines().map(|line| &line[9..]);
+    assert!(lines.next().unwrap().starts_with("tool, -j 2, started "), "{text}");
+    // The memory is there where the system says it.
+    let top = Memory::read().map_or("", |_| ", top process # MiB");
+    let rest = [
         "slip: [survey] start: 2 units",
-        "slip: [survey] map /src/b.cpp: 0.0 s, ok",
-        "slip: [survey] done: 2 units, 0.0 s",
-        "slip: end of the run: exit 1, 0.0 s",
+        "slip: [survey] map /src/b.cpp: # s, ok",
+        &format!("slip: [survey] done: 2 units, # s{top}"),
+        "slip: end of the run: exit 1, # s",
     ];
-    assert_eq!(lines.len(), starts.len(), "{text}");
-    assert!(lines.iter().zip(starts).all(|(line, start)| line.starts_with(start)), "{text}");
+    assert_eq!(lines.map(unmeasured).collect::<Vec<_>>(), rest, "{text}");
     let doc = json::parse(&std::fs::read(&times).unwrap()).unwrap();
     assert_eq!(doc.get("end"), Some(&Value::Str("exit 1".into())));
 }

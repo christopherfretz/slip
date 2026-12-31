@@ -1,6 +1,6 @@
 //! A moved view's admitting lookup refused with a position-dependent builtin
 //! (`spec/migrate.md` §11.4 C-post, §11.5, §11.9).
-use super::wp438_judge::{once, run_with_options};
+use super::wp438_judge::once;
 use super::*;
 
 // Round 1 refuses this header's opening at its first mixed `#if 1`
@@ -39,17 +39,6 @@ const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
 fn pinned(summary: &Value, class: &str) -> Option<u64> {
     let census = fold_census(summary)?;
     get_u64(get_field(census, "pinned_by_class")?, class)
-}
-
-/// Without a judge the refused lookup pins the moving `Base`.
-#[test]
-fn wp259_position_builtin_admission_pins_without_a_judge() {
-    let root = test_root("wp259-position-builtin-no-judge");
-    let summary = run_with_options(&root, "0", SOURCE, POLICY, &[("memory.h", MIXED)], &[ORDINARY]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(pinned(&summary, CLASS), Some(1), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    assert!(!patch.contains("acme::Base"), "{patch}");
 }
 
 /// With a judge the same site is offered instead of pinned. It moves, and the

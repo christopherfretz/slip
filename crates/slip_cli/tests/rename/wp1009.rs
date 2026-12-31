@@ -1,6 +1,10 @@
 //! WP-1009 (`spec/landed/migrate/WP-1009.md` §6): `slip rename` says where it is.
 use super::*;
 
+#[path = "../common/progress_lines.rs"]
+mod progress_lines;
+use progress_lines::by_the_clock;
+
 /// Each step says that it starts and that it is done, in order; `--quiet` says nothing,
 /// and the rest of the output is the same.
 #[test]
@@ -15,7 +19,8 @@ fn wp1009_a_rename_says_its_steps() {
         out
     };
     let said = ran("wp1009", &[]);
-    let lines: Vec<_> = said.stderr.lines().filter(|line| line.starts_with("slip: [")).collect();
+    let lines = said.stderr.lines().filter(|line| line.starts_with("slip: ["));
+    let lines: Vec<_> = lines.filter(|line| !by_the_clock(line)).collect();
     let steps = [
         ("database", "2 entries"),
         ("map", "2 units"),
