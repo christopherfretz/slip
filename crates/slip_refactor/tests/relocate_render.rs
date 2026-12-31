@@ -4939,7 +4939,7 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             "namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n"
         );
         let a = format!(
-            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v + legacy::w(); }}\n{MINE7}"
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v + $(legacy::w)(); }}\n{MINE7}"
         );
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");

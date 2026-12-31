@@ -293,3 +293,30 @@ fn wp1075_a_c_declaration_at_global_scope_keeps_its_text() {
         assert_eq!(ran.stayers(), stays, "{tag}: {}", ran.patch);
     }
 }
+
+/// A read-only header declares the C variable or function in the old namespace too. The
+/// declaration of the owned file moves with its opening, which had to be split for it, and
+/// `legacy::` still finds the one of the header. All of them name one entity.
+#[test]
+fn wp1075_a_c_name_that_a_dependency_declares_too_moves_with_its_opening() {
+    for (tag, declared, used, defined) in [
+        ("dep-variable", "extern int raw_a_;", "raw_a_", "int raw_a_ = 1;"),
+        ("dep-function", "int raw_a_(int);", "raw_a_(1)", "int raw_a_(int c) { return c; }"),
+    ] {
+        let block = format!("extern \"C\" {{ {declared} }}\n");
+        let header = format!("#pragma once\nnamespace legacy {{\n{block}}}\n");
+        let main = format!(
+            "#include \"dep/c.h\"\nnamespace legacy {{\nstruct M {{ int v; }};\n{block}\
+             int own() {{ return {used}; }}\n}}\n\
+             int far() {{ return legacy::{used}; }}\nextern \"C\" {{ {defined} }}\n\
+             int main() {{ return far() + legacy::own() + legacy::M{{0}}.v - 2; }}\n"
+        );
+        let ran = run(tag, &main, &[("dep/c.h", &header)], "");
+        assert_eq!(ran.end(), (0, "refusal_free"), "{tag}: {}", ran.said);
+        assert!(ran.stayers().is_empty(), "{tag}: {}", ran.patch);
+        for kept in [&block, &format!("int far() {{ return legacy::{used}; }}\n"), defined] {
+            assert!(!ran.patch.contains(&format!("+{}", kept.trim_end())), "{tag}: {}", ran.patch);
+        }
+        assert!(!ran.patch.contains("+} namespace legacy"), "{tag}: {}", ran.patch);
+    }
+}

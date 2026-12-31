@@ -1,0 +1,4 @@
+# WP-1075: cell is keyed as declared, with the type of its parameter.
+changed use()
+added cell(acme::T *)
+removed cell(legacy::T *)

@@ -1214,12 +1214,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             })
             .map_err(fail)?
         };
-        let moved = matches!(outcome.proposal, Proposal::Spell { side: Side::M, .. });
-        let outcome = if moved && self.declares_outside(terminal, cx) {
-            Outcome::of(Proposal::Keep)
-        } else {
-            outcome
-        };
+        let outcome = self.kept_where_it_declares(outcome, terminal, cx);
         // WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
@@ -1266,6 +1261,21 @@ impl<'u, 'c> Classifier<'u, 'c> {
             template_id,
             name_first: first == Some(FirstForm::Name),
         })
+    }
+
+    /// `outcome`, or the name as it is written if it would get the path of an entity that
+    /// moves and only declares where it stands ([`Self::declares_outside`]).
+    fn kept_where_it_declares(
+        &self,
+        outcome: Outcome,
+        terminal: WrittenRefId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Outcome {
+        let to_moved = matches!(outcome.proposal, Proposal::Spell { side: Side::M, .. });
+        if to_moved && self.declares_outside(terminal, cx) {
+            return Outcome::of(Proposal::Keep);
+        }
+        outcome
     }
 
     /// The name of a declaration that no qualifier leads and that stands outside `--from`

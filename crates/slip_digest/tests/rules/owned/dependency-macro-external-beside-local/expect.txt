@@ -1,7 +1,5 @@
 # WP-1075: cell has external linkage and its name is spelled in dep.h, so it is the dependency's,
-# keyed as declared. local is owned. The namespace has a part of the dependency, so its units differ.
-changed legacy
-changed legacy::local(int)
+# keyed as declared. local is owned and equal: no line names it.
 changed use()
 added acme (the dependency's part of acme)
 added acme::cell(int)

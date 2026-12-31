@@ -241,13 +241,18 @@ fn wp992_a_unit_that_the_front_end_cannot_say_enough_of_is_an_item() {
 fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
     for standard in STANDARDS {
         let files = [("m.cpp", GNU), ("b.cpp", FINE)];
-        let ran = run("gnu-stays", standard, &format!("stay {GNU_NAME}\n"), &files, &[]);
+        let policy = format!("stay {GNU_NAME}\n");
+        let ran = run("gnu-stays", standard, &policy, &files, &[]);
         let list = ran.writes_nothing(1);
         let gap = gap_of(&list);
         is_gnu(gap, "m.cpp");
-        ran.proposes_nothing(gap);
+        ran.says_no_step(gap);
         assert_eq!((count(&list, "total"), count(&list, "accepted")), (2, 1), "{list:?}");
         assert_eq!(items(&list).len(), 1, "{list:?}");
+        // Nothing is proposed, and the next policy is the one that was given.
+        let steps = |file| fs::read_to_string(ran.root.join("rounds").join(file)).unwrap();
+        assert_eq!(steps("steps.proposed"), "");
+        assert_eq!(steps("steps.next"), policy);
     }
 }
 
@@ -409,7 +414,8 @@ fn wp992_a_plan_gap_and_an_opening_that_is_not_written_are_in_one_list() {
             assert_eq!(counts, [Some(1), Some(2)]);
             assert_eq!(get_u64(&ran.summary, "openings_not_written"), Some(1));
             let control = get_field(report(&ran.summary), "judged_control").unwrap();
-            assert_eq!(get_str(control, "stop"), Some("conflicts"), "{name}");
+            // The reader without a plan refuses.
+            assert_eq!(get_str(control, "stop"), Some("rejected"), "{name}");
         }
     }
 }

@@ -347,7 +347,8 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 /// in-place path; the plan's projection with its certified retarget gives
 /// the keep-as-written verdict (WP-5408), so the definition keeps its
 /// spelling with no edit and the program is kept (WP-252).
-/// `legacy::c_var` stays (the dependency declares it), and verify rejects every
+/// `legacy::c_var` stays by the policy (until WP-1075 it stayed as a variable that is only
+/// declared; without the line its declaration in `legacy` moves), and verify rejects every
 /// run that keeps a C-linkage entity (`spec/verify.md` §2.3), so the verify
 /// target asserts that rejection and no other.
 #[test]
@@ -370,7 +371,8 @@ int main() { return k() - 1; }
 "#;
     let dep = "#pragma once\nnamespace legacy {\nextern \"C\" { extern int c_var; }\n}\n";
     let tag = "wp406_c_linkage_after_retarget";
-    let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), "");
+    let policy = "stay legacy::c_var\n";
+    let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), policy);
     let literal = "legacy::literals::operator\"\"_m(unsigned long long)";
     assert!(!done.stays(literal) && !done.stays("legacy::M"), "{tag}: {}", done.summary());
     let e = engine(&done);
