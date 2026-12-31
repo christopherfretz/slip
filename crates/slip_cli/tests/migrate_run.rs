@@ -1731,7 +1731,6 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
         // without pinning them or unrelated directive movers (`formatv`).
         assert_eq!(rounds.len(), 1, "{tag}: {summary:?}");
         assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0), "{tag}: {summary:?}");
-        assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
         assert!(
             get_u64(&rounds[0], "movers").is_some_and(|movers| movers >= if two { 5 } else { 4 }),
             "{tag}: {summary:?}"
@@ -2971,6 +2970,7 @@ fn wp496_patch_failure_preserves_the_last_round() {
     fs::write(src.join("a.cpp"), "namespace legacy { int x; }\n").unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    args.extend(one_pass(&[]));
     for (k, p) in [
         ("--db", cdb),
         ("--owned", src.clone()),

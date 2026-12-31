@@ -168,9 +168,8 @@ int f() { { __attribute__((cleanup(done))) int x = 0; } return SIZE() + seen; } 
 int main() { return legacy::f(); }
 ";
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode, policy, options) in
-            [("engine", "", &["--judged-control"][..]), ("policy", "stay legacy::f\n", &[])]
-        {
+        for (mode, policy) in [("engine", ""), ("policy", "stay legacy::f\n")] {
+            let options = &["--judged-control"];
             let tag = format!("wp636-cleanup-{mode}-{standard}");
             // This builds both with Clang and compares what they return.
             let run =
