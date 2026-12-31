@@ -74,8 +74,10 @@ fn refused(tag: &str, names: [&str; 2]) {
     let main = Path::new(get_str(reader, "main").unwrap()).file_name().unwrap();
     assert_eq!(main.to_str(), Some(names[1]), "{}", ran.out);
     // The name is bound to another set, which its row says, and the comparison finds the same.
-    let causes: Vec<_> =
+    let mut causes: Vec<_> =
         rows(reader, "rows").iter().map(|row| get_str(row, "reason").unwrap()).collect();
+    // They are in the order of digests that have the files' paths in them.
+    causes.sort_unstable();
     assert_eq!(causes, ["binding", "finding"], "{}", ran.out);
 }
 
