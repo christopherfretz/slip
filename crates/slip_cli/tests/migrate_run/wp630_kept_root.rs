@@ -47,16 +47,8 @@ fn migrated(
         row.push(proc::program(program).status().unwrap().code().unwrap());
         values.borrow_mut().push(row);
     };
-    let (patch, report, summary) = wp343_run_standard(
-        &root,
-        tag,
-        standard,
-        files,
-        &units,
-        false,
-        None,
-        options,
-        &|src, vfs| {
+    let (patch, report, summary) =
+        wp343_run_standard(&root, tag, standard, files, &units, false, options, &|src, vfs| {
             run(&src.join("a.cpp"), None);
             if !vfs.exists() {
                 return;
@@ -78,8 +70,7 @@ fn migrated(
                 fs::copy(contents, image.join(get_str(entry, "name").unwrap())).unwrap();
             }
             run(&image.join("a.cpp"), Some(vfs));
-        },
-    );
+        });
     (patch, report, summary, values.into_inner())
 }
 

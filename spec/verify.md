@@ -110,7 +110,7 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             created:        list<KeyId>           units that may exist only in the post-image
             removed:        list<KeyId>           units that may exist only in the pre-image
             kept:           list<KeyId>           version 2: pre-image entities that stay where they are, on purpose, under rules that move their neighbours; every one is proved (§9.2, WP-220 fix round 2)
-            files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
+            files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty
             existing:          list<KeyId>            version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
             existing_local:    list<ExistingLocal>    version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
             tokens:            list<Token>            version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
@@ -143,38 +143,40 @@ entity a rule renames, the key it had before. The container form is kind
 this record); its JSON rendering follows `spec/model.md` §10, with
 members `rules`, `changed`, `created`, `removed`, in version 2 `kept` and
 `files` (`null`, or `{"owned": [...], "readonly": [...]}`, each path in
-the form of `spec/model.md` §10 for bytes), in version 3 `"rebuilt"`
-inside `files`, in version 4 `"existing"` and `"existing_local"`
+the form of `spec/model.md` §10 for bytes), in version 4 `"existing"` and `"existing_local"`
 (`[{"key": …, "file": …}]`), in version 5 `"tokens"` (`[{"file", "lo",
 "hi", "was", "now"}, ...]`), and in version 6 `"existing_openings"`
 (`[{"key": …, "file": …}]`). `files` is encoded as `opt` of the record
-`owned: list<bytes>, readonly: list<bytes>` (plus `rebuilt: list<bytes>`
-in versions 3 to 7, which may be empty in versions 4 to 7).
+`owned: list<bytes>, readonly: list<bytes>`. Version 3 is retired
+(WP-1021): it had a third list there. A reader refuses it (`container
+version 3 is retired`, `UnsupportedVersion`; in JSON at `version`).
+Versions 4 to 7 had that list too. Its count is still there after `readonly`,
+always 0, so their bytes and ids are what they were; a reader refuses another
+count (`the retired third list of files has an entry`). The JSON rendering
+has no member for it.
 Version 7 uses the version 6 layout. Its version tag binds every
 `changed` key to the edit set's places (§2.2, WP-470). The tag is
 covered by the container id and survives dump and undump. A writer
 uses version 7 for site-scoped changes, otherwise version 6 iff `existing_openings` is not empty (WP-223), else
 version 5 iff `tokens` is not empty (WP-154), else version 4 iff
-`existing` or `existing_local` is not empty (WP-144), else version 3 iff
-`files.rebuilt` is not empty (WP-118), else version 2; `dump` and
-`undump` keep a file's version, so a version 1, 2, 3, 4 or 5 file's
+`existing` or `existing_local` is not empty (WP-144), else version 2; `dump` and
+`undump` keep a file's version, so a version 1, 2, 4 or 5 file's
 rendering keeps its version and members.
 `files`, `existing`, `existing_local` and `existing_openings` are part of
 the rule table's identity. `rules_id` is:
 
 - `H("slip.rules.v1", rules)` when `files` is absent;
-- `H("slip.rules.v2", rules, owned, readonly)` when `files` is present,
-  `rebuilt` is empty and all three `existing` lists are empty;
-- `H("slip.rules.v3", rules, owned, readonly, rebuilt)` when `rebuilt` is
-  not empty and all three `existing` lists are empty;
-- `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
+- `H("slip.rules.v2", rules, owned, readonly)` when `files` is present and
+  all three `existing` lists are empty;
+- `H("slip.rules.v4", rules, owned, readonly, 0, existing,
   existing_local)` when `existing` or `existing_local` is not empty and
   `existing_openings` is empty;
-- `H("slip.rules.v5", rules, owned, readonly, rebuilt, existing,
+- `H("slip.rules.v5", rules, owned, readonly, 0, existing,
   existing_local, existing_openings)` when `existing_openings` is not
   empty
 
-(rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
+(rules as `list<Rule>`, each list of paths as `list<bytes>`, `0` the count of
+the retired third list, `existing`
 as `list<digest>`, `existing_local` as `list<ExistingLocal>`,
 `existing_openings` as `list<ExistingOpening>`). `tokens`
 is not part of `rules_id` (it is not a rule); a verify shard names the
@@ -185,9 +187,9 @@ container cannot be reused across a different post-image (on another image
 a range that does not match a dependent entry's name token is inert, never
 wrong). `tokens` does not require `rules`, `files` or `existing` to be
 present. A whole-entity `DECL` with no `existing_openings` has the exact bytes and
-`rules_id` of version 2, 3, 4 or 5; a reader reads versions 1 to 5 as
+`rules_id` of version 2, 4 or 5; a reader reads versions 1 to 5 as
 `existing_openings` empty, versions 1 to 4 as `tokens` empty and
-versions 1 to 3 as both `existing` lists empty.
+versions 1 and 2 as both `existing` lists empty.
 
 **The reader's checks**, in this order, each with its message; a binary
 reader reports `Malformed` at the offset named, a JSON reader at the path
@@ -222,13 +224,7 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    `owned is empty` (at `owned`); `not a canonical absolute path`,
    `owned is not strictly ascending` (at the entry); the same two for
    `readonly`; `a readonly entry is also in owned` (at the `readonly`
-   entry); then for `rebuilt` (versions 3 to 5): the same two rows,
-   `a rebuilt entry is /`, `a rebuilt entry is also in owned`, `a rebuilt
-   entry is also in readonly` (at the `rebuilt` entry); and (version 3
-   alone) `a version 3 container has no rebuilt entry`, at the list, or
-   **at the `files` tag** when a version 3 container has no `files` at
-   all (versions 4 and 5 may have empty `rebuilt`); `a version 2 container
-   has a rebuilt entry` for a value in memory written as version 2.
+   entry).
 4a. `existing` and `existing_local` (WP-144): `existing is not strictly
    ascending` (at the later key); for each entry of `existing_local`,
    `not a canonical absolute path` (at the entry's `file`) and
@@ -236,8 +232,7 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    (version 4 alone) `a version 4 container has no existing entry` (at
    `existing`, for a version 4 container with both lists empty; version 5
    may have both empty); `a version 2 container has an existing entry`
-   and `a version 3 container has an existing entry` (for a value in
-   memory checked against version 2 or 3); and `existing without a
+   (for a value in memory checked against version 2); and `existing without a
    namespace rule` (at `existing` or `existing_local`, when either list
    is not empty and `rules` has no rule of kind `namespace`: the lists
    then say nothing, and a second encoding of one meaning is refused, as
@@ -389,25 +384,11 @@ must not make a table that holds one, and the walk keys nothing under
 such a table, so every unit of the post-image is indeterminate
 (`key/refused-rule`) and nothing verifies.
 
-**Rules rename owned entities only.** A run has files it may edit,
-files the build writes again, and files of neither kind
-(`spec/edits.md` §2.1; `Declared.files`). A rule that says "`acme` is
+**Rules rename owned entities only.** A run has files it may edit and
+files it may not (`spec/edits.md` §2.1; `Declared.files`). A rule that says "`acme` is
 what `legacy` was" is a claim about the code the run compiles from
 source; the dependency's code was not edited, its binaries were not
-rebuilt, and whatever it declares has the name it had. **A rebuilt
-file is not a read-only file anywhere in this section**: its
-declarations are no reason for an entity to be a dependency entity, it
-passes nothing on along an include chain, and a name token spelled in
-its macro body is not a dependency's. Entered through a read-only
-file it is read-only for that inclusion, as an owned file is. One
-exception, per declaration: **a declaration of an entity with C
-language linkage that lies in a rebuilt file lies in a read-only
-file** (the entity is then a dependency entity; its holders are
-routinely no C++ translation unit of the run, §8, and a generator
-Slip does not see writes the name). The table of every sentence is
-`spec/landed/verify/WP-118.md` §2; a sentence about who may write
-that is not in it reads a rebuilt file as read-only, and every reader
-of the walk's ownership reads it as owned. An entity of the post-image
+compiled again, and whatever it declares has the name it had. An entity of the post-image
 is a **dependency entity** if
 
 - one of its declarations lies in a read-only file. A declaration lies
@@ -438,8 +419,8 @@ is a **dependency entity** if
   the walk follows (`digest.md` §2, the redeclaration limit) is a
   dependency entity: an unread declaration might be in a read-only
   file;
-- where a file is read-only, it is so **per inclusion**: a file,
-  owned or rebuilt, entered through an include chain that passes
+- where a file is read-only, it is so **per inclusion**: an owned
+  file entered through an include chain that passes
   through a read-only file (a file that includes it, or one further
   up, is read-only by its own path) is read-only for that inclusion in
   that translation unit, whatever the run's files say of it. An
@@ -471,15 +452,9 @@ is a **dependency entity** if
   `skipped-xmacro-default-def-enum`.) Every declaration in a tainted
   file `F` (and any name token spelled in `F`) is read as lying in a
   read-only file in that translation unit, exactly as if the read-only
-  inclusion had been the one entered; `Fixed.through` and WP-118's
-  `cutters` hints name the first read-only file that cut the chain. A
-  skipped inclusion in an owned chain changes nothing. A rebuilt file
-  on a clear chain passes nothing on (`rebuilt → owned` entered or
-  skipped stays owned, and `rebuilt.relied` lists that rebuilt entry
-  whenever a mapped entity or namespace reference relies on the skipped
-  row not seeding a taint), while `rebuilt → read-only → owned` and
-  `read-only → rebuilt` (entered or skipped) are read-only and
-  propagate transitively. If the inclusion record is absent or
+  inclusion had been the one entered; `Fixed.through` names the first
+  read-only file that cut the chain. A skipped inclusion in an owned chain
+  changes nothing. If the inclusion record is absent or
   incomplete (`TRUNCATED` or `LOC_SPACE_EXHAUSTED`) under per-file
   ownership, or if any seeded read-only inclusion or any inclusion in
   the transitive closure resolves to no file or to a file that was
@@ -688,7 +663,7 @@ is a **dependency entity** if
   condition (or an earlier branch) reads one may be taken there and
   bring in owned code. What a skipped inclusion directive there would name
   decides, not what skipped the group: a group that holds one (an `#embed`
-  too) of an owned or rebuilt file, or of a macro, makes `<order>` **indeterminate**, unless
+  too) of an owned file, or of a macro, makes `<order>` **indeterminate**, unless
   the run declares its closed world (`spec/landed/verify/WP-242.md`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
@@ -1134,14 +1109,15 @@ through one is a dependency entity for that observer, no rule renames
 it, and a correct migration differs there (Demo 2: one observer in
 4,059, where a header's first `#include` is a generated `.inc`). That
 stays for a file the user said nothing about: knowing less never
-accepts more. The user answers it by declaring the file **rebuilt**
-(`--rebuilt`, `spec/edits.md` §2.1): the walk then reads it as an
-owned file (`tests/rules/owned/generated-includer-of-owned`,
+accepts more. The user answers it by listing the file as owned
+(`--owned`, `spec/edits.md` §2.1), if Slip may edit it
+(`tests/rules/owned/generated-includer-of-owned`,
 `generated-inc-includer-of-owned`, `main-file-read-only`: equal
-declared, the difference undeclared). So an entity has one ownership,
+declared, the difference undeclared). Then an entity has one ownership,
 and one key, whether an observer reaches it directly, through a unity
 main file or through a precompiled-header file. Nothing is detected;
-the report names the file when it sees the shape (§9.4, the hint).
+the report names the file that cut the chain (§9.4, the
+`read-only includer` note).
 
 `slip declare` (§2.3) refuses a `relocate` line whose entity is a
 dependency entity and not a namespace (`DependencyEntity`).
@@ -1156,9 +1132,7 @@ The run's files are in subject paths, and ownership is of **real
 paths** (`spec/edits.md` §2.1). The job decides each buffer by the
 subject path of the buffer's real path, its symbolic links resolved, and
 never by the path as the front end spells it: a read-only file reached
-through a symbolic link under an owned root is read-only, and so is one
-reached through a link under a rebuilt directory; a file is rebuilt
-only by its real path. That subject
+through a symbolic link under an owned root is read-only. That subject
 path is a real path of the subject (or a created path under its real
 directories) only because guard G6 (§5.3) holds: a post-image whose
 links differ from the subject's along the routes the parse used is
@@ -1428,7 +1402,7 @@ moves a key away from the pre-image's (a finding):
 - **Who may write stays `owned`.** `mapped(e) := owned(e) && !existing(e)`
   governs rule 1, rule 2, `ns_table`'s member view, and R1's `route`.
   Everything about who may write (`decide_owned`, `only_by_inclusion`,
-  `records::facts`, rebuilt accounting, and the counts of §9.2) still
+  `records::facts`, and the counts of §9.2) still
   reads `owned`. In WP-146's ownership lists (`own_lists.rs`), a
   program-wide existing entity has its key formed unmapped (while
   `as_if_owned` would map it), so it appears as a `fixed` `M` entry.
@@ -2016,7 +1990,7 @@ pub fn records(
 /// By unit KeyId under the empty table: the units of dependency entities
 /// under `read_only`, and of friend declarations in a templated class that
 /// do not define their function. `merge` is the union of each set.
-pub struct Facts { pub dependency: BTreeSet<Digest>, pub undefined_friends: BTreeSet<Digest>, pub c_linkage_rebuilt: BTreeSet<Digest> }
+pub struct Facts { pub dependency: BTreeSet<Digest>, pub undefined_friends: BTreeSet<Digest> }
 pub fn facts(input: &Input<'_>, read_only: ReadOnly<'_>) -> Facts;
 
 // slip_cli::declare
@@ -2940,12 +2914,13 @@ same in both images, and refuses the image. For the same cause `source`, `source
 `second_opened`, `other_class` and `ordinary_lookup` are accepted by outcome
 only (§7.1). They are wrong images all the same.
 
-The ordinary mode alone publishes one more form, as *published, not verified*. In
-a `requires` clause or a concept, an operand names something undeclared, and the
+The ordinary mode and a run that the outcome digest decides publish one more
+form, the ordinary mode as *published, not verified*. In a `requires` clause or a concept, an operand names something undeclared, and the
 lookup is behind it. Such a row is always indeterminate
 (`substitution/row-unresolved`), so no finding decides. A read-only file declares
 the function in the destination. GCC tries it, 7 and 50, and Clang does not. The
-ladders and the engine publish nothing there (`requires_clause`, `concept`).
+ladders, and the engine without the digest, publish nothing there
+(`requires_clause`, `concept`).
 
 A `constexpr` variable can have two values without a move and without a lookup
 that fails. A function template has `static constexpr int s =
@@ -3881,17 +3856,13 @@ RootMap := subject: path, post: path
   no subject root is the same file in both images.
 - The **subject path** (`digest.md` §11) of a real path `p/x` is `s/x`; of
   any other real path, the path itself.
-- **A rebuilt file** (`spec/edits.md` §2.1) is a file of the image
-  like any other. Under a subject root, the post tree holds what the
-  build regenerated. In a build directory beside the subject, that
-  directory is given as a root of its own (`--root <build> --post
-  <regenerated build>`): the command's `directory` and its words under
-  it are rewritten as any root's are. Under no root it is the same
-  file in both images, so the image cannot hold a regenerated one: it
-  is **frozen**, and guard RB (§5.3) refuses an observer in which it
-  still declares what a rule says was left. Slip
-  runs no generator: the post tree's rebuilt files are the user's
-  build's.
+- **A generated file** is a file of the image like any other. Under a
+  subject root, the post tree holds what the build wrote. In a build
+  directory beside the subject, that directory is given as a root of its
+  own (`--root <build> --post <build of the result>`): the command's
+  `directory` and its words under it are rewritten as any root's are. Under
+  no root it is the same file in both images. Slip runs no generator: the
+  post tree's generated files are the user's build's.
 
 **The post command** is the observer's `Command` (`spec/model.md` §7)
 with `argv[0]` and `env` kept and:
@@ -4228,17 +4199,6 @@ changed files from the store, leaving the files on disk untouched.
   rewritten and no word is added, so the paragraph on the textual rule
   does not apply.
 - **The subject path of a real path is the path itself.**
-- **A rebuilt file is frozen**: an overlay names the files an edit set
-  changed, and no edit is made in a rebuilt file, so its post-image is
-  its pre-image. An overlay whose `files` name a rebuilt path is
-  `unverifiable` (O3, §5.3). A precompiled-header file, a unity main
-  file or a generated fragment that only includes owned code, or that
-  is included inside a block the edit moves, is the same bytes after
-  the build, and verifies as it stands. A rebuilt file that still
-  declares an entity under the name a rule says was left is not, and
-  guard RB makes the observer `unverifiable`: such a run is verified
-  in the tree form. (Regenerated content given with the overlay:
-  `docs/wp/WP-165.md`.)
 - The front end is given the overlay
   ([KF2](../docs/requests/KF2-overlay-and-file-identity.md)): every read
   of a file the overlay names, by whatever spelling the file is reached,
@@ -4272,7 +4232,6 @@ changed files from the store, leaving the files on disk untouched.
   overlay does not name is reading the post-image. In their place are,
   over the `inputs` of step 1 (§5.2 step 2, in this order): G4; O1 (an
   overlaid file was read with the overlay's content, through the overlay);
-  O3 (the overlay names no rebuilt file, WP-118);
   O2 (i) (a file that is not overlaid has the content the map phase saw);
   the subject's sums (the overlay was made from the pre-image the map
   phase read, then O2 (ii) over the files the map parse read and the post
@@ -4308,8 +4267,8 @@ changed files from the store, leaving the files on disk untouched.
    `params.pre = input.round`.)
 1. Parse the post-image: the parse of `spec/model.md` §8.4 with the post
    command, digested as `spec/model.md` §8.5 says with `Declared.rules`,
-   the classes of §2.1 (`ReadOnlyFiles` of `Declared.files`: owned,
-   rebuilt or read-only, each buffer decided by the subject path of its
+   the classes of §2.1 (`ReadOnlyFiles` of `Declared.files`: owned
+   or read-only, each buffer decided by the subject path of its
    real path; step 6's walk the
    same), the subject paths of §5.1, and detail `differing` from the pre shard's
    group sums (`digest.md` §11; detail `none` if the pre shard is not
@@ -4318,15 +4277,14 @@ changed files from the store, leaving the files on disk untouched.
    outcome, no `digests` and no `verdict`: the observer is `not_parsed`
    (§7), and the job ends. In the same parse, after the walk: the rule
    use of §9.1 when `Declared.rules` is not empty, and the checks of
-   §10.2 when the overlay has obligations, and the `rebuilt_use` of
-   §9.1.
+   §10.2 when the overlay has obligations.
 2. Check, in this order: the pre shard is usable; guards G1, L1, G4, G5, G6
-   and, with an image other than the identity, O2, N1 then N2, then RB (tree form), or
-   guards G4, O1, O3, O2, the subject's sums, N1 then N2, then RB (overlay form,
+   and, with an image other than the identity, O2, N1 then N2 (tree form), or
+   guards G4, O1, O2, the subject's sums, N1 then N2 (overlay form,
    `spec/landed/exec/WP-074.md` §5: G1, L1, G5 and G6 do not run);
    `comparable` (§3). The first that fails makes
    the verdict `unverifiable` with the reason of §5.3, and the job ends.
-   Guard W runs before RB, in either form, when the judge of a migration names
+   Guard W runs last, in either form, when the judge of a migration names
    its rule (WP-905).
    L1 reads the lookups of the step 1 parse (Kiln's lookup log, asked for
    by `slip_kiln::ParseOptions::lookups`).
@@ -4459,8 +4417,6 @@ or carry the fact before enabling reuse.
 | O-spans | step 2, overlay form (`OVLY` version 2 with spans, WP-188): for every loaded file of the overlay, the pre bytes on disk match `file.pre` and outside `file.spans` `pre` and `post` are byte-for-byte equal gap by gap and end with equal tails (`edits.md` §7.1) | `overlay: spans do not match the contents` |
 | N2 | step 2, tree form other than the identity, after N1, and overlay form (with no subject root, every place): the pre shard has a `found` section (`model.md` §8.8), and (i) for each place of it in path order, under a subject root or not, the place as written, walked now (its real path; when it does not exist, the real path of its deepest prefix that does, then the rest as written), is the path of the input it led to, or the place and that input are now the same file (device and file number, links followed: a hard link the front end read as the input's buffer); (ii) after (i), twice, for each two inputs of the pre shard: each at its recorded path, and each taken where the post parse would read it (an input under a subject root, as O2 (ii) judges it on the path as recorded, at its post tree's counterpart `p/x`; any other at its path); of each pair both of whose members exist there: they are one file there (device and file number, links followed) exactly when one class of the section holds both | `pre-image: the map shard has no record of where its lookups led (run `slip parse` again)`; (i) `pre-image: <place> now leads to <walk>, not to <input> (run `slip parse` again)` (the first place); (ii) `pre-image: <a> and <b> are one file now, two at the map phase (run `slip parse` again)` or `pre-image: <a> and <b> were one file at the map phase, two now (run `slip parse` again)` (the first pair `a < b` of either comparison, by index into `inputs`, the inputs' recorded paths) |
 | W | step 2, only when the judge of a migration names its rule: every argument-dependent lookup of the step 1 parse that the extraction of `migrate.md` §2.2, kind 7, reads is whole for the move, by item (8) there; its world is the one the plan declares | `lookup_unknown: <text of item (8)>`, the text the extraction stops with |
-| RB | step 2, tree form other than the identity and overlay form, after the form's other guards: no row of the step 1 walk's `declares` (§9.1) with `left > 0` names a **frozen** rebuilt file: in the overlay form any rebuilt file, in the tree form one whose subject path is under no subject root. Rows that only have `mapped` or `left_kept` are accounting (WP-118) | `post-image: <file> is rebuilt and still declares an entity under the name rule <index> says was left; an overlay holds no regenerated file (verify a post tree: slip verify --root … --post …)`; tree form: `post-image: <file> is rebuilt, is under no root of the image, and still declares an entity under the name rule <index> says was left; give its directory as a root (--root <dir> --post <regenerated dir>)` (the first such row, by file then rule) |
-| O3 | step 2, overlay form, beside O1: no path of the overlay's `files` has class rebuilt under `Declared.files` (WP-118) | `post-image: the overlay names <path>, a rebuilt file` (the first, in path order) |
 | C | step 2: `comparable(pre, post)` | `digests: <its message>` |
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
@@ -5411,7 +5367,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
 | `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
-| `verify.ownership.skipped_includes`, `.skipped_include_macros`, `.skipped_include_refused_observers`, `.skipped_include_unread_files` | the skipped inclusions of read-only files that name an owned or rebuilt file or a macro, summed over the observers; of these, those of a macro; the observers that one refuses, each once; and the read-only files other skipped inclusions name and no observer of the run read (`spec/landed/verify/WP-242.md`). Counters of the report, not of a shard; each only when not 0 |
+| `verify.ownership.skipped_includes`, `.skipped_include_macros`, `.skipped_include_refused_observers`, `.skipped_include_unread_files` | the skipped inclusions of read-only files that name an owned file or a macro, summed over the observers; of these, those of a macro; the observers that one refuses, each once; and the read-only files other skipped inclusions name and no observer of the run read (`spec/landed/verify/WP-242.md`). Counters of the report, not of a shard; each only when not 0 |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
@@ -6137,17 +6093,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
-  declares it rebuilt. The report hints at it (§9.4).
-- **What a rebuilt file will be.** `rebuilt` is the user's statement
-  that every binary holding the file's names is compiled from source
-  in the run. Slip cannot check it, does not run the generator, and
-  does not compare a rebuilt file with what the generator makes of the
-  post-image. A copy of a rebuilt header that a dependency was
-  compiled against is shown only where an observer reads it (a
-  read-only observer that includes the rebuilt file itself differs;
-  one that includes a copy is stale for a rule that names the entity,
-  and shows nothing under a namespace rule alone). Every run lists the
-  entries it relied on.
+  lists it as owned. The report notes it (§9.4).
 - **Where the map parse looked, as far as Kiln's log shows it.** Guard
   N1 (§5.3) knows the places the map parse looked for a file and found
   none only from Kiln's lookup log and the command's own search
@@ -6208,7 +6154,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   owes its user the list of such files to edit; Slip reads none of them.
 - **Derived inputs.** A file the build generated from the subject lies
   in the build tree; unless it is under a root of the image it is the
-  same file in both images (a rebuilt one is then frozen, §5.1): the
+  same file in both images: the
   edit's effect on it is not seen until it is generated again from the
   post-image, which Slip does not do. A generated file that includes a
   subject file by an absolute path trips G1 (§5.3) for every observer
@@ -6318,41 +6264,6 @@ Binding := overlay:  opt<digest>    content id of the OVLY container, for an ima
 ```
 
 ```
-RebuiltUse := relied:     list<uv>          indices into Declared.files.rebuilt; strictly ascending
-              declares:   list<Declares>    strictly ascending by (file, rule)
-              hints:      list<path>        strictly ascending; at most 16
-              hints_more: uv
-Declares   := file: path, rule: uv, mapped: uv, left: uv, left_kept: uv
-```
-
-Section **33, `rebuilt_use`** (WP-118), in an `ok` shard of phase
-`verify` under a rule table that is not empty, when it is not empty.
-For an entity the walk decided owned, let its *rebuilt entries* be the
-entries covering a file that holds one of its declarations (its
-expansion location or its name token's spelling) or lies on the
-include chain of one, and its *rebuilt files* the rebuilt files one of
-its declarations lies in. A rule **gave it its key** when it is in
-that rule's `via`, when it is a member whose chain of namespaces the
-rule mapped, or when it is a namespace whose unit in the owned view
-counts the rule's `via`; a rule **produces the key it kept** when it
-is in the rule's `direct` trace (a namespace's own included) or is a
-member of a namespace left under the key the rule produces. `relied`
-is every rebuilt entry of an entity a rule gave its key to, and of a
-reference to a namespace written in a rebuilt file that a rule
-mapped; `declares` has a row per rebuilt file and rule with the
-number of entities a rule gave their key (`mapped`), that kept the
-key it produces (`left`), and of those the ones in `Declared.kept`
-and the namespaces (`left_kept`, not counted in `left`: a namespace is
-never `left`, its members count by their own rows; WP-118 R6.4). `hints` are the files of §9.4's
-hint. The reader's rows are `spec/landed/verify/WP-118.md` §4.4; an
-index out of range for the run's `Declared` makes the run
-`incomplete`. With an empty `Declared.files.rebuilt` the section is
-still written when `hints` is not empty: the one exception to
-WP-118's P0 (an empty list changes no byte), accepted before the first
-release because no shard outlives the build that wrote it
-(`digest.md` §11).
-
-```
 ExistingUse := existing: list<uv>    indices into Declared.existing that some entity matched; strictly ascending
                local:    list<uv>    indices into Declared.existing_local that some entity matched; strictly ascending
 ```
@@ -6369,10 +6280,10 @@ entries no folded observer matched are listed in the report like a `kept`
 key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
-`surplus`** (WP-143), **24, `binding`**, **48, `rule_use`** (29 before WP-220 fix round 2), **33,
-`rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
+`surplus`** (WP-143), **24, `binding`**, **48, `rule_use`** (29 before WP-220 fix round 2), **34, `existing_use`**, **35, `ownership`** and **36,
 `token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
-retired, below; 30 is not assigned.)
+retired, below; so is 33, `rebuilt_use`, WP-118 to WP-1021; 30 is not
+assigned.)
 
 ```
 TokenUse   := tokens: list<TokenSeen>       strictly ascending by `token`
@@ -6552,7 +6463,7 @@ as a dependency entity it would count for nothing, and a run in which
 one observer moved `legacy::f` and the dependency's binary still refers
 to it would verify. So for a namespace rule's counts, an entity that is
 a dependency entity **only by the per-inclusion rule**, every
-declaration of it in a file the run's files say is owned or rebuilt (its expansion
+declaration of it in a file the run's files say is owned (its expansion
 location in a file, a name token spelled in a file in one too), none in
 a file read-only by its own path and none of the kinds that are in no
 file, is counted as an owned member is: `direct(r)` unless its key is in
@@ -6572,7 +6483,7 @@ owned code is behind a generated read-only includer (a precompiled
 header, a unity-build main file) counts every owned member it reaches
 through it that was left in the old namespace, so a correct migration
 that leaves members in `legacy` on purpose lists them in `kept` for that
-observer as for any other, for an includer that is not declared rebuilt.
+observer as for any other, for an includer that is not listed as owned.
 
 Why this is the condition: two observers disagree about an entity with
 key `K` when one has it in the old namespace and the other reaches `K`
@@ -7063,7 +6974,7 @@ is in `spec/landed/verify/WP-242.md`.
 
 **Read-only includers cutting owned headers** (section 64, `read_only_cuts`,
 ignorable). Under a non-empty rule table, step 1's walk records every
-read-only file on an include chain that made an owned or rebuilt file
+read-only file on an include chain that made an owned file
 read-only — either by directly including a non-read-only boundary file
 (`entered`, e.g. a vendored test framework header such as
 `gtest/gtest-printers.h` including an owned customization hook
@@ -7074,8 +6985,7 @@ e.g. `llvm/ADT/bit.h` included via an earlier owned chain and guard-skipped
 inside the read-only chain). When a file is already entered directly through
 a read-only cutter on its own include chain (including an include cycle
 beneath that cutter), that cutter reports the boundary under `entered` rather
-than falsely under `tainted`. Unlike WP-118's `rebuilt_use.hints` (section
-33), section 64 is not restricted to files under the observer's command
+than falsely under `tainted`. Section 64 is not restricted to files under the observer's command
 `directory` or uncovered by `--readonly`: it fires for any read-only cutter
 outside or inside the build directory. Each shard keeps the first 16
 cutters in path order and only the count of the rest (`cuts_more`): a
@@ -7093,10 +7003,10 @@ maximum of `entered_more`, `tainted_more`, and `cuts_more`) into the report's
 observers (so clean `verified` runs emit no noise); the text's lists fold
 the same way, but only over the shards of `mismatch` or stale observers. For a cutter covered by
 an explicit `--readonly` entry, the note states that it is read-only by the
-user's `--readonly` choice and does not advise `--rebuilt` or `--owned`.
+user's `--readonly` choice and does not advise `--owned`.
 Section 64 is **informational**: it never changes any observer's state or the
 run's verdict. *(LLVM `BitTest` note: on LLVM's `BitTest.cpp`, marking
-`third-party/unittest` rebuilt or owned eliminates all 19 `Changed` and 45
+`third-party/unittest` owned eliminates all 19 `Changed` and 45
 `Removed` findings from the gtest read-only cuts, but `BitTest` still ends
 `mismatch` with 64 `Indeterminate` findings in gtest headers from Kiln
 WP-3026 `kiln/pattern-mem-initializers`, tracked by WP-214.)*
@@ -7198,10 +7108,6 @@ Other members, each present only when it applies:
 "limits": [ { "limit": "open_configuration", "position": <n>, "observer": <id>, "main": <path>,
               "causes": [ <cause>, … ], "file": <path>, "line": <n>, "column": <n> }, … ]
                                                            WP-290 (§7.4, §9.3): section 44 without a namespace rule; plan order; after "agreement", omitted when empty
-"rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
-             "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
-             "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
-                                                           when Declared.files has a rebuilt entry or a hint exists; after "agreement"
 "spellings": …                                             §10.5
 "patterns": { "accepted": <n keys>, "pairs": <n>, "sites": <n>,   only when pairs > 0 (WP-189)
               "notes": [ { "key": <id>, "file": <path>, "name": <str>, "observers": <n>, "sites": <n> }, … ],
@@ -7243,12 +7149,8 @@ dependent tokens: compared mapped <n>, not instantiated <k>[ (no observer instan
 token not instantiated: #<index> in <main file>       one per token not instantiated and observer in which it is not, at most 100, then `token not instantiated: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
-rebuilt <entry> relied on by <n> observer(s)
-unused rebuilt <entry>
-rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
-hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
-note: read-only includer <file> made owned or rebuilt header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch — pass --rebuilt <file> (or its directory) if compiled from source in every binary that holds its names, or add it (or its directory) to --owned if Slip may edit it and rename its entities (in either case, only if no binary outside this run was compiled against it or that directory)     at most 20, then `note: read-only includer: [at least |up to ]<n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`; the counts are "Folded counts" below)
-note: read-only includer <file> made owned or rebuilt header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch (read-only by your --readonly choice)     when `<file>` is covered by an explicit `--readonly` entry (never advises `--rebuilt` or `--owned`)
+note: read-only includer <file> made owned header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch — add <file> (or its directory) to --owned if Slip may edit it and rename its entities (only if no binary outside this run was compiled against it or that directory)     at most 20, then `note: read-only includer: [at least |up to ]<n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`; the counts are "Folded counts" below)
+note: read-only includer <file> made owned header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch (read-only by your --readonly choice)     when `<file>` is covered by an explicit `--readonly` entry (never advises `--owned`)
 pattern differences accepted <n keys> in <n> observers, sites <n>, unwitnessed <n>   only when pairs > 0 (WP-189)
 note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))               at most 100, then `note: pattern_accepted: <n> more (see the report)` (all in JSON)
   unwitnessed pattern: <name> #<index> @ <file>                                      at most 100, then `  unwitnessed pattern: <n> more (see the report)`
@@ -7308,17 +7210,6 @@ so no cap decides whether its files are in the note:
   is unknown, and is at least the bound above. The JSON does not mark an
   open observer count: its lists are those of the shards that listed the
   cutter, and an observer that dropped the cutter adds nothing to them.
-
-An entry is **relied on** by an observer whose `rebuilt_use.relied`
-has it; the fold is over every `ok` verify shard that has the
-section, whatever its verdict. An entry no observer relied on is reported like an unused
-rule and changes no verdict. A **hint** is a file that is read-only,
-that no entry of the run's files covers, that lies under the
-observer's command's `directory`, and that was the first read-only
-file above an inclusion of a file not read-only by its own path
-(`spec/landed/verify/WP-118.md` R1.3); it is printed for observers
-that are `mismatch` or stale, and names the file, never a directory.
-The `rebuilt` lines follow the `agreement read` line (WP-118).
 
 `agreement read` follows the `unused rule` lines: `n` observers'
 `rule_use` was folded (those `verified` or `mismatch`), of the `m`
@@ -8303,17 +8194,6 @@ is pending, until Kiln records a range for it
   then reached and spelled by its subject path, as in the real
   post-image. That removes the rewrite of §5.1, the map pairs and guards
   G1, L1 and G5 together, leaving the overlay form's O1 and O2.
-
-- **Regenerated files in the overlay form** (WP-118, F1;
-  `docs/wp/WP-165.md`). An overlay
-  holds no post-image for a rebuilt file, so an observer in which one still declares what a rule says was
-  left is `unverifiable` through an overlay, and the native rename
-  refuses a name in one: a transform-driven namespace migration over
-  generated files that open the namespace waits for it. Entries for rebuilt paths given
-  by the user (a list of their own that apply never writes) would let
-  a transform's run verify such a migration.
-- **A generated `extern "C"` name** cannot be renamed by a rule
-  (§2.1); WP-116's assertion may be the way to say it is the run's.
 
 - **A literal operator as a rule's new name.** `relocate` moves a literal
   operator with `=` and cannot rename its suffix (`NotRenamable`: `<name>`

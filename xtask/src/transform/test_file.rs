@@ -164,7 +164,6 @@ pub struct Test {
     /// Relative to the tree; `.` for the tree itself.
     pub owned: Vec<String>,
     pub readonly: Vec<String>,
-    pub rebuilt: Vec<String>,
     /// Sorted, no two equal.
     pub allow: Vec<Allow>,
     /// The oracles turned off, with their reasons; sorted, no two equal.
@@ -238,12 +237,11 @@ const RESERVED_ENTRIES: [&str; 6] = ["test.txt", "pre", "post", "expect.txt", "c
 
 /// Options the runner gives every run itself (§6.3 step 2), which `run`
 /// may not name.
-const RUNNER_OPTIONS: [&str; 15] = [
+const RUNNER_OPTIONS: [&str; 14] = [
     "--db",
     "--plan",
     "--owned",
     "--readonly",
-    "--rebuilt",
     "--policy",
     "--store",
     "--relative-to",
@@ -337,7 +335,6 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
         tu,
         owned,
         readonly,
-        rebuilt: d.rebuilt,
         allow,
         oracle_off,
         require,
@@ -563,7 +560,6 @@ struct Directives {
     tu: Option<Vec<String>>,
     owned: Vec<String>,
     readonly: Vec<String>,
-    rebuilt: Vec<String>,
     allow: Vec<Allow>,
     oracle_off: Vec<(Oracle, String)>,
     require: Vec<Capability>,
@@ -665,7 +661,7 @@ impl Directives {
                 }
                 once(&mut self.tu, "tu", w)?;
             }
-            "owned" | "readonly" | "rebuilt" => {
+            "owned" | "readonly" => {
                 check_relative(value, true)?;
                 let exists = value == "." || pre.contains_key(value);
                 if !exists {
@@ -673,8 +669,7 @@ impl Directives {
                 }
                 let list = match name {
                     "owned" => &mut self.owned,
-                    "readonly" => &mut self.readonly,
-                    _ => &mut self.rebuilt,
+                    _ => &mut self.readonly,
                 };
                 if list.iter().any(|p| p == value) {
                     return Err(format!("{name}: `{value}` given twice"));

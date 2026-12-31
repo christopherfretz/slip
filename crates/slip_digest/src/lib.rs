@@ -301,7 +301,7 @@ pub use relax::{
     StringSiteData, encode_marked_content, encode_sel,
 };
 pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
-pub use rule_use::{CutDetail, Declares, RebuiltOutput};
+pub use rule_use::CutDetail;
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).
@@ -536,11 +536,10 @@ pub struct Output {
     /// The dependency entities whose key a rule could have made (T) or
     /// would have moved were they owned (M), sorted; empty when `made` is.
     pub fixed: Vec<Fixed>,
-    /// What the walk says of the rebuilt files (WP-118, `spec/verify.md`
-    /// §9.1 section 33): the entries relied on, the `declares` rows, the
-    /// files that cut an include chain; empty when `rule_use` is not asked
-    /// for or the table is empty.
-    pub rebuilt: RebuiltOutput,
+    /// The read-only files that made a file read-only that is not so by its
+    /// own path (`spec/verify.md` §9.1 section 64), strictly ascending by
+    /// `file`; empty when `rule_use` is not asked for or the table is empty.
+    pub read_only_cuts: Vec<CutDetail>,
     /// Which entries of `Options::existing` and `Options::existing_local`
     /// some entity of the walk matched (WP-144, `spec/verify.md` §9.1
     /// section 34); empty when `rule_use` is not asked for or the table is
@@ -712,7 +711,7 @@ pub struct PendingGroup {
     pub definitions: Vec<(Vec<u8>, u64, u64)>,
     /// A file-backed owned definition could not be placed in a subject file.
     pub unknown_definition: bool,
-    /// The skipped `#include` at this opener that names an owned or rebuilt
+    /// The skipped `#include` at this opener that names an owned
     /// file (WP-242); `None` for a conditional or an entered inclusion.
     pub include: Option<slip_model::ownership::SkippedInclude>,
 }

@@ -1918,7 +1918,7 @@ mod tests {
         let mut keys = Keys::new(&input);
         let migrate_rule = MigrateRule::parse("legacy", "acme").unwrap();
         let mut ns_cache = NsCache::new(&migrate_rule);
-        let ownership = Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
+        let ownership = Ownership { owned: Vec::new(), readonly: Vec::new() };
         let mut file_cache = FileCache::new(&ownership, &sp);
         let mut ties = FriendTies::default();
         collect_from_refs(
@@ -2069,8 +2069,7 @@ mod tests {
 
             let pb = path_bytes.clone();
             let sp = move |f: FileId| if f == fid { pb.clone() } else { Vec::new() };
-            let ownership =
-                Ownership { owned: vec![path_bytes.clone()], readonly: vec![], rebuilt: vec![] };
+            let ownership = Ownership { owned: vec![path_bytes.clone()], readonly: vec![] };
             let ro_files = slip_digest::ReadOnlyFiles::new(Some(&ownership), &sm, &sp);
             let input =
                 slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
@@ -2153,8 +2152,7 @@ mod tests {
                     slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
                 let mut keys = Keys::new(&input);
                 let rule = MigrateRule::parse("legacy", "acme").unwrap();
-                let ownership =
-                    Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+                let ownership = Ownership { owned: vec![path.to_vec()], readonly: vec![] };
                 let facts = collect_from_refs(
                     ast,
                     sm,
@@ -2267,8 +2265,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
             let input =
                 slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
             let rule = MigrateRule::parse("legacy", "acme").unwrap();
-            let ownership =
-                Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+            let ownership = Ownership { owned: vec![path.to_vec()], readonly: vec![] };
             for (id, row, found) in operators {
                 let param = row.enclosing.expect("prototype parameter");
                 assert!(recorded.prototype_param_owner(param).is_some());
@@ -2449,11 +2446,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
 
         let pb = path_bytes.clone();
         let sp = move |f: FileId| if f == fid { pb.clone() } else { Vec::new() };
-        let ownership = Ownership {
-            owned: vec![path_bytes.clone()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        };
+        let ownership = Ownership { owned: vec![path_bytes.clone()], readonly: Vec::new() };
         let ro_files = slip_digest::ReadOnlyFiles::new(Some(&ownership), &sm, &sp);
         let input = slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
         let mut keys = Keys::with_read_only(&input, slip_digest::ReadOnly::files(&ro_files));

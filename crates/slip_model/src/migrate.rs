@@ -108,14 +108,14 @@ pub use crate::migrate_survey::{
     DestClosureEdge, DestDecl, DestDeclKind, DirectiveAfter, DirectiveDecision, DirectiveDecisions,
     DirectiveEntry, DirectiveScope, DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry,
     DirectiveWitnessGap, DirectiveWitnessRecord, DirectivesFact, FACT_KIND_ADL_USES,
-    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS,
-    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
-    FACT_KIND_UNCOVERED, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
-    MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
-    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
-    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
-    UncoveredRange, WrittenIdent,
+    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_MACRO_NAMES,
+    FACT_KIND_NAMES, FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
+    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
+    MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact,
+    ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry,
+    ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact, StringsRttiEntry,
+    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact, UncoveredRange,
+    WrittenIdent,
 };
 
 /// A fate of the definition's name token in one observer.
@@ -1311,7 +1311,6 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
 
 /// One entity observed in a file under `--from`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[allow(clippy::struct_excessive_bools, reason = "independent wire flag bits of OwnershipEntry")]
 pub struct OwnershipEntry {
     /// Pre-image `KeyId` of the entity.
     pub key: Digest,
@@ -1319,13 +1318,6 @@ pub struct OwnershipEntry {
     pub kind: KeyKind,
     /// `true` iff this declaration makes the entity a dependency entity (S1).
     pub dependency: bool,
-    /// `true` iff this declaration makes the entity a member of a root opening
-    /// written in a `--rebuilt` file (or a qualified file-scope declaration in
-    /// a `--rebuilt` file outside any owned `--from` opening), held as `S1g`
-    /// while derived edits are unwired (`spec/migrate.md` §2.2 kind 1, §4.3;
-    /// OWN-G3). Mutually exclusive with `dependency`. Encoded as bit 5 of the
-    /// flags byte (`0` on blobs written before WP-254).
-    pub rebuilt_opening: bool,
     /// `true` iff the entity is its own namespace-scope unit (`09` §2); `false` for a
     /// class member the digest lists (a member specialisation such as
     /// `template <> template <> int S<int>::mt<int>(int)`), whose unit is its class
@@ -1373,9 +1365,6 @@ fn validate_ownership_list(
         if e.name.is_empty() {
             return Err("OwnershipEntry has an empty name");
         }
-        if e.dependency && e.rebuilt_opening {
-            return Err("OwnershipEntry sets both dependency and rebuilt_opening");
-        }
         if e.is_unit && e.unit.is_some() {
             return Err("OwnershipEntry names a unit for an entity that is one");
         }
@@ -1404,8 +1393,7 @@ fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
             | (u8::from(!ent.is_unit) << 1)
             | (u8::from(ent.unit.is_some()) << 2)
             | (u8::from(ent.designator.is_some()) << 3)
-            | (u8::from(ent.designator_known && ent.designator.is_none()) << 4)
-            | (u8::from(ent.rebuilt_opening) << 5);
+            | (u8::from(ent.designator_known && ent.designator.is_none()) << 4);
         e.u8(flags);
         if let Some(unit) = &ent.unit {
             e.digest(unit);
@@ -1432,17 +1420,10 @@ fn decode_ownership_list(
         let kind = KeyKind::decode(d)?;
         let dep_at = d.offset();
         let flags = d.u8()?;
-        if flags > 63 {
-            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 5 set"));
+        if flags > 31 {
+            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 4 set"));
         }
         let dependency = flags & 1 != 0;
-        let rebuilt_opening = flags & 32 != 0;
-        if dependency && rebuilt_opening {
-            return Err(malformed(
-                dep_at,
-                "OwnershipEntry sets both dependency and rebuilt_opening",
-            ));
-        }
         let is_unit = flags & 2 == 0;
         if is_unit && flags & 4 != 0 {
             return Err(malformed(dep_at, "OwnershipEntry names a unit for an entity that is one"));
@@ -1488,7 +1469,6 @@ fn decode_ownership_list(
             key,
             kind,
             dependency,
-            rebuilt_opening,
             is_unit,
             unit,
             name,
@@ -4153,9 +4133,9 @@ pub enum StayReason {
     S5Collision = 5,
     S6Pin = 6,
     S7Primary = 7,
-    /// OWN-G3: unit with a declaration in a root opening written in a `--rebuilt`
-    /// file, held until derived edits (M4-G1) are wired.
-    S1gGenerated = 8,
+    /// An opening of the root whose name no edit can reach holds what it declares
+    /// (the one pass; the arm `unwritable_opening`).
+    S1gUnwritable = 8,
     /// The entity and the class that physically writes its friend declaration stay together.
     PhysicalFriend = 9,
     /// Unit declared or named by an unvouched owned file (Design 11 §1.1).
@@ -4176,7 +4156,7 @@ impl StayReason {
             5 => Some(StayReason::S5Collision),
             6 => Some(StayReason::S6Pin),
             7 => Some(StayReason::S7Primary),
-            8 => Some(StayReason::S1gGenerated),
+            8 => Some(StayReason::S1gUnwritable),
             9 => Some(StayReason::PhysicalFriend),
             10 => Some(StayReason::S8Frozen),
             _ => None,
@@ -4779,7 +4759,7 @@ impl RootMovers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum BlockRefusalKind {
-    /// An owned or rebuilt file included at member level declares both a stayer
+    /// An owned file included at member level declares both a stayer
     /// and a mover, or an owned included file has a `Mixed` block whose root
     /// opening is in the includer (`09` §5.3 `include_split`).
     IncludeSplit = 1,

@@ -561,7 +561,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     ]
     .get(v as usize)
     .copied()
-    // 12 is unlisted (`spec/edits.md` §4.2); `rebuilt` is 13 (WP-118),
+    // 12 is unlisted (`spec/edits.md` §4.2); 13 is retired (WP-1021);
     // `captured_at_instance` is 14 (WP-152), `unsupported_role` is 15 (WP-149),
     // `outcome_only` is 16 (WP-154), `include_split` is 24 (WP-193),
     // `nested_opening` is 25 (WP-193), `unkeyed_unit` is 26 (WP-193),
@@ -569,7 +569,6 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     // round 4); 29 (`inline_unknown`, WP-193 K1 to WP-298) and 30 are reserved;
     // `stay_not_honoured` is 31 (WP-252).
     .or(match v {
-        13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
         15 => Some(Reason::UnsupportedRole),
         16 => Some(Reason::OutcomeOnly),

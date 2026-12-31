@@ -23,11 +23,7 @@ fn rename(target: &str, new_name: &str) -> Rename {
 fn request(batch: Vec<Rename>) -> Transform {
     Transform {
         kind: TransformKind::Rename,
-        ownership: Ownership {
-            owned: vec![b"/s".to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        },
+        ownership: Ownership { owned: vec![b"/s".to_vec()], readonly: Vec::new() },
         indivisible: true,
         rename: None,
         batch,

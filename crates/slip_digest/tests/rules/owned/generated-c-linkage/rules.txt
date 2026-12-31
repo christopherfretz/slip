@@ -1,0 +1,2 @@
+rule function | c_linkage | id gen_init | disc-of pre gen_start() | c_linkage | id gen_start
+# WP-118 A5: generated gen.h declares extern "C" gen_start, written again as gen_init. With gen.h read-only the C-linkage entity is a dependency entity and the rule matches nothing: a difference; with gen.h owned it is renamable (expect-owned.txt).

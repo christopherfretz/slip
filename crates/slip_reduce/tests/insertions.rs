@@ -52,7 +52,6 @@ fn request(indivisible: bool, owned: &[&[u8]], readonly: &[&[u8]]) -> (Transform
         ownership: Ownership {
             owned: owned.iter().map(|p| p.to_vec()).collect(),
             readonly: readonly.iter().map(|p| p.to_vec()).collect(),
-            rebuilt: vec![],
         },
         indivisible,
         rename: None,
@@ -142,7 +141,6 @@ fn make_shard(
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

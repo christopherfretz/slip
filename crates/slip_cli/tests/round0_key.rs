@@ -1111,11 +1111,8 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
     //    binary replaced on disk mid-run). `slip_other` MUST reject the hint and
     //    hash itself locally, stamping `other_digest` instead of `orig_digest`.
     let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
-    let ownership = Ownership {
-        owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let ownership =
+        Ownership { owned: vec![src.to_str().unwrap().as_bytes().to_vec()], readonly: vec![] };
     let files_id = store.publish_blob(&ownership.to_bytes()).unwrap();
     let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
     let mut opts = Options::new(1, Config::with_budget(0));
@@ -1343,11 +1340,11 @@ fn own_g_unlisted_file_declaring_under_root_is_input_error() {
     assert!(!patch_of(&store).exists());
 }
 
-/// The `abi-breaking.h` shape: the units that a rebuilt file opens the root for stay
-/// (S1g, not S1), and the unit beside them moves.
+/// The `abi-breaking.h` shape: the units that a read-only generated file opens the root
+/// for stay (S1), and the unit beside them moves.
 #[test]
-fn own_g_rebuilt_opening_units_stay_s1g() {
-    let root = test_root("own-g-s1g");
+fn own_g_a_generated_header_that_opens_the_root_stays() {
+    let root = test_root("own-g-s1");
     let [src, build] = ["src", "build"].map(|dir| root.join(dir));
     for dir in [&src, &build] {
         fs::create_dir_all(dir).unwrap();
@@ -1372,11 +1369,11 @@ int moved() { return 1; }
     clang_syntax_only(&root, &tu);
     let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
     let store = root.join("store");
-    let rebuilt = build.to_str().unwrap();
-    let patch = published(&one_pass(&root, &db, &src, &store, &["--rebuilt", rebuilt]), &store);
+    let lists = ["--readonly", build.to_str().unwrap()];
+    let patch = published(&one_pass(&root, &db, &src, &store, &lists), &store);
     assert_eq!(
         stayers(&store),
-        ["S1g legacy::DisableABIBreakingChecks", "S1g legacy::VerifyDisableABIBreakingChecks"]
+        ["S1 legacy::DisableABIBreakingChecks", "S1 legacy::VerifyDisableABIBreakingChecks"]
     );
     assert_eq!(
         patch,
@@ -1400,9 +1397,9 @@ int moved() { return 1; }
     clang_syntax_only(&root, &tu);
 }
 
-/// A rebuilt fragment included inside an owned block moves with the block.
+/// An owned generated fragment included inside an owned block moves with the block.
 #[test]
-fn own_g_rebuilt_fragment_in_owned_block_moves() {
+fn own_g_fragment_in_owned_block_moves() {
     let root = test_root("own-g-fragment");
     let [src, gen_dir] = ["src", "gen"].map(|dir| root.join(dir));
     for dir in [&src, &gen_dir] {
@@ -1419,8 +1416,8 @@ int main() { return legacy::frag_val(); }
     clang_syntax_only(&root, &tu);
     let db = write_cdb(&root, &["src/a.cpp"]);
     let store = root.join("store");
-    let rebuilt = gen_dir.to_str().unwrap();
-    let patch = published(&one_pass(&root, &db, &src, &store, &["--rebuilt", rebuilt]), &store);
+    let lists = ["--owned", gen_dir.to_str().unwrap()];
+    let patch = published(&one_pass(&root, &db, &src, &store, &lists), &store);
     assert_eq!(stayers(&store), [""; 0]);
     assert_eq!(
         patch,
@@ -1440,9 +1437,9 @@ int main() { return legacy::frag_val(); }
 }
 
 /// The longest entry wins, also if it is given as a symbolic link into another entry: a
-/// read-only directory inside the rebuilt one gives S1, the rest of that one S1g.
+/// read-only directory inside the owned one gives S1, the rest of that one moves.
 #[test]
-fn own_g_longest_entry_readonly_inside_rebuilt() {
+fn own_g_longest_entry_readonly_inside_owned() {
     let root = test_root("own-g-longest");
     let [src, build, link] = ["src", "build", "deps_link"].map(|dir| root.join(dir));
     let deps = build.join("_deps");
@@ -1460,11 +1457,15 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
     .unwrap();
     let db = write_cdb(&root, &["src/a.cpp"]);
     let store = root.join("store");
-    let lists = ["--rebuilt", build.to_str().unwrap(), "--readonly", link.to_str().unwrap()];
+    let lists = ["--owned", build.to_str().unwrap(), "--readonly", link.to_str().unwrap()];
     let patch = published(&one_pass(&root, &db, &src, &store, &lists), &store);
-    assert_eq!(stayers(&store), ["S1 legacy::DepVal", "S1g legacy::GenVal"]);
-    let moved = "namespace acme { int f() { return ::legacy::GenVal + ::legacy::DepVal; } }\n";
-    assert!(patch.contains(&format!("+{moved}")), "{patch}");
+    assert_eq!(stayers(&store), ["S1 legacy::DepVal"]);
+    let moved = "namespace acme { int f() { return GenVal + ::legacy::DepVal; } }\n";
+    let header = "namespace acme { inline int GenVal = 1; }\n";
+    for line in [moved, header] {
+        assert!(patch.contains(&format!("+{line}")), "{patch}");
+    }
+    fs::write(build.join("gen.h"), header).unwrap();
     let tu = src.join("a.cpp");
     let includes = "#include \"build/gen.h\"\n#include \"build/_deps/third.h\"\n";
     fs::write(&tu, format!("{includes}{moved}")).unwrap();
