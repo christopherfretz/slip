@@ -249,3 +249,28 @@ impl Projection {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-1045: the new name of any reader comes before the pair of any, both before what the
+    /// records of one reader give, and no text is offered twice.
+    #[test]
+    fn the_forms_of_a_directive_are_the_new_name_then_the_pair_then_each_readers_own() {
+        let choice = |key: u8, text: &str, both: Option<[&str; 2]>| Choice {
+            key: Digest([key; 32]),
+            text: text.into(),
+            later: None,
+            both: both.map(|both| both.map(Vec::from)),
+        };
+        let choices = BTreeSet::from([
+            choice(1, "::old::a", None),
+            choice(2, "pair a", Some(["::new::a", "pair a"])),
+            choice(3, "::new::b", Some(["::new::b", "pair b"])),
+        ]);
+        let texts: Vec<_> =
+            forms(&choices).into_iter().map(|t| str::from_utf8(t).unwrap()).collect();
+        assert_eq!(texts, ["::new::a", "::new::b", "pair a", "pair b", "::old::a"]);
+    }
+}

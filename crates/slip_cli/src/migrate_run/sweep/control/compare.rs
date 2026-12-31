@@ -549,9 +549,7 @@ impl Engine<'_, '_> {
                 refused.entry(id).or_default().insert(at);
             }
         }
-        // The records compare the namespace of a directive (`gate::judge`).
-        let asked = slots.iter().zip(sites).filter(|(at, _)| !self.is_directive(at));
-        for (at, candidate) in asked {
+        for (at, candidate) in slots.iter().zip(sites) {
             for (&id, reading) in candidate.readers.iter().flatten() {
                 if *reading == CandidateReading::Answer(SiteAnswer::Refuted) {
                     refused.entry(id).or_default().insert(at);
