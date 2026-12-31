@@ -95,6 +95,10 @@ mod tests {
 
     /// What one reader's rows, each `(unit, text, edits)`, are at one place.
     fn rows(all: &[(u8, Option<&str>, bool)]) -> Vec<u8> {
+        told(all, Part::Compared)
+    }
+
+    fn told(all: &[(u8, Option<&str>, bool)], part: Part) -> Vec<u8> {
         let row = |&(unit, text, edits): &(u8, Option<&str>, bool)| PlaceReading {
             path: b"m.h".to_vec(),
             lo: 3,
@@ -103,6 +107,7 @@ mod tests {
             name: format!("legacy::f{unit}()"),
             text: text.map(|text| text.as_bytes().to_vec()),
             edits,
+            part,
         };
         encode(&all.iter().map(row).collect())
     }
@@ -113,6 +118,10 @@ mod tests {
         for (id, reader) in (0..).zip(readers) {
             all.add(Digest([id; 32]), &rows(reader)).unwrap();
         }
+        units(all)
+    }
+
+    fn units(all: Readings) -> Vec<(u8, usize)> {
         let clashes = all.clashes();
         let of = clashes.values().flatten();
         of.map(|(wanted, readers)| (wanted.unit.0[0], readers.len())).collect()
@@ -131,6 +140,31 @@ mod tests {
         let stays: &[_] = &[(2, Some("::legacy"), false)];
         assert_eq!(clash(&[&[(1, EDIT, true)], stays, stays]), [(1, 1), (2, 2)]);
         assert_eq!(clash(&[&[(1, EDIT, true)], &[(2, Some("::b"), true)]]), [(1, 1), (2, 1)]);
+    }
+
+    /// `spec/landed/migrate/WP-1089.md` §2: a holder clashes with each edit, whoever tells
+    /// it, and with nothing else. The edits of arguments are not compared.
+    #[test]
+    fn wp1089_a_holder_and_an_edit_are_a_clash() {
+        let holds = told(&[(1, None, false)], Part::Holds);
+        let edit = told(&[(2, EDIT, true)], Part::Edits);
+        let other = told(&[(3, Some("acme"), true)], Part::Edits);
+        let of = |readers: &[&Vec<u8>]| {
+            let mut all = Readings::default();
+            for (id, reader) in (0..).zip(readers) {
+                all.add(Digest([id; 32]), reader).unwrap();
+            }
+            units(all)
+        };
+        assert_eq!(of(&[&holds, &edit]), [(1, 1), (2, 1)]);
+        assert_eq!(of(&[&edit, &holds, &holds, &other]), [(1, 2), (2, 1), (3, 1)]);
+        assert_eq!(of(&[&holds, &rows(&[(2, EDIT, true)])]), [(1, 1), (2, 1)]);
+        assert!(of(&[&edit, &other]).is_empty());
+        assert!(of(&[&holds, &holds]).is_empty());
+        assert!(of(&[&holds, &rows(&[(2, EDIT, false)])]).is_empty());
+        // Beside a clash of the readings that are compared, only these are its texts.
+        let clash = rows(&[(4, EDIT, true), (5, None, false)]);
+        assert_eq!(of(&[&clash, &other]), [(4, 1), (5, 1)]);
     }
 
     #[test]

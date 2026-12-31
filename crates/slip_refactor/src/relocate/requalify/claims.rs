@@ -151,6 +151,10 @@ struct Landing {
     /// It keeps its text. `want` is a refusal then where the text that another landing
     /// needs cannot be told from its own (WP-1055).
     keeps: bool,
+    /// It is never edited, and no other text can be read here: a declaring tag, or a
+    /// name of a local scope ([`only_as_written`]). A callee that its arguments find
+    /// could have a path as well (WP-1089).
+    holds: bool,
 }
 
 /// A tier-2 site's body sites (one, or several definitions read from the same
@@ -725,6 +729,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 next_rung: None,
                                 unasked: None,
                                 keeps: false,
+                                holds: false,
                             });
                             continue;
                         }
@@ -1336,6 +1341,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         next_rung,
                         unasked,
                         keeps,
+                        holds: false,
                     });
                 }
                 RowClass::X => {
@@ -1391,6 +1397,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             next_rung: None,
                             unasked: None,
                             keeps: false,
+                            holds: !edit,
                         });
                         continue;
                     }
@@ -1475,6 +1482,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             next_rung: None,
                             unasked: None,
                             keeps: false,
+                            holds: row.class == RowClass::L && only_as_written(ast, r),
                         });
                     }
                 }
@@ -3389,6 +3397,9 @@ struct SiteFates {
     /// `stringized <macro>`: the macros whose `#` made a string of the site's
     /// tokens.
     notes: BTreeSet<Vec<u8>>,
+    /// A `##` joins a token of the site to one before it, so no path can be written
+    /// there (tier 1, WP-1089).
+    joined: bool,
 }
 
 impl SiteFates {
@@ -3453,6 +3464,7 @@ fn site_fates(unit: &Unit<'_>, ast: &Ast, anchors: &[WrittenRefId]) -> SiteFates
             unrowed = true;
         }
         if let Some(pp) = pp {
+            out.joined |= account.pasted.iter().any(|&(_, made)| fates::joined(pp, sm, made, at));
             for &(_, made) in &account.stringized {
                 if let Some(def) = fates::stringizer(pp, sm, made) {
                     let mut note = b"stringized ".to_vec();
@@ -3753,10 +3765,26 @@ fn reading_of(unit: &Unit<'_>, keys: &mut Keys<'_>, landing: &Landing) -> Option
     Some(Reading { unit: key, name, text, edits, part: Part::Compared })
 }
 
+/// Whether a name found in a local scope denotes what that scope declares. What a
+/// using-declaration or an alias brings there can have another text too: the judge
+/// compares what that denotes.
+fn only_as_written(ast: &Ast, r: &slip_kiln::kiln::ast::written_refs::WrittenRef) -> bool {
+    r.entity.or(r.found).is_some_and(|d| {
+        let alias = matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::NamespaceAlias
+        );
+        !alias && rows::is_local(ast, d)
+    })
+}
+
 /// What a reader that agrees with itself tells of a place in an argument (WP-1089): that
-/// it holds the place, where it never edits what it reads there (it declares the name,
-/// say) or the site's own account refuses a write (it pastes the name, say), and each
-/// edit. A landing that only keeps its text tells nothing.
+/// it holds the place, where it can read no other text (it declares the name or pastes
+/// it to what is before it), and each edit. A landing that only keeps its text tells
+/// nothing.
 fn argument_readings(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -3764,12 +3792,12 @@ fn argument_readings(
     site: Option<&SiteFates>,
 ) -> Vec<Reading> {
     let mut out = Vec::new();
-    let mut guarded = site.is_some_and(|site| site.guard.is_some());
+    let mut joined = site.is_some_and(|site| site.joined);
     for landing in landings {
-        if matches!(landing.want, Want::Never) || guarded {
+        if landing.holds || joined {
             let held = entity_of(unit, keys, landing);
             // One row says it for the site.
-            guarded &= held.is_none();
+            joined &= held.is_none();
             out.extend(held.map(|(unit, name)| Reading {
                 unit,
                 name,
@@ -4617,6 +4645,7 @@ using namespace legacy::fs;
                 next_rung: None,
                 unasked: None,
                 keeps: false,
+                holds: false,
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
@@ -4650,6 +4679,7 @@ using namespace legacy::fs;
                 next_rung: None,
                 unasked: None,
                 keeps: false,
+                holds: false,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
@@ -4704,6 +4734,7 @@ using namespace legacy::fs;
                 next_rung: None,
                 unasked: None,
                 keeps: false,
+                holds: false,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),

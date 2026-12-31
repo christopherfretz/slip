@@ -1940,10 +1940,9 @@ impl Judged<'_> {
                 let text = text.as_deref().unwrap_or("?");
                 wants.push(match wanted.part {
                     Part::Holds => {
-                        // Most often it declares or pastes the name.
                         format!(
-                            "{} stays `{text}`, since a reader declares or pastes it here, or \
-                             can name it in no other way",
+                            "{} stays `{text}`, since a reader declares or pastes the name, or \
+                             finds a local one",
                             wanted.name
                         )
                     }
