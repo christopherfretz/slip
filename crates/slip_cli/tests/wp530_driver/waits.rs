@@ -83,7 +83,7 @@ fn run(root: &Path, held: &str, more: &[&str]) -> Ran {
     }
 }
 
-/// The units and the refuted ones of each trial of the first search.
+/// The units and the refuted ones of each trial that the summary has.
 fn trials(root: &Path) -> Vec<[usize; 2]> {
     let summary = fs::read(root.join("out/summary.json")).unwrap();
     let summary = json::parse(&summary).unwrap();
