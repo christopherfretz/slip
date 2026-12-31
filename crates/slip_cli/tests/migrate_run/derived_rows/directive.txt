@@ -1,0 +1,34 @@
+A using-directive brings the operator that a defaulted comparison finds, and one more
+declaration of the namespace stays. The destination has entities, those of the other
+programs. The image names both parts of the namespace (WP-1088). Before, the directive
+was kept, the comparison found the operator of `fb`, and the reader was refused.
+//== control_directive c++20 7 7
+namespace llvm::sys { namespace control_directive { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_directive::f(); }
+//== dir_ns_class c++20 7 7
+//stay llvm::sys::dir_ns_class::s
+struct E { int v; };
+namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
+namespace llvm { namespace sys { namespace dir_ns_class { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
+using namespace fb; using namespace llvm::sys::dir_ns_class; 
+struct L { E e; bool operator==(const L&) const = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== dir_ns_friend c++20 7 7
+//stay llvm::sys::dir_ns_friend::s
+struct E { int v; };
+namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
+namespace llvm { namespace sys { namespace dir_ns_friend { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
+using namespace fb; using namespace llvm::sys::dir_ns_friend; 
+struct L { E e; friend bool operator==(const L&, const L&) = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== dir_w c++20 7 7
+//stay llvm::sys::dir_w::s
+struct E { int v; };
+namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
+namespace llvm { namespace sys { namespace dir_w { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
+namespace w { using namespace fb; using namespace llvm::sys::dir_w; 
+struct L { E e; bool operator==(const L&) const = default; }; }
+int g() { return w::L{} == w::L{} ? 7 : 50; }
+int main() { return g(); }
