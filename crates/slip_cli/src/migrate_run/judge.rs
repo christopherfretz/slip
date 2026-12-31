@@ -17,6 +17,7 @@ use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_reduce::fold::PlanGap;
+use slip_reduce::ordered::in_order;
 use slip_verify::run::migration::{CandidateSite, JudgeInput, MigrationReport};
 
 use super::census::Follows;
@@ -470,28 +471,33 @@ impl Basis<'_> {
         }
         let unpublished = driver.pre_unpublished.clone().unwrap_or_default();
         let mut gaps = unpublished.clone();
-        let planned = self.selected.iter().filter(|o| !unpublished.contains(&o.id));
+        let planned: Vec<_> =
+            self.selected.iter().filter(|o| !unpublished.contains(&o.id)).collect();
         progress::next("plain map, read");
-        progress::begin("plain map, read #", planned.clone().count(), "readers");
+        progress::begin("plain map, read #", planned.len(), "readers");
         let counted = progress::counter();
-        for observer in planned {
-            counted.add();
-            let read = |round| -> Result<Option<Shard>> {
-                self.store
-                    .read_shard(&self.plan_id, Phase::Map, round, &observer.id)
-                    .map_err(|e| commands::store_failure(self.store.root(), &e))?
+        let (store, plan_id, round) = (self.store, self.plan_id, self.round);
+        let pre = self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(round));
+        let usable = |at: usize| -> Result<bool> {
+            let read = |round: u64| -> Result<Option<Shard>> {
+                store
+                    .read_shard(&plan_id, Phase::Map, round, &planned[at].id)
+                    .map_err(|e| commands::store_failure(store.root(), &e))?
                     .map(|bytes| Shard::from_bytes(&bytes))
                     .transpose()
                     .map_err(|e| Failure::Input(format!("migration judge pre-image: {e}")))
             };
-            if !usable_pre_image(
-                read(self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)))?
-                    .as_ref(),
-                read(self.round)?.as_ref(),
-            ) {
-                gaps.insert(observer.id);
-            }
-        }
+            Ok(usable_pre_image(read(pre)?.as_ref(), read(round)?.as_ref()))
+        };
+        commands::with_readers(&self.args.run, planned.len(), |threads| {
+            in_order(threads, planned.len(), usable, |at, usable| {
+                counted.add();
+                if !std::mem::replace(usable, Ok(true))? {
+                    gaps.insert(planned[at].id);
+                }
+                Ok(())
+            })
+        })?;
         Ok(gaps)
     }
 }
