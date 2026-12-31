@@ -918,6 +918,20 @@ impl Refuted {
         names.truncate(NAMED);
         names
     }
+
+    /// The entry of `tried` for the text `spelling`.
+    fn json(self, spelling: String, name: &dyn Fn(&Digest) -> String) -> Value {
+        let first = self.first(name).into_iter().map(Value::Str).collect();
+        let readers = json_obj(vec![
+            ("count", json_u64(self.readers.len() as u64)),
+            ("first", Value::Array(first)),
+        ]);
+        json_obj(vec![
+            ("spelling", Value::Str(spelling)),
+            ("refuted_by", Value::Array(self.kinds.into_iter().map(Value::Str).collect())),
+            ("readers", readers),
+        ])
+    }
 }
 
 /// An image that differs from the one before it in what a directive says (WP-1045).
@@ -2024,18 +2038,7 @@ impl Judged<'_> {
                 name,
             )
         });
-        let tried = tried.into_iter().map(|(text, by)| {
-            let first = by.first(name).into_iter().map(Value::Str).collect();
-            let readers = json_obj(vec![
-                ("count", json_u64(by.readers.len() as u64)),
-                ("first", Value::Array(first)),
-            ]);
-            json_obj(vec![
-                ("spelling", Value::Str(text)),
-                ("refuted_by", Value::Array(by.kinds.into_iter().map(Value::Str).collect())),
-                ("readers", readers),
-            ])
-        });
+        let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),

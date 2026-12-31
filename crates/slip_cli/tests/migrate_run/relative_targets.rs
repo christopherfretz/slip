@@ -166,15 +166,15 @@ fn left(
         .collect();
     assert_eq!(tried, forms, "{name}");
     // What a person files with the owner of the tool names them too.
-    let filed = get_str(item, "report");
-    assert_eq!(filed.is_some(), class == "spelling", "{name}: {item:?}");
-    let Some(filed) = filed else { return };
+    let letter = get_str(item, "report");
+    assert_eq!(letter.is_some(), class == "spelling", "{name}: {item:?}");
+    let Some(letter) = letter else { return };
     for (form, by, of) in &forms {
         let said = format!("\ntried: `{form}`, refuted by {} in ", by.join(", "));
-        let line = filed.split_once(&said).unwrap_or_else(|| panic!("{name}: {filed}")).1;
+        let line = letter.split_once(&said).unwrap_or_else(|| panic!("{name}: {letter}")).1;
         let line = line.lines().next().unwrap();
         let named: Vec<_> = line.split(", ").map(|r| r.rsplit('/').next().unwrap()).collect();
-        assert_eq!(named, *of, "{name}: {filed}");
+        assert_eq!(named, *of, "{name}: {letter}");
     }
 }
 

@@ -428,14 +428,7 @@ impl Engine<'_, '_> {
         let asked = |id: &Digest| selected.iter().any(|o| o.id == *id);
         let outside = readers.iter().filter(|(id, r)| !r.accepted && !asked(&Digest(**id)));
         self.outside.extend(outside.map(|(id, _)| Digest(*id)));
-        for o in selected {
-            // A reader without an answer may read anything.
-            let id = o.id;
-            readers.entry(id.0).or_insert_with(|| protocol::Reader {
-                inputs: self.reads(id, None),
-                ..Default::default()
-            });
-        }
+        self.unanswered(selected.iter().map(|o| o.id), &mut readers);
         if only.is_none() {
             record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
             self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
@@ -449,9 +442,6 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
-        let mut names = found(&report, &image.overlay);
-        let directives: Vec<_> = slots.iter().filter(|at| self.is_directive(at)).collect();
-        names.retain(|name| !directives.iter().any(|at| name.is_at(at)));
         let evidence = Measured {
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows,
@@ -468,7 +458,7 @@ impl Engine<'_, '_> {
             requests,
             rows,
             refutations: judged.blame.refutations,
-            found: names,
+            found: self.found(&report, &image.overlay, &slots),
             verdict: judged.verdict,
             // The diagnostics are rows by now.
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
@@ -480,6 +470,29 @@ impl Engine<'_, '_> {
             front_end,
         };
         Ok(protocol::Judgment { evidence, readers })
+    }
+
+    /// A selected reader without an answer may read anything.
+    fn unanswered(&mut self, selected: impl Iterator<Item = Digest>, readers: &mut Answers) {
+        for id in selected {
+            readers.entry(id.0).or_insert_with(|| protocol::Reader {
+                inputs: self.reads(id, None),
+                ..Default::default()
+            });
+        }
+    }
+
+    /// What the names of the image find, without those of a directive (WP-1045).
+    fn found(
+        &self,
+        report: &slip_verify::run::Report,
+        overlay: &Overlay,
+        slots: &[Site],
+    ) -> Vec<Found> {
+        let mut names = found(report, overlay);
+        let directives: Vec<_> = slots.iter().filter(|at| self.is_directive(at)).collect();
+        names.retain(|name| !directives.iter().any(|at| name.is_at(at)));
+        names
     }
 
     fn misnamed(

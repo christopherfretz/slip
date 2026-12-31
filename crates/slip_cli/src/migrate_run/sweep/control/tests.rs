@@ -1446,13 +1446,10 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     let target = BTreeSet::from([(16, 22, ENTITY, false)]);
     table.directives.insert(path.clone(), BTreeMap::from([((0, 23), target)]));
     let slot = |at, (side, rank)| {
-        proposals::directive(
-            &table,
-            &Site::Insert(Insertion { path: path.clone(), at, side, rank }),
-        )
+        directive(&table, &Site::Insert(Insertion { path: path.clone(), at, side, rank }))
     };
-    assert!(proposals::directive(&table, &at(16)));
-    assert!(!proposals::directive(&table, &at(23)));
+    assert!(directive(&table, &at(16)));
+    assert!(!directive(&table, &at(23)));
     assert!(slot(23, PAIR_ORDER));
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));

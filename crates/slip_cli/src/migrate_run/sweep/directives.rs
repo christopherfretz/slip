@@ -5,15 +5,18 @@ use crate::verify_diagnostics::{Diagnostics, Kind, UnitEvidence};
 use slip_model::migrate::MigrateRule;
 use slip_reduce::ladder::{Piece, Proposal};
 
+/// The new name alone, and the old one with the new one after it.
+type Both = [Vec<u8>; 2];
+
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct Choice {
     key: Digest,
     /// What the records of the reader give for it.
     text: Vec<u8>,
     later: Option<(String, Vec<u8>)>,
-    /// The new name alone, and the old one with the new one after it. None where the reader
-    /// has not opened the new one before the directive: it can read neither.
-    both: Option<[Vec<u8>; 2]>,
+    /// None where the reader has not opened the new name before the directive: it can read
+    /// neither.
+    both: Option<Both>,
 }
 
 /// The texts for a directive that its readers do not all read, in the order in which they
@@ -36,7 +39,7 @@ fn replacement(
     point: u64,
     rule: &MigrateRule,
     old: &[Vec<u8>],
-) -> Option<(Vec<u8>, Option<[Vec<u8>; 2]>)> {
+) -> Option<(Vec<u8>, Option<Both>)> {
     let tail = old.strip_prefix(rule.from.as_slice())?;
     let new: Vec<_> = rule.to.iter().chain(tail).cloned().collect();
     let [old, new] = [old, &new].map(MigrateRule::format_path);
