@@ -32,6 +32,13 @@ impl Drop for ByCompiler {
     }
 }
 
+/// `--back-out` for the runs of this thread, which are no one pass: the comparison of the
+/// compiled code judges them, as before.
+#[must_use = "it ends when it is dropped"]
+pub(super) fn back_out_by_compiler() -> (super::back_out::BackOut, ByCompiler) {
+    (super::back_out::back_out(), by_compiler())
+}
+
 /// `args`, without the digest's two words of [`ONE_PASS`] if the compiler judges.
 pub(super) fn given(args: &[OsString]) -> Vec<OsString> {
     let mut args = args.to_vec();

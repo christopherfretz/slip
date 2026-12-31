@@ -44,6 +44,34 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.17, 2026-12-31.** Update as above (**the front end's revision changed**: do not skip the
+`git submodule update` line), rebuild, and use a new output directory with a new `--store`: a store, a
+baseline or a precompiled header of an older version is void, because the front end's snapshot format changed.
+The commands and the steps file are those of v0.16, and [whole-run-again.md](whole-run-again.md) holds as
+written, with its five settings. **No row of its table of causes changes in this version**; the rows in work
+change in the next one.
+
+- **The top process reads and reduces a round on several threads.** Between the last reader's plan and the
+  first judgment, one process used to read every reader's files on one thread. Measured on 1,224 units and
+  64 CPUs: the read 272 s -> 42 s, the reduce 217 s -> 56 s. The plan files and the list are the same at any
+  thread count. **The price: the top process's peak memory is about a quarter higher.** Keep `--memory` as
+  it was. Send: the top process's peak, and the minutes from the last reader's end to the first judgment.
+- **`slip rename` renames an enumeration.** `--kind enum` on the command line; in a steps file
+  `rename legacy::Conv Conv_old enum`. Without the word an enumeration is refused, as a namespace is.
+- **A rename to a fresh name is no longer refused for a whole reader because of one unrelated finding.**
+  Before: a reader that includes the standard library's concepts (`<format>`, the iterator concepts) and
+  has one finding of another kind that passes alone (a default argument on an explicit specialization) was
+  `not_verified`, and so was the rename of any class that reader sees. Now the two acceptances are joined.
+  **Do differently:** run a rename that was written from `--candidate-patch` for this reason again; it
+  should be `verified_by_outcome`.
+- **The front end makes and destroys a temporary whose lifetime a reference extends where the language
+  says.** Before, a function with such a temporary could be left without a body in the front end's result,
+  and its unit had no digest.
+- **Known in this version, cured in the next:** a rename of an entity whose name is also the operand of a
+  feature test in some header (`#if __has_attribute(format)`) is refused for every reader of that header
+  (`records`: `the preprocessor consumed the name`). Write such a rename from `--candidate-patch` and count
+  it apart.
+
 **A procedure for v0.16, added 2026-12-31: [whole-run-again.md](whole-run-again.md).** No source of the
 tool changed: `git pull --ff-only` for the file and for `mkdb.py`, and **do not rebuild** a build of v0.16.
 It is for a second run over every command of a code base. Its five settings: one macro in the commands that

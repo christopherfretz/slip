@@ -729,10 +729,18 @@ pub enum RenameKind {
     Function,
     Variable,
     Namespace,
+    Enumeration,
 }
 
 impl RenameKind {
-    pub const ALL: [Self; 4] = [Self::Class, Self::Function, Self::Variable, Self::Namespace];
+    pub const ALL: [Self; 5] =
+        [Self::Class, Self::Function, Self::Variable, Self::Namespace, Self::Enumeration];
+
+    /// Whether `slip rename` takes this kind in by its own word alone, so that a request
+    /// without one is refused (WP-998, WP-1065).
+    pub fn by_its_word_alone(self) -> bool {
+        matches!(self, Self::Namespace | Self::Enumeration)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -740,6 +748,7 @@ impl RenameKind {
             Self::Function => "function",
             Self::Variable => "variable",
             Self::Namespace => "namespace",
+            Self::Enumeration => "enum",
         }
     }
 
@@ -750,6 +759,7 @@ impl RenameKind {
             Self::Function => matches!(key, KeyKind::Function | KeyKind::FunctionTemplate),
             Self::Variable => matches!(key, KeyKind::Variable | KeyKind::VariableTemplate),
             Self::Namespace => key == KeyKind::Namespace,
+            Self::Enumeration => key == KeyKind::Enumeration,
         }
     }
 }
@@ -898,7 +908,7 @@ fn parse_rename(line: usize, rest: &str) -> Result<RenameStep, String> {
             known(word).ok_or_else(|| {
                 format!(
                     "`rename` of a `{word}`: the kind is `class`, `function`, \
-                         `variable` or `namespace`"
+                         `variable`, `namespace` or `enum`"
                 )
             })
         })

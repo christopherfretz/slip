@@ -457,10 +457,12 @@ section says.
   several threads itself (hashing main files, reading map shards, reduce) takes
   the tokens that can be had without waiting, at most `-j` of them, and
   uses one thread for each, at least one. They go back when that work ends.
-  `migrate run` without `-j` reduces on one thread. No result depends on the
-  number of threads. A measuring aid, not an option: when
+  `migrate run` reads and reduces the shards of a round and of its judge on at
+  most 8, and there it takes tokens until none has come for at least 150 ms.
+  No result depends on the number of threads. A measuring aid, not an option: when
   `SLIP_REDUCE_THREADS` names a directory, `migrate run` appends the number of
-  threads of each reduce to a file there; what cannot be written is dropped.
+  threads of each reduce to a file there, and that of each step that reads a
+  round's shards to a second one; what cannot be written is dropped.
 - **Release** is by `Drop`, on every path: normal completion, error, panic,
   a job killed by a cap or a timeout.
 - **No jobserver announced** (no `MAKEFLAGS`, or none of the words above):
@@ -1357,12 +1359,12 @@ slip declare --plan <id or file> --from <file> --out <file>
 slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
 slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
-           (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
+           (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace|enum]
             [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
             | --transform <file.cpp> [--transform-arg <option>]… [--indivisible])
            --owned <path>… [--readonly <path>]…
            [the store, selection, memory, timeout and worker options of `parse`]
-slip rename (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace] | --renames <file>)
+slip rename (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace|enum] | --renames <file>)
            [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
            (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            --owned <path>… [--readonly <path>]…
@@ -2268,9 +2270,10 @@ to standard output, exiting with status 0.
   exits included; the jobs at once; `SIGKILL`, `SIGTERM` and `SIGINT` while
   slots are held; a server that ends during a run; an unusable jobserver,
   plain and strict; other character devices; the controlling terminal, and
-  the `SIGTTIN` of a background process group; the reduce threads and the
-  jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with and
-  without `-j`.
+  the `SIGTTIN` of a background process group; the threads of `migrate run`
+  that read shards, beside 0, 2 and 12 slots; the reduce threads and the
+  jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with that
+  and with `-j 1`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero

@@ -3729,3 +3729,9 @@ mod wp998_dependent;
 
 #[path = "rename/wp1005.rs"]
 mod wp1005;
+
+#[path = "rename/wp1065.rs"]
+mod wp1065;
+
+#[path = "rename/wp1066.rs"]
+mod wp1066;

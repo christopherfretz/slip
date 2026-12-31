@@ -158,7 +158,8 @@ enum Taken {
     Declaration(DeclId),
 }
 
-/// The facts of `unit` about the rename; `keys`, which no parse says, is 0.
+/// The facts of `unit` about the rename. No parse says what the findings are:
+/// `keys` and `beside` are 0, and `others` holds.
 pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
     let mut f = Facts {
         unit,
@@ -169,12 +170,14 @@ pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
         operator: false,
         out: FreshName {
             keys: 0,
+            beside: 0,
             was: rename.was.to_owned(),
             now: rename.now.to_owned(),
             n1: FreshCondition::holds(),
             n2: FreshCondition::holds(),
             n3: FreshCondition::holds(),
             records: FreshCondition::holds(),
+            others: FreshCondition::holds(),
             skipped_group: 0,
             unexpanded_body: 0,
             dropped_argument: 0,

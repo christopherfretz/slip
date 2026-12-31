@@ -9,10 +9,6 @@ use super::{
     os, run_slip_env, test_root,
 };
 
-/// The one pass with the images judged by the commands' compiler: the outcome digest
-/// decides nothing while a unit stays in an unnamed namespace.
-const COMPILED: [&str; 1] = ["--judged-control"];
-
 fn write_macro_headers(src: &Path) {
     // The same literal include is live in one entry and skipped in another.
     // Its resolved target was already read, so it needs no A6 waiver.
@@ -28,6 +24,8 @@ fn write_macro_headers(src: &Path) {
 
 #[test]
 fn placement_a5_requires_neutrality_in_every_command() {
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     let root = test_root("placement-a5");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -94,7 +92,7 @@ fn placement_a5_requires_neutrality_in_every_command() {
         if only {
             args.extend(os(&["--only", "edit.cpp"]));
         }
-        args.extend(one_pass(&COMPILED));
+        args.extend(one_pass(&[]));
         let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
         // A run of some of the units is no whole verification: it publishes nothing.
         assert_eq!(status, i32::from(only), "{label}: {stdout}\n{stderr}");
@@ -166,11 +164,15 @@ fn assert_skipped_include_waivers(assumptions: &Value, label: &str, expected: bo
 
 #[test]
 fn placement_a6_refuses_an_arm_read_by_a_command_that_refuses_the_cut() {
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     assert_a6_arm_closure(true, true, false, "");
 }
 
 #[test]
 fn placement_a6_closes_an_arm_read_by_no_command() {
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     assert_a6_arm_closure(false, true, true, "");
     assert_a6_arm_closure(false, false, false, "");
 }
@@ -253,7 +255,7 @@ fn assert_a6_arm_closure(
     if opt_in {
         args.push("--placement-assumptions".into());
     }
-    args.extend(one_pass(&COMPILED));
+    args.extend(one_pass(&[]));
     let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(status, 0, "{stdout}\n{stderr}");
     let report = json::parse(&fs::read(summary).unwrap()).unwrap();
@@ -434,7 +436,7 @@ fn check_rediscovered_arm(active: bool) {
     ] {
         args.extend([name.into(), path.as_os_str().to_owned()]);
     }
-    args.extend(one_pass(&COMPILED));
+    args.extend(one_pass(&[]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let report = json::parse(&fs::read(summary).unwrap()).unwrap();
@@ -578,7 +580,7 @@ fn placement_a5_reaches_all_requal_session_constructors() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
-        args.extend(one_pass(&COMPILED));
+        args.extend(one_pass(&[]));
         let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
         let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
@@ -672,7 +674,7 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     ] {
         args.extend([name.into(), path.as_os_str().to_owned()]);
     }
-    args.extend(one_pass(&COMPILED));
+    args.extend(one_pass(&[]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
@@ -730,6 +732,8 @@ fn refused_opening(round: &Value, file: &str) -> bool {
 #[test]
 #[allow(clippy::too_many_lines, reason = "runs all five WP-481 fixture subcases (a)-(e)")]
 fn wp481_placement_assumptions_never_dropped_silently() {
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     let root = test_root("wp481-assumptions");
     let src = root.join("src");
     let extra = root.join("extra");
@@ -854,7 +858,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         (stdout, stderr, doc, patch_text, vfs)
     };
     let run_case = |label: &str, requested, only, code, entries| {
-        run_by(&COMPILED, label, requested, only, code, entries)
+        run_by(&[], label, requested, only, code, entries)
     };
 
     let base_entries = || {
@@ -981,6 +985,8 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
     use slip_exec::store::{Access, Store};
     use slip_model::{Phase, RunRecord};
 
+    // The digest refuses the reader: `StayInUnnamedNamespace`.
+    let _judge = one_pass::by_compiler();
     let root = test_root("wp482-placement-id");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -1058,7 +1064,7 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
-        args.extend(one_pass(&COMPILED));
+        args.extend(one_pass(&[]));
         let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(code, 0, "{label}: {stdout}\n{stderr}");
         let patch = fs::read_to_string(&patch_path).unwrap();
@@ -1148,7 +1154,9 @@ fn wp482_discovery_and_publication_keep_both_friends() {
                 "--to".into(),
                 "acme".into(),
                 "--placement-assumptions".into(),
-                COMPILED[0].into(),
+                "--judged-control".into(),
+                "--outcome-digest".into(),
+                "only".into(),
                 "--owned".into(),
                 src.into_os_string(),
                 "--db".into(),

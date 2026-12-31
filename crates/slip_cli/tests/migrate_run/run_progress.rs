@@ -73,7 +73,8 @@ struct Ran {
 
 fn run(root: &Path, main: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
     let rounds = root.join("rounds").display().to_string();
-    let engine = ["--judged-control", "--rounds-dir", &rounds, "-j", "2"];
+    let engine =
+        ["--judged-control", "--outcome-digest", "only", "--rounds-dir", &rounds, "-j", "2"];
     let options = [&engine[..], more].concat();
     SPEAKS.set(true);
     let (code, said) = run_text(root, "40", main, steps, files, (&options, "c++20"), |_| {});
@@ -138,9 +139,14 @@ fn wp1009_every_step_says_its_start_and_its_end() {
             assert!(rest.starts_with(" s, top process "), "{lines:?}");
             continue;
         }
-        assert!(count >= 1.0 || name == "steps file", "{lines:?}");
+        assert!(
+            count >= 1.0 || ["steps file", "compiled comparison 1"].contains(&name),
+            "{lines:?}"
+        );
         if ["units", "readers"].contains(&what) {
-            assert!((count - 4.0).abs() < 0.1, "{lines:?}");
+            // The digest judges, so no reader is left for the compiler.
+            let left = if name == "compiled comparison 1" { 0.0 } else { 4.0 };
+            assert!((count - left).abs() < 0.1, "{lines:?}");
         }
         let rest = rest.strip_prefix(&format!(" {what}, ")).unwrap();
         let (_, rest) = number(rest).unwrap();
@@ -177,9 +183,8 @@ fn wp1009_every_step_says_its_start_and_its_end() {
     let offers = of_steps.iter().find_map(|line| line.strip_suffix(" offers")).unwrap();
     let offers = offers.strip_prefix("slip: [plan 1, read] ").unwrap();
     assert!(offers.parse::<u64>().unwrap() > 0, "{offers}");
-    let start = format!("slip: [compiled comparison 1] compile {main}: ");
-    let line = of_steps.iter().find(|line| line.starts_with(&start)).unwrap();
-    assert!(line.ends_with(" s, equal"), "{line}");
+    // Nothing is compiled. The line of such a job is in `wp1009_a_comparison_says_its_outcome`.
+    assert!(!ran.log.contains("] compile "), "{}", ran.log);
     assert_eq!(ran.end(), ["exit 0", "publication"]);
 }
 
@@ -306,6 +311,8 @@ fn wp1009_the_log_says_why_a_closure_gap_run_failed() {
 /// §4: the job of a compiled comparison says what came of it.
 #[test]
 fn wp1009_a_comparison_says_its_outcome() {
+    // The comparison of the compiled code is what this test is about.
+    let _judge = one_pass::by_compiler();
     let root = test_root("wp1009-outcome");
     let main = "namespace legacy { const char *f() { return __PRETTY_FUNCTION__; } }\n\
         int main() { return *legacy::f() == 'x'; }\n";
@@ -313,6 +320,15 @@ fn wp1009_a_comparison_says_its_outcome() {
     let lines = ran.log.lines().filter(|line| line.contains("] compile "));
     let lines: Vec<_> = lines.collect();
     assert!(lines.iter().any(|line| line.contains("differs: ")), "{lines:#?} {}", ran.err);
+    let one = "slip: [compiled comparison 1] done: 1 readers, ";
+    assert!(ran.said().iter().any(|line| line.starts_with(one)), "{}", ran.err);
+
+    let root = test_root("wp1009-outcome-equal");
+    let ran = run(&root, MAIN, "", &FOUR, &[]);
+    let start =
+        format!("slip: [compiled comparison 1] compile {}: ", root.join("src/m.cpp").display());
+    let line = ran.log.lines().map(|line| &line[9..]).find(|line| line.starts_with(&start));
+    assert!(line.unwrap().ends_with(" s, equal"), "{}", ran.log);
 }
 
 /// §5 (T7): a run that fails in its plan names the step that failed.

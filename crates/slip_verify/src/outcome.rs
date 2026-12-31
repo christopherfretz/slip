@@ -339,11 +339,7 @@ pub fn by_outcome_with_nominations(
         {
             continue;
         }
-        if !admitted_kind(
-            f.kind,
-            f.key.as_ref().and_then(|k| facts_of(pre.keys, k)),
-            f.key.as_ref().and_then(|k| facts_of(post.keys, k)),
-        ) {
+        if !admitted(f, pre.keys, post.keys) {
             return Err(Refused::Finding(f.kind));
         }
         keys.push(f.key.ok_or(Refused::NoKey)?);
@@ -602,6 +598,40 @@ fn pending_operands<'a>(
         }
     }
     inherited
+}
+
+/// Whether R1 takes `f`, which is no side of a cleared nomination.
+fn admitted(f: &Finding, pre: &[KeyFacts], post: &[KeyFacts]) -> bool {
+    let facts = |keys| f.key.as_ref().and_then(|k| facts_of(keys, k));
+    admitted_kind(f.kind, facts(pre), facts(post))
+}
+
+/// The finding that [`by_outcome_with_nominations`] refused `findings` for, given
+/// what it answered and what it read; `None` when the answer is about none.
+/// It only names one and decides nothing.
+pub fn refused_finding<'f>(
+    refused: &Refused,
+    findings: &'f [Finding],
+    pre: &[KeyFacts],
+    post: &[KeyFacts],
+    nominations: &[ClearedNomination],
+) -> Option<&'f Finding> {
+    let sides = nomination_sides(nominations);
+    let is_side = |f: &Finding| f.key.is_some_and(|key| sides.contains(&(key, f.kind)));
+    findings.iter().find(|f| match refused {
+        Refused::NoFinding | Refused::Precondition { .. } => false,
+        Refused::NotWhole { post: is_post, cause } => f
+            .key
+            .and_then(|key| facts_of(if *is_post { post } else { pre }, &key))
+            .is_some_and(|k| k.causes.contains(cause)),
+        Refused::Finding(_) => !is_side(f) && !admitted(f, pre, post),
+        Refused::NoKey => f.key.is_none(),
+        Refused::Kind { key }
+        | Refused::Relaxed { key }
+        | Refused::Cause { key, .. }
+        | Refused::Units { key }
+        | Refused::Inconsistent { key } => f.key == Some(*key),
+    })
 }
 
 fn admitted_kind(kind: FindingKind, p: Option<&KeyFacts>, q: Option<&KeyFacts>) -> bool {

@@ -18,7 +18,9 @@ const LADDERS: (&str, &[&str]) = ("ladders", &["--site-ladders", "--judge-rounds
 /// The same without the comparison of the compiled code.
 const LADDERS_BY_RECORDS: (&str, &[&str]) =
     ("records", &["--site-ladders", "--judge-rounds", "20", "--records-only"]);
-const ENGINE: (&str, &[&str]) = ("engine", &["--judged-control", "--judge-rounds", "40"]);
+/// The one pass that the digest judges.
+const ENGINE: (&str, &[&str]) =
+    ("engine", &["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"]);
 /// The same without the comparison of the compiled code.
 const ENGINE_BY_RECORDS: (&str, &[&str]) =
     ("engine-records", &["--judged-control", "--judge-rounds", "40", "--records-only"]);
@@ -564,7 +566,7 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
 #[test]
 fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison() {
     const PICKED: &str = "derived_changed g()::local(0)::operator==(const L &) const::<definition>";
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     // The program, and the image that would be wrong.
     let programs = |include: &str, stayer: &str| {
         let equal = "inline bool operator==(E, E) { return true; }";

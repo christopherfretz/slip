@@ -3,7 +3,7 @@
 //! what the move renames. Every reader here has a line that no digest decides,
 //! so without the rule nothing is published.
 use super::back_out;
-use super::wp623_unedited::{Files, Judged, UNDECIDED, both_gccs, judge};
+use super::wp623_unedited::{Files, Judged, UNDECIDED, both_gccs, judge_compared as judge};
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 /// `legacy::f` and `legacy::v` move in `m.cpp`, and nothing else does.
