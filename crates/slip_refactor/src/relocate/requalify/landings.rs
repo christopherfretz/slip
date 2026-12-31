@@ -150,6 +150,18 @@ pub(super) struct Shape {
     pub(super) site_guarded: bool,
 }
 
+/// What a landing writes. [`combine`] asks only whether the edits are one.
+pub(super) trait Edit: Clone + PartialEq {
+    /// This edit and `other` as one, if they write the same bytes.
+    fn join(&self, other: &Self) -> Option<Self>;
+}
+
+/// All of `edits` as one edit, if they write the same bytes.
+pub(super) fn joined<'a, P: Edit + 'a>(mut edits: impl Iterator<Item = &'a P>) -> Option<P> {
+    let first = edits.next()?.clone();
+    edits.try_fold(first, |one, edit| if one == *edit { Some(one) } else { one.join(edit) })
+}
+
 /// §11.8 rules 1 to 4 over the landings of one site. A `replace` writes
 /// through every claiming landing, so it stands only when no landing is
 /// guarded: every landing written through passes its own checks, whichever
@@ -157,7 +169,7 @@ pub(super) struct Shape {
 /// stands only when the site is not guarded (`shape.site_guarded`: §1.2
 /// (C), (P) from Kiln's fates, at tier 1 or tier 2). A `keep`, rule 1 and
 /// rule 4 write nothing. `shape.body` (tier 2) only takes rule 2 away.
-pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>], shape: Shape) -> Combined<P> {
+pub(super) fn combine<P: Edit>(votes: &[Vote<P>], shape: Shape) -> Combined<P> {
     match rules(votes, shape.body) {
         Combined::Replace { .. }
             if votes.iter().any(|v| v.guarded && matches!(v.want, Want::Claim(_))) =>
@@ -171,7 +183,7 @@ pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>], shape: Shape) -> 
 
 /// Rules 1 to 4, before the guards of the landings written through; rule 2
 /// only when `body` is false.
-fn rules<P: Clone + PartialEq>(votes: &[Vote<P>], body: bool) -> Combined<P> {
+fn rules<P: Edit>(votes: &[Vote<P>], body: bool) -> Combined<P> {
     let claims: Vec<&Stance<P>> = votes
         .iter()
         .filter_map(|v| match &v.want {
@@ -190,25 +202,27 @@ fn rules<P: Clone + PartialEq>(votes: &[Vote<P>], body: bool) -> Combined<P> {
             Stance::Keep | Stance::Refuse => None,
         })
         .collect();
-    let Some(&first) = edits.first() else {
+    if edits.is_empty() {
         return if claims.is_empty() { Combined::Nothing } else { Combined::Keep };
-    };
+    }
     // Rule 1: a landing that is never edited (a local, an operator, an ADL
     // call, a declaring tag) beside one that edits.
     if never {
         return Combined::Disagree;
     }
     // Rule 2: every landing writes the same bytes (tiers 0 and 1).
-    if !body && edits.len() == claims.len() && edits.iter().all(|&p| p == first) {
-        return Combined::Replace { pieces: first.clone(), rooted: false };
+    if !body
+        && edits.len() == claims.len()
+        && let Some(pieces) = joined(edits.into_iter())
+    {
+        return Combined::Replace { pieces, rooted: false };
     }
     // Rule 3: every landing raised to rung 3.
     let rooted: Option<Vec<&P>> = votes.iter().map(|v| v.rooted.as_ref()).collect();
     if let Some(rooted) = rooted
-        && let Some(&r0) = rooted.first()
-        && rooted.iter().all(|&p| p == r0)
+        && let Some(pieces) = joined(rooted.into_iter())
     {
-        return Combined::Replace { pieces: r0.clone(), rooted: true };
+        return Combined::Replace { pieces, rooted: true };
     }
     // Rule 4.
     Combined::Disagree
@@ -217,6 +231,12 @@ fn rules<P: Clone + PartialEq>(votes: &[Vote<P>], body: bool) -> Combined<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Edit for u8 {
+        fn join(&self, other: &Self) -> Option<Self> {
+            (self == other).then_some(*self)
+        }
+    }
 
     /// A tier-1 site whose fates refuse a write.
     const SITE: Shape = Shape { body: false, site_guarded: true };

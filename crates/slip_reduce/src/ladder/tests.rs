@@ -602,6 +602,47 @@ fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
     assert_eq!(count(copy(11), copy(12)), 3);
 }
 
+/// WP-1055. Equal texts that name two entities are one rung. It names none where a
+/// reader is judged by what it does, and else the first, from which verify starts.
+#[test]
+fn wp1055_a_text_of_two_entities_names_none_only_where_the_outcome_decides() {
+    let at = site(10, 19);
+    let kept = |by_outcome: bool, offers: &[Vec<Piece>]| {
+        let mut proposals = Proposals::default();
+        if by_outcome {
+            proposals.judge_by_outcome();
+        }
+        for (rank, pieces) in (1..).zip(offers) {
+            let mut p = offer(&at, rank, b"", 1);
+            p.rungs = vec![(rank, Rung::replace(pieces.clone()))];
+            proposals.add(p);
+        }
+        let mut rungs = proposals.reduce(terminal).sites[&at].rungs.to_vec();
+        // The original spelling is the last one.
+        assert_eq!(rungs.pop().unwrap().1, Rung::Base);
+        assert_eq!(rungs.len(), 1);
+        let (_, Rung::Write { pieces, .. }) = rungs.remove(0) else { panic!() };
+        pieces
+    };
+    let spelled = |id| vec![Piece::Spelled { key: key(id), text: b"::a::f".to_vec() }];
+    let unnamed = vec![
+        Piece::Literal(b"::a::".to_vec()),
+        Piece::Identifier { text: b"f".to_vec(), key: None },
+    ];
+    for (offers, by_outcome, by_names) in [
+        ([spelled(1), spelled(1)], spelled(1), spelled(1)),
+        ([spelled(1), spelled(2)], unnamed.clone(), spelled(1)),
+        ([spelled(2), spelled(1)], unnamed.clone(), spelled(2)),
+        ([spelled(1), unnamed.clone()], unnamed.clone(), spelled(1)),
+        ([unnamed.clone(), spelled(1)], unnamed.clone(), spelled(1)),
+    ] {
+        assert_eq!(kept(true, &offers), by_outcome, "{offers:?}");
+        assert_eq!(kept(false, &offers), by_names, "{offers:?}");
+    }
+    let three = [spelled(1), spelled(2), spelled(1)];
+    assert_eq!(kept(true, &three), unnamed);
+}
+
 fn late(at: &Site, rungs: &[(u32, &[u8])]) -> Proposals {
     let mut p = Proposals::default();
     p.observe(at.clone(), &[key(1)], Reason::None);
