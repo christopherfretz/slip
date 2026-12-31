@@ -6,7 +6,7 @@
 
 use super::emitted_images::{Compiler, Program, Ran, clang, gccs};
 use super::wp463_ladders::rows;
-use super::wp636_stays::first_rejection;
+use super::wp636_stays::{control, first_rejection};
 use super::*;
 
 const JUDGED: &str = "--judged-control";
@@ -531,10 +531,9 @@ fn a_namespace_that_the_source_writes_empty_moves_as_before() {
 
 /// Moved text that named the empty part. A directive is written toward the
 /// namespace that is left, and moves: with the empty part it nominated that one,
-/// and the run refused it. An alias is not written again: the first image does
-/// not parse, the judge refuses it, and the next plan keeps the alias where its
-/// target is. With the empty part the alias moved too, and named that part. A run
-/// that may judge only two images ends before that plan, with nothing.
+/// and the run refused it. An alias is written by the same rule (WP-1036), and the
+/// first image is published. With the empty part the alias named that part; with
+/// its target not written, the first image did not parse, and the alias stayed.
 #[test]
 fn moved_text_that_named_the_empty_part_is_judged() {
     let _back_out = back_out::back_out();
@@ -554,17 +553,15 @@ fn moved_text_that_named_the_empty_part_is_judged() {
         },
     );
     let text = header("namespace v = vend;", "v::Date");
-    let own = "namespace proj { }} namespace legacy { namespace proj { namespace v = vend; }} \
-               namespace acme { namespace proj { struct Rec { ::legacy::vend::Date *d; int v; }; }";
+    let own = "namespace proj { namespace v = ::legacy::vend; struct Rec { v::Date *d; int v; }; }";
     let shape = Shape { tag: "alias", dep: DATE, header: &text, main: USE, more: &[] };
     shape.becomes(&["namespace acme {", around, own], |image| {
-        assert!(!image.declares("acme", "vend") && !image.declares("acme::proj", "v"));
+        assert!(!image.declares("acme", "vend") && image.declares("acme::proj", "v"));
     });
     for compiler in &compilers("an alias of the empty part") {
         let ran = shape.run(compiler, "c++20");
-        let first = first_rejection(&ran.summary);
-        let named = |row: &String| row.contains("expected namespace name");
-        assert!(first.iter().any(named), "{}: {first:?}", ran.at);
+        let stays = rows(control(&ran.summary), "stays");
+        assert!(stays.is_empty(), "{}: no image is refused: {stays:?}", ran.at);
     }
 }
 

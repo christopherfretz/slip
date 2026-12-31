@@ -99,6 +99,8 @@ pub const BASIS_EXT_BRINGER_HOLDERS: u64 = 34;
 pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
 /// Each root that keeps its macro header and begins moving at a file-text cut.
 pub const BASIS_FILE_EXT_MACRO_ROOT_CUTS: u64 = 42;
+/// The aliases of the file whose target is not one namespace in all readers ([`SplitAliases`]).
+pub const BASIS_FILE_EXT_SPLIT_ALIASES: u64 = 43;
 
 pub use crate::migrate_survey::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasMove, AliasMoves, AliasesFact,
@@ -3712,20 +3714,6 @@ impl RoleGap {
             _ => return None,
         })
     }
-
-    /// The reason as a note prints it.
-    pub const fn name(self) -> &'static str {
-        match self {
-            RoleGap::NameElsewhere => "name_elsewhere",
-            RoleGap::BraceElsewhere => "brace_elsewhere",
-            RoleGap::SpansInclusions => "spans_inclusions",
-            RoleGap::LinkageBlock => "linkage_block",
-            RoleGap::WholeMacroNested => "whole_macro_nested",
-            RoleGap::Bounds => "bounds",
-            RoleGap::NoPath => "no_path",
-            RoleGap::OffsetShared => "offset_shared",
-        }
-    }
 }
 
 /// The role one reading gives one namespace-definition whose keyword lies in
@@ -4609,6 +4597,43 @@ impl MacroRootCuts {
     /// Returns the cut and pins for this root opening.
     pub fn into_cut(self, open_offset: u64) -> Option<MacroRootCut> {
         self.0.into_iter().find(|entry| entry.root.open_offset == open_offset)
+    }
+}
+
+/// Kind 43 (WP-1036): [`AliasEntry::lo`] of each alias for which two observers recorded two
+/// targets, and of its re-declarations in the file, strictly ascending. No one spelling is right for both, so each keeps the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitAliases(pub Vec<u64>);
+
+impl SplitAliases {
+    /// Encodes the offsets.
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.0.len());
+        for &lo in &self.0 {
+            e.uv(lo);
+        }
+        FactRow { kind: BASIS_FILE_EXT_SPLIT_ALIASES, payload: e.into_bytes() }
+    }
+
+    /// Decodes the canonical, ascending offsets, of which there is at least one.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "SplitAliases must have at least one alias"));
+        }
+        let mut aliases: Vec<u64> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let lo = d.uv()?;
+            if aliases.last().is_some_and(|&prev| prev >= lo) {
+                return Err(malformed(at, "SplitAliases not strictly ascending"));
+            }
+            aliases.push(lo);
+        }
+        d.finish()?;
+        Ok(Self(aliases))
     }
 }
 

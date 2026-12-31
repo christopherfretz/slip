@@ -91,8 +91,10 @@ impl Files {
     }
 }
 
-/// What the readers of one site offer there, in the order of the readers' ids. The
-/// sites that the same readers offer at hold one list of them.
+/// What the readers of one site offer there, in the order of the readers' ids. As
+/// offers are read, the sites that the same readers offer at hold one list of them.
+/// After [`Offers::withhold`] two sites whose readers are now the same may hold a list
+/// each, and a site may name an equal body once per reader.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Readings {
     readers: Arc<[Digest]>,
@@ -1428,6 +1430,94 @@ pub(super) mod tests {
         }
     }
 
+    /// Adds what reader `id` offers at the site of [`one_claim`], read from its bytes: one
+    /// text for each `(rung, text)`, all under the requirement `needs`.
+    fn give(
+        offers: &mut Offers,
+        id: u8,
+        (original, start, needs): (Stance, JudgeRung, Requirement),
+        texts: &[(JudgeRung, &[u8])],
+    ) -> Site {
+        use slip_refactor::relocate::requalify::{JudgeCandidate, PostReason};
+        let (mut shard, site) = one_claim(original);
+        shard.observer = Digest([id; 32]);
+        let candidates = texts.iter().map(|&(rung, text)| JudgeCandidate {
+            rung,
+            action: JudgeAction::Replace(text.to_vec()),
+            expected: ExpectedBinding { key: Digest([9; 32]), requirement: needs },
+            check: JudgeCertificate::Post(PostReason::UnrootedFull),
+        });
+        let offer = JudgeSite {
+            file: FileRef::clone(&site.file),
+            lo: site.lo,
+            hi: site.hi,
+            original,
+            start,
+            candidates: candidates.collect(),
+        };
+        offers.add(&shard, Digest([id + 100; 32]), &encode(&[offer], &[])).unwrap();
+        site
+    }
+
+    const EXPR: Requirement = Requirement::Role(slip_digest::spelling::Role::Expr);
+
+    /// WP-1024 ("What is held once"). Whatever the order in which the readers come, each is
+    /// asked with its own body. A site whose readers are equal once one is withheld still
+    /// names their body for each.
+    #[test]
+    fn wp1024_a_reader_keeps_its_body_in_any_order_of_arrival() {
+        let text = |id| -> &[u8] { [b"to::a", b"to::b", b"to::c"][usize::from(id) - 1] };
+        for order in [&[1, 3, 2][..], &[2, 1], &[3, 1, 2], &[3, 2, 1]] {
+            let mut offers = Offers::default();
+            for &id in order {
+                let what = (Stance::Refuse, JudgeRung::Full, EXPR);
+                let site = give(&mut offers, id, what, &[(JudgeRung::Full, text(id))]);
+                assert_eq!(offers.by_site.first_key_value().unwrap().0, &site);
+            }
+            let readings = offers.by_site.first_key_value().unwrap().1;
+            for &id in order {
+                let body = readings.get(&Digest([id; 32])).unwrap();
+                let own = JudgeAction::Replace(text(id).to_vec());
+                assert_eq!(body.candidates[0].action, own, "reader {id} of {order:?}");
+            }
+        }
+        let mut offers = Offers::default();
+        for (id, text) in [(1, b"to::a"), (2, b"to::b"), (3, b"to::a")] {
+            let what = (Stance::Refuse, JudgeRung::Full, EXPR);
+            give(&mut offers, id, what, &[(JudgeRung::Full, text)]);
+        }
+        offers.withhold(&BTreeSet::from([Digest([2; 32])]));
+        let left = &offers.by_site.first_key_value().unwrap().1.bodies;
+        assert!(matches!(left, Given::Each(each) if each.len() == 2 && each[0] == each[1]));
+        assert_eq!(offers.held().bodies, 1);
+    }
+
+    /// WP-1024 ("What is held once"). Two bodies are one only if all of them is equal: the
+    /// stance of the claim, the first rung, a candidate's rung and its requirement too.
+    #[test]
+    fn wp1024_one_different_field_makes_another_body() {
+        use JudgeRung::{Full, Rooted};
+        let base = (Stance::Refuse, Full, EXPR);
+        for (name, second, rung) in [
+            ("stance", (Stance::Replace, Full, EXPR), Rooted),
+            ("start", (Stance::Refuse, Rooted, EXPR), Rooted),
+            ("rung", base, Full),
+            ("requirement", (Stance::Refuse, Full, Requirement::DefinitionCandidates), Rooted),
+        ] {
+            let mut offers = Offers::default();
+            let site = give(&mut offers, 1, base, &[(Rooted, b"::to::x")]);
+            give(&mut offers, 2, second, &[(rung, b"::to::x")]);
+            for (id, (original, start, needs), rung) in [(1, base, Rooted), (2, second, rung)] {
+                let body = offers.by_site[&site].get(&Digest([id; 32])).unwrap();
+                let [candidate] = &body.candidates[..] else { panic!("{name}: {body:?}") };
+                let own = (body.original, body.start, candidate.rung);
+                assert_eq!(own, (original, start, rung), "{name}: reader {id}");
+                assert_eq!(candidate.expected.requirement, needs, "{name}: reader {id}");
+            }
+            assert_eq!(offers.held().bodies, 2, "{name}");
+        }
+    }
+
     /// WP-1024 ("What is held once"). That a place is an argument for a reader is no part
     /// of the body: the readers share one, and only the argument in a paste is left out.
     #[test]
@@ -1492,12 +1582,21 @@ pub(super) mod tests {
     /// list of them, also when a reader is withheld, and equal bodies of two sites are one.
     #[test]
     fn wp1024_sites_with_the_same_readers_hold_one_list() {
+        let keep = Candidate {
+            rung: JudgeRung::Keep,
+            action: JudgeAction::Keep,
+            expected: ExpectedBinding {
+                key: Digest([9; 32]),
+                requirement: Requirement::DefinitionCandidates,
+            },
+            certified: false,
+        };
         let body = |site: &Site| {
             Body::from(Offer {
                 site: site.clone(),
                 original: Stance::Refuse,
                 start: JudgeRung::Keep,
-                candidates: vec![],
+                candidates: vec![keep.clone(), keep.clone()],
             })
         };
         let (_, first) = one_claim(Stance::Refuse);
@@ -1519,8 +1618,18 @@ pub(super) mod tests {
         };
         assert_eq!(lists(&offers), (true, false, vec![1, 2, 3], vec![1, 2]));
         assert_eq!((offers.held().offers, offers.held().bodies), (8, 1));
+        // A row for each site, each list once, and the one body's two candidates.
+        let bytes = |offers: &Offers| (offers.held().row_bytes, offers.held().candidate_bytes);
+        let known =
+            |ids| (bytes_of::<Readings>(3) + bytes_of::<Digest>(ids), bytes_of::<Candidate>(2));
+        assert_eq!(bytes(&offers), known(3 + 2));
+        // Two sites that come to have the same readers keep a list each.
+        let mut same = offers.clone();
+        same.withhold(&BTreeSet::from([Digest([3; 32])]));
+        assert_eq!(lists(&same), (true, false, vec![1, 2], vec![1, 2]));
         offers.withhold(&BTreeSet::from([Digest([2; 32])]));
         assert_eq!(lists(&offers), (true, false, vec![1, 3], vec![1]));
+        assert_eq!(bytes(&offers), known(2 + 1));
     }
 
     #[test]

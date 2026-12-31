@@ -3195,6 +3195,8 @@ mod alias_holds;
 mod alias_targets;
 #[path = "migrate_run/defaulted_comparison.rs"]
 mod defaulted_comparison;
+#[path = "migrate_run/relative_targets.rs"]
+mod relative_targets;
 #[path = "migrate_run/wp623_unedited.rs"]
 mod wp623_unedited;
 
@@ -3267,7 +3269,9 @@ fn assert_unpublished(summary: &Value, stop: &str) -> u64 {
     if n > 0 {
         assert_eq!(census.get("moved_pct"), Some(&Value::Float(0.0)));
     }
-    assert_eq!(get_u64(census.get("by_rule").unwrap(), &format!("stop:{stop}")), Some(n));
+    // A judged run that ends in a list has abandoned what it did not move.
+    let rule = if stop == "conflicts" { "-:abandoned" } else { &format!("stop:{stop}") };
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), rule), Some(n));
     assert_eq!(census.get("pinned_by_class"), Some(&Value::Object(vec![])));
     let last = rounds_of(summary).last().unwrap();
     assert_eq!((get_u64(last, "movers"), get_u64(last, "stayers")), (Some(0), Some(n)));
@@ -3339,34 +3343,41 @@ fn wp496_capped_fold_withholds_all_three_owned_units() {
     }
 }
 
+/// A judged run lists the reader that does not parse (WP-1028); the others are kept alike.
 #[test]
 fn wp496_failed_reader_keeps_other_readers_owned_and_local_units() {
-    let root = test_root("wp496-survey");
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    for name in ["a.cpp", "b.cpp"] {
-        fs::write(src.join(name), "namespace legacy { static int local; inline int shared; }\n")
+    for (pass, stop) in [(&["--site-ladders"][..], "fold_error"), (&ONE_PASS, "conflicts")] {
+        let root = test_root(&format!("wp496-survey-{stop}"));
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        for name in ["a.cpp", "b.cpp"] {
+            fs::write(
+                src.join(name),
+                "namespace legacy { static int local; inline int shared; }\n",
+            )
             .unwrap();
+        }
+        fs::write(src.join("bad.cpp"), "namespace legacy { int missing;\n").unwrap();
+        let cdb =
+            write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp", "b.cpp", "bad.cpp"]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (k, p) in [
+            ("--db", cdb),
+            ("--owned", src),
+            ("--store", root.join("store")),
+            ("--summary", root.join("summary")),
+        ] {
+            args.push(k.into());
+            args.push(p.into());
+        }
+        args.extend(os(pass));
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 1, "{out} {err}");
+        let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
+        assert_eq!(assert_unpublished(&summary, stop), 3);
+        assert_eq!(strs(summary.get("sides").unwrap(), "stayers").len(), 3);
+        assert!(rounds_of(&summary)[0].get("attempted").is_none());
     }
-    fs::write(src.join("bad.cpp"), "namespace legacy { int missing;\n").unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp", "b.cpp", "bad.cpp"]);
-    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    for (k, p) in [
-        ("--db", cdb),
-        ("--owned", src),
-        ("--store", root.join("store")),
-        ("--summary", root.join("summary")),
-    ] {
-        args.push(k.into());
-        args.push(p.into());
-    }
-    args.extend(os(&ONE_PASS));
-    let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 1, "{out} {err}");
-    let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
-    assert_eq!(assert_unpublished(&summary, "fold_error"), 3);
-    assert_eq!(strs(summary.get("sides").unwrap(), "stayers").len(), 3);
-    assert!(rounds_of(&summary)[0].get("attempted").is_none());
 }
 
 #[test]
@@ -3393,8 +3404,12 @@ fn wp496_move_request_is_held_by_the_stop() {
 
 #[test]
 fn wp496_fold_error_survey_leaves_out_read_only_dependencies() {
-    for bad in [false, true] {
-        let root = test_root(if bad { "wp496-dep-bad" } else { "wp496-dep-ok" });
+    for (tag, bad, pass, stop) in [
+        ("ok", false, &ONE_PASS[..], ""),
+        ("bad", true, &["--site-ladders"], "fold_error"),
+        ("listed", true, &ONE_PASS, "conflicts"),
+    ] {
+        let root = test_root(&format!("wp496-dep-{tag}"));
         let src = root.join("src");
         let dep = root.join("dep");
         fs::create_dir(&src).unwrap();
@@ -3423,14 +3438,14 @@ fn wp496_fold_error_survey_leaves_out_read_only_dependencies() {
             args.push(k.into());
             args.push(p.into());
         }
-        args.extend(os(&ONE_PASS));
+        args.extend(os(pass));
         let (code, out, err) = run_slip_env(&args, Some("1"));
         assert_eq!(code, i32::from(bad), "{out} {err}");
         let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
         let c = summary.get("stayer_census").unwrap();
         assert_eq!(get_u64(c, "movers").unwrap() + get_u64(c, "stayers").unwrap(), 2);
         if bad {
-            assert_eq!(assert_unpublished(&summary, "fold_error"), 2);
+            assert_eq!(assert_unpublished(&summary, stop), 2);
         }
     }
 }
@@ -3549,12 +3564,16 @@ mod spelling_query;
 mod static_init_5584;
 #[path = "migrate_run/static_texts_5584.rs"]
 mod static_texts_5584;
+#[path = "migrate_run/stay_list_questions.rs"]
+mod stay_list_questions;
 #[path = "migrate_run/steps_file.rs"]
 mod steps_file;
 #[path = "migrate_run/tried_candidates.rs"]
 mod tried_candidates;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unparsed_units.rs"]
+mod unparsed_units;
 #[path = "migrate_run/unreached_asm.rs"]
 mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]

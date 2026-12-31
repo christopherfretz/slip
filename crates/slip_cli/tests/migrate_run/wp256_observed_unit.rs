@@ -254,6 +254,15 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
             .any(|row| get_str(row, "record").is_some_and(|record| record.contains("A6_SCOPE"))),
         "{a8:?}"
     );
+    // `spec/landed/migrate/WP-1025.md` §4: standard error counts what was read.
+    let stderr = fs::read_to_string(out.store.with_file_name("stderr")).unwrap();
+    let waived = "slip: migrate run: waived findings: ";
+    let lines: Vec<_> = stderr.lines().filter_map(|line| line.strip_prefix(waived)).collect();
+    let [line] = lines[..] else { panic!("one line: {stderr}") };
+    let read = line.strip_prefix("3 findings carry 6 cuts, 2 distinct; 2 keys held; ");
+    let (bytes, rest) =
+        read.and_then(|read| read.split_once(" bytes read in 1 files; ")).expect(line);
+    assert!(bytes.parse::<u64>().unwrap() > 0 && rest.ends_with(" s"), "{line}");
 }
 
 /// `spec/landed/migrate/WP-1026.md` §4: with `-v` standard error has the count
@@ -268,7 +277,8 @@ fn wp1026_a_run_says_how_many_answers_its_check_holds() {
     let lines: Vec<_> = stderr.lines().filter(|line| line.contains("] check: ")).collect();
     assert!(!lines.is_empty(), "{stderr}");
     for line in lines {
-        assert!(line.starts_with("slip: [") && line.contains(" cuts asked, 2 units, "), "{line}");
+        assert!(line.starts_with("slip: ["), "{line}");
+        assert!(line.contains("] check: 2 cuts asked, 2 units, "), "{line}");
     }
 }
 
@@ -344,7 +354,9 @@ fn a8_admits_a_cut_live_in_every_command_with_one_witness() {
 
 /// C2: a command that reads the header and does not compile gives no answer.
 /// The database is then not a closed configuration set Slip can certify for,
-/// so no A8 cut is admitted and nothing in the header moves.
+/// so no A8 cut is admitted and nothing in the header moves. A judged run lists the
+/// command and plans without it (WP-1028): the cuts are those of the others, and nothing
+/// is published.
 #[test]
 fn a8_admits_nothing_when_a_reading_command_does_not_parse() {
     let header = format!("{SCOPE_ARM}{LEGACY}");
@@ -353,16 +365,27 @@ fn a8_admits_nothing_when_a_reading_command_does_not_parse() {
         ("second", format!("#include \"h.h\"\nint second() {USES}"), "-DA6_SCOPE"),
         ("broken", "#include \"h.h\"\nint broken( { return 0; }\n".to_owned(), ""),
     ];
-    let out = run_unchecked("c2", &header, &units);
-    let a8 = a8(&out.0);
-    assert_eq!(get_field(a8, "enabled"), Some(&Value::Bool(false)), "{a8:?}");
+    let out = run_unchecked(&["--site-ladders"], "c2", &header, &units);
+    let refused = a8(&out.0);
+    assert_eq!(get_field(refused, "enabled"), Some(&Value::Bool(false)), "{refused:?}");
     assert!(!moved(&out.1), "{}", out.1);
     assert!(!used_a8(&out.0));
+
+    let (report, patch) = run_unchecked(COMPILED, "c2-listed", &header, &units);
+    assert_eq!(get_str(&report, "stop_reason"), Some("conflicts"));
+    assert_eq!(get_field(&report, "units_not_parsed"), Some(&Value::Int(1)));
+    assert_eq!(get_field(a8(&report), "enabled"), Some(&Value::Bool(true)));
+    assert_eq!(patch, "");
 }
 
 /// [`run`] for a database with a command that does not compile: no compile
 /// check of the result, and the run may report the failure in its status.
-fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (Value, String) {
+fn run_unchecked(
+    pass: &[&str],
+    label: &str,
+    header: &str,
+    units: &[(&str, String, &str)],
+) -> (Value, String) {
     let root = test_root(&format!("wp256-{label}"));
     fs::write(root.join("h.h"), header).unwrap();
     let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
@@ -411,7 +434,7 @@ fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (
     ] {
         args.extend([flag.into(), path.as_os_str().to_owned()]);
     }
-    args.extend(one_pass(COMPILED));
+    args.extend(one_pass(pass));
     let (_, stdout, stderr) = run_slip_env(&args, Some("1"));
     let report = json::parse(&fs::read(&summary).unwrap_or_else(|e| {
         panic!("{label}: no summary ({e}): {stdout}\n{stderr}");
