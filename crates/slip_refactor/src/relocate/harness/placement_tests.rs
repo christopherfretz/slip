@@ -8,7 +8,7 @@ use slip_kiln::ParseOptions;
 use slip_kiln::placement_checks::Policy;
 use slip_kiln::tree::Tree;
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 
 #[derive(Default)]
 struct Blobs(BTreeMap<Digest, Vec<u8>>);
@@ -74,8 +74,7 @@ fn discovery_does_not_search_linkage_names() {
     let tree = Tree::new(&scratch, "case", &texts.map(|(path, text)| (path, text.as_bytes())));
     let tree = tree.unwrap();
     let root = tree.root().to_string_lossy().into_owned();
-    let ownership =
-        Ownership { owned: vec![root.as_bytes().to_vec()], readonly: vec![], rebuilt: vec![] };
+    let ownership = Ownership { owned: vec![root.as_bytes().to_vec()], readonly: vec![] };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let observer = tree.observer("a.cpp", "c++17", &[&format!("-I{root}"), "-UA6_SCOPE"]);
     let mut options = ParseOptions::default();
@@ -96,8 +95,7 @@ fn discovery_does_not_search_linkage_names() {
             .map(|(path, text)| (format!("{root}/{path}").into_bytes(), text.as_bytes().to_vec()))
             .into(),
     );
-    let mut fold_options =
-        FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+    let mut fold_options = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
     let shards = One(observer.id, shard.to_bytes());
     let folded = fold(&shards, &store, &files, &mut fold_options).unwrap();
     let parts = Blobs(folded.parts_bytes);
