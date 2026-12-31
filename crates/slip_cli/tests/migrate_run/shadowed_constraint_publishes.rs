@@ -5,6 +5,7 @@ use super::*;
 
 #[test]
 fn shadowed_constraint_variable_is_qualified_and_published() {
+    let _judge = by_digest();
     for standard in STANDARDS {
         for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
             for (kind, src) in [("constexpr", SHADOWED_CV), ("no-eval", SHADOWED_CV_NO_EVAL)] {

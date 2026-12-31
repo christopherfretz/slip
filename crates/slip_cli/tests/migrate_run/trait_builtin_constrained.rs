@@ -3,6 +3,7 @@
 //! the right twin publishes cleanly in both modes and preserves its value on
 //! Clang 19 and GCC 13, while a migration where moving into `acme` would shadow
 //! the constraint variable never publishes a value-changing image.
+use super::one_pass::by_digest;
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::*;
@@ -139,6 +140,7 @@ pub(super) fn run_and_check_value(
 
 #[test]
 fn trait_builtin_constrained_ctor_publishes_right_twin_and_preserves_shadowed_value() {
+    let _judge = by_digest();
     for standard in STANDARDS {
         for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
             // 1. Right twin publishes cleanly and keeps exit 1 on Clang 19 & GCC 13.

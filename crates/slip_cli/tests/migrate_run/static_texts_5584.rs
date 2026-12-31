@@ -1,6 +1,7 @@
 //! WP-903 (`docs/wp/WP-903.md`): what the value that Kiln records for every static variable
 //! (Kiln WP-5584) changes for a run.
 use super::emitted_images::{clang, compiled_by, gccs};
+use super::one_pass::by_digest;
 use super::wp438_judge::run_switched;
 use super::wp584_compilers::code_at;
 use super::*;
@@ -21,6 +22,7 @@ const START: &str = "#define STR(x) (sizeof(x) ? #x : nullptr)\n\
 /// and `acme::v` in `main`. With a g++ database they moved `member` alone. That image is right: it differs in the text alone, which no program here reads.
 #[test]
 fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
+    let _judge = by_digest();
     let databases: Vec<_> =
         gccs("a stringized name in a static value").into_iter().chain([clang()]).collect();
     for (name, declaration, read) in [

@@ -1,5 +1,6 @@
 //! WP-903 (`docs/wp/WP-903.md`): a program that the front end refused before Kiln's
 //! WP-6863. Reduced from real code.
+use super::one_pass::by_digest;
 use super::wp630_kiln_pin::ENGINE;
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
@@ -13,6 +14,7 @@ use super::*;
 /// before.
 #[test]
 fn wp903_a_direct_initialization_from_a_member_of_a_known_base_moves() {
+    let _judge = by_digest();
     let gcc = both_gcc();
     let options = ENGINE;
     for (name, member) in

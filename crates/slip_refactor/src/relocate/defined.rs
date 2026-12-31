@@ -15,7 +15,7 @@ use slip_kiln::kiln::ast::decl::{
     DeclFlags, DeclKind, Defaulted, FriendKind, TemplLinkKind, VarStorage,
 };
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::linkage::Linkage;
+use slip_kiln::kiln::ast::linkage::{LanguageLinkage, Linkage};
 use slip_kiln::kiln::ast::odr_uses::{OdrUseKind, OdrUseKinds, OdrUseState};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
@@ -151,6 +151,12 @@ pub(super) fn collect(
         let entry = per_file.entry(file).or_default();
         if is_def {
             entry.defined.insert(key_id);
+            continue;
+        }
+        // WP-1075: no namespace is in the symbol of a function or variable with C
+        // language linkage ([dcl.link]/7), so a definition that no unit of the run has
+        // is found from the new namespace too.
+        if ast.language_linkage(e) == LanguageLinkage::C {
             continue;
         }
 
