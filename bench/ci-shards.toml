@@ -70,6 +70,7 @@ kiln = 435.0
 "slip_cli::test::migrate_run::changed_callee::wp908_another_callee_beside_an_undecided_member_is_refused" = 28.1
 "slip_cli::test::migrate_run::changed_callee::wp908_another_callee_that_leaves_no_code_is_refused" = 52.3
 "slip_cli::test::migrate_run::changed_callee::wp908_another_constructor_in_a_member_of_an_instance_is_refused" = 73.2
+"slip_cli::test::migrate_run::completed_below::wp1053_a_class_completed_below_its_unique_ptr_moves" = 20.0
 "slip_cli::test::migrate_run::closed_world_limits::known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_published" = 145.3
 "slip_cli::test::migrate_run::closed_world_limits::wp794_a_lambda_at_namespace_scope_in_the_closed_world" = 13.0
 "slip_cli::test::migrate_run::closed_world_limits::wp794_a_substitution_in_the_standard_library_in_the_closed_world" = 491.4
