@@ -273,6 +273,7 @@ impl Sweep {
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
         offers.propose(&mut self.proposals);
         self.proposals.reserve_definitions(&self.tokens);
+        self.proposals.join_qualifiers();
         for write in self.writes {
             self.proposals.add(write);
         }

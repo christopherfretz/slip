@@ -3683,7 +3683,7 @@ fn rq_row_class_x_macro_mid_qualifier() {
 }
 
 /// The read-only header of the WP-1034 rows: `legacy::vend` stays.
-const MACRO_LAST: &str = "namespace legacy { namespace vend { enum Id { real_id = 1, other_id = 2 }; inline int make(int x) { return x; } } }\n#define ALIAS_ID other_id\n#define MAKE(x) make(x)\n";
+const MACRO_LAST: &str = "namespace legacy { namespace vend { enum Id { real_id = 1, other_id = 2 }; inline int make(int x) { return x; } struct Class { static int member(); }; } }\n#define ALIAS_ID other_id\n#define MAKE(x) make(x)\n#define CLASS Class\n";
 
 /// One unit in `legacy::proj` beside [`MACRO_LAST`], with `line` on its line 3.
 fn macro_last(name: &str, line: &str) -> Seen {
@@ -3743,28 +3743,46 @@ fn rq_macro_last_name_in_a_namespace_that_moves() {
     }
 }
 
-/// WP-1034 §2: a declarator whose qualifier would get a new leading `::`. Kiln certifies no
-/// placement for a name that is not file text, so it is refused.
+/// WP-1034 §1: a declarative name (class D) has the same site: a using-declaration, and the
+/// member function that a friend declaration names.
 #[test]
-fn rq_macro_last_name_of_a_declarator_is_refused() {
+fn rq_macro_last_name_that_declares() {
+    for line in ["using vend::ALIAS_ID;", "struct S { friend int vend::CLASS::member(); };"] {
+        let s = macro_last("rq-macro-last-declares", line);
+        let d = dump(&s);
+        assert!(
+            s.rows.iter().any(|r| r.class == RowClass::D && r.site && r.text == "<macro>"),
+            "{d}"
+        );
+        let head = s.claim("a.cpp", "vend");
+        assert_eq!((head.stance, &head.image[..]), (Stance::Replace, "::legacy::vend"), "{d}");
+    }
+}
+
+/// WP-1034 §1: the qualifier is spelled in the form that the whole name has before a last name
+/// of the file, here with no leading `::`, since the written one starts at `legacy`.
+#[test]
+fn rq_macro_last_name_keeps_the_written_form() {
     let s = one(
-        "rq-macro-last-declarator",
+        "rq-macro-last-form",
         &[
             (
                 "dep/vend.h",
-                "namespace legacy { namespace vend { int made(int); } }\n#define MADE made\n",
+                "#define LAST value\nnamespace legacy { namespace dep { inline int value = 1; } }\n",
             ),
             (
                 "a.cpp",
-                "#include \"dep/vend.h\"\nnamespace legacy { int vend::MADE(int x) { return x; } }\n",
+                "#include \"dep/vend.h\"\nnamespace legacy { using namespace dep; inline int m() { return 1; } }\nint a() { return legacy::value; }\nint b() { return legacy::LAST; }\n",
             ),
         ],
         Some("dep"),
         "",
     );
-    let made = s.claim("a.cpp", "vend");
-    let want = (Stance::Refuse, Reason::DeclaratorPlacementUnknown);
-    assert_eq!((made.stance, made.reason), want, "{}", dump(&s));
+    let d = dump(&s);
+    let whole = s.claim("a.cpp", "legacy::value");
+    assert_eq!((whole.stance, &whole.image[..]), (Stance::Replace, "legacy::dep::value"), "{d}");
+    let line = s.claims().iter().filter(|c| c.text == "legacy" && c.image == "legacy::dep");
+    assert_eq!(line.count(), 1, "{:#?}", s.claims());
 }
 
 /// WP-1034 §2: no site when the `::` is not the file's (`vend LAST` with

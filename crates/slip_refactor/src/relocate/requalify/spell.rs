@@ -2171,9 +2171,7 @@ fn head_pieces(
 }
 
 /// WP-1034: the pieces of a head in file text, the path that the whole name
-/// would get if its anchor were file text too, without the anchor. Kiln has no
-/// exact-site proof for a declarator whose name a macro spells, so a new
-/// leading `::` before one is refused.
+/// would get if its anchor were file text too, without the anchor.
 fn file_head_pieces(
     ask: &Ask<'_>,
     qualifiers: &[WrittenRefId],
@@ -2189,13 +2187,9 @@ fn file_head_pieces(
         image.lookup.map_err(ImageLookupError::reason)?;
         image_spelling(ask, form, !global, &image.components)?
     };
-    let new_root = lead && !global;
-    if new_root && function_or_variable_declarator(ask.unit.ast(), ask.terminal) {
-        return Err(Reason::DeclaratorPlacementUnknown.into());
-    }
     let rung = if form == Form::Written && lead { JudgeRung::Rooted } else { form.rung() };
     let mut replacement = head_replacement(lead, path, space);
-    if form == Form::Reroot || form == Form::Written && !new_root {
+    if form == Form::Reroot || form == Form::Written && (global || !lead) {
         replacement.rung = 1;
     }
     Ok(BuiltSpelling::certified(Spelled::Replace(replacement), rung))
