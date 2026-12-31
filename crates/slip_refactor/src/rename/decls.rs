@@ -8,7 +8,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::{DeclNameKind, DeclNameView};
 use slip_kiln::kiln::ast::{Ast, DeclId, QualType};
 use slip_kiln::sites::{Located, Reason};
-use slip_model::edits::subject_flags;
+use slip_model::edits::{Report, Severity, subject_flags};
 use slip_model::transform::FileClass;
 
 use super::{Ctx, Written};
@@ -90,6 +90,20 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>) {
             ctx.claims.keep(&ctx.sites, d.name);
             continue;
         };
+        if !ctx.asks_for_enumerations() && ctx.unit.ast().decls.get(d.decl).kind() == DeclKind::Enum
+        {
+            // It is a seed with `unsupported`: the refusal is of the kind of
+            // the request, and this says which one takes it (WP-1065).
+            ctx.claims.report(
+                d.name,
+                Report {
+                    place: None,
+                    severity: Severity::Note,
+                    message: b"an enumeration is renamed under the kind `enum` alone".to_vec(),
+                    attached: false,
+                },
+            );
+        }
         match ctx.sites.name_token(d.name, ctx.old) {
             // In a file that is not owned: the flag, and no claim.
             Located::Refused { reason: Reason::NotOwned, .. } => {

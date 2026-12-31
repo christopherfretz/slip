@@ -362,7 +362,7 @@ Rename := target:   list<bytes>     §9.1: the qualified name, outermost compone
           free_in:  list<list<bytes>>   version 4 only; §9.5: the namespaces `new_name` must be free in too
 
 TargetKind := any = 0 | function = 1 | variable = 2 | class = 3 | any_with_class = 4
-            | namespace = 5
+            | namespace = 5 | enumeration = 6
 
 Dependent := offer = 0 | refuse = 1 | leave = 2
 ```
@@ -376,7 +376,8 @@ names `unresolved`, residue `dependent` (§8.4).
 stored request of it always had (no class), so a request of an older kind
 has the bytes, the id and the claims it had. A reader older than WP-944
 refuses the two new values (`Malformed`, an unlisted value); the version is
-the same. `namespace` is one more value of that sort (WP-998).
+the same. `namespace` (WP-998) and `enumeration` (WP-1065) are two more
+values of that sort.
 A version-1 request is refused (`model.md` §2, `UnsupportedVersion`):
 it has no `dependent`, and reading it as `offer` would change what a
 request written before the offering form asked for.
@@ -3353,8 +3354,8 @@ Mixing shards from different base images is an **internal consistency error**
 ([01](../docs/design/01-transform-api.md) §6): implemented in Rust in
 `slip_refactor`, configured by `Rename` (§3), run in the map phase after
 the digest walk. It renames **functions, variables, classes** (a class,
-struct or union that is no template, WP-944) **and named namespaces** that
-are not at the global scope (WP-998). Its request is
+struct or union that is no template, WP-944), **enumerations** (WP-1065) **and
+named namespaces** that are not at the global scope (WP-998). Its request is
 `indivisible`: the rename is applied everywhere or nowhere.
 
 ### 9.1 The target
@@ -3373,6 +3374,7 @@ to `root` is, innermost first, entities named `b` then `a` of kind
 | `class` | `class` |
 | `any_with_class` | all five |
 | `namespace` | `namespace`, and no other value takes one in (WP-998) |
+| `enumeration` | `enumeration`, and no other value takes one in (WP-1065); the command line's word is `enum` |
 
 The command line asks for `any_with_class` when `--kind` is not given
 (before WP-944 for `any`): a class of the target's name, until then a refusal,
@@ -3637,6 +3639,7 @@ replacement is:
 | A name in a macro body, pasted, or crossing (tiers 2, 3, X) | `slip_kiln::sites` | none: `refuse` |
 | A name of a subject in a role not served for its target kind (below) | the written-reference table, every remaining role | none: `refuse(unsupported_role)` + `note` report naming the role |
 
+| An enumeration (WP-1065), wherever it is named: a type specifier, a cast, a template argument, `sizeof`, a qualifier (`E::A`), an elaborated type (`enum E x;`), `using enum E;`; its declarations, opaque ones too, are literal as in the first row | roles `type`, `nns`, `elaborated`, `redecl`, `using-decl` | spelled |
 | A namespace (WP-998), in every opening of it: `namespace N {`, each part of `namespace a::N::b {`, `inline namespace N {` | declaration extents | literal, with the namespace as its subject |
 | A namespace (WP-998), wherever it is named: a qualifier at any depth, the namespace of a using-directive, the target of an alias | roles `nns`, `using-directive`, `ns-alias` | spelled |
 
@@ -3665,7 +3668,13 @@ A **namespace** (WP-998), under the kind `namespace` alone, is served in `nns`,
 `using-directive` and `ns-alias`: edit (`spelled`). Every other role refuses
 (`unsupported_role`); none of them names a namespace. A reference to an alias of
 the namespace denotes the alias, and stays
-(`refs.rs::wp998_role_table_of_a_namespace`). The other kinds:
+(`refs.rs::wp998_role_table_of_a_namespace`).
+
+An **enumeration** (WP-1065), under the kind `enumeration` alone, is served in
+`type`, `nns`, `elaborated`, `redecl` and `using-decl` (which is also the role of
+`using enum E;`): edit (`spelled`, joined to `literal` with a declaration's own
+name). Every other role refuses (`unsupported_role`)
+(`refs.rs::wp1065_role_table_of_an_enumeration`). The other kinds:
 
 | `RefRole` | `Function` / `FunctionTemplate` | `Variable` / `VariableTemplate` | Kinds §9.1 does not allow yet (`unsupported` seed) |
 |---|---|---|---|
@@ -3673,11 +3682,11 @@ the namespace denotes the alias, and stays
 | `member` | edit (`spelled`) | edit (`spelled`, static data member) | refuse (`unsupported_role`); future: edit for `Field` |
 | `template` | edit (`spelled`, `FunctionTemplate` only; non-template `Function`: refuse `unsupported_role` — unreachable: Kiln never records `template` for a non-template) | edit (`spelled`, `VariableTemplate` only; non-template `Variable`: refuse `unsupported_role` — unreachable: Kiln never records `template` for a non-template) | refuse (`unsupported_role`); future: edit for `ClassTemplate`, `AliasTemplate` |
 | `using-decl` | served by §9.2 `UsingDeclaration` follower row (refuse `unsupported_role` if no row) | served by §9.2 `UsingDeclaration` follower row | served by §9.2 `UsingDeclaration` row (target seed is `unsupported`) |
-| `elaborated` | edit (`spelled`, joins to `literal` with `decl_names`; **verifies only outside a class template**) | refuse (`unsupported_role` — unreachable: Kiln never records `elaborated` for a variable) | refuse (`unsupported_role`); future: edit for `Enumeration` |
+| `elaborated` | edit (`spelled`, joins to `literal` with `decl_names`; **verifies only outside a class template**) | refuse (`unsupported_role` — unreachable: Kiln never records `elaborated` for a variable) | refuse (`unsupported_role`); `Enumeration`: edit (WP-1065) |
 | `spec-target` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `ClassTemplate` |
-| `redecl` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `Enumeration` |
-| `type` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Enumeration`, `Alias` |
-| `nns` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); `Namespace`: edit (WP-998); future: edit for `NamespaceAlias`, `ClassTemplate`, `Enumeration`, `Alias` |
+| `redecl` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); `Enumeration`: edit (WP-1065) |
+| `type` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); `Enumeration`: edit (WP-1065); future: edit for `Alias` |
+| `nns` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); `Namespace`: edit (WP-998); `Enumeration`: edit (WP-1065); future: edit for `NamespaceAlias`, `ClassTemplate`, `Alias` |
 | `base` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `ClassTemplate`, `Alias` |
 | `mem-init` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Field` |
 | `using-directive` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); `Namespace`: edit (WP-998); future: edit for `NamespaceAlias` |
