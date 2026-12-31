@@ -1155,8 +1155,8 @@ pub(super) struct Report {
     /// The keys of the cuts in `hazards`, each once, with its number there.
     hazard_keys: BTreeMap<Digest, u32>,
     hazard_cost: HazardCost,
-    /// The cuts that the last check asked every command about, those of the
-    /// second check included (the count line of `note_answers`).
+    /// How many cuts the last check asked every command about, those of its
+    /// second pass included (the count line of `note_answers`).
     cuts_asked: usize,
 }
 
