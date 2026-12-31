@@ -272,11 +272,11 @@ fn wp1065_an_enumeration_in_a_class() {
             // A using-declaration in a derived class; `n::T` is another one.
             (
                 "member-using",
-                r#"namespace n { enum T { A, B = sizeof(int) }; inline namespace v1 { enum W { Z }; } namespace { enum H { K }; }
+                r"namespace n { enum T { A, B = sizeof(int) }; inline namespace v1 { enum W { Z }; } namespace { enum H { K }; }
 struct C { protected: enum @ { L }; }; struct D : C { using C::@; @ t = L; }; }
 struct E : n::D { @ u = @::L; n::C::@ *p = nullptr; };
 int main() { return E().u + n::D().t + n::T::A + n::D::@::L; }
-"#,
+",
             ),
             (
                 "member-opaque",
@@ -320,12 +320,12 @@ fn wp1065_a_place_in_a_macro() {
         CXX17,
         &[(
             "macro-qualifier",
-            r#"#define FULL(ns, t, e) ns::t::e
+            r"#define FULL(ns, t, e) ns::t::e
 #define TY(t) n::t
 #define DROP(x)
 namespace n { enum class @ { A }; }
 int main() {  return int(FULL(n, @, A)) + int(TY(@){}); }
-"#,
+",
         )],
     );
     renamed(
@@ -393,32 +393,32 @@ fn wp1065_the_new_name_is_taken() {
         )],
     );
     // A using-declaration declares the name in its scope too.
-    let text = r#"namespace n { enum @ { A }; }
+    let text = r"namespace n { enum @ { A }; }
 namespace m { namespace U { int x = 0; } using n::@; @ e = n::A; }
 int main() { return m::e + m::U::x; }
-"#;
+";
     let lines = ["state refused", "refusal name_taken: m::T "];
     not_written("using-scope-namespace", "n::T", CXX17, ENUM, text, &lines);
     // A nearer declaration of the new name: a use would not find the enumeration.
     for (name, text) in [
         (
             "block-namespace",
-            r#"namespace n { enum @ { A }; }
+            r"namespace n { enum @ { A }; }
 int f() { namespace U = n; using n::@; @ e = U::A; return e; }
 int main() { return f(); }
-"#,
+",
         ),
         (
             "block-variable",
-            r#"namespace n { enum @ { A }; }
+            r"namespace n { enum @ { A }; }
 int main() { using n::@; int U = 0; @ e = n::A; return e + U; }
-"#,
+",
         ),
         (
             "data-member",
-            r#"namespace n { enum @ { A }; struct S { int U = 3; @ f() { return @::A; } int g() { return U; } }; }
+            r"namespace n { enum @ { A }; struct S { int U = 3; @ f() { return @::A; } int g() { return U; } }; }
 int main() { return n::S().f() + n::S().g() - 3; }
-"#,
+",
         ),
     ] {
         let lines = [
@@ -521,9 +521,17 @@ fn wp1065_the_kind_is_asked_for_by_its_word() {
         let out = not_written(name, "n::T", CXX17, ENUM, text, &line);
         assert!(!out.stdout.contains(SAID), "{name}: {out:?}");
     }
+    // Another entity that the kind of the request does not take: nothing is said.
+    let text = "namespace n { struct @ { int v; }; }\nint main() { return n::@{0}.v; }\n";
+    let more = ["--kind", "function"];
+    let out = not_written("class-as-function", "n::T", CXX17, &more, text, &lines);
+    assert!(!out.stdout.contains(SAID), "{out:?}");
     let text = "namespace n { enum { @ }; }\nint main() { return n::@; }\n";
     let lines = ["state refused", "refusal no_subject (0 observer(s))"];
     not_written("an-enumerator", "n::T", CXX17, ENUM, text, &lines);
+    // Nothing outside a function can name what is declared in it.
+    let text = "int main() { enum @ { A }; @ t = A; return t; }\n";
+    not_written("in-a-function", "T", CXX17, ENUM, text, &lines);
 }
 
 /// §4: a dependent name of the enumeration, and an operand of `#`: edited, and not
