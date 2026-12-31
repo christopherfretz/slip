@@ -1,0 +1,1485 @@
+From 401c6364a3dea9a7b8bc795603c2357715f7180e Mon Sep 17 00:00:00 2001
+From: slip-implementer-300
+ <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 11:36:14 -0500
+Subject: [PATCH] slip rename: clang::format is called format_clang
+
+---
+ src/clang/include/clang/Format/Format.h        |  4 ++--
+ .../clang/Tooling/Refactoring/AtomicChange.h   |  2 +-
+ src/clang/lib/Format/AffectedRangeManager.cpp  |  2 +-
+ src/clang/lib/Format/AffectedRangeManager.h    |  2 +-
+ src/clang/lib/Format/BreakableToken.cpp        |  2 +-
+ src/clang/lib/Format/BreakableToken.h          |  2 +-
+ src/clang/lib/Format/ContinuationIndenter.cpp  |  2 +-
+ src/clang/lib/Format/ContinuationIndenter.h    |  2 +-
+ .../lib/Format/DefinitionBlockSeparator.cpp    |  2 +-
+ .../lib/Format/DefinitionBlockSeparator.h      |  2 +-
+ src/clang/lib/Format/Encoding.h                |  2 +-
+ src/clang/lib/Format/Format.cpp                |  4 ++--
+ src/clang/lib/Format/FormatInternal.h          |  2 +-
+ src/clang/lib/Format/FormatToken.cpp           |  2 +-
+ src/clang/lib/Format/FormatToken.h             |  2 +-
+ src/clang/lib/Format/FormatTokenLexer.cpp      |  2 +-
+ src/clang/lib/Format/FormatTokenLexer.h        |  2 +-
+ src/clang/lib/Format/FormatTokenSource.h       |  2 +-
+ .../Format/IntegerLiteralSeparatorFixer.cpp    |  2 +-
+ .../lib/Format/IntegerLiteralSeparatorFixer.h  |  2 +-
+ .../lib/Format/MacroCallReconstructor.cpp      |  2 +-
+ src/clang/lib/Format/MacroExpander.cpp         |  2 +-
+ src/clang/lib/Format/Macros.h                  |  2 +-
+ src/clang/lib/Format/MatchFilePath.cpp         |  2 +-
+ src/clang/lib/Format/MatchFilePath.h           |  2 +-
+ .../lib/Format/NamespaceEndCommentsFixer.cpp   |  2 +-
+ .../lib/Format/NamespaceEndCommentsFixer.h     |  2 +-
+ .../Format/ObjCPropertyAttributeOrderFixer.cpp |  2 +-
+ .../Format/ObjCPropertyAttributeOrderFixer.h   |  2 +-
+ .../lib/Format/QualifierAlignmentFixer.cpp     |  2 +-
+ src/clang/lib/Format/QualifierAlignmentFixer.h |  2 +-
+ src/clang/lib/Format/SortJavaScriptImports.cpp |  2 +-
+ src/clang/lib/Format/SortJavaScriptImports.h   |  2 +-
+ src/clang/lib/Format/TokenAnalyzer.cpp         |  2 +-
+ src/clang/lib/Format/TokenAnalyzer.h           |  2 +-
+ src/clang/lib/Format/TokenAnnotator.cpp        |  2 +-
+ src/clang/lib/Format/TokenAnnotator.h          |  2 +-
+ .../lib/Format/UnwrappedLineFormatter.cpp      |  2 +-
+ src/clang/lib/Format/UnwrappedLineFormatter.h  |  2 +-
+ src/clang/lib/Format/UnwrappedLineParser.cpp   |  2 +-
+ src/clang/lib/Format/UnwrappedLineParser.h     |  2 +-
+ .../lib/Format/UsingDeclarationsSorter.cpp     |  2 +-
+ src/clang/lib/Format/UsingDeclarationsSorter.h |  2 +-
+ src/clang/lib/Format/WhitespaceManager.cpp     |  2 +-
+ src/clang/lib/Format/WhitespaceManager.h       |  2 +-
+ src/clang/lib/Index/CommentToXML.cpp           |  2 +-
+ src/clang/lib/Tooling/Refactoring.cpp          |  4 ++--
+ .../lib/Tooling/Refactoring/AtomicChange.cpp   | 10 +++++-----
+ src/clang/tools/clang-format/ClangFormat.cpp   | 18 +++++++++---------
+ .../unittests/Format/BracesInserterTest.cpp    |  2 +-
+ .../unittests/Format/BracesRemoverTest.cpp     |  2 +-
+ src/clang/unittests/Format/CleanupTest.cpp     |  8 ++++----
+ src/clang/unittests/Format/ConfigParseTest.cpp |  2 +-
+ .../Format/DefinitionBlockSeparatorTest.cpp    |  2 +-
+ .../unittests/Format/FormatReplacementTest.cpp |  4 ++--
+ src/clang/unittests/Format/FormatTest.cpp      |  2 +-
+ src/clang/unittests/Format/FormatTestBase.h    |  2 +-
+ .../unittests/Format/FormatTestCSharp.cpp      |  2 +-
+ .../unittests/Format/FormatTestComments.cpp    |  2 +-
+ src/clang/unittests/Format/FormatTestJS.cpp    |  2 +-
+ src/clang/unittests/Format/FormatTestJava.cpp  |  2 +-
+ src/clang/unittests/Format/FormatTestJson.cpp  |  2 +-
+ .../Format/FormatTestMacroExpansion.cpp        |  2 +-
+ src/clang/unittests/Format/FormatTestObjC.cpp  |  2 +-
+ src/clang/unittests/Format/FormatTestProto.cpp |  2 +-
+ .../unittests/Format/FormatTestRawStrings.cpp  |  2 +-
+ .../unittests/Format/FormatTestSelective.cpp   |  2 +-
+ .../unittests/Format/FormatTestTableGen.cpp    |  2 +-
+ .../unittests/Format/FormatTestTextProto.cpp   |  2 +-
+ src/clang/unittests/Format/FormatTestUtils.h   |  2 +-
+ .../unittests/Format/FormatTestVerilog.cpp     |  2 +-
+ .../unittests/Format/FormatTokenSourceTest.cpp |  2 +-
+ .../Format/IntegerLiteralSeparatorTest.cpp     |  2 +-
+ .../Format/MacroCallReconstructorTest.cpp      |  2 +-
+ .../unittests/Format/MacroExpanderTest.cpp     |  2 +-
+ .../unittests/Format/MatchFilePathTest.cpp     |  2 +-
+ .../Format/NamespaceEndCommentsFixerTest.cpp   |  6 +++---
+ .../ObjCPropertyAttributeOrderFixerTest.cpp    |  2 +-
+ .../unittests/Format/QualifierFixerTest.cpp    |  2 +-
+ .../unittests/Format/SortImportsTestJS.cpp     |  2 +-
+ .../unittests/Format/SortImportsTestJava.cpp   |  2 +-
+ .../unittests/Format/SortIncludesTest.cpp      |  2 +-
+ src/clang/unittests/Format/TestLexer.h         |  2 +-
+ .../unittests/Format/TokenAnnotatorTest.cpp    |  2 +-
+ .../Format/UsingDeclarationsSorterTest.cpp     |  4 ++--
+ src/clang/unittests/Rename/ClangRenameTest.h   |  4 ++--
+ .../unittests/Tooling/HeaderIncludesTest.cpp   | 12 ++++++------
+ .../unittests/Tooling/RefactoringTest.cpp      |  2 +-
+ .../unittests/Tooling/TransformerTest.cpp      |  4 ++--
+ 89 files changed, 118 insertions(+), 118 deletions(-)
+
+diff --git a/src/clang/include/clang/Format/Format.h b/src/clang/include/clang/Format/Format.h
+index c454ab2b..c1f58d60 100644
+--- a/src/clang/include/clang/Format/Format.h
++++ b/src/clang/include/clang/Format/Format.h
+@@ -30,7 +30,7 @@ class FileSystem;
+ } // namespace llvm
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ enum class ParseError {
+   Success = 0,
+@@ -5475,6 +5475,6 @@ bool isClangFormatOff(StringRef Comment);
+ } // end namespace clang
+ 
+ template <>
+-struct std::is_error_code_enum<clang::format::ParseError> : std::true_type {};
++struct std::is_error_code_enum<clang::format_clang::ParseError> : std::true_type {};
+ 
+ #endif // LLVM_CLANG_FORMAT_FORMAT_H
+diff --git a/src/clang/include/clang/Tooling/Refactoring/AtomicChange.h b/src/clang/include/clang/Tooling/Refactoring/AtomicChange.h
+index 92f322ef..4e77c97a 100644
+--- a/src/clang/include/clang/Tooling/Refactoring/AtomicChange.h
++++ b/src/clang/include/clang/Tooling/Refactoring/AtomicChange.h
+@@ -160,7 +160,7 @@ struct ApplyChangesSpec {
+   // parameter or empty namespaces introduced by deletions.
+   bool Cleanup = true;
+ 
+-  format::FormatStyle Style = format::getNoStyle();
++  format_clang::FormatStyle Style = format_clang::getNoStyle();
+ 
+   // Options for selectively formatting changes with clang-format:
+   // kAll: Format all changed lines.
+diff --git a/src/clang/lib/Format/AffectedRangeManager.cpp b/src/clang/lib/Format/AffectedRangeManager.cpp
+index bf124d73..366d17b5 100644
+--- a/src/clang/lib/Format/AffectedRangeManager.cpp
++++ b/src/clang/lib/Format/AffectedRangeManager.cpp
+@@ -17,7 +17,7 @@
+ #include "TokenAnnotator.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ bool AffectedRangeManager::computeAffectedLines(
+     SmallVectorImpl<AnnotatedLine *> &Lines) {
+diff --git a/src/clang/lib/Format/AffectedRangeManager.h b/src/clang/lib/Format/AffectedRangeManager.h
+index 8cf39443..2b188366 100644
+--- a/src/clang/lib/Format/AffectedRangeManager.h
++++ b/src/clang/lib/Format/AffectedRangeManager.h
+@@ -17,7 +17,7 @@
+ #include "clang/Basic/SourceManager.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ struct FormatToken;
+ class AnnotatedLine;
+diff --git a/src/clang/lib/Format/BreakableToken.cpp b/src/clang/lib/Format/BreakableToken.cpp
+index 75304908..e8c8827c 100644
+--- a/src/clang/lib/Format/BreakableToken.cpp
++++ b/src/clang/lib/Format/BreakableToken.cpp
+@@ -23,7 +23,7 @@
+ #define DEBUG_TYPE "format-token-breaker"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ static constexpr StringRef Blanks = " \t\v\f\r";
+ static bool IsBlank(char C) {
+diff --git a/src/clang/lib/Format/BreakableToken.h b/src/clang/lib/Format/BreakableToken.h
+index 8b9360a3..abf4b95c 100644
+--- a/src/clang/lib/Format/BreakableToken.h
++++ b/src/clang/lib/Format/BreakableToken.h
+@@ -22,7 +22,7 @@
+ #include "llvm/ADT/StringSet.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ /// Checks if \p Token switches formatting, like /* clang-format off */.
+ /// \p Token must be a comment.
+diff --git a/src/clang/lib/Format/ContinuationIndenter.cpp b/src/clang/lib/Format/ContinuationIndenter.cpp
+index 7d89f0e6..3e3df556 100644
+--- a/src/clang/lib/Format/ContinuationIndenter.cpp
++++ b/src/clang/lib/Format/ContinuationIndenter.cpp
+@@ -27,7 +27,7 @@
+ #define DEBUG_TYPE "format-indenter"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Returns true if a TT_SelectorName should be indented when wrapped,
+ // false otherwise.
+diff --git a/src/clang/lib/Format/ContinuationIndenter.h b/src/clang/lib/Format/ContinuationIndenter.h
+index 18441e10..a1822d69 100644
+--- a/src/clang/lib/Format/ContinuationIndenter.h
++++ b/src/clang/lib/Format/ContinuationIndenter.h
+@@ -21,7 +21,7 @@
+ namespace clang {
+ class SourceManager;
+ 
+-namespace format {
++namespace format_clang {
+ 
+ class AnnotatedLine;
+ class BreakableToken;
+diff --git a/src/clang/lib/Format/DefinitionBlockSeparator.cpp b/src/clang/lib/Format/DefinitionBlockSeparator.cpp
+index 319236d3..0903cb25 100644
+--- a/src/clang/lib/Format/DefinitionBlockSeparator.cpp
++++ b/src/clang/lib/Format/DefinitionBlockSeparator.cpp
+@@ -18,7 +18,7 @@
+ #define DEBUG_TYPE "definition-block-separator"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ std::pair<tooling::Replacements, unsigned> DefinitionBlockSeparator::analyze(
+     TokenAnnotator &Annotator, SmallVectorImpl<AnnotatedLine *> &AnnotatedLines,
+     FormatTokenLexer &Tokens) {
+diff --git a/src/clang/lib/Format/DefinitionBlockSeparator.h b/src/clang/lib/Format/DefinitionBlockSeparator.h
+index 31c0f34d..78840c8a 100644
+--- a/src/clang/lib/Format/DefinitionBlockSeparator.h
++++ b/src/clang/lib/Format/DefinitionBlockSeparator.h
+@@ -20,7 +20,7 @@
+ #include "WhitespaceManager.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ class DefinitionBlockSeparator : public TokenAnalyzer {
+ public:
+   DefinitionBlockSeparator(const Environment &Env, const FormatStyle &Style)
+diff --git a/src/clang/lib/Format/Encoding.h b/src/clang/lib/Format/Encoding.h
+index 12f9043b..c01a2b59 100644
+--- a/src/clang/lib/Format/Encoding.h
++++ b/src/clang/lib/Format/Encoding.h
+@@ -20,7 +20,7 @@
+ #include "llvm/Support/Unicode.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace encoding {
+ 
+ enum Encoding {
+diff --git a/src/clang/lib/Format/Format.cpp b/src/clang/lib/Format/Format.cpp
+index 7fd42e46..bcb7cf93 100644
+--- a/src/clang/lib/Format/Format.cpp
++++ b/src/clang/lib/Format/Format.cpp
+@@ -26,7 +26,7 @@
+ 
+ #define DEBUG_TYPE "format-formatter"
+ 
+-using clang::format::FormatStyle;
++using clang::format_clang::FormatStyle;
+ 
+ LLVM_YAML_IS_SEQUENCE_VECTOR(FormatStyle::RawStringFormat)
+ 
+@@ -1236,7 +1236,7 @@ template <> struct DocumentListTraits<std::vector<FormatStyle>> {
+ } // namespace llvm
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ const std::error_category &getParseCategory() {
+   static const ParseErrorCategory C{};
+diff --git a/src/clang/lib/Format/FormatInternal.h b/src/clang/lib/Format/FormatInternal.h
+index 60c5bf6b..3c96e17a 100644
+--- a/src/clang/lib/Format/FormatInternal.h
++++ b/src/clang/lib/Format/FormatInternal.h
+@@ -21,7 +21,7 @@
+ #include <utility>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace internal {
+ 
+ /// Reformats the given \p Ranges in the code fragment \p Code.
+diff --git a/src/clang/lib/Format/FormatToken.cpp b/src/clang/lib/Format/FormatToken.cpp
+index 85bec71f..f7994513 100644
+--- a/src/clang/lib/Format/FormatToken.cpp
++++ b/src/clang/lib/Format/FormatToken.cpp
+@@ -19,7 +19,7 @@
+ #include <climits>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ const char *getTokenTypeName(TokenType Type) {
+   static const char *const TokNames[] = {
+diff --git a/src/clang/lib/Format/FormatToken.h b/src/clang/lib/Format/FormatToken.h
+index 9bfeb205..d11c2df2 100644
+--- a/src/clang/lib/Format/FormatToken.h
++++ b/src/clang/lib/Format/FormatToken.h
+@@ -22,7 +22,7 @@
+ #include <unordered_set>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ #define LIST_TOKEN_TYPES                                                       \
+   TYPE(ArrayInitializerLSquare)                                                \
+diff --git a/src/clang/lib/Format/FormatTokenLexer.cpp b/src/clang/lib/Format/FormatTokenLexer.cpp
+index 63949b2e..b737f464 100644
+--- a/src/clang/lib/Format/FormatTokenLexer.cpp
++++ b/src/clang/lib/Format/FormatTokenLexer.cpp
+@@ -20,7 +20,7 @@
+ #include "llvm/Support/Regex.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ FormatTokenLexer::FormatTokenLexer(
+     const SourceManager &SourceMgr, FileID ID, unsigned Column,
+diff --git a/src/clang/lib/Format/FormatTokenLexer.h b/src/clang/lib/Format/FormatTokenLexer.h
+index 277cc0a2..dfb6b969 100644
+--- a/src/clang/lib/Format/FormatTokenLexer.h
++++ b/src/clang/lib/Format/FormatTokenLexer.h
+@@ -24,7 +24,7 @@
+ #include <stack>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ enum LexerState {
+   NORMAL,
+diff --git a/src/clang/lib/Format/FormatTokenSource.h b/src/clang/lib/Format/FormatTokenSource.h
+index 8f00e5f4..0ab132ef 100644
+--- a/src/clang/lib/Format/FormatTokenSource.h
++++ b/src/clang/lib/Format/FormatTokenSource.h
+@@ -20,7 +20,7 @@
+ #define DEBUG_TYPE "format-token-source"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Navigate a token stream.
+ //
+diff --git a/src/clang/lib/Format/IntegerLiteralSeparatorFixer.cpp b/src/clang/lib/Format/IntegerLiteralSeparatorFixer.cpp
+index 87823ae3..3717e75d 100644
+--- a/src/clang/lib/Format/IntegerLiteralSeparatorFixer.cpp
++++ b/src/clang/lib/Format/IntegerLiteralSeparatorFixer.cpp
+@@ -15,7 +15,7 @@
+ #include "IntegerLiteralSeparatorFixer.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ enum class Base { Binary, Decimal, Hex, Other };
+ 
+diff --git a/src/clang/lib/Format/IntegerLiteralSeparatorFixer.h b/src/clang/lib/Format/IntegerLiteralSeparatorFixer.h
+index 2c158e44..2234995b 100644
+--- a/src/clang/lib/Format/IntegerLiteralSeparatorFixer.h
++++ b/src/clang/lib/Format/IntegerLiteralSeparatorFixer.h
+@@ -18,7 +18,7 @@
+ #include "TokenAnalyzer.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class IntegerLiteralSeparatorFixer {
+ public:
+diff --git a/src/clang/lib/Format/MacroCallReconstructor.cpp b/src/clang/lib/Format/MacroCallReconstructor.cpp
+index 101acefd..eda7ac1e 100644
+--- a/src/clang/lib/Format/MacroCallReconstructor.cpp
++++ b/src/clang/lib/Format/MacroCallReconstructor.cpp
+@@ -24,7 +24,7 @@
+ #define DEBUG_TYPE "format-reconstruct"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Call \p Call for each token in the unwrapped line given, passing
+ // the token, its parent and whether it is the first token in the line.
+diff --git a/src/clang/lib/Format/MacroExpander.cpp b/src/clang/lib/Format/MacroExpander.cpp
+index 5768ff37..e82a4907 100644
+--- a/src/clang/lib/Format/MacroExpander.cpp
++++ b/src/clang/lib/Format/MacroExpander.cpp
+@@ -29,7 +29,7 @@
+ #include "llvm/Support/ErrorHandling.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ struct MacroExpander::Definition {
+   StringRef Name;
+diff --git a/src/clang/lib/Format/Macros.h b/src/clang/lib/Format/Macros.h
+index e05f734b..6b295372 100644
+--- a/src/clang/lib/Format/Macros.h
++++ b/src/clang/lib/Format/Macros.h
+@@ -44,7 +44,7 @@
+ #include "llvm/ADT/DenseMap.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ struct UnwrappedLine;
+ struct UnwrappedLineNode;
+diff --git a/src/clang/lib/Format/MatchFilePath.cpp b/src/clang/lib/Format/MatchFilePath.cpp
+index 062b334d..dd40780f 100644
+--- a/src/clang/lib/Format/MatchFilePath.cpp
++++ b/src/clang/lib/Format/MatchFilePath.cpp
+@@ -17,7 +17,7 @@
+ using namespace llvm;
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Check whether `FilePath` matches `Pattern` based on POSIX 2.13.1, 2.13.2, and
+ // Rule 1 of 2.13.3.
+diff --git a/src/clang/lib/Format/MatchFilePath.h b/src/clang/lib/Format/MatchFilePath.h
+index 482dab7c..a7a705b2 100644
+--- a/src/clang/lib/Format/MatchFilePath.h
++++ b/src/clang/lib/Format/MatchFilePath.h
+@@ -12,7 +12,7 @@
+ #include "llvm/ADT/StringRef.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ bool matchFilePath(llvm::StringRef Pattern, llvm::StringRef FilePath);
+ 
+diff --git a/src/clang/lib/Format/NamespaceEndCommentsFixer.cpp b/src/clang/lib/Format/NamespaceEndCommentsFixer.cpp
+index 08f8d684..709d51d7 100644
+--- a/src/clang/lib/Format/NamespaceEndCommentsFixer.cpp
++++ b/src/clang/lib/Format/NamespaceEndCommentsFixer.cpp
+@@ -20,7 +20,7 @@
+ #define DEBUG_TYPE "namespace-end-comments-fixer"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ namespace {
+ // Iterates all tokens starting from StartTok to EndTok and apply Fn to all
+diff --git a/src/clang/lib/Format/NamespaceEndCommentsFixer.h b/src/clang/lib/Format/NamespaceEndCommentsFixer.h
+index eba24236..4f14826e 100644
+--- a/src/clang/lib/Format/NamespaceEndCommentsFixer.h
++++ b/src/clang/lib/Format/NamespaceEndCommentsFixer.h
+@@ -18,7 +18,7 @@
+ #include "TokenAnalyzer.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Finds the namespace token corresponding to a closing namespace `}`, if that
+ // is to be formatted.
+diff --git a/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.cpp b/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.cpp
+index c91d6251..8794933d 100644
+--- a/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.cpp
++++ b/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.cpp
+@@ -18,7 +18,7 @@
+ #include <algorithm>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ ObjCPropertyAttributeOrderFixer::ObjCPropertyAttributeOrderFixer(
+     const Environment &Env, const FormatStyle &Style)
+diff --git a/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.h b/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.h
+index d9ce85d1..255566b0 100644
+--- a/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.h
++++ b/src/clang/lib/Format/ObjCPropertyAttributeOrderFixer.h
+@@ -20,7 +20,7 @@
+ #include "TokenAnalyzer.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class ObjCPropertyAttributeOrderFixer : public TokenAnalyzer {
+   llvm::StringMap<unsigned> SortOrderMap;
+diff --git a/src/clang/lib/Format/QualifierAlignmentFixer.cpp b/src/clang/lib/Format/QualifierAlignmentFixer.cpp
+index 593f8eff..1a6c5c64 100644
+--- a/src/clang/lib/Format/QualifierAlignmentFixer.cpp
++++ b/src/clang/lib/Format/QualifierAlignmentFixer.cpp
+@@ -23,7 +23,7 @@
+ #define DEBUG_TYPE "format-qualifier-alignment-fixer"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ void addQualifierAlignmentFixerPasses(const FormatStyle &Style,
+                                       SmallVectorImpl<AnalyzerPass> &Passes) {
+diff --git a/src/clang/lib/Format/QualifierAlignmentFixer.h b/src/clang/lib/Format/QualifierAlignmentFixer.h
+index a0a0d597..c0976013 100644
+--- a/src/clang/lib/Format/QualifierAlignmentFixer.h
++++ b/src/clang/lib/Format/QualifierAlignmentFixer.h
+@@ -18,7 +18,7 @@
+ #include "TokenAnalyzer.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ typedef std::function<std::pair<tooling::Replacements, unsigned>(
+     const Environment &)>
+diff --git a/src/clang/lib/Format/SortJavaScriptImports.cpp b/src/clang/lib/Format/SortJavaScriptImports.cpp
+index 1acce26f..ca3986fb 100644
+--- a/src/clang/lib/Format/SortJavaScriptImports.cpp
++++ b/src/clang/lib/Format/SortJavaScriptImports.cpp
+@@ -30,7 +30,7 @@
+ #define DEBUG_TYPE "format-formatter"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class FormatTokenLexer;
+ 
+diff --git a/src/clang/lib/Format/SortJavaScriptImports.h b/src/clang/lib/Format/SortJavaScriptImports.h
+index b55b149a..699fa26e 100644
+--- a/src/clang/lib/Format/SortJavaScriptImports.h
++++ b/src/clang/lib/Format/SortJavaScriptImports.h
+@@ -17,7 +17,7 @@
+ #include "clang/Format/Format.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Sort JavaScript ES6 imports/exports in ``Code``. The generated replacements
+ // only monotonically increase the length of the given code.
+diff --git a/src/clang/lib/Format/TokenAnalyzer.cpp b/src/clang/lib/Format/TokenAnalyzer.cpp
+index 804a2b0f..687b2bca 100644
+--- a/src/clang/lib/Format/TokenAnalyzer.cpp
++++ b/src/clang/lib/Format/TokenAnalyzer.cpp
+@@ -33,7 +33,7 @@
+ #define DEBUG_TYPE "format-formatter"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // FIXME: Instead of printing the diagnostic we should store it and have a
+ // better way to return errors through the format APIs.
+diff --git a/src/clang/lib/Format/TokenAnalyzer.h b/src/clang/lib/Format/TokenAnalyzer.h
+index ef559099..71745716 100644
+--- a/src/clang/lib/Format/TokenAnalyzer.h
++++ b/src/clang/lib/Format/TokenAnalyzer.h
+@@ -21,7 +21,7 @@
+ #include "TokenAnnotator.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class Environment {
+ public:
+diff --git a/src/clang/lib/Format/TokenAnnotator.cpp b/src/clang/lib/Format/TokenAnnotator.cpp
+index ad9ed7b4..20ab08dd 100644
+--- a/src/clang/lib/Format/TokenAnnotator.cpp
++++ b/src/clang/lib/Format/TokenAnnotator.cpp
+@@ -22,7 +22,7 @@
+ #define DEBUG_TYPE "format-token-annotator"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ static bool mustBreakAfterAttributes(const FormatToken &Tok,
+                                      const FormatStyle &Style) {
+diff --git a/src/clang/lib/Format/TokenAnnotator.h b/src/clang/lib/Format/TokenAnnotator.h
+index f4f2bba0..396fb298 100644
+--- a/src/clang/lib/Format/TokenAnnotator.h
++++ b/src/clang/lib/Format/TokenAnnotator.h
+@@ -18,7 +18,7 @@
+ #include "UnwrappedLineParser.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ enum LineType {
+   LT_Invalid,
+diff --git a/src/clang/lib/Format/UnwrappedLineFormatter.cpp b/src/clang/lib/Format/UnwrappedLineFormatter.cpp
+index 1804c143..7a21a656 100644
+--- a/src/clang/lib/Format/UnwrappedLineFormatter.cpp
++++ b/src/clang/lib/Format/UnwrappedLineFormatter.cpp
+@@ -16,7 +16,7 @@
+ #define DEBUG_TYPE "format-formatter"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ namespace {
+ 
+diff --git a/src/clang/lib/Format/UnwrappedLineFormatter.h b/src/clang/lib/Format/UnwrappedLineFormatter.h
+index 9b8acf42..d48ddca7 100644
+--- a/src/clang/lib/Format/UnwrappedLineFormatter.h
++++ b/src/clang/lib/Format/UnwrappedLineFormatter.h
+@@ -18,7 +18,7 @@
+ #include "ContinuationIndenter.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class ContinuationIndenter;
+ class WhitespaceManager;
+diff --git a/src/clang/lib/Format/UnwrappedLineParser.cpp b/src/clang/lib/Format/UnwrappedLineParser.cpp
+index e3fb976e..7da8ca5e 100644
+--- a/src/clang/lib/Format/UnwrappedLineParser.cpp
++++ b/src/clang/lib/Format/UnwrappedLineParser.cpp
+@@ -31,7 +31,7 @@
+ #define DEBUG_TYPE "format-parser"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ namespace {
+ 
+diff --git a/src/clang/lib/Format/UnwrappedLineParser.h b/src/clang/lib/Format/UnwrappedLineParser.h
+index d5eeb3d5..af7e3e3c 100644
+--- a/src/clang/lib/Format/UnwrappedLineParser.h
++++ b/src/clang/lib/Format/UnwrappedLineParser.h
+@@ -19,7 +19,7 @@
+ #include <stack>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ struct UnwrappedLineNode;
+ 
+diff --git a/src/clang/lib/Format/UsingDeclarationsSorter.cpp b/src/clang/lib/Format/UsingDeclarationsSorter.cpp
+index 2f4b1e0e..45e15dde 100644
+--- a/src/clang/lib/Format/UsingDeclarationsSorter.cpp
++++ b/src/clang/lib/Format/UsingDeclarationsSorter.cpp
+@@ -22,7 +22,7 @@
+ #define DEBUG_TYPE "using-declarations-sorter"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ namespace {
+ 
+diff --git a/src/clang/lib/Format/UsingDeclarationsSorter.h b/src/clang/lib/Format/UsingDeclarationsSorter.h
+index 4285a1ca..50da7677 100644
+--- a/src/clang/lib/Format/UsingDeclarationsSorter.h
++++ b/src/clang/lib/Format/UsingDeclarationsSorter.h
+@@ -18,7 +18,7 @@
+ #include "TokenAnalyzer.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class UsingDeclarationsSorter : public TokenAnalyzer {
+ public:
+diff --git a/src/clang/lib/Format/WhitespaceManager.cpp b/src/clang/lib/Format/WhitespaceManager.cpp
+index fd4a40a8..4e9eb2d2 100644
+--- a/src/clang/lib/Format/WhitespaceManager.cpp
++++ b/src/clang/lib/Format/WhitespaceManager.cpp
+@@ -17,7 +17,7 @@
+ #include <algorithm>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ bool WhitespaceManager::Change::IsBeforeInFile::operator()(
+     const Change &C1, const Change &C2) const {
+diff --git a/src/clang/lib/Format/WhitespaceManager.h b/src/clang/lib/Format/WhitespaceManager.h
+index 7b91d8bf..b84772dc 100644
+--- a/src/clang/lib/Format/WhitespaceManager.h
++++ b/src/clang/lib/Format/WhitespaceManager.h
+@@ -19,7 +19,7 @@
+ #include "clang/Basic/SourceManager.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ /// Manages the whitespaces around tokens and their replacements.
+ ///
+diff --git a/src/clang/lib/Index/CommentToXML.cpp b/src/clang/lib/Index/CommentToXML.cpp
+index cd7226e7..e4cc5d62 100644
+--- a/src/clang/lib/Index/CommentToXML.cpp
++++ b/src/clang/lib/Index/CommentToXML.cpp
+@@ -597,7 +597,7 @@ void CommentASTToXMLConverter::formatTextOfDeclaration(
+   unsigned Offset = 0;
+   unsigned Length = Declaration.size();
+ 
+-  format::FormatStyle Style = format::getLLVMStyle();
++  format_clang::FormatStyle Style = format_clang::getLLVMStyle();
+   Style.FixNamespaceComments = false;
+   tooling::Replacements Replaces =
+       reformat(Style, StringDecl, tooling::Range(Offset, Length), "xmldecl.xd");
+diff --git a/src/clang/lib/Tooling/Refactoring.cpp b/src/clang/lib/Tooling/Refactoring.cpp
+index 961fc1c1..a0ebfbb7 100644
+--- a/src/clang/lib/Tooling/Refactoring.cpp
++++ b/src/clang/lib/Tooling/Refactoring.cpp
+@@ -82,14 +82,14 @@ bool formatAndApplyAllReplacements(
+     FileID ID = SM.getOrCreateFileID(Entry, SrcMgr::C_User);
+     StringRef Code = SM.getBufferData(ID);
+ 
+-    auto CurStyle = format::getStyle(Style, FilePath, "LLVM");
++    auto CurStyle = format_clang::getStyle(Style, FilePath, "LLVM");
+     if (!CurStyle) {
+       llvm::errs() << llvm::toString(CurStyle.takeError()) << "\n";
+       return false;
+     }
+ 
+     auto NewReplacements =
+-        format::formatReplacements(Code, CurReplaces, *CurStyle);
++        format_clang::formatReplacements(Code, CurReplaces, *CurStyle);
+     if (!NewReplacements) {
+       llvm::errs() << llvm::toString(NewReplacements.takeError()) << "\n";
+       return false;
+diff --git a/src/clang/lib/Tooling/Refactoring/AtomicChange.cpp b/src/clang/lib/Tooling/Refactoring/AtomicChange.cpp
+index dfc98355..07bec4b8 100644
+--- a/src/clang/lib/Tooling/Refactoring/AtomicChange.cpp
++++ b/src/clang/lib/Tooling/Refactoring/AtomicChange.cpp
+@@ -143,7 +143,7 @@ inline llvm::Error make_string_error(const llvm::Twine &Message) {
+ llvm::Expected<Replacements>
+ createReplacementsForHeaders(llvm::StringRef FilePath, llvm::StringRef Code,
+                              llvm::ArrayRef<AtomicChange> Changes,
+-                             const format::FormatStyle &Style) {
++                             const format_clang::FormatStyle &Style) {
+   // Create header insertion/deletion replacements to be cleaned up
+   // (i.e. converted to real insertion/deletion replacements).
+   Replacements HeaderReplacements;
+@@ -173,7 +173,7 @@ createReplacementsForHeaders(llvm::StringRef FilePath, llvm::StringRef Code,
+ 
+   // cleanupAroundReplacements() converts header insertions/deletions into
+   // actual replacements that add/remove headers at the right location.
+-  return clang::format::cleanupAroundReplacements(Code, HeaderReplacements,
++  return clang::format_clang::cleanupAroundReplacements(Code, HeaderReplacements,
+                                                   Style);
+ }
+ 
+@@ -325,7 +325,7 @@ applyAtomicChanges(llvm::StringRef FilePath, llvm::StringRef Code,
+ 
+   if (Spec.Cleanup) {
+     llvm::Expected<Replacements> CleanReplaces =
+-        format::cleanupAroundReplacements(Code, AllReplaces, Spec.Style);
++        format_clang::cleanupAroundReplacements(Code, AllReplaces, Spec.Style);
+     if (!CleanReplaces)
+       return make_string_error("Failed to cleanup around replacements: " +
+                                llvm::toString(CleanReplaces.takeError()));
+@@ -342,7 +342,7 @@ applyAtomicChanges(llvm::StringRef FilePath, llvm::StringRef Code,
+   // Sort inserted headers. This is done even if other formatting is turned off
+   // as incorrectly sorted headers are always just wrong, it's not a matter of
+   // taste.
+-  Replacements HeaderSortingReplacements = format::sortIncludes(
++  Replacements HeaderSortingReplacements = format_clang::sortIncludes(
+       Spec.Style, *ChangedCode, AllReplaces.getAffectedRanges(), FilePath);
+   ChangedCode = applyAllReplacements(*ChangedCode, HeaderSortingReplacements);
+   if (!ChangedCode)
+@@ -356,7 +356,7 @@ applyAtomicChanges(llvm::StringRef FilePath, llvm::StringRef Code,
+       *ChangedCode, Spec.Style.ColumnLimit, Spec.Format, AllReplaces);
+   if (!FormatRanges.empty()) {
+     Replacements FormatReplacements =
+-        format::reformat(Spec.Style, *ChangedCode, FormatRanges, FilePath);
++        format_clang::reformat(Spec.Style, *ChangedCode, FormatRanges, FilePath);
+     ChangedCode = applyAllReplacements(*ChangedCode, FormatReplacements);
+     if (!ChangedCode)
+       return make_string_error(
+diff --git a/src/clang/tools/clang-format/ClangFormat.cpp b/src/clang/tools/clang-format/ClangFormat.cpp
+index c4b6209a..0bef67a6 100644
+--- a/src/clang/tools/clang-format/ClangFormat.cpp
++++ b/src/clang/tools/clang-format/ClangFormat.cpp
+@@ -63,8 +63,8 @@ static cl::list<std::string>
+                         "Can only be used with one input file."),
+                cl::cat(ClangFormatCategory));
+ static cl::opt<std::string>
+-    Style("style", cl::desc(clang::format::StyleOptionHelpDescription),
+-          cl::init(clang::format::DefaultFormatStyle),
++    Style("style", cl::desc(clang::format_clang::StyleOptionHelpDescription),
++          cl::init(clang::format_clang::DefaultFormatStyle),
+           cl::cat(ClangFormatCategory));
+ static cl::opt<std::string>
+     FallbackStyle("fallback-style",
+@@ -73,7 +73,7 @@ static cl::opt<std::string>
+                            "-style=file, but can not find the .clang-format\n"
+                            "file to use. Defaults to 'LLVM'.\n"
+                            "Use -fallback-style=none to skip formatting."),
+-                  cl::init(clang::format::DefaultFallbackStyle),
++                  cl::init(clang::format_clang::DefaultFallbackStyle),
+                   cl::cat(ClangFormatCategory));
+ 
+ static cl::opt<std::string> AssumeFileName(
+@@ -215,7 +215,7 @@ static cl::opt<bool> ListIgnored("list-ignored",
+                                  cl::cat(ClangFormatCategory), cl::Hidden);
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ static FileID createInMemoryFile(StringRef FileName, MemoryBufferRef Source,
+                                  SourceManager &Sources, FileManager &Files,
+@@ -570,7 +570,7 @@ static int dumpConfig() {
+     }
+     Code = std::move(CodeOrErr.get());
+   }
+-  Expected<clang::format::FormatStyle> FormatStyle = clang::format::getStyle(
++  Expected<clang::format_clang::FormatStyle> FormatStyle = clang::format_clang::getStyle(
+       Style,
+       FileNames.empty() || FileNames[0] == "-" ? AssumeFileName : FileNames[0],
+       FallbackStyle, Code ? Code->getBuffer() : "");
+@@ -578,7 +578,7 @@ static int dumpConfig() {
+     llvm::errs() << toString(FormatStyle.takeError()) << "\n";
+     return 1;
+   }
+-  std::string Config = clang::format::configurationAsText(*FormatStyle);
++  std::string Config = clang::format_clang::configurationAsText(*FormatStyle);
+   outs() << Config << "\n";
+   return 0;
+ }
+@@ -664,7 +664,7 @@ static bool isIgnored(StringRef FilePath) {
+       Pattern = Path;
+     }
+ 
+-    if (clang::format::matchFilePath(Pattern, Pathname) == !IsNegated)
++    if (clang::format_clang::matchFilePath(Pattern, Pathname) == !IsNegated)
+       return true;
+   }
+ 
+@@ -707,7 +707,7 @@ int main(int argc, const char **argv) {
+   }
+ 
+   if (FileNames.empty())
+-    return clang::format::format("-", FailOnIncompleteFormat);
++    return clang::format_clang::format("-", FailOnIncompleteFormat);
+ 
+   if (FileNames.size() > 1 &&
+       (!Offsets.empty() || !Lengths.empty() || !LineRanges.empty())) {
+@@ -731,7 +731,7 @@ int main(int argc, const char **argv) {
+       errs() << "Formatting [" << FileNo++ << "/" << FileNames.size() << "] "
+              << FileName << "\n";
+     }
+-    Error |= clang::format::format(FileName, FailOnIncompleteFormat);
++    Error |= clang::format_clang::format(FileName, FailOnIncompleteFormat);
+   }
+   return Error ? 1 : 0;
+ }
+diff --git a/src/clang/unittests/Format/BracesInserterTest.cpp b/src/clang/unittests/Format/BracesInserterTest.cpp
+index e0c447d6..6c8fc480 100644
+--- a/src/clang/unittests/Format/BracesInserterTest.cpp
++++ b/src/clang/unittests/Format/BracesInserterTest.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "braces-inserter-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/BracesRemoverTest.cpp b/src/clang/unittests/Format/BracesRemoverTest.cpp
+index 2e983b88..931e995d 100644
+--- a/src/clang/unittests/Format/BracesRemoverTest.cpp
++++ b/src/clang/unittests/Format/BracesRemoverTest.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "braces-remover-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/CleanupTest.cpp b/src/clang/unittests/Format/CleanupTest.cpp
+index a3801106..b7c69c82 100644
+--- a/src/clang/unittests/Format/CleanupTest.cpp
++++ b/src/clang/unittests/Format/CleanupTest.cpp
+@@ -17,14 +17,14 @@ using clang::tooling::ReplacementTest;
+ using clang::tooling::toReplacements;
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class CleanupTest : public testing::Test {
+ protected:
+   std::string cleanup(StringRef Code, const std::vector<tooling::Range> &Ranges,
+                       const FormatStyle &Style = getLLVMStyle()) {
+-    tooling::Replacements Replaces = format::cleanup(Style, Code, Ranges);
++    tooling::Replacements Replaces = format_clang::cleanup(Style, Code, Ranges);
+ 
+     auto Result = applyAllReplacements(Code, Replaces);
+     EXPECT_TRUE(static_cast<bool>(Result));
+@@ -423,7 +423,7 @@ TEST_F(CleanUpReplacementsTest, InsertMultipleIncludesGoogleStyle) {
+   tooling::Replacements Replaces =
+       toReplacements({createInsertion("#include <list>"),
+                       createInsertion("#include \"x/x.h\"")});
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp);
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp);
+   EXPECT_EQ(Expected, apply(Code, Replaces));
+ }
+ 
+@@ -460,7 +460,7 @@ TEST_F(CleanUpReplacementsTest, InsertMultipleNewHeadersAndSortGoogle) {
+        createInsertion("#include \"b.h\""),
+        createInsertion("#include <vector>"), createInsertion("#include <list>"),
+        createInsertion("#include \"fix.h\"")});
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp);
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp);
+   EXPECT_EQ(Expected, formatAndApply(Code, Replaces));
+ }
+ 
+diff --git a/src/clang/unittests/Format/ConfigParseTest.cpp b/src/clang/unittests/Format/ConfigParseTest.cpp
+index cc044153..c51c4b34 100644
+--- a/src/clang/unittests/Format/ConfigParseTest.cpp
++++ b/src/clang/unittests/Format/ConfigParseTest.cpp
+@@ -12,7 +12,7 @@
+ #include "gtest/gtest.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ void dropDiagnosticHandler(const llvm::SMDiagnostic &, void *) {}
+diff --git a/src/clang/unittests/Format/DefinitionBlockSeparatorTest.cpp b/src/clang/unittests/Format/DefinitionBlockSeparatorTest.cpp
+index b26b9f4f..65dccab7 100644
+--- a/src/clang/unittests/Format/DefinitionBlockSeparatorTest.cpp
++++ b/src/clang/unittests/Format/DefinitionBlockSeparatorTest.cpp
+@@ -15,7 +15,7 @@
+ #define DEBUG_TYPE "definition-block-separator-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class DefinitionBlockSeparatorTest : public testing::Test {
+diff --git a/src/clang/unittests/Format/FormatReplacementTest.cpp b/src/clang/unittests/Format/FormatReplacementTest.cpp
+index e81c7e03..d3c46034 100644
+--- a/src/clang/unittests/Format/FormatReplacementTest.cpp
++++ b/src/clang/unittests/Format/FormatReplacementTest.cpp
+@@ -13,8 +13,8 @@ namespace clang {
+ namespace tooling {
+ namespace {
+ 
+-using format::FormatStyle;
+-using format::getLLVMStyle;
++using format_clang::FormatStyle;
++using format_clang::getLLVMStyle;
+ 
+ TEST_F(ReplacementTest, FormatCodeAfterReplacements) {
+   // Column limit is 20.
+diff --git a/src/clang/unittests/Format/FormatTest.cpp b/src/clang/unittests/Format/FormatTest.cpp
+index 7b2947ac..f8904269 100644
+--- a/src/clang/unittests/Format/FormatTest.cpp
++++ b/src/clang/unittests/Format/FormatTest.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestBase.h b/src/clang/unittests/Format/FormatTestBase.h
+index 33110ca5..9d644b67 100644
+--- a/src/clang/unittests/Format/FormatTestBase.h
++++ b/src/clang/unittests/Format/FormatTestBase.h
+@@ -20,7 +20,7 @@
+ #include "gtest/gtest.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ 
+ #define DEBUG_TYPE "format-test-base"
+diff --git a/src/clang/unittests/Format/FormatTestCSharp.cpp b/src/clang/unittests/Format/FormatTestCSharp.cpp
+index 7166e4ec..4c3051c4 100644
+--- a/src/clang/unittests/Format/FormatTestCSharp.cpp
++++ b/src/clang/unittests/Format/FormatTestCSharp.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestComments.cpp b/src/clang/unittests/Format/FormatTestComments.cpp
+index 8f84d59c..aba18d3c 100644
+--- a/src/clang/unittests/Format/FormatTestComments.cpp
++++ b/src/clang/unittests/Format/FormatTestComments.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test-comments"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestJS.cpp b/src/clang/unittests/Format/FormatTestJS.cpp
+index 4b29ba72..0d42563f 100644
+--- a/src/clang/unittests/Format/FormatTestJS.cpp
++++ b/src/clang/unittests/Format/FormatTestJS.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class FormatTestJS : public testing::Test {
+ protected:
+diff --git a/src/clang/unittests/Format/FormatTestJava.cpp b/src/clang/unittests/Format/FormatTestJava.cpp
+index 33998bc7..738060df 100644
+--- a/src/clang/unittests/Format/FormatTestJava.cpp
++++ b/src/clang/unittests/Format/FormatTestJava.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestJson.cpp b/src/clang/unittests/Format/FormatTestJson.cpp
+index 60e9f178..13271d31 100644
+--- a/src/clang/unittests/Format/FormatTestJson.cpp
++++ b/src/clang/unittests/Format/FormatTestJson.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "format-test-json"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class FormatTestJson : public testing::Test {
+ protected:
+diff --git a/src/clang/unittests/Format/FormatTestMacroExpansion.cpp b/src/clang/unittests/Format/FormatTestMacroExpansion.cpp
+index d391fe3d..ee608c16 100644
+--- a/src/clang/unittests/Format/FormatTestMacroExpansion.cpp
++++ b/src/clang/unittests/Format/FormatTestMacroExpansion.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test-macro-expansion"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestObjC.cpp b/src/clang/unittests/Format/FormatTestObjC.cpp
+index d2c3459e..ae19a640 100644
+--- a/src/clang/unittests/Format/FormatTestObjC.cpp
++++ b/src/clang/unittests/Format/FormatTestObjC.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test-objc"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestProto.cpp b/src/clang/unittests/Format/FormatTestProto.cpp
+index 5adb532a..007fdd3a 100644
+--- a/src/clang/unittests/Format/FormatTestProto.cpp
++++ b/src/clang/unittests/Format/FormatTestProto.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class FormatTestProto : public testing::Test {
+ protected:
+diff --git a/src/clang/unittests/Format/FormatTestRawStrings.cpp b/src/clang/unittests/Format/FormatTestRawStrings.cpp
+index 0615fb1f..86ba6cc6 100644
+--- a/src/clang/unittests/Format/FormatTestRawStrings.cpp
++++ b/src/clang/unittests/Format/FormatTestRawStrings.cpp
+@@ -18,7 +18,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class FormatTestRawStrings : public testing::Test {
+diff --git a/src/clang/unittests/Format/FormatTestSelective.cpp b/src/clang/unittests/Format/FormatTestSelective.cpp
+index 3ae70a15..038338d7 100644
+--- a/src/clang/unittests/Format/FormatTestSelective.cpp
++++ b/src/clang/unittests/Format/FormatTestSelective.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class FormatTestSelective : public testing::Test {
+diff --git a/src/clang/unittests/Format/FormatTestTableGen.cpp b/src/clang/unittests/Format/FormatTestTableGen.cpp
+index 7771f6a1..7b9ea957 100644
+--- a/src/clang/unittests/Format/FormatTestTableGen.cpp
++++ b/src/clang/unittests/Format/FormatTestTableGen.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ class FormatTestTableGen : public testing::Test {
+ protected:
+diff --git a/src/clang/unittests/Format/FormatTestTextProto.cpp b/src/clang/unittests/Format/FormatTestTextProto.cpp
+index 23f46202..8a6a951e 100644
+--- a/src/clang/unittests/Format/FormatTestTextProto.cpp
++++ b/src/clang/unittests/Format/FormatTestTextProto.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test-text-proto"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/FormatTestUtils.h b/src/clang/unittests/Format/FormatTestUtils.h
+index cb55b2d7..8dd8b85a 100644
+--- a/src/clang/unittests/Format/FormatTestUtils.h
++++ b/src/clang/unittests/Format/FormatTestUtils.h
+@@ -17,7 +17,7 @@
+ #include "llvm/ADT/StringRef.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ 
+ inline FormatStyle getGoogleStyle() {
+diff --git a/src/clang/unittests/Format/FormatTestVerilog.cpp b/src/clang/unittests/Format/FormatTestVerilog.cpp
+index fbaf289f..0023360f 100644
+--- a/src/clang/unittests/Format/FormatTestVerilog.cpp
++++ b/src/clang/unittests/Format/FormatTestVerilog.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ class FormatTestVerilog : public test::FormatTestBase {
+diff --git a/src/clang/unittests/Format/FormatTokenSourceTest.cpp b/src/clang/unittests/Format/FormatTokenSourceTest.cpp
+index 4f19e255..dce83d58 100644
+--- a/src/clang/unittests/Format/FormatTokenSourceTest.cpp
++++ b/src/clang/unittests/Format/FormatTokenSourceTest.cpp
+@@ -12,7 +12,7 @@
+ #include "gtest/gtest.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class IndexedTokenSourceTest : public testing::Test {
+diff --git a/src/clang/unittests/Format/IntegerLiteralSeparatorTest.cpp b/src/clang/unittests/Format/IntegerLiteralSeparatorTest.cpp
+index b1e42e92..d0cf9aa6 100644
+--- a/src/clang/unittests/Format/IntegerLiteralSeparatorTest.cpp
++++ b/src/clang/unittests/Format/IntegerLiteralSeparatorTest.cpp
+@@ -11,7 +11,7 @@
+ #define DEBUG_TYPE "integer-literal-separator-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/MacroCallReconstructorTest.cpp b/src/clang/unittests/Format/MacroCallReconstructorTest.cpp
+index acef5e79..ec17a55e 100644
+--- a/src/clang/unittests/Format/MacroCallReconstructorTest.cpp
++++ b/src/clang/unittests/Format/MacroCallReconstructorTest.cpp
+@@ -12,7 +12,7 @@
+ #include <vector>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ using UnexpandedMap =
+diff --git a/src/clang/unittests/Format/MacroExpanderTest.cpp b/src/clang/unittests/Format/MacroExpanderTest.cpp
+index e001c986..8fe0a856 100644
+--- a/src/clang/unittests/Format/MacroExpanderTest.cpp
++++ b/src/clang/unittests/Format/MacroExpanderTest.cpp
+@@ -5,7 +5,7 @@
+ #include "gtest/gtest.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/MatchFilePathTest.cpp b/src/clang/unittests/Format/MatchFilePathTest.cpp
+index f41cf7f9..652960ee 100644
+--- a/src/clang/unittests/Format/MatchFilePathTest.cpp
++++ b/src/clang/unittests/Format/MatchFilePathTest.cpp
+@@ -10,7 +10,7 @@
+ #include "gtest/gtest.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class MatchFilePathTest : public testing::Test {
+diff --git a/src/clang/unittests/Format/NamespaceEndCommentsFixerTest.cpp b/src/clang/unittests/Format/NamespaceEndCommentsFixerTest.cpp
+index 2c45ad1c..0f3172ce 100644
+--- a/src/clang/unittests/Format/NamespaceEndCommentsFixerTest.cpp
++++ b/src/clang/unittests/Format/NamespaceEndCommentsFixerTest.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "namespace-end-comments-fixer-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class NamespaceEndCommentsFixerTest : public testing::Test {
+@@ -26,7 +26,7 @@ protected:
+     LLVM_DEBUG(llvm::errs() << "---\n");
+     LLVM_DEBUG(llvm::errs() << Code << "\n\n");
+     tooling::Replacements Replaces =
+-        format::fixNamespaceEndComments(Style, Code, Ranges, "<stdin>");
++        format_clang::fixNamespaceEndComments(Style, Code, Ranges, "<stdin>");
+     auto Result = applyAllReplacements(Code, Replaces);
+     EXPECT_TRUE(static_cast<bool>(Result));
+     LLVM_DEBUG(llvm::errs() << "\n" << *Result << "\n\n");
+@@ -43,7 +43,7 @@ protected:
+ 
+   bool isFormatted(StringRef Code, const std::vector<tooling::Range> &Ranges,
+                    const FormatStyle &Style = getLLVMStyle()) const {
+-    return format::fixNamespaceEndComments(Style, Code, Ranges, "<stdin>")
++    return format_clang::fixNamespaceEndComments(Style, Code, Ranges, "<stdin>")
+         .empty();
+   }
+ 
+diff --git a/src/clang/unittests/Format/ObjCPropertyAttributeOrderFixerTest.cpp b/src/clang/unittests/Format/ObjCPropertyAttributeOrderFixerTest.cpp
+index 9f852e47..4209ddc4 100644
+--- a/src/clang/unittests/Format/ObjCPropertyAttributeOrderFixerTest.cpp
++++ b/src/clang/unittests/Format/ObjCPropertyAttributeOrderFixerTest.cpp
+@@ -13,7 +13,7 @@
+ #define DEBUG_TYPE "format-objc-property-attribute-order-fixer-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/QualifierFixerTest.cpp b/src/clang/unittests/Format/QualifierFixerTest.cpp
+index f9255c6e..f5c9d871 100644
+--- a/src/clang/unittests/Format/QualifierFixerTest.cpp
++++ b/src/clang/unittests/Format/QualifierFixerTest.cpp
+@@ -13,7 +13,7 @@
+ #define DEBUG_TYPE "format-qualifier-fixer-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace test {
+ namespace {
+ 
+diff --git a/src/clang/unittests/Format/SortImportsTestJS.cpp b/src/clang/unittests/Format/SortImportsTestJS.cpp
+index 59ce6211..07fb177a 100644
+--- a/src/clang/unittests/Format/SortImportsTestJS.cpp
++++ b/src/clang/unittests/Format/SortImportsTestJS.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class SortImportsTestJS : public testing::Test {
+diff --git a/src/clang/unittests/Format/SortImportsTestJava.cpp b/src/clang/unittests/Format/SortImportsTestJava.cpp
+index d577efa3..06ea17ba 100644
+--- a/src/clang/unittests/Format/SortImportsTestJava.cpp
++++ b/src/clang/unittests/Format/SortImportsTestJava.cpp
+@@ -4,7 +4,7 @@
+ #define DEBUG_TYPE "format-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class SortImportsTestJava : public testing::Test {
+diff --git a/src/clang/unittests/Format/SortIncludesTest.cpp b/src/clang/unittests/Format/SortIncludesTest.cpp
+index 31753825..cd16213b 100644
+--- a/src/clang/unittests/Format/SortIncludesTest.cpp
++++ b/src/clang/unittests/Format/SortIncludesTest.cpp
+@@ -15,7 +15,7 @@
+ #define DEBUG_TYPE "sort-includes-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class SortIncludesTest : public test::FormatTestBase {
+diff --git a/src/clang/unittests/Format/TestLexer.h b/src/clang/unittests/Format/TestLexer.h
+index 294d0106..40ae5ff0 100644
+--- a/src/clang/unittests/Format/TestLexer.h
++++ b/src/clang/unittests/Format/TestLexer.h
+@@ -26,7 +26,7 @@
+ #include <ostream>
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ typedef SmallVector<FormatToken *, 8> TokenList;
+ 
+diff --git a/src/clang/unittests/Format/TokenAnnotatorTest.cpp b/src/clang/unittests/Format/TokenAnnotatorTest.cpp
+index 7d4ff3df..8f4f6a4b 100644
+--- a/src/clang/unittests/Format/TokenAnnotatorTest.cpp
++++ b/src/clang/unittests/Format/TokenAnnotatorTest.cpp
+@@ -13,7 +13,7 @@
+ #include "gtest/gtest.h"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ 
+ // Not really the equality, but everything we need.
+ static bool operator==(const FormatToken &LHS,
+diff --git a/src/clang/unittests/Format/UsingDeclarationsSorterTest.cpp b/src/clang/unittests/Format/UsingDeclarationsSorterTest.cpp
+index ddcecc02..3a9ff9d3 100644
+--- a/src/clang/unittests/Format/UsingDeclarationsSorterTest.cpp
++++ b/src/clang/unittests/Format/UsingDeclarationsSorterTest.cpp
+@@ -14,7 +14,7 @@
+ #define DEBUG_TYPE "using-declarations-sorter-test"
+ 
+ namespace clang {
+-namespace format {
++namespace format_clang {
+ namespace {
+ 
+ class UsingDeclarationsSorterTest : public testing::Test {
+@@ -25,7 +25,7 @@ protected:
+     LLVM_DEBUG(llvm::errs() << "---\n");
+     LLVM_DEBUG(llvm::errs() << Code << "\n\n");
+     tooling::Replacements Replaces =
+-        format::sortUsingDeclarations(Style, Code, Ranges, "<stdin>");
++        format_clang::sortUsingDeclarations(Style, Code, Ranges, "<stdin>");
+     auto Result = applyAllReplacements(Code, Replaces);
+     EXPECT_TRUE(static_cast<bool>(Result));
+     LLVM_DEBUG(llvm::errs() << "\n" << *Result << "\n\n");
+diff --git a/src/clang/unittests/Rename/ClangRenameTest.h b/src/clang/unittests/Rename/ClangRenameTest.h
+index 64033657..c037aa60 100644
+--- a/src/clang/unittests/Rename/ClangRenameTest.h
++++ b/src/clang/unittests/Rename/ClangRenameTest.h
+@@ -93,8 +93,8 @@ protected:
+   }
+ 
+   std::string format(llvm::StringRef Code) {
+-    tooling::Replacements Replaces = format::reformat(
+-        format::getLLVMStyle(), Code, {tooling::Range(0, Code.size())});
++    tooling::Replacements Replaces = format_clang::reformat(
++        format_clang::getLLVMStyle(), Code, {tooling::Range(0, Code.size())});
+     auto ChangedCode = tooling::applyAllReplacements(Code, Replaces);
+     EXPECT_TRUE(static_cast<bool>(ChangedCode));
+     if (!ChangedCode) {
+diff --git a/src/clang/unittests/Tooling/HeaderIncludesTest.cpp b/src/clang/unittests/Tooling/HeaderIncludesTest.cpp
+index 929156a1..7049f6b7 100644
+--- a/src/clang/unittests/Tooling/HeaderIncludesTest.cpp
++++ b/src/clang/unittests/Tooling/HeaderIncludesTest.cpp
+@@ -44,7 +44,7 @@ protected:
+   }
+ 
+   std::string FileName = "fix.cpp";
+-  IncludeStyle Style = format::getLLVMStyle().IncludeStyle;
++  IncludeStyle Style = format_clang::getLLVMStyle().IncludeStyle;
+ };
+ 
+ TEST_F(HeaderIncludesTest, NoExistingIncludeWithoutDefine) {
+@@ -130,7 +130,7 @@ TEST_F(HeaderIncludesTest, InsertAfterMainHeader) {
+                          "#include <a>\n"
+                          "\n"
+                          "int main() {}";
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp)
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp)
+               .IncludeStyle;
+   EXPECT_EQ(Expected, insert(Code, "<a>"));
+ 
+@@ -145,7 +145,7 @@ TEST_F(HeaderIncludesTest, InsertAfterMainHeader) {
+ }
+ 
+ TEST_F(HeaderIncludesTest, InsertMainHeader) {
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp)
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp)
+               .IncludeStyle;
+   FileName = "fix.cpp";
+   EXPECT_EQ(R"cpp(#include "fix.h"
+@@ -176,7 +176,7 @@ TEST_F(HeaderIncludesTest, InsertAfterSystemHeaderGoogle) {
+                          "#include \"z.h\"\n"
+                          "\n"
+                          "int main() {}";
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp)
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp)
+               .IncludeStyle;
+   EXPECT_EQ(Expected, insert(Code, "\"z.h\""));
+ }
+@@ -257,7 +257,7 @@ TEST_F(HeaderIncludesTest, InsertNewSystemIncludeGoogleStyle) {
+                          "\n"
+                          "#include \"y/a.h\"\n"
+                          "#include \"z/b.h\"\n";
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp)
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp)
+               .IncludeStyle;
+   EXPECT_EQ(Expected, insert(Code, "<vector>"));
+ }
+@@ -547,7 +547,7 @@ TEST_F(HeaderIncludesTest, LongCommentsInTheBeginningOfFile) {
+                          "#include \"a.h\"\n"
+                          "#include \"b.h\"\n"
+                          "#include \"third.h\"\n";
+-  Style = format::getGoogleStyle(format::FormatStyle::LanguageKind::LK_Cpp)
++  Style = format_clang::getGoogleStyle(format_clang::FormatStyle::LanguageKind::LK_Cpp)
+               .IncludeStyle;
+   EXPECT_EQ(Expected, insert(Code, "\"third.h\""));
+ }
+diff --git a/src/clang/unittests/Tooling/RefactoringTest.cpp b/src/clang/unittests/Tooling/RefactoringTest.cpp
+index 77d410f5..2f746da4 100644
+--- a/src/clang/unittests/Tooling/RefactoringTest.cpp
++++ b/src/clang/unittests/Tooling/RefactoringTest.cpp
+@@ -1303,7 +1303,7 @@ protected:
+   ApplyAtomicChangesTest() : FilePath("file.cc") {
+     Spec.Cleanup = true;
+     Spec.Format = ApplyChangesSpec::kAll;
+-    Spec.Style = format::getLLVMStyle();
++    Spec.Style = format_clang::getLLVMStyle();
+   }
+ 
+   ~ApplyAtomicChangesTest() override {}
+diff --git a/src/clang/unittests/Tooling/TransformerTest.cpp b/src/clang/unittests/Tooling/TransformerTest.cpp
+index cbd84ab7..c1f8e6b6 100644
+--- a/src/clang/unittests/Tooling/TransformerTest.cpp
++++ b/src/clang/unittests/Tooling/TransformerTest.cpp
+@@ -72,8 +72,8 @@ isOrPointsTo(const clang::ast_matchers::DeclarationMatcher &TypeMatcher) {
+ 
+ static std::string format(StringRef Code) {
+   const std::vector<Range> Ranges(1, Range(0, Code.size()));
+-  auto Style = format::getLLVMStyle();
+-  const auto Replacements = format::reformat(Style, Code, Ranges);
++  auto Style = format_clang::getLLVMStyle();
++  const auto Replacements = format_clang::reformat(Style, Code, Ranges);
+   auto Formatted = applyAllReplacements(Code, Replacements);
+   if (!Formatted) {
+     ADD_FAILURE() << "Could not format code: "
