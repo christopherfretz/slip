@@ -142,8 +142,9 @@ struct Landing {
     family: Option<Pins>,
     /// The rooted spelling to try after its own `replace` is refuted.
     next_rung: Option<Vec<u8>>,
-    /// The rooted spelling of a head that no landing here edits. It decides nothing
-    /// in this reader: another one can edit the head (WP-1055).
+    /// The rooted spelling at a place in a body that `want` does not say: no landing
+    /// here edits the place, or the edit is refused. It decides nothing in this reader:
+    /// another one, or another expansion, can need other text there (WP-1055).
     unasked: Option<Vec<Piece>>,
     /// It keeps its text. `want` is a refusal then where the text that another landing
     /// needs cannot be told from its own (WP-1055).
@@ -508,10 +509,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 landing_count.get(&site).copied().unwrap_or(0) > 1
             }
         };
-        // A head that every landing here keeps can be one that another reader edits.
-        // What it wants there is told to the run, and decides nothing here (WP-1055).
+        // A name in a body that every landing here keeps can be one that another reader
+        // edits. What it wants there is told to the run, and decides nothing here (WP-1055).
         let only_told =
-            |row: &Row, site: Site| builder.judged && row.head.is_some() && !asks_rooted(row, site);
+            |row: &Row, site: Site| builder.judged && row.body.is_some() && !asks_rooted(row, site);
         // §11.8 (C) and (P) (WP-374): what Kiln's fates show of each tier-1
         // site's written tokens, over every landing of it in this observer.
         let mut site_anchors: BTreeMap<Site, Vec<WrittenRefId>> = BTreeMap::new();
@@ -1250,7 +1251,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     } else {
                         None
                     };
-                    let (rooted, unasked) = if told {
+                    let (rooted, mut unasked) = if told {
                         notes.truncate(notes_len);
                         cause = None;
                         (None, rooted.and_then(Result::ok))
@@ -1285,6 +1286,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         None => guard,
                     };
                     let keeps = matches!(stance, Stance::Keep);
+                    // The text of an edit that is refused here for its rooted spelling:
+                    // where a set of overloads is split, no name finds all of it.
+                    if let (Some(Err(_)), Some(_), Stance::Replace { pieces, .. }) =
+                        (&rooted, body, &stance)
+                        && spell::text_of(pieces).is_some_and(|text| text.starts_with(b"::"))
+                    {
+                        unasked = Some(pieces.clone());
+                    }
                     let (stance, rooted) = match rooted {
                         Some(Err(reason)) if body.is_some() => (
                             Stance::Refuse {
@@ -1469,11 +1478,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 Stage::T1
             };
             let reads = site_reads.get(site);
-            let told = |l: &Landing| {
-                let refuses = matches!(l.want, Want::Claim(Stance::Refuse { .. }));
-                l.family.is_some() || l.keeps && refuses
-            };
-            if builder.judged && (landings.iter().any(told) || disagree(landings, reads, stage)) {
+            if builder.judged && (stage != Stage::T1 || disagree(landings, reads, stage)) {
                 let wants = landings.iter().filter_map(|l| reading_of(unit, keys, l));
                 let (file, lo, hi) = *site;
                 readings.extend(wants.map(|(unit, name, text, edits)| {
@@ -3652,8 +3657,8 @@ fn disagree(landings: &[Landing], site: Option<&SiteFates>, stage: Stage) -> boo
 }
 
 /// What a landing wants at its place ([`PlaceReading`]): the unit of its entity, the
-/// entity's name, the text and whether that is an edit. None if a landing refuses, or
-/// if one of these is not known.
+/// entity's name, the text and whether that is an edit. None if one of these is not
+/// known.
 fn reading_of(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -3665,13 +3670,15 @@ fn reading_of(
     let owner = namespace_scope_unit(ast, keys, entity);
     let key = keys.unit_id(owner).ok().or_else(|| keys.key_id(entity).ok())?;
     let rooted = landing.rooted.as_ref().or(landing.unasked.as_ref());
+    let in_body = landing.at.tier & tiers::T2 != 0;
     let (pieces, edits) = match &landing.want {
         Want::Never => (None, false),
         Want::Claim(Stance::Replace { pieces, .. }) => (Some(rooted.unwrap_or(pieces)), true),
-        Want::Claim(Stance::Keep) if landing.family.is_some() => (Some(rooted?), false),
+        Want::Claim(Stance::Keep) if in_body => (Some(rooted?), false),
         Want::Claim(Stance::Keep) => (rooted, false),
         Want::Claim(Stance::Refuse { .. }) if landing.keeps => (None, false),
-        Want::Claim(Stance::Refuse { .. } | Stance::KeepSpelling(_)) => return None,
+        Want::Claim(Stance::Refuse { .. }) => (Some(landing.unasked.as_ref()?), true),
+        Want::Claim(Stance::KeepSpelling(_)) => return None,
     };
     let text = match pieces {
         Some(pieces) => Some(spell::text_of(pieces)?),

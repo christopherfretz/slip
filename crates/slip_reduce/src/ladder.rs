@@ -168,9 +168,19 @@ struct Entry {
 pub struct Proposals {
     entries: BTreeMap<Site, Entry>,
     ties: Ties,
+    /// Each reader is judged by what it does and not by the names that it finds.
+    by_outcome: bool,
 }
 
 impl Proposals {
+    /// For a run that compares what each reader does: proposals of one text that name
+    /// different entities are one rung that names none (`spec/landed/migrate/WP-1055.md`
+    /// §1). Without this the rung keeps the entity of the first, from which verify
+    /// starts when it compares the names (`spec/landed/migrate/WP-610.md`).
+    pub fn judge_by_outcome(&mut self) {
+        self.by_outcome = true;
+    }
+
     /// A qualified-name candidate can cover the same token as an
     /// opening in another command. Only the joined body decision may
     /// write those bytes. Preserve comparison points for the judge.
@@ -384,10 +394,10 @@ impl Proposals {
             let kept = candidates.is_empty() && reasons.is_empty() && unit.is_none();
             let Base { rank, start } = base(&site, &reasons);
             candidates.insert(Rung::Base, rank);
-            let mut rungs = ranked(candidates);
+            let mut rungs = ranked(candidates, self.by_outcome);
             let proposed = rungs.len();
             if kept {
-                rungs.extend(ranked(late));
+                rungs.extend(ranked(late, self.by_outcome));
             }
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
@@ -421,10 +431,10 @@ impl Proposals {
     }
 }
 
-/// By rank, then by text. Of equal texts keep the first. If two of them name different
-/// entities, or one does not name its own, the kept one names none: each reader is judged
-/// on what it finds there itself (`spec/landed/migrate/WP-1055.md` §1).
-fn ranked(rungs: BTreeMap<Rung, u32>) -> Vec<(u32, Rung)> {
+/// By rank, then by text. Of equal texts keep the first that names its entity. If
+/// another names a different one, or none, the kept one names none in a run that judges
+/// by the outcome ([`Proposals::judge_by_outcome`]).
+fn ranked(rungs: BTreeMap<Rung, u32>, by_outcome: bool) -> Vec<(u32, Rung)> {
     let mut rungs: Vec<_> = rungs.into_iter().map(|(rung, rank)| (rank, rung)).collect();
     rungs.sort_unstable_by(|(pa, a), (pb, b)| {
         pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
@@ -435,6 +445,12 @@ fn ranked(rungs: BTreeMap<Rung, u32>) -> Vec<(u32, Rung)> {
             kept.push((rank, rung));
             continue;
         };
+        if !by_outcome {
+            if first.ends_unnamed() && !rung.ends_unnamed() {
+                *first = rung;
+            }
+            continue;
+        }
         let others = rung.named().next().is_some() && !rung.named().eq(first.named());
         if first.named().next().is_some() && (others || rung.ends_unnamed()) {
             *first = first.unnamed();

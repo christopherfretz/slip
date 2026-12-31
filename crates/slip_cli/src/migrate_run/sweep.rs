@@ -82,6 +82,11 @@ impl Sweep {
         Self { survey, ..Self::default() }
     }
 
+    /// The run compares what each reader does before and after (WP-1055).
+    pub fn judge_by_outcome(&mut self) {
+        self.proposals.judge_by_outcome();
+    }
+
     /// The survey, for another plan.
     pub fn into_survey(self) -> blame::Survey {
         self.survey

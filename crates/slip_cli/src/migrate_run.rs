@@ -47,7 +47,7 @@ use slip_reduce::fold::{
 use slip_refactor::relocate::harness::require_harness_gate;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
-use crate::args::{MigrateRunArgs, PlanSource};
+use crate::args::{DigestUse, MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
     DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
@@ -962,6 +962,9 @@ fn run_steps(
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut placement_assumptions = BTreeMap::new();
         let mut pass = sweep::Sweep::new(std::mem::take(&mut ladder_survey));
+        if a.outcome_digest != DigestUse::Off {
+            pass.judge_by_outcome();
+        }
         pass.turn_aliases(&fold_out)?;
         let mut offers = judge_sites::Offers::default();
         let mut unwritten = census::Unwritten::default();
