@@ -1515,8 +1515,9 @@ struct ByOutcomeAt {
     main: Vec<u8>,
     section: ByOutcome,
     /// It has no section 49: the records of the front end decide it
-    /// (`spec/landed/verify/WP-948.md`), and `section` has only its count.
-    fresh_name: bool,
+    /// (`spec/landed/verify/WP-948.md`), and `section` has only the count of
+    /// its findings. Here: how many of them are keys that the records decide.
+    fresh_name: Option<u64>,
 }
 
 /// Section 71 of one observer.
@@ -1534,6 +1535,14 @@ fn fresh_facts(shard: &Shard) -> &[slip_model::fresh_name::FreshName] {
         (None, Some(list)) => list,
         (None, None) => &[],
     }
+}
+
+/// The conditions that the report has of a reader: `others` only when it does
+/// not hold.
+fn told_conditions(
+    facts: &slip_model::fresh_name::FreshName,
+) -> impl Iterator<Item = (&'static str, &slip_model::fresh_name::FreshCondition)> {
+    facts.conditions().into_iter().filter(|(word, c)| *word != "others" || !c.is_held())
 }
 
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
@@ -4483,16 +4492,11 @@ impl Report {
             let section = b.clone();
             self.by_outcome.insert(
                 index,
-                ByOutcomeAt {
-                    observer: *observer,
-                    main: main.to_vec(),
-                    section,
-                    fresh_name: false,
-                },
+                ByOutcomeAt { observer: *observer, main: main.to_vec(), section, fresh_name: None },
             );
-        } else if let Some(keys) = shard.and_then(|s| self.decided_by_records(s)) {
+        } else if let Some((findings, keys)) = shard.and_then(|s| self.decided_by_records(s)) {
             let section = ByOutcome {
-                keys,
+                keys: findings,
                 waived: Vec::new(),
                 templates: Vec::new(),
                 templates_more: 0,
@@ -4500,28 +4504,37 @@ impl Report {
             };
             self.by_outcome.insert(
                 index,
-                ByOutcomeAt { observer: *observer, main: main.to_vec(), section, fresh_name: true },
+                ByOutcomeAt {
+                    observer: *observer,
+                    main: main.to_vec(),
+                    section,
+                    fresh_name: Some(keys),
+                },
             );
         }
     }
 
-    /// The findings of a `mismatch` shard when its section 71 decides it:
-    /// under the premise, with every condition held, when each finding is an
-    /// equal key whose substitutions alone are not accounted for. Of a batch
+    /// The findings of a `mismatch` shard when its section 71 decides it, and
+    /// how many of them are equal keys whose substitutions alone are not
+    /// accounted for: under the premise, with every condition held, when there
+    /// is such a key and the tier accepts each other finding (WP-1066). Of a batch
     /// of renames, section 72 does, when it holds of every rename in it.
-    fn decided_by_records(&self, shard: &Shard) -> Option<u64> {
+    fn decided_by_records(&self, shard: &Shard) -> Option<(u64, u64)> {
         let facts =
             Some(fresh_facts(shard)).filter(|f| self.fresh_name_premise && !f.is_empty())?;
         let findings = shard.verdict.as_ref()?.total;
-        facts.iter().all(|f| f.is_held() && f.keys > 0 && f.keys == findings).then_some(findings)
+        let decides = |f: &slip_model::fresh_name::FreshName| {
+            f.is_held() && f.keys > 0 && f.keys.checked_add(f.beside) == Some(findings)
+        };
+        facts.iter().all(decides).then_some((findings, facts[0].keys))
     }
 
     /// How many observers and keys the records of the front end decide.
     fn fresh_name_counts(outcome: &OutcomeObservers<'_>) -> (u64, u64) {
         outcome
             .values()
-            .filter_map(|(w, _)| w.filter(|w| w.fresh_name))
-            .fold((0, 0), |(n, keys), w| (n + 1, keys + w.section.keys))
+            .filter_map(|(w, _)| w.and_then(|w| w.fresh_name))
+            .fold((0, 0), |(n, keys), k| (n + 1, keys + k))
     }
 
     /// `decided by records: ...`, when they decide an observer.
@@ -4591,7 +4604,7 @@ impl Report {
                 if sites > 0 {
                     fields.push(("pattern_sites", uv(sites)));
                 }
-                if waiver.is_some_and(|w| w.fresh_name) {
+                if waiver.is_some_and(|w| w.fresh_name.is_some()) {
                     fields.push(("decided_by", Value::Str("fresh_name".to_owned())));
                 }
                 obj(fields)
@@ -4627,7 +4640,7 @@ impl Report {
             if sites > 0 {
                 let _ = writeln!(out, "  waived pattern_unwitnessed {sites}");
             }
-            if waiver.is_some_and(|w| w.fresh_name) {
+            if waiver.is_some_and(|w| w.fresh_name.is_some()) {
                 out.push_str("  decided by records: fresh_name\n");
             }
             if let Some(s) = section {
@@ -5912,9 +5925,12 @@ impl Report {
     /// `spec/landed/verify/WP-948.md`: per refused reader, in plan order,
     /// the conditions of the fresh-name rule, each with the first written
     /// name that fails it. Only of a reader that the rule could decide: with
-    /// `keys` 0 something else refuses it, whatever the names are.
+    /// `keys` 0 something else refuses it, whatever the names are. When they
+    /// would decide it, `others` says which finding that is (WP-1066).
     pub fn fresh_name_text(&self, out: &mut String) {
-        let decidable = || self.fresh_names.values().flatten().filter(|f| f.facts.keys > 0);
+        let stopped = |f: &FreshNameAt| f.facts.names_held() && !f.facts.others.is_held();
+        let decidable =
+            || self.fresh_names.values().flatten().filter(|f| f.facts.keys > 0 || stopped(f));
         for f in decidable().take(TEXT_MAX) {
             let _ = writeln!(
                 out,
@@ -5924,7 +5940,7 @@ impl Report {
                 text(&f.facts.now),
                 f.facts.keys
             );
-            for (word, c) in f.facts.conditions() {
+            for (word, c) in told_conditions(&f.facts) {
                 let _ = write!(out, "  {word} {}", c.state.name());
                 if !c.why.is_empty() {
                     let _ = write!(out, ": {}", text(&c.why));
@@ -5970,7 +5986,10 @@ impl Report {
                 ("was", Value::Str(f.facts.was.clone())),
                 ("now", Value::Str(f.facts.now.clone())),
             ];
-            for (word, c) in f.facts.conditions() {
+            if f.facts.beside > 0 {
+                fields.push(("beside", uv(f.facts.beside)));
+            }
+            for (word, c) in told_conditions(&f.facts) {
                 let mut row = vec![("state", Value::Str(c.state.name().to_owned()))];
                 if !c.why.is_empty() {
                     row.push(("why", Value::Str(c.why.clone())));

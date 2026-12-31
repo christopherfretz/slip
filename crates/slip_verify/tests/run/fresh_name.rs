@@ -11,12 +11,14 @@ fn decided(obs: u8, total: u64) -> Shard {
     let mut s = tier_shard(obs, total, false);
     s.fresh_name = Some(FreshName {
         keys: total,
+        beside: 0,
         was: "f".to_owned(),
         now: "f2".to_owned(),
         n1: FreshCondition::holds(),
         n2: FreshCondition::holds(),
         n3: FreshCondition::holds(),
         records: FreshCondition::holds(),
+        others: FreshCondition::holds(),
         skipped_group: 0,
         unexpanded_body: 0,
         dropped_argument: 0,
@@ -133,6 +135,62 @@ fn wp948_another_finding_beside_the_equal_ones() {
         s.fresh_name.as_mut().unwrap().keys = keys;
         assert!(!accepted(&report(true, &s)), "{keys}");
     }
+}
+
+/// `spec/landed/verify/WP-1066.md` §3: the keys and the findings beside them
+/// are all of the reader's, and the lines count the keys alone.
+#[test]
+fn wp1066_the_findings_beside_the_keys_are_counted_apart() {
+    let of = |keys: u64, beside: u64| {
+        let mut s = decided(1, 3);
+        let f = s.fresh_name.as_mut().unwrap();
+        (f.keys, f.beside) = (keys, beside);
+        report(true, &s)
+    };
+    let r = of(2, 1);
+    assert!(accepted(&r));
+    let text = r.to_text();
+    assert!(text.contains("of which fresh_name: 1 readers, 2 keys\n"), "{text}");
+    assert!(text.contains("verified_by_outcome /a.cpp keys 3\n"), "{text}");
+    let j = r.to_json();
+    let n = j.get("decided_by_records").unwrap().get("fresh_name").unwrap();
+    assert_eq!(n.get("keys").unwrap().as_u64(), Some(2));
+    let row = &j.get("fresh_name").unwrap().as_array().unwrap()[0];
+    assert_eq!(row.get("beside").unwrap().as_u64(), Some(1));
+    // None, or a number that is not the verdict's.
+    for (keys, beside) in [(0, 0), (2, 0), (2, 2), (3, 1), (1, 1), (1, u64::MAX)] {
+        assert!(!accepted(&of(keys, beside)), "{keys} {beside}");
+    }
+    assert!(
+        report(true, &decided(1, 3)).to_json().get("fresh_name").unwrap().as_array().unwrap()[0]
+            .get("beside")
+            .is_none()
+    );
+}
+
+/// §4: the report names the finding that stops a reader which the names would
+/// let pass, and says nothing of it where a name fails too.
+#[test]
+fn wp1066_the_report_names_the_finding_that_stops_the_reader() {
+    let mut s = decided(1, 3);
+    let f = s.fresh_name.as_mut().unwrap();
+    f.keys = 0;
+    f.others = FreshCondition::bare(FreshState::Fails, "why", "table");
+    let r = report(true, &s);
+    assert!(!accepted(&r));
+    let text = r.to_text();
+    assert!(text.contains("  others fails: why: table\n"), "{text}");
+    let j = r.to_json();
+    let row = &j.get("fresh_name").unwrap().as_array().unwrap()[0];
+    let others = row.get("others").unwrap();
+    assert_eq!(others.get("name").unwrap().as_str(), Some("table"));
+
+    s.fresh_name.as_mut().unwrap().n2 = FreshCondition::bare(FreshState::Fails, "why", "f");
+    let text = report(true, &s).to_text();
+    assert!(!text.contains("fresh_name"), "{text}");
+    // A condition that holds has no line.
+    let text = report(true, &decided(1, 3)).to_text();
+    assert!(text.contains("  records holds\n") && !text.contains("others"), "{text}");
 }
 
 /// One reader that the records do not decide refuses the run.

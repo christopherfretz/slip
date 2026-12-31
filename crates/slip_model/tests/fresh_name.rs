@@ -106,12 +106,14 @@ fn sample() -> FreshName {
     };
     FreshName {
         keys: 1,
+        beside: 6,
         was: "f".to_owned(),
         now: "g".to_owned(),
         n1: FreshCondition::holds(),
         n2,
         n3: FreshCondition::bare(FreshState::Unknown, "not said", "f"),
         records: FreshCondition::holds(),
+        others: FreshCondition::holds(),
         skipped_group: 1,
         unexpanded_body: 2,
         dropped_argument: 3,
@@ -149,6 +151,9 @@ fn wp948_section_71_refuses_what_no_worker_writes() {
         assert!(e.contains(what), "{e}");
     };
     refused(&|f| f.now.clone_from(&f.was), "not two names");
+    refused(&|f| f.keys = 0, "beside no key");
+    let stops = || FreshCondition::bare(FreshState::Fails, "why", "table");
+    refused(&|f| f.others = stops(), "a finding that stops the reader");
     refused(&|f| f.n2.why.clear(), "without");
     refused(&|f| f.n1.why.push('x'), "with a reason");
     refused(&|f| f.n1.name.push('x'), "holds with a name");
@@ -188,7 +193,8 @@ fn wp1005_section_72_round_trips_is_ignorable_and_ordered() {
     refused(Vec::new(), "is empty");
     refused(vec![other.clone(), sample()], "not strictly ascending");
     refused(vec![sample(), sample()], "not strictly ascending");
-    refused(vec![sample(), FreshName { keys: 2, ..other }], "of other keys");
+    refused(vec![sample(), FreshName { keys: 2, ..other.clone() }], "of other keys");
+    refused(vec![sample(), FreshName { beside: 2, ..other }], "of other keys");
     refused(vec![FreshName { now: "f".to_owned(), ..sample() }], "not two names");
 }
 

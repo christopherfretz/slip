@@ -2,9 +2,10 @@
 //! (`spec/landed/verify/WP-948.md`).
 //!
 //! ```text
-//! FreshName := keys: uv
+//! FreshName := keys: uv, beside: uv             beside 0 when keys is 0
 //!              was: str, now: str               two names, not empty, not equal
-//!              n1, n2, n3, records: Condition
+//!              n1, n2, n3, records, others: Condition
+//!                                               others holds when keys is not 0
 //!              skipped_group: uv, unexpanded_body: uv, dropped_argument: uv
 //!              stringized: uv, pasted: uv, feature_test: uv
 //! Condition := state: uv                        0 holds, 1 fails, 2 unknown
@@ -37,7 +38,7 @@ pub(super) const PATH: &str = "sections.fresh_name";
 /// Section 72 (`fresh_names`, ignorable; `spec/landed/edits/WP-1005.md` §4):
 /// a list, not empty, of sections 71, one for each rename of a batch that
 /// has an edit or a fact in the reader, by the new name, no two equal in it.
-/// `keys` is the same in all of them.
+/// `keys`, `beside` and `others` are the same in all of them.
 pub(super) const BATCH_ID: u64 = 72;
 
 /// The path of section 72.
@@ -53,7 +54,8 @@ pub(super) fn batch_violation(
     if list.is_empty() {
         return Some("a fresh_names section is empty");
     }
-    if list.windows(2).any(|w| w[0].now >= w[1].now || w[0].keys != w[1].keys) {
+    let findings = |f: &FreshName| (f.keys, f.beside, f.others.clone());
+    if list.windows(2).any(|w| w[0].now >= w[1].now || findings(&w[0]) != findings(&w[1])) {
         return Some("fresh_names is not strictly ascending by the new name, or of other keys");
     }
     list.iter().find_map(|f| violation(f, phase, status, verdict))
@@ -96,6 +98,7 @@ pub(super) fn violation(
 
 pub(super) fn encode(e: &mut Encoder, f: &FreshName) {
     e.uv(f.keys);
+    e.uv(f.beside);
     e.str(&f.was);
     e.str(&f.now);
     for (_, c) in f.conditions() {
@@ -117,7 +120,7 @@ pub(super) fn encode(e: &mut Encoder, f: &FreshName) {
 /// The section and the offset it starts at.
 pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
     let start = d.offset();
-    let keys = d.uv()?;
+    let (keys, beside) = (d.uv()?, d.uv()?);
     let was = d.str()?.to_owned();
     let now = d.str()?.to_owned();
     let mut condition = || -> Result<FreshCondition> {
@@ -137,16 +140,19 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
         })
     };
     let (n1, n2, n3, records) = (condition()?, condition()?, condition()?, condition()?);
+    let others = condition()?;
     let (skipped_group, unexpanded_body, dropped_argument) = (d.uv()?, d.uv()?, d.uv()?);
     let (stringized, pasted, feature_test) = (d.uv()?, d.uv()?, d.uv()?);
     let f = FreshName {
         keys,
+        beside,
         was,
         now,
         n1,
         n2,
         n3,
         records,
+        others,
         skipped_group,
         unexpanded_body,
         dropped_argument,
@@ -163,6 +169,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
 pub(super) fn render(f: &FreshName) -> Value {
     let mut fields = vec![
         ("keys", json_uv(f.keys)),
+        ("beside", json_uv(f.beside)),
         ("was", Value::Str(f.was.clone())),
         ("now", Value::Str(f.now.clone())),
     ];
@@ -207,12 +214,14 @@ fn read_condition(v: &Value, at: &At<'_>) -> JResult<FreshCondition> {
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
     let [
         keys,
+        beside,
         was,
         now,
         n1,
         n2,
         n3,
         records,
+        others,
         skipped,
         body,
         dropped,
@@ -224,12 +233,14 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
         at,
         [
             "keys",
+            "beside",
             "was",
             "now",
             "n1",
             "n2",
             "n3",
             "records",
+            "others",
             "skipped_group",
             "unexpanded_body",
             "dropped_argument",
@@ -240,12 +251,14 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
     )?;
     Ok(FreshName {
         keys: read_uv(keys, &at.key("keys"))?,
+        beside: read_uv(beside, &at.key("beside"))?,
         was: read_str(was, &at.key("was"))?.to_owned(),
         now: read_str(now, &at.key("now"))?.to_owned(),
         n1: read_condition(n1, &at.key("n1"))?,
         n2: read_condition(n2, &at.key("n2"))?,
         n3: read_condition(n3, &at.key("n3"))?,
         records: read_condition(records, &at.key("records"))?,
+        others: read_condition(others, &at.key("others"))?,
         skipped_group: read_uv(skipped, &at.key("skipped_group"))?,
         unexpanded_body: read_uv(body, &at.key("unexpanded_body"))?,
         dropped_argument: read_uv(dropped, &at.key("dropped_argument"))?,
