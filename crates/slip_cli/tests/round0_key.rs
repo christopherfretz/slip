@@ -1996,8 +1996,8 @@ fn wp1031_a_link_that_leads_to_the_same_file_maps_none() {
 /// headers become one file.
 #[test]
 fn wp1031_the_same_bytes_in_another_file_map_the_reader() {
-    let text = "#pragma once\nnamespace legacy { int same(); }\n";
     type Change = fn(&Path);
+    let text = "#pragma once\nnamespace legacy { int same(); }\n";
     let cases: [(&str, Change, &str); 3] = [
         ("copy", |src| relink("two.h", &src.join("one.h")), "one.h now leads to"),
         (
