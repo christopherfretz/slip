@@ -814,42 +814,6 @@ fn a_changed_row_rejects() {
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
 }
 
-/// The one pass publishes the images of these six programs, which the old loop
-/// refuses (WP-1018), each at its own standard, for the row that its first line
-/// names. The two modes above refuse them too.
-#[test]
-fn the_old_loop_refuses_a_label_or_a_friend_of_one_image() {
-    for (tag, fixture, names) in [
-        (
-            "old-one-image",
-            include_str!("derived_rows/one_image.txt"),
-            &["pre_asm_label_var", "post_asm_label_var", "pre_asm_label_fn", "post_asm_label_fn"][..],
-        ),
-        (
-            "old-other-callee",
-            include_str!("derived_rows/other_callee.txt"),
-            &["pre_friend_auto_req", "post_friend_auto_req"],
-        ),
-    ] {
-        let mut programs = programs(fixture);
-        programs.retain(|p| p.name.starts_with("control_") || names.contains(&p.name));
-        assert_eq!(programs.len(), names.len() + 1, "{tag}");
-        let all: Vec<_> = programs.iter().collect();
-        let root = test_root(&format!("wp609-{tag}"));
-        let run = Run::new(root.join("ordinary"), &all, &[ORDINARY]);
-        let before = exits(&run.root, &all, None, |_| true);
-        for ((p, before), after) in all.iter().zip(before).zip(run.published(&all)) {
-            assert_eq!(before, Some(p.before), "{tag}: {} before the move", p.name);
-            if p.name.starts_with("control_") {
-                assert_eq!(after, After::Published(p.before), "{tag}: {}", p.name);
-            } else {
-                assert_eq!(after, After::Kept, "{tag}: {}", p.name);
-                assert_eq!(run.why(p), p.why, "{tag}: {}", p.name);
-            }
-        }
-    }
-}
-
 /// One pass over a closed world publishes the image of `name` alone, and prints
 /// the `rows` of the records that an equal outcome digest overrules. The exit
 /// values are those before the move and after, with Clang and with GCC.

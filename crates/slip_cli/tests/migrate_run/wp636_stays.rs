@@ -135,14 +135,10 @@ pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
 
 /// A right image that no mode publishes: the run ends with the program as it is.
 /// What rejects the first image, for each of its rows the reason with the
-/// message or the kind. The ordinary mode names only the cause of the reader.
+/// message or the kind.
 pub(super) fn lost(tag: &str, summary: &Value, patch: &str) -> Vec<String> {
     let stop = get_str(summary, "stop_reason");
     assert_eq!((stop, patch), (Some("base_verified"), ""), "{tag}");
-    if get_field(summary, "site_ladders") != Some(&Value::Bool(true)) {
-        let readers = rows(summary, "frozen_observers").iter();
-        return readers.map(|r| get_str(r, "cause").unwrap().to_owned()).collect();
-    }
     let ladders = report(summary);
     let refused: Vec<_> = match get_field(ladders, "judged_control") {
         None | Some(Value::Null) => {
@@ -925,16 +921,12 @@ int main() { return Gl::read(legacy::F{}); }
         let run = run("global-friend", standard, main, &extra, "");
         assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnostic", vec!["m.cpp"])]);
         assert!(control(&run.summary).get("refused_stay").is_none(), "{:?}", run.summary);
-        let tag = format!("wp636-global-friend-ordinary-{standard}");
-        let ordinary = migrate_at(standard, &tag, main, &extra, "", &[], None);
-        for run in [run, ordinary] {
-            assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-            assert_eq!(run.code, 4);
-            assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
-            one_is_kept(&run);
-            assert!(run.patch.contains("+namespace acme { int elsewhere()"), "{}", run.patch);
-            assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
-        }
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(run.code, 4);
+        assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
+        one_is_kept(&run);
+        assert!(run.patch.contains("+namespace acme { int elsewhere()"), "{}", run.patch);
+        assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
     }
 }
 

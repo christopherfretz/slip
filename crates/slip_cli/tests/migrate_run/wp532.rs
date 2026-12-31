@@ -175,14 +175,10 @@ fn wp532_reader_resolving_to_the_new_overload_is_reported() {
 // Compare deliberately altered source with the original migration's
 // actual resident lists. A fresh parse supplies an ordinary verify map.
 fn changed_resident(tag: &str, before: &str, after: &str) -> Vec<Value> {
-    changed_resident_of(tag, before, after, &ONE_PASS)
-}
-
-fn changed_resident_of(tag: &str, before: &str, after: &str, options: &[&str]) -> Vec<Value> {
     let root = test_root(tag);
     let declared = root.join("declared");
     // Include namespace-scope consteval blocks, which require C++26.
-    let options = [options, &["--declared", declared.to_str().unwrap()]].concat();
+    let options = [&ONE_PASS[..], &["--declared", declared.to_str().unwrap()]].concat();
     let summary = wp438_judge::run_with_standard(&root, "", before, "", &[], &options, "c++2c");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_str(&summary, "overlay").is_some());
@@ -299,22 +295,6 @@ fn wp532_real_changes_to_content_residents_are_reported_on_both_sides() {
 
 fn reported(rows: &[Value], kind: &str, name: &str) -> bool {
     rows.iter().any(|row| get_str(row, "kind") == Some(kind) && get_str(row, "name") == Some(name))
-}
-
-#[test]
-fn wp532_anonymous_union_field_rename_changes_the_indirect_field() {
-    let before = format!(
-        "namespace acme {{ static union {{ int i; long l; }}; }}\n\
-                          int read(){{return acme::i;}}\n{MOVE}"
-    );
-    // The one pass publishes nothing here
-    // (`wp532_a_move_beside_an_anonymous_union_is_refused`).
-    let old = [ORDINARY, "--judge-rounds", "3"];
-    let after = before.replace("long l", "long k");
-    let rows = changed_resident_of("wp532-field", &before, &after, &old);
-    assert!(reported(&rows, "removed", "acme::l"));
-    assert!(reported(&rows, "added", "acme::k"));
-    assert!(!rows.iter().any(|row| get_str(row, "name") == Some("acme::i")));
 }
 
 #[test]

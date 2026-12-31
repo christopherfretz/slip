@@ -610,7 +610,7 @@ fn wp609_the_unit_of_a_definition_of_one_image_is_listed() {
 }
 
 #[test]
-fn migration_file_readers_preserve_indeterminate_outcomes() {
+fn an_indeterminate_reader_of_a_file_counts_as_reparsed() {
     let mut report = report(false, false);
     add_parse(
         &mut report,
@@ -621,7 +621,6 @@ fn migration_file_readers_preserve_indeterminate_outcomes() {
     let judged = report.migration_verdicts(input(&[])).unwrap();
     assert!(judged.unattributed.is_empty());
     assert!(judged.reparsed_file(FILE, [d(1)].into_iter()));
-    assert_eq!(report.migration_file_readers(FILE).collect::<Vec<_>>(), [d(1)]);
 }
 
 #[test]

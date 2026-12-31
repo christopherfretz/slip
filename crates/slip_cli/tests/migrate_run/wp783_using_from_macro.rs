@@ -6,11 +6,10 @@ use super::back_out;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
-/// The three ways to run, the engine first.
-const MODES: [(&str, &str, &[&str]); 3] = [
+/// The two ways to run, the engine first.
+const MODES: [(&str, &str, &[&str]); 2] = [
     ("engine", "40", &["--closed-world", "--judged-control"]),
     ("ladders", "20", &["--closed-world", "--site-ladders"]),
-    ("ordinary", "", &["--closed-world"]),
 ];
 
 /// `|` and `&` for each enumeration that asks for them.

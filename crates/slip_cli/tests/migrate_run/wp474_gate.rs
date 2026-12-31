@@ -267,6 +267,29 @@ fn wp532_a_judged_definition_does_not_merge_with_a_read_only_declaration() {
     }
 }
 
+/// The reader whose macro body no edit can be written in stays, and only it.
+#[test]
+fn wp474_only_the_refusing_reader_stays() {
+    let root = test_root("wp474-isolated");
+    let bad = "#include \"h.h\"\n#define CALL_S s()\n\
+        namespace legacy { inline int m() { return 1; } }\ninline int u() { return CALL_S; }\n";
+    let files = [
+        ("h.h", "#pragma once\ninline namespace legacy { inline int s() { return 0; } }\n"),
+        ("bad.cpp", bad),
+        ("good.cpp", "namespace legacy { int independent() { return 1; } }\n"),
+        ("policy", "stay legacy::s()\n"),
+    ];
+    let policy = root.join("src/policy");
+    let options = [&ONE_PASS[..], &["--policy", policy.to_str().unwrap()]].concat();
+    let (code, said) = wp343_migrate(&root, "c++20", &files, &["bad.cpp", "good.cpp"], &options);
+    assert_eq!(code, 0, "{said}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme { int independent"), "{patch}");
+    assert!(!patch.contains("bad.cpp") && !patch.contains("h.h"), "{patch}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("declared_partial"), "{summary:?}");
+}
+
 /// The plan-wide guard of header units makes no image, not even for the reader
 /// that has nothing to do with them.
 #[test]
@@ -310,57 +333,6 @@ fn wp474_nine_header_units_leave_no_image() {
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
     for file in ["final.patch", "vfs.json"] {
         assert!(!root.join(file).exists(), "{file}: {out}");
-    }
-}
-
-/// The using-declaration can be unkeyed, so also exercise the gate limit
-/// with a rejection that definitely names a live writer. The directive through
-/// the alias is a trial pin. Its target still splits after the pin, so the
-/// gate releases the trial when it has to withhold the reader anyway. The
-/// alias alone was the rejected change here until it was accepted
-/// (`alias_targets.rs`), so the directive was added.
-#[test]
-fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
-    for limit in ["0", "1"] {
-        let root = test_root(&format!("wp474-alias-{limit}"));
-        let summary = wp438_judge::run_with_options(
-            &root,
-            "0",
-            "#include \"lookup.h\"\n#include \"dep/visibility.h\"\n\
-             int route::f() { return 7; }\nint caller() { return route::f() - 7 + stays(); }\n",
-            "stay legacy::vfs::f\nstay legacy::stays\n",
-            &[
-                (
-                    "lookup.h",
-                    "#pragma once\nnamespace legacy {\nint stays();\nnamespace vfs {\n\
-                    int moving();\nint f();\n}\nnamespace route = vfs;\n\
-                    namespace app { using namespace route; }\n}\n",
-                ),
-                ("dep/visibility.h", "using namespace legacy;\n"),
-            ],
-            &[ORDINARY, "--max-pins", limit],
-        );
-        let rounds = rounds_of(&summary);
-        let first = rounds[0].get("publication").unwrap();
-        assert_eq!(first.get("rejected").unwrap().as_array().unwrap().len(), 1);
-        assert_eq!(get_u64(first, "frozen_added"), Some(0));
-        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
-        if limit == "0" {
-            assert_eq!(get_u64(first, "pins_added"), Some(0));
-            assert_eq!(rounds.len(), 1);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"));
-            assert_eq!(summary.get("overlay"), Some(&Value::Null));
-        } else {
-            assert_eq!(get_u64(first, "pins_added"), Some(1));
-            assert_eq!(rounds.len(), 3);
-            let second = rounds[1].get("publication").unwrap();
-            assert_eq!(get_u64(second, "frozen_added"), Some(1));
-            assert_eq!(second.get("pins_withdrawn").unwrap().as_array().unwrap().len(), 1);
-            assert_eq!(get_u64(&rounds[1], "pins_total"), Some(0));
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
-            assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
-            assert!(get_str(&summary, "overlay").is_some());
-        }
     }
 }
 

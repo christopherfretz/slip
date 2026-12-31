@@ -348,25 +348,12 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
-    /// Set when a spelling is refused because the split session it needs was
-    /// refused (`retained` is `Some(Err)`, or the exact-site query waits on
-    /// refused openings): the refusal-chain census reads it as blocked by
-    /// that session (`spec/harness.md` §6.6). Read by nothing that decides.
-    pub(super) missing_session: std::cell::Cell<bool>,
 }
 
 impl<'a> Ask<'a> {
-    /// `retained` as a session, noting [`Ask::missing_session`] when it was
-    /// asked for and refused.
+    /// `retained` as a session.
     fn retained_session(&self) -> Option<&'a RequalSession<'a, 'static>> {
-        match self.retained {
-            Some(Ok(session)) => Some(session),
-            Some(Err(_)) => {
-                self.missing_session.set(true);
-                None
-            }
-            None => None,
-        }
+        self.retained.and_then(Result::ok)
     }
 }
 
@@ -1241,7 +1228,6 @@ fn new_root_spelling(
         );
     }
     if ask.refuse_wrapped_retained {
-        ask.missing_session.set(true);
         return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
     }
     if ask.retained.is_some() {
@@ -2732,7 +2718,6 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
-                    missing_session: std::cell::Cell::new(false),
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -3649,7 +3634,6 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
-            missing_session: std::cell::Cell::new(false),
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -4095,7 +4079,6 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -4281,7 +4264,6 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece {
