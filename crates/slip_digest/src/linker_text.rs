@@ -5,7 +5,7 @@
 use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::stmt::{StmtKind, asm_bits};
-use slip_kiln::kiln::ast::{AttrId, StmtId, StringLitId};
+use slip_kiln::kiln::ast::{Ast, AttrId, DeclId, StmtId, StringLitId};
 use slip_kiln::linker_strings::{literal, string};
 
 use crate::Input;
@@ -35,6 +35,20 @@ fn has(text: &[u8], parts: &[&[u8]]) -> bool {
 /// Whether the text has the assembler's means to make a name or read a file.
 fn makes_names(text: &[u8]) -> bool {
     has(text, &MADE)
+}
+
+/// The text of the file-scope `asm` `d`. `None`: Kiln does not give its bytes.
+fn asm_text(ast: &Ast, d: DeclId) -> Option<&[u8]> {
+    let text = ast.file_scope_asm_string(d).and_then(|e| literal(ast, e));
+    text.and_then(|id| string(ast, id))
+}
+
+/// Whether `d` is a file-scope `asm` whose text [`makes_names`]: the text does not
+/// spell such a name, so nothing read in it says which one it is. A text whose bytes
+/// Kiln does not give counts.
+#[must_use]
+pub fn asm_makes_names(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::FileScopeAsm && asm_text(ast, d).is_none_or(makes_names)
 }
 
 /// Whether text for the assembler could name an entity whose linkage name a
@@ -123,8 +137,7 @@ pub fn has_linker_text(input: &Input<'_>) -> bool {
         if d.kind() != DeclKind::FileScopeAsm {
             continue;
         }
-        let text = ast.file_scope_asm_string(id).and_then(|e| literal(ast, e));
-        if counts(d.loc(), text.and_then(|id| string(ast, id))) {
+        if counts(d.loc(), asm_text(ast, id)) {
             return true;
         }
     }
@@ -155,7 +168,7 @@ pub fn has_linker_text(input: &Input<'_>) -> bool {
 mod tests {
     use slip_kiln::snippet::{Snippet, parse};
 
-    use super::{could_name, has_linker_text, joins_an_operand};
+    use super::{asm_makes_names, could_name, has_linker_text, joins_an_operand};
     use crate::Input;
 
     // `spec/landed/migrate/WP-623.md` §3: the text of a record.
@@ -363,6 +376,30 @@ mod tests {
         {
             let source = format!("# 1 \"q.h\" 1 3\n{header}# 9 \"main.cpp\" 2\n{main}");
             assert_eq!(has_text(&source), counts, "{source}");
+        }
+    }
+
+    // `spec/landed/migrate/WP-1037.md` §1: a text that spells a name makes none, and no
+    // declaration but an `asm` does.
+    #[test]
+    fn wp1037_an_asm_whose_text_makes_names() {
+        for (text, makes) in [
+            ("", false),
+            ("nop\\n\\tnop", false),
+            (".globl _ZN6legacy1fEv", false),
+            (".irp p,x\\n.endr", true),
+            (".MACRO m\\n.endm", true),
+            (".globl \\\\a", true),
+            (".include \\\"x\\\"", true),
+        ] {
+            let source = format!("int g();\nasm(\"{text}\");\n");
+            let files = [("main.cpp", &*source)];
+            let snippet = Snippet { files: &files, main: "main.cpp", include: &[], std: "c++17" };
+            let found = parse(&snippet, |unit| {
+                assert_eq!(unit.errors, 0, "{source}\n{}", unit.diagnostics);
+                unit.ast.decls.ids().filter(|&d| asm_makes_names(unit.ast, d)).count()
+            });
+            assert_eq!(found.unwrap(), usize::from(makes), "{source}");
         }
     }
 }
