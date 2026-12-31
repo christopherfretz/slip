@@ -125,6 +125,16 @@ No unit stands out: in every step over all units the slowest took 2.0 to 2.5 tim
 
 **Readers:** 305 in all, 229 accepted, 61 refused, 15 not parsed, 0 without a verdict. With `--judge-rounds 3` the search ended on its budget (`forward_stop budget`), so a run with the default of 40 could have a shorter list.
 
+**What each judgment changed** (the records alone, before the digest is asked; `analysis/judgments.txt`):
+
+| Judgment | Accepted by the records | Rejected by the records | Not parsed |
+|---|---|---|---|
+| 1 | 2 | 243 | 60 |
+| 2 | 3 | 284 | 18 |
+| 3 | 3 | 287 | 15 |
+
+The two repairs brought 45 readers to parse. The records alone accept almost no reader: every rejected one has unresolved `satisfaction` rows. The 229 accepted readers of the list are accepted because their digests are equal.
+
 **By kind:** `sema_undeclared_var_use` 97, `Changed` 77, `Added` 44, `Removed` 42, `sema_unknown_typename` 18, `DerivedIndeterminate` 15, `sema_unexpected_typedef_ident` 10, `parse_expected_expression` 9, `DerivedChanged` 8, and 14 in ten more kinds (`counts.py` prints four of the kinds as `other`).
 
 **The spelling items are few causes.** 92 of the 144 are in one reader, `clang/lib/StaticAnalyzer/Core/CheckerHelpers.cpp`: 1 root, `use of undeclared identifier 'BO_PtrMemD'` at `clang/include/clang/AST/OperationKinds.def:376`, and 91 later errors after it. The 17 roots:

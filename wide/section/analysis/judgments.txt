@@ -1,0 +1,60 @@
+judgment_1 verify_round                                          9223372036854775808
+judgment_1 readers                                               305
+judgment_1 accepted                                              2
+judgment_1 verified                                              2
+judgment_1 vbo                                                   0
+judgment_1 rejected                                              243
+judgment_1 not_parsed                                            60
+judgment_1 not_waived r3 : unaccounted substitution/row-unresolved : satisfaction 243
+judgment_1 not_waived r1 : changed : changed                     196
+judgment_1 not_waived r2 : unaccounted kiln/spec-row-miss : operands_beside_relaxed 102
+judgment_1 not_waived r1 : unsupported ownership/skipped-group-reads-owned-macro : indeterminate 20
+judgment_1 not_waived r1 : added : added                         4
+judgment_1 not_waived r1 : derived_changed : derived_changed     2
+judgment_1 not_waived r1 : removed : removed                     2
+judgment_1 not_waived r4 : unaccounted substitution/unaccounted : deduction 2
+judgment_1 not_waived r4 : unaccounted substitution/unaccounted : partial_match 2
+judgment_1 not_waived r4 : unaccounted substitution/unaccounted : alias 1
+judgment_1 not_waived r4 : unaccounted substitution/unaccounted : base_clause 1
+judgment_1 not_waived r4 : unaccounted substitution/unaccounted : default_arg 1
+judgment_1 not_waived r4 : unaccounted substitution/unaccounted : satisfaction 1
+judgment_2 verify_round                                          9223372036854775809
+judgment_2 readers                                               305
+judgment_2 accepted                                              3
+judgment_2 verified                                              2
+judgment_2 vbo                                                   1
+judgment_2 rejected                                              284
+judgment_2 not_parsed                                            18
+judgment_2 not_waived r3 : unaccounted substitution/row-unresolved : satisfaction 284
+judgment_2 not_waived r1 : changed : changed                     200
+judgment_2 not_waived r2 : unaccounted kiln/spec-row-miss : operands_beside_relaxed 116
+judgment_2 not_waived r1 : unsupported ownership/skipped-group-reads-owned-macro : indeterminate 21
+judgment_2 not_waived r1 : added : added                         4
+judgment_2 not_waived r1 : derived_changed : derived_changed     2
+judgment_2 not_waived r4 : unaccounted substitution/unaccounted : deduction 2
+judgment_2 not_waived r4 : unaccounted substitution/unaccounted : partial_match 2
+judgment_2 not_waived r1 : removed : removed                     1
+judgment_2 not_waived r4 : unaccounted substitution/unaccounted : alias 1
+judgment_2 not_waived r4 : unaccounted substitution/unaccounted : base_clause 1
+judgment_2 not_waived r4 : unaccounted substitution/unaccounted : default_arg 1
+judgment_2 not_waived r4 : unaccounted substitution/unaccounted : satisfaction 1
+judgment_3 verify_round                                          9223372036854775810
+judgment_3 readers                                               305
+judgment_3 accepted                                              3
+judgment_3 verified                                              2
+judgment_3 vbo                                                   1
+judgment_3 rejected                                              287
+judgment_3 not_parsed                                            15
+judgment_3 not_waived r3 : unaccounted substitution/row-unresolved : satisfaction 287
+judgment_3 not_waived r1 : changed : changed                     203
+judgment_3 not_waived r2 : unaccounted kiln/spec-row-miss : operands_beside_relaxed 118
+judgment_3 not_waived r1 : unsupported ownership/skipped-group-reads-owned-macro : indeterminate 21
+judgment_3 not_waived r1 : added : added                         6
+judgment_3 not_waived r1 : removed : removed                     3
+judgment_3 not_waived r1 : derived_changed : derived_changed     2
+judgment_3 not_waived r4 : unaccounted substitution/unaccounted : deduction 2
+judgment_3 not_waived r4 : unaccounted substitution/unaccounted : partial_match 2
+judgment_3 not_waived r4 : unaccounted substitution/unaccounted : alias 1
+judgment_3 not_waived r4 : unaccounted substitution/unaccounted : base_clause 1
+judgment_3 not_waived r4 : unaccounted substitution/unaccounted : default_arg 1
+judgment_3 not_waived r4 : unaccounted substitution/unaccounted : satisfaction 1
