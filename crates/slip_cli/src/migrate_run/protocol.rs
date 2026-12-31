@@ -79,6 +79,9 @@ pub struct Reader {
     /// Rejected, but for rows alone over which the end of the search can accept it. A trial
     /// that leaves a reader so made it no worse. It still holds the image back.
     pub overruled: bool,
+    /// Rejected because nothing answered for it, and for no other reason. What it reads is
+    /// neither confirmed nor refuted by this judgment (`spec/landed/migrate/WP-1072.md`).
+    pub lost: bool,
     pub rows: BTreeSet<Digest>,
     pub untargeted: BTreeSet<Digest>,
     pub inputs: Rc<BTreeSet<Vec<u8>>>,

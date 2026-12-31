@@ -2,6 +2,7 @@
 //! place is an item of the list. Every other reader is judged, and nothing is published.
 use super::conflict_list::{at, entities, id, items, readers, strings, what};
 use super::openings_not_written::TWO_OPENINGS;
+use super::stay_spreads::after_stay;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -234,7 +235,8 @@ fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
         let gap = gap_of(&list);
         is_gnu(gap, "m.cpp");
         ran.says_no_step(gap);
-        assert_eq!((count(&list, "total"), count(&list, "accepted")), (2, 1), "{list:?}");
+        let counts = ["total", "accepted", "not_parsed"].map(|what| count(&list, what));
+        assert_eq!(counts, [2, 1, 0], "{list:?}");
         assert_eq!(items(&list).len(), 1, "{list:?}");
         // Nothing is proposed, and the next policy is the one that was given.
         let steps = |file| fs::read_to_string(ran.root.join("rounds").join(file)).unwrap();

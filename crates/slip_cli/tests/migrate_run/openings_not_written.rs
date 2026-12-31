@@ -7,6 +7,7 @@
 use super::conflict_list::{at, entities, id, items, strings, what};
 use super::conflict_resolutions::{file, steps};
 use super::refused_openings::{ASSUME, FN, Files, LISTED, MASK, STANDARDS, TABLE, command, header};
+use super::stay_spreads::after_stay;
 use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::BTreeSet;
@@ -162,7 +163,8 @@ fn two_passes(tag: &str, files: &Files, extra: &[&str], movers: &[&str], check: 
         check(first.refused());
         let mut sorted = movers.to_vec();
         sorted.sort_unstable();
-        assert_eq!(first.not_written(), (first.refused().len() as u64, sorted));
+        let gaps = first.refused().iter().filter(|i| get_str(i, "class") != Some("stay")).count();
+        assert_eq!(first.not_written(), (gaps as u64, sorted));
         assert_eq!((first.held(), first.by("S6:pin")), (movers.len(), movers.len() as u64));
         let expected: String = movers.iter().map(|mover| stay(mover) + "\n").collect();
         assert_eq!(lines, expected, "{tag} {standard}");
@@ -248,6 +250,8 @@ fn wp980_an_opening_refused_twice_is_one_item() {
     files.extend([("c.h", SIZES.into()), ("m.cpp", main)]);
     let movers = ["legacy::Mask", "legacy::Other"];
     two_passes("again", &files, &[ASSUME], &movers, |items| {
+        // `Low` has a friend line for `Mask`, which stays for the opening (WP-1068).
+        let items = after_stay(items, ("legacy::Mask", "S6", 1));
         let [item] = items else { panic!("{items:?}") };
         is_gap(item, ("a.h", 3, 11), "stay_not_honoured", &movers);
     });

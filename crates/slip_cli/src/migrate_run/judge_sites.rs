@@ -2083,7 +2083,7 @@ pub(super) mod tests {
         assert_eq!(first.readings.get(&b).unwrap().expected.key, b);
     }
 
-    fn verified_reader(
+    pub(in super::super) fn verified_reader(
         observer: Digest,
         header: &slip_verify::run::Header,
         overlay: Digest,
