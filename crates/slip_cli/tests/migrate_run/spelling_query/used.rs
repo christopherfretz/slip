@@ -398,47 +398,75 @@ namespace legacy { int use() { return helper(1); } }
 }
 
 /// In `both.cpp` each expansion of the macro binds the wanted function in the image, and
-/// one bound another before. That is found when the parse is over, so the front end is
-/// not asked. In `second.cpp` the parse refutes the name, and the comparison of the
-/// expansions accepts it: it is asked, and is no refuted name of the control.
+/// one bound another before: `t + 1` is a `long`, and in the image an `int`. That is found
+/// when the parse is over, so the front end is not asked. In `second.cpp` the parse refutes
+/// the name, and the comparison of the expansions accepts it: it is asked, and is no
+/// refuted name of the control.
+///
+/// Behaviour changed (WP-1055): only without the outcome digest has the edit the entity of
+/// one unit, which another can refute. And where one expansion needs a function that stays,
+/// as in `stays`, the macro keeps its text and is an item of the list. So nothing is refuted.
 #[test]
 fn wp987_a_name_that_only_an_expansion_refutes_is_counted() {
-    let header = "namespace legacy { inline int choose(int) { return 3; } }
+    const HEADER: &str = "namespace legacy { inline int choose(int) { return 3; } }
 namespace legacy { inline int choose(long) { return 4; } }
+namespace legacy { struct T {}; inline long operator+(const T &, long) { return 1; } }
 void check(const char *, int);
 #define APPLY(v) check(#v, v)
 #define CALL(x) APPLY(legacy::choose(x))
 #define NEST(x) CALL(x)
 ";
-    let main = "#include \"def.h\"\nvoid first() { CALL(1); }\n";
-    let second = "#include \"def.h\"\nvoid second() { CALL(1L); }\n";
-    let both = "#include \"def.h\"
-#include \"dep/short.h\"
-void both() { CALL(1); NEST(short(1)); }
+    let files = |both, dep| {
+        [
+            ("m.cpp", "#include \"def.h\"\nvoid first() { CALL(1); }\n"),
+            ("second.cpp", "#include \"def.h\"\nvoid second() { CALL(1L); }\n"),
+            ("both.cpp", both),
+            ("def.h", HEADER),
+            ("dep/more.h", dep),
+        ]
+    };
+    let calls = "#include <cstdio>
+void check(const char *, int i) { std::printf(\"%d\\n\", i); }
+void first(); void second(); void both();
+int main() { first(); second(); both(); }
 ";
-    let short = "namespace legacy { inline int choose(short) { return 9; } }\n";
-    let files = [
-        ("m.cpp", main),
-        ("second.cpp", second),
-        ("both.cpp", both),
-        ("def.h", header),
-        ("dep/short.h", short),
-    ];
+    let better = files(
+        "#include \"def.h\"
+#include \"dep/more.h\"
+static const legacy::T t{};
+void both() { CALL(1); NEST(t + 1); }
+",
+        "namespace acme { struct T; inline int operator+(const T &, int) { return 1; } }\n",
+    );
     for query in [ASK, USE] {
         let root = test_root(&format!("wp987-expansion-{}", query[1]));
-        let ran = run_in(&root, &files, &query);
+        let options = [&query[..], &["--outcome-digest", "off"]].concat();
+        // Each image that is judged counts, so this is one.
+        let ran = run_within("1", &root, &better, &options);
         assert_eq!(ran.count(&["refuted_by_macro_expansions"]), 1, "{}", ran.out);
         assert_eq!(ran.count(&["refused"]), 1);
         if query == USE {
             is(&ran, &[]);
         }
     }
-    let calls = "#include <cstdio>
-void check(const char *, int i) { std::printf(\"%d\\n\", i); }
-void first(); void second(); void both();
-int main() { first(); second(); both(); }
-";
-    as_off("expansion", &files, calls);
+    as_off("expansion", &better, calls);
+
+    let stays = files(
+        "#include \"def.h\"
+#include \"dep/more.h\"
+void both() { CALL(1); NEST(short(1)); }
+",
+        "namespace legacy { inline int choose(short) { return 9; } }\n",
+    );
+    let root = test_root("wp987-expansion-stays");
+    let rounds = root.join("rounds");
+    let options = [&USE[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let ran = run_in(&root, &stays, &options);
+    assert_eq!((ran.code, &*ran.patch), (1, ""), "{}", ran.out);
+    assert_eq!(ran.count(&["refuted_by_macro_expansions"]), 0, "{}", ran.out);
+    let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
+    assert_eq!(what(&items(&list)[0])[..2], ["spelling", "place_read_two_ways"], "{list:?}");
+    as_off("expansion-stays", &stays, calls);
 }
 
 /// R3 on two programs of `outcome_digest`: with `off` nothing changes, and with `ask`

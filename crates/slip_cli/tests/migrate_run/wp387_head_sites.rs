@@ -164,11 +164,12 @@ int main() { return GET(A) + GET(B) + legacy::other() == 3 ? 0 : 1; }
 
 /// p6a: `get_A` stays by policy and `get_B` moves, but one written head serves both
 /// pasted names (`family_split`): wherever it points, one of the calls finds nothing.
+/// The list has the head beside the call (WP-1055).
 #[test]
 fn wp387_p6a_family_split_is_refused() {
     let causes =
         refused_under("wp387_p6a", &[("m.cpp", P6A)], &["m.cpp"], "stay legacy::X86::get_A\n");
-    assert_eq!(causes, ["sema_no_member m.cpp:4"]);
+    assert_eq!(causes, ["place_read_two_ways m.cpp:3", "sema_no_member m.cpp:4"]);
 }
 
 /// C2 with a template anchor (the shape of `wp334`'s macro before it was
@@ -228,7 +229,7 @@ fn wp387_family_split_by_the_holders_is_refused() {
     let src = "namespace legacy {\nnamespace a { namespace X86 { inline int get_A() { return 1; } } }\nnamespace b { namespace X86 { inline int get_A() { return 2; } } }\n#define GET(N) X86::get_##N()\nnamespace a { inline int user() { return GET(A); } }\nnamespace b { inline int user() { return GET(A); } }\ninline int other() { return 0; }\n}\nint main() { return legacy::a::user() + legacy::b::user() + legacy::other() - 3; }\n";
     let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
     let causes = refused_under("wp387_split_no_mover", &[("m.cpp", src)], &["m.cpp"], policy);
-    assert_eq!(causes, ["sema_undeclared_var_use m.cpp:4"]);
+    assert_eq!(causes, ["place_read_two_ways m.cpp:4", "sema_undeclared_var_use m.cpp:4"]);
 }
 
 /// Review round 2, F5: a relative target `sys` of `using namespace sys;`, written
@@ -256,6 +257,7 @@ fn wp387_family_split_and_a_refused_pair_are_both_named() {
     assert_eq!(
         causes,
         [
+            "place_read_two_ways a.cpp:8",
             "sema_ambiguous_reference a.cpp:3",
             "sema_undeclared_var_use a.cpp:12",
             "sema_undeclared_var_use a.cpp:8",
