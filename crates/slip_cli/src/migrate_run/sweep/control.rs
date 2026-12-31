@@ -135,15 +135,29 @@ impl protocol::Driver for Engine<'_, '_> {
             return Ok(None);
         }
         let image = self.prepare_like(None, Some(&c.judgment.evidence.frame))?.ok();
-        self.late.image = image.as_ref().map(|image| image.id);
-        if let Some(id) = self.late.image {
-            self.front_end.projected(id, &self.p.ladders);
-        }
+        self.projected(image.as_ref());
         Ok(image)
+    }
+
+    fn project_each(
+        &mut self,
+        c: &Control,
+        units: &[Unit],
+        each: protocol::Each<'_, Self, Prepared>,
+    ) -> Result<()> {
+        self.prepare_each(&c.judgment.evidence.frame, units, each)
     }
 }
 
 impl Engine<'_, '_> {
+    /// Takes note of the image that the projection has now, if one can hold it.
+    fn projected(&mut self, image: Option<&Prepared>) {
+        self.late.image = image.map(|image| image.id);
+        if let Some(id) = self.late.image {
+            self.front_end.projected(id, &self.p.ladders);
+        }
+    }
+
     /// Search from the image of the first edit set, if there is one.
     fn start(
         &mut self,
@@ -200,7 +214,7 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
-    if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
+    if complete && p.keep_unwritten(basis, first_id, context.table)? {
         let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }
@@ -400,7 +414,7 @@ pub(super) fn run(
                         stop = crate::migrate_run::one_pass::CONFLICTS;
                         set_stop(&mut trace, stop);
                     }
-                    if p.look_past(list, basis, context.table, driver, judges)? {
+                    if p.look_past(list, basis, context.table, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
                         if looks_past {
                             let at = (basis.round, basis_id, p.last_round);
@@ -420,12 +434,9 @@ pub(super) fn run(
                     stop = if image.unchanged { "base_verified" } else { "refusal_free" };
                     held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
                     winner = Some(Winner {
-                        carried: None,
                         set_id: image.set_id,
                         set: image.set,
                         final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
-                        sites: image.choices.into_iter().collect(),
-                        rejected: None,
                     });
                 }
                 gate = Some(m.verdict);

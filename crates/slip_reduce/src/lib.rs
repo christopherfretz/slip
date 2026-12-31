@@ -40,14 +40,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+use slip_model::Digest;
 use slip_model::declared::Declared;
-use slip_model::edits::Stance;
 use slip_model::editset::EditSet;
 use slip_model::hash::{BASIS_TAG, Hasher};
 use slip_model::keys::Rule;
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::wire::Encoder;
-use slip_model::{Digest, FileRef};
 
 pub use crate::declared::declared;
 pub use crate::meter::Peak;
@@ -82,31 +81,6 @@ impl Options {
     }
 }
 
-/// A residue candidate's physical file and pre-image byte range.
-pub type ResidueRange = (Vec<u8>, u64, u64);
-
-/// The final migration round's opt-in budget and its recorded site evidence.
-#[derive(Debug)]
-pub struct ResidueOptions<'a> {
-    pub budget: u64,
-    pub readers: &'a BTreeMap<Vec<u8>, BTreeSet<Digest>>,
-    pub expected: &'a BTreeMap<ResidueRange, BTreeSet<Digest>>,
-    pub dropped: &'a BTreeSet<ResidueRange>,
-}
-
-/// One opt-in D-1 candidate for a checked tier-0 claim. The map shard
-/// remains the basis of the reduction, including when its claim is refused.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClaimAlternative {
-    pub shard: Digest,
-    pub file: FileRef,
-    pub lo: u64,
-    pub hi: u64,
-    pub original: Stance,
-    /// `None` retains the as-written text at this site.
-    pub replacement: Option<Vec<u8>>,
-}
-
 /// The shards of a run, in plan order (§5.7). `Sync`: the first pass and
 /// the second read shards from several threads (landed WP-062 §1).
 #[allow(clippy::len_without_is_empty)]
@@ -126,18 +100,9 @@ pub trait Shards: Sync {
     fn observer_file(&self, _index: usize) -> Option<String> {
         None
     }
-    /// Explicit alternatives selected for one migration judge pass.
-    fn claim_alternatives(&self, _index: usize) -> &[ClaimAlternative] {
-        &[]
-    }
     /// WP-463 choices on these exact map shards, in their base coordinates.
     fn site_ladders(&self) -> Option<&ladder::Ladders> {
         None
-    }
-    /// Permit a migration judge to parse surviving explicit groups even
-    /// when an unrelated refusal prevents publishing an indivisible set.
-    fn judge_preview(&self) -> bool {
-        false
     }
 }
 
@@ -536,12 +501,8 @@ fn first_pass_run(
                     pass1::ObservedImage::Base => joined.record_base_image(index, None),
                     pass1::ObservedImage::Image(id) => joined.record_base_image(index, Some(id)),
                 }
-                if r.shard.is_none() && !ctx.shards.claim_alternatives(index).is_empty() {
-                    least.offer(index, "a judge alternative has no checked map shard".into());
-                }
                 if let Some(shard) = &r.shard
-                    && let Err(m) =
-                        pass1::fold(ctx, index, shard, r.entry.shard, &mut records, &mut joined)
+                    && let Err(m) = pass1::fold(ctx, index, shard, &mut records, &mut joined)
                 {
                     least.offer(index, m);
                 }
@@ -713,34 +674,6 @@ pub fn reduce_guarded(
     options: &Options,
     header_units: Option<&HeaderUnits>,
 ) -> Result<Reduced, ReduceError> {
-    reduce_guarded_with_residue(
-        request,
-        request_id,
-        plan,
-        round,
-        shards,
-        options,
-        header_units,
-        None,
-    )
-}
-
-/// As [`reduce_guarded`], with an opt-in budget on the final migration round.
-///
-/// # Errors
-/// As [`reduce_guarded`]. Returns [`ReduceError::Options`] if a
-/// residue policy is supplied to a non-migration request.
-#[allow(clippy::too_many_arguments)]
-pub fn reduce_guarded_with_residue(
-    request: &Transform,
-    request_id: Digest,
-    plan: Digest,
-    round: u64,
-    shards: &dyn Shards,
-    options: &Options,
-    header_units: Option<&HeaderUnits>,
-    residue: Option<&ResidueOptions<'_>>,
-) -> Result<Reduced, ReduceError> {
     reduce_with_window_hook_inner(
         request,
         request_id,
@@ -749,7 +682,6 @@ pub fn reduce_guarded_with_residue(
         shards,
         options,
         header_units,
-        residue,
         None,
     )
 }
@@ -774,7 +706,6 @@ pub fn reduce_with_window_hook(
         shards,
         options,
         None,
-        None,
         Some(on_window),
     )
 }
@@ -788,7 +719,6 @@ fn reduce_with_window_hook_inner(
     shards: &dyn Shards,
     options: &Options,
     header_units: Option<&HeaderUnits>,
-    residue: Option<&ResidueOptions<'_>>,
     on_window: Option<&(dyn Fn(WindowState) + Sync)>,
 ) -> Result<Reduced, ReduceError> {
     if options.fan_in < 2 {
@@ -797,15 +727,10 @@ fn reduce_with_window_hook_inner(
     if options.threads == 0 {
         return Err(ReduceError::Options("threads is 0, not at least 1".into()));
     }
-    if !request.indivisible || request.script.as_ref().is_none_or(|s| s.file != b"<migrate>") {
-        if residue.is_some() {
-            return Err(ReduceError::Options("residue requires an indivisible migration".into()));
-        }
-        if shards.judge_preview() || shards.site_ladders().is_some() {
-            return Err(ReduceError::Options(
-                "a judge preview requires an indivisible migration".into(),
-            ));
-        }
+    if shards.site_ladders().is_some()
+        && (!request.indivisible || request.script.as_ref().is_none_or(|s| s.file != b"<migrate>"))
+    {
+        return Err(ReduceError::Options("site ladders require an indivisible migration".into()));
     }
     let scratch = Scratch::new(&options.scratch);
     let meter = Meter::default();
@@ -818,7 +743,6 @@ fn reduce_with_window_hook_inner(
         shards,
         options,
         header_units,
-        residue,
         &scratch,
         &mut cleanup,
         &meter,
@@ -837,7 +761,6 @@ fn run(
     shards: &dyn Shards,
     options: &Options,
     header_units: Option<&HeaderUnits>,
-    residue: Option<&ResidueOptions<'_>>,
     scratch: &Scratch,
     cleanup: &mut Cleanup<'_>,
     meter: &Meter,
@@ -976,16 +899,8 @@ fn run(
     }
     builder.file_agreement(&seen);
     let observer = |i: u64| shards.observer(usize::try_from(i).unwrap_or(usize::MAX));
-    let residue = residue
-        .filter(|_| selection.refusals.is_empty())
-        .map_or_else(Vec::new, |options| builder.residue(options, &observer));
-    let indivisible = request.indivisible && !shards.judge_preview();
-    builder.groups(
-        indivisible,
-        &refused_subjects,
-        !selection.refusals.is_empty(),
-        !residue.is_empty(),
-    );
+    let indivisible = request.indivisible;
+    builder.groups(indivisible, &refused_subjects, !selection.refusals.is_empty());
 
     // The set.
     let (basis, unparsed) = basis_of(scratch, n, meter).map_err(ReduceError::Io)?;
@@ -1028,7 +943,6 @@ fn run(
         subjects: set_subjects,
         rules: declared::table_of(&joined.rules),
         subject_refusals: selection.refusals,
-        residue,
         no_observer: stats.ok == stats.failed_runs,
         rule_conflict,
         header_units,

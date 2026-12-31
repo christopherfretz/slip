@@ -3025,15 +3025,14 @@ Merging edits unions every provenance field without loss or duplication
 (`m4_edts_flat_section_5_round_trip_and_uncapped_provenance`,
 `m4_cond4_provenance_unions_origins_insertions_macros_and_uncapped_notes`).
 Every reader that inspects `insertions.edits` on a one-pass set reads the same
-facts from a flat set's provenance (guard G1, guarded-pair fallback attribution,
-wrap-directive accounting, and edit-count reporting). For insertion
+facts from a flat set's provenance (guard G1, wrap-directive accounting, and
+edit-count reporting). For insertion
 counts the identity is the pass, file, rung, offset, side, rank and bound
 token. Count that identity once across live destinations, even when the
 same insertion is written at its original position and in multiple copies.
 Inline placement is local to the destination
 (`m4_insertion_count_carried_insertion`,
-`m4_cond4_flat_insertions_readers_guard_and_counts`,
-`m4_cond4_flat_set_pair_attribution_reads_provenance`).
+`m4_cond4_flat_insertions_readers_guard_and_counts`).
 
 #### 8.7.2 Settling, zero-width ordering, and `flatten(F, ES)`
 

@@ -1007,6 +1007,10 @@ declarations.
 
 ### 11.3 Repair
 
+(What is built is one judged pass, `spec/migrate.md` and
+`spec/landed/migrate/WP-942.md`. The rounds of `pin` below were built as the
+R-loop and removed with their limits by WP-1032.)
+
 A refused site leaves the run in one of two states, by `--on-refusal`:
 
 - **`report`**: no edit set is applied. The report's groups are the

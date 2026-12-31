@@ -204,14 +204,7 @@ fn wp903_a_static_value_that_gcc_computes_at_start_up_keeps_the_mark() {
     }
 }
 
-/// The same variable in its other forms. Each is held back with every database but the
-/// static local, which starts at the first call: nothing calls it.
-#[test]
-fn wp903_the_other_variables_that_gcc_computes_at_start_up_are_held() {
-    other_forms("old-loop", &["--closed-world"], |name, _| (name == "static-local").then_some(0));
-}
-
-/// The same forms in one pass that the outcome digest decides. A stated limit
+/// The same variable in its other forms, in one pass that the outcome digest decides. A stated limit
 /// (`spec/landed/migrate/WP-1018.md` §3): the front end has the value of each, the digest
 /// is equal, and the image is published. g++ computes four of them at start-up, and there
 /// the program returns 1 for 0.

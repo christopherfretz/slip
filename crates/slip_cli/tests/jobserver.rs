@@ -560,6 +560,7 @@ fn reduce_threads_of_a_migration_hold_slots() {
         let patch = dir.join(format!("{name}.patch"));
         let mut slip = proc::program(SLIP);
         slip.args(["migrate", "run", "--from", "legacy", "--to", "acme"]);
+        slip.args(["--judged-control", "--records-only"]);
         slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
         slip.args(["--summary", "summary.json", "--relative-to", ".", "--patch"]);
         slip.arg(&patch).args(jobs);

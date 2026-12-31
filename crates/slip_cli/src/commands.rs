@@ -852,7 +852,7 @@ mod tests {
     }
 
     /// A jobserver whose pipe has one slot at a time gives all of them to a step that
-    /// waits for the next, and one to a step that does not.
+    /// waits for the next. A step that does not wait has its own and the one that is there.
     #[test]
     fn slots_that_come_one_by_one_are_all_taken() {
         let (read, mut write) = std::io::pipe().unwrap();
