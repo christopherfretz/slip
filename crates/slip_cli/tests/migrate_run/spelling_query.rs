@@ -55,7 +55,7 @@ fn run_within(rounds: &str, root: &Path, files: &[(&str, &str)], options: &[&str
     }
     // A run says once what it does with the digest.
     let own = options.contains(&"--outcome-digest");
-    let one_pass = if own { &ONE_PASS[..2] } else { ONE_PASS };
+    let one_pass = if own { &ONE_PASS[..1] } else { ONE_PASS };
     let options = [one_pass, options].concat();
     let [("m.cpp", main), more @ ..] = files else { panic!("no m.cpp") };
     let (code, out, summary) =
