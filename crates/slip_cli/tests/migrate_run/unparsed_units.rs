@@ -424,6 +424,7 @@ fn wp1028_the_placements_of_the_survey_are_checked_without_the_unit() {
     let ran = wp1028("survey", &steps, &files, &[]);
     assert!(!ran.said.contains("placement evidence changed"), "{}", ran.said);
     unparsed(&ran, 1);
-    // The survey was made again, for this is written after its check.
+    // The survey was made again, for this is written after its check. With the listed unit among
+    // those that are asked for the placements, none is found and the survey is not made again.
     assert!(ran.root.join("store/placement-hazards.0").is_file(), "{}", ran.said);
 }
