@@ -329,7 +329,7 @@ pub fn by_outcome_with_nominations(
     // R1: consume both sides of each cleared pair exactly once. The rest
     // are derived indeterminacies and matched pending defaults only.
     let mut sides = nomination_sides(nominations);
-    if sides.len() as u64 != nominations.iter().map(ClearedNomination::findings).sum::<u64>() {
+    if sides.len() as u64 != covered(nominations) {
         return Err(Refused::Inconsistent { key: nominations[0].removed });
     }
     let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
@@ -461,7 +461,7 @@ pub fn undecided<'a>(
         return None;
     }
     let mut sides = nomination_sides(nominations);
-    if sides.len() != 2 * nominations.len() {
+    if sides.len() as u64 != covered(nominations) {
         return None;
     }
     let mut gone: BTreeSet<Digest> = assertions.iter().map(|p| p.gone).collect();
@@ -536,6 +536,11 @@ fn not_whole(cause: &str) -> bool {
 
 fn nomination_sides(nominations: &[ClearedNomination]) -> BTreeSet<(Digest, FindingKind)> {
     nominations.iter().flat_map(sides_of).collect()
+}
+
+/// How many findings `nominations` cover: two for a directive, one for an alias.
+fn covered(nominations: &[ClearedNomination]) -> u64 {
+    nominations.iter().map(ClearedNomination::findings).sum()
 }
 
 /// The findings a cleared nomination covers, by key.

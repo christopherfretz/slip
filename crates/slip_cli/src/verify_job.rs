@@ -4310,27 +4310,25 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         assert_eq!(equal(&unplaced), None);
     }
 
-    /// `spec/landed/verify/WP-1066.md` §2, in a whole job: the two findings of a cleared
-    /// using-directive beside a key that both images leave undecided. The tier gets the
-    /// pair with the other findings, and the split counts it. The image is that of a
-    /// move: the namespace has a part that keeps the old name.
-    #[test]
-    fn wp1081_a_cleared_directive_beside_an_undecided_key() {
-        let (dir, store) = test_store("wp1081-directive");
+    /// The shard of a reader that has a namespace nomination, `pre` in the source and
+    /// `post` in the image, and beside it a key that both leave undecided. The image is
+    /// that of a move: the namespace has a part that keeps the old name.
+    fn beside_an_undecided_key(label: &str, pre: &str, post: &str) -> Shard {
+        let (dir, store) = test_store(&format!("wp1081-{label}"));
         let subject = dir.canonicalized().unwrap().join("s");
         std::fs::create_dir_all(subject.join("dep")).unwrap();
-        let dep = "namespace legacy { int stay(); }\nnamespace acme { struct Dep {}; }\n";
+        let dep = "namespace legacy { int stay(); }\nnamespace acme { struct Dep {}; }\n\
+                   namespace third { int other(); }\n";
         std::fs::write(subject.join("dep/t.h"), dep).unwrap();
-        let text = |root: &str| {
+        let text = |root: &str, nomination: &str| {
             format!(
-                "#include \"dep/t.h\"\nnamespace {root} {{ class Widget {{}}; }}\n\
-                 using namespace legacy;\n\
+                "#include \"dep/t.h\"\nnamespace {root} {{ class Widget {{}}; }}\n{nomination}\n\
                  template <class T> concept HasElement = requires {{ typename T::element_type; }};\n\
                  static_assert(!HasElement<{root}::Widget>);\n"
             )
         };
         let path = subject.join("m.cpp");
-        let (pre, post) = (text("legacy"), text("acme"));
+        let (pre, post) = (text("legacy", pre), text("acme", post));
         std::fs::write(&path, &pre).unwrap();
         let (job, declared) = mapped_job(&store, &subject, "m.cpp");
         let (id, overlay) = wp504_overlay::publish(&store, &path, &pre, &post);
@@ -4349,14 +4347,52 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             limit: 64,
             locate: 16,
         };
-        let shard = verify_caching(&store, &job, &params, &mut HashSet::new()).unwrap();
-        let facts = shard.fresh_name.as_ref().unwrap_or_else(|| panic!("{:?}", shard.verdict));
-        assert!(facts.others.is_held(), "{:?} {:?}", facts.others, shard.verdict);
-        assert_eq!((facts.keys, facts.beside), (1, 2), "{:?}", shard.verdict);
-        // The findings beside the key are the nomination's, and nothing else.
-        let kinds: Vec<_> = shard.verdict.unwrap().findings.iter().map(|f| f.kind).collect();
-        let want = [FindingKind::Removed, FindingKind::Added, FindingKind::DerivedIndeterminate];
-        assert_eq!(kinds, want);
+        verify_caching(&store, &job, &params, &mut HashSet::new()).unwrap()
+    }
+
+    /// Asserts that the findings of `shard` are one undecided key beside `others`,
+    /// which the tier accepts, and that both parts are counted.
+    fn joined_beside(shard: &Shard, others: &[FindingKind]) {
+        let verdict = shard.verdict.as_ref().unwrap();
+        let facts = shard.fresh_name.as_ref().unwrap_or_else(|| panic!("{verdict:?}"));
+        assert!(facts.others.is_held(), "{:?} {verdict:?}", facts.others);
+        assert_eq!((facts.keys, facts.beside), (1, others.len() as u64), "{verdict:?}");
+        let kinds: Vec<_> = verdict.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [others, &[FindingKind::DerivedIndeterminate]].concat());
+        let equal = counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
+        assert_eq!(equal, Some(1), "{:?}", shard.counters);
+    }
+
+    /// `spec/landed/verify/WP-1066.md` §2, in a whole job: the tier gets the cleared pair
+    /// of a using-directive with the other findings, and the split counts both.
+    #[test]
+    fn wp1081_a_cleared_directive_beside_an_undecided_key() {
+        let using = "using namespace legacy;";
+        let shard = beside_an_undecided_key("directive", using, using);
+        joined_beside(&shard, &[FindingKind::Removed, FindingKind::Added]);
+    }
+
+    /// The same of an alias, which is one finding.
+    #[test]
+    fn wp1081_a_cleared_alias_beside_an_undecided_key() {
+        let (pre, post) = ("namespace la = legacy;", "namespace la = acme;");
+        let shard = beside_an_undecided_key("alias", pre, post);
+        joined_beside(&shard, &[FindingKind::Changed]);
+    }
+
+    /// An alias that names another namespace in the image is not cleared: the reader is
+    /// refused, and for the alias.
+    #[test]
+    fn wp1081_an_alias_that_differs_beside_an_undecided_key_is_refused() {
+        let (pre, post) = ("namespace la = legacy;", "namespace la = third;");
+        let shard = beside_an_undecided_key("alias-differs", pre, post);
+        assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        let facts = shard.fresh_name.as_ref().unwrap();
+        assert_eq!((facts.keys, facts.beside), (0, 0));
+        let why = "the tier does not accept it: R1: a finding of kind Changed";
+        assert_eq!((facts.others.why.as_str(), facts.others.name.as_str()), (why, "la"));
+        let equal = counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
+        assert_eq!(equal, None, "{:?}", shard.counters);
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {

@@ -71,27 +71,14 @@ fn wp1081_a_stopping_finding_beyond_the_located_ones_is_named() {
 
 /// §3, a known limit, of the class of the texts made from a name (name-text): the
 /// text of `__PRETTY_FUNCTION__` that a constant expression reads is compared as
-/// which string it is, not by the value that is computed from it. The new name is
-/// longer and the rename is `verified`. The program returns 1 before and after under
-/// Clang (a text of 40 characters, then 47), which is run here, and 1, then 0 under
-/// GCC (59, then 66).
+/// which string it is, not by its characters. The new name is longer and the rename
+/// is `verified`. The program returns 1 before and after under Clang (a text of 40
+/// characters, then 47), which is run here, and 1, then 0 under GCC (59, then 66).
 #[test]
 fn known_limit_wp1081_a_text_of_a_name_that_is_read_at_compile_time() {
-    let text = format!(
-        "{CLASS}template<class T> constexpr unsigned long len() {{ \
-         const char* s = __PRETTY_FUNCTION__; unsigned long n = 0; \
-         while (s[n]) ++n; return n; }}\n\
-         constexpr bool b = len<legacy::Widget>() < 60;\nint main() {{ return b; }}\n"
-    );
+    let text = length_below(60);
     let files = [("src/a.cpp", text.as_str())];
-    let run = Run {
-        name: "1081-text",
-        std: "gnu++23",
-        files: &files,
-        rename: WIDGET,
-        more: &["--kind", "class", "--free-in", "acme"],
-        ..Run::default()
-    };
+    let run = of_the_text("1081-text", &files);
     let end = run.end();
     assert!(end.out.has_line("state verified"), "{:?}", end.out);
     end.written();
@@ -100,6 +87,35 @@ fn known_limit_wp1081_a_text_of_a_name_that_is_read_at_compile_time() {
     let after = value(&run, &end);
     end.t.write("src/a.cpp", &text);
     assert_eq!((value(&run, &end), after), (Some(1), Some(1)));
+}
+
+/// The other side of that limit: here the value changes under the front end of the
+/// run too (40 characters, then 47), and the variable that has it is a finding.
+#[test]
+fn wp1081_a_value_that_changes_with_the_text_of_a_name_is_refused() {
+    let text = length_below(44);
+    let files = [("src/a.cpp", text.as_str())];
+    let end = of_the_text("1081-text-changes", &files).end();
+    end.unreleased();
+    let found =
+        end.out.stdout.lines().any(|l| l.starts_with("finding derived_changed b::<value>:"));
+    assert!(found, "{:?}", end.out);
+    assert_eq!(end.t.read("src/a.cpp"), text);
+}
+
+/// A program whose value says whether the text of a name is shorter than `bound`.
+fn length_below(bound: u32) -> String {
+    format!(
+        "{CLASS}template<class T> constexpr unsigned long len() {{ \
+         const char* s = __PRETTY_FUNCTION__; unsigned long n = 0; \
+         while (s[n]) ++n; return n; }}\n\
+         constexpr bool b = len<legacy::Widget>() < {bound};\nint main() {{ return b; }}\n"
+    )
+}
+
+fn of_the_text<'a>(name: &'a str, files: &'a [(&'a str, &'a str)]) -> Run<'a> {
+    let more = &["--kind", "class", "--free-in", "acme"];
+    Run { name, std: "gnu++23", files, rename: WIDGET, more, ..Run::default() }
 }
 
 /// What the program in the tree of `end` returns, built by the reference compiler.
