@@ -2783,6 +2783,8 @@ mod wp636_rejected_readers;
 mod one_loop;
 #[path = "migrate_run/one_pass.rs"]
 mod one_pass;
+#[path = "migrate_run/one_pass_lists.rs"]
+mod one_pass_lists;
 #[path = "migrate_run/outcome_digest.rs"]
 mod outcome_digest;
 #[path = "migrate_run/wp636_stays.rs"]
