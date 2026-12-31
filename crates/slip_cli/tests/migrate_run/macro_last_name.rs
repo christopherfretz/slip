@@ -61,6 +61,8 @@ fn wp1034_a_last_name_that_only_one_reader_has_from_a_macro_is_published() {
     for compiler in compilers() {
         let ran = case.run(&compiler, "gnu++23", ONE_PASS);
         moved(&ran, &compiler, "gnu++23", [0, 0]);
+        let readers = get_u64(get_field(&ran.summary, "emitted_readers").unwrap(), "readers");
+        assert_eq!(readers, Some(2), "{}", ran.at);
         let line = "+static inline int g() { return ::legacy::vend::ALIAS_ID; }";
         assert!(ran.patch.lines().any(|l| l == line), "{}", ran.patch);
     }
