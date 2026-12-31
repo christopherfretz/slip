@@ -42,8 +42,9 @@ use super::waive;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
 use crate::args::DigestUse;
 use decides::Decides;
+pub(super) use digests::Kind as DigestKind;
 pub(super) use digests::{Digested, TextClass, TextRows, Use, row_json as digest_row_json};
-use digests::{Digests, Kind as DigestKind, Records, Table};
+use digests::{Digests, Records, Table};
 pub(super) use over::{Over, Overruled, Refusing};
 
 /// The count of [`Said::reading_only`] in the summary.

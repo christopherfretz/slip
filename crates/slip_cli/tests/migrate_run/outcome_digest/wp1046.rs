@@ -4,7 +4,7 @@
 //! WP-1060, `docs/wp/WP-1060.md`: an instance whose argument is an internal variable has one.
 use super::super::emitted_images::gccs;
 use super::super::equal_undecided::value;
-use super::wp982::{Run, items, published};
+use super::wp982::{Run, published, refused_beside};
 use super::*;
 
 /// What each program needs besides its own lines.
@@ -144,11 +144,13 @@ int main() { return legacy::use() - 16; }\n";
     for (compiler, standard) in std::iter::once((clang(), "c++17")).chain(gccs) {
         let ended = run.by(&compiler, standard, &ONLY);
         let at = format!("{} at {standard}: {}", compiler.name, ended.out);
-        assert_eq!(items(&ended), [["proof", "Changed"], ["proof", "DerivedChanged"]], "{at}");
+        refused_beside(&ended, &ONLY, &["Changed", "DerivedChanged"]);
         for item in rows(ended.conflicts.as_ref().unwrap(), "items") {
             let reader = get_str(get_field(item, "readers").unwrap(), "witness").unwrap();
             assert!(reader.ends_with("/src/m.cpp"), "{at}: {item:?}");
-            assert!(get_str(item, "message").unwrap().contains("legacy::use()"), "{at}: {item:?}");
+            for record in records(item) {
+                assert!(get_str(record, "entity").unwrap().contains("legacy::use()"), "{at}");
+            }
         }
         assert_eq!(ended.table("refused", "different"), 1, "{at}");
         assert_eq!(ended.reasons(), ["LiveOnOneSide"], "{at}");

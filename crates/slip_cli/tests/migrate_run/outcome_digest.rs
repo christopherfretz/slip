@@ -1,5 +1,6 @@
 //! WP-953, `spec/landed/migrate/WP-953.md`: `--outcome-digest`. The front end's
 //! digest of what a reader resolves to decides it before its compiler does.
+use super::conflict_list::{record_kinds, records};
 use super::emitted_images::{ABSENT, Compiler, Ran, clang, failing};
 use super::emitted_rows::clang_for_images;
 use super::equal_undecided::{ASK, CAN, Case, dep, moved};
@@ -357,8 +358,9 @@ fn wp953_only_accepts_a_reader_that_verify_cannot_decide() {
 }
 
 /// Verify has undecided rows of its own on a reader whose digest is different. They
-/// stay in the list, and the digest is in an item beside them, with its rows: in a run
-/// where it refuses the reader, and in one where the compiler does.
+/// stay in the list. In a run where the compiler refuses the reader the digest is in an item
+/// beside them, with its rows. In one where the digest does, that is the one item, and it has
+/// them (WP-1084).
 #[test]
 fn wp953_the_digest_is_listed_beside_the_rows_of_verify() {
     let main = "#include \"dep/x.h\"
@@ -381,7 +383,9 @@ constexpr bool operator<=(long, X) { return true; } }\n";
         let of_digest = |item: &&Value| what(item) == ["proof", "digest_different"];
         let (digest, others): (Vec<_>, Vec<_>) = items.iter().partition(of_digest);
         let [item] = digest[..] else { panic!("{tag}: {items:?}") };
-        assert!(!others.is_empty(), "{tag}: {items:?}");
+        let explains = if how == ONLY { records(item) } else { &[] };
+        assert_eq!(others.is_empty(), how == ONLY, "{tag}: {items:?}");
+        assert_eq!(explains.is_empty(), how != ONLY, "{tag}: {items:?}");
         let listed = rows(get_field(item, "evidence").unwrap(), "digest");
         assert!((1..=5).contains(&listed.len()), "{tag}: {listed:?}");
         let subject = |of: &&Value| get_str(of, "role") == Some("subject");

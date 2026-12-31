@@ -321,6 +321,7 @@ pub(super) fn run(
                 root: conflicts::Root::of(basis.args),
                 accepted: false,
                 for_texts: &[],
+                digest_judges: false,
                 spaces: OnceCell::new(),
             };
             let list = judged.unjudged()?;
@@ -383,6 +384,7 @@ pub(super) fn run(
                         root: conflicts::Root::of(basis.args),
                         accepted,
                         for_texts: &[],
+                        digest_judges: driver.images.digest_judges(Digest(c.id.overlay)),
                         spaces: OnceCell::new(),
                     };
                     // No plan that looks past a collision is published, so no line is of it.

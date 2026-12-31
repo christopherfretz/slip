@@ -2,6 +2,7 @@
 //! run checks and the refusals of the judge that someone accepts.
 //!
 //! No line accepts a reader whose compiled code no judge found equal in the run.
+use super::conflict_list::record_kinds;
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
 use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value, wrapper};
 use super::one_pass::{ONE_PASS, by_compiler};
@@ -124,7 +125,10 @@ fn text<'a>(item: &'a Value, key: &str) -> &'a str {
 
 /// The line that accepts `item`, with the first digits of its evidence.
 fn line(word: &str, item: &Value, reason: &str) -> String {
-    format!("{word} {} {} \"{reason}\"\n", text(item, "id"), &text(item, "evidence")[..8])
+    // That of an item of the digest is with the digest's rows.
+    let evidence = get_field(item, "evidence").unwrap();
+    let id = evidence.as_str().or_else(|| get_str(evidence, "id")).unwrap();
+    format!("{word} {} {} \"{reason}\"\n", text(item, "id"), &id[..8])
 }
 
 /// Verify cannot decide the row of `main`, which is equal in both images, and
@@ -258,7 +262,17 @@ fn wp952_a_line_without_a_refusal_is_stale() {
 #[test]
 fn wp952_a_row_that_differs_is_accepted_by_no_line() {
     // With the digest as judge no reader is found equal by a compiler, and the line fails
-    // for that, since no row of the item says that it differs.
+    // for that. The row that differs is in the item of the digest (WP-1084).
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp952-differs-digest-{standard}"));
+        let program = differing(&root, standard);
+        let items = program.refused("");
+        let kinds: Vec<_> = items.iter().map(|i| text(i, "kind")).collect();
+        assert_eq!(kinds, ["digest_different"], "{items:?}");
+        assert_eq!(record_kinds(&items[0]), ["DerivedChanged"], "{items:?}");
+        assert!(get_str(&items[0], "evidence").is_none(), "{items:?}");
+        program.fails(&all("waive", &items), NOT_COMPARED);
+    }
     let _judge = by_compiler();
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-differs-{standard}"));
