@@ -26,7 +26,7 @@ use slip_exec::jobserver::{self, Kind, Pool};
 use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand};
 use slip_exec::process::{Sample, Sampler};
 use slip_exec::signals;
-use slip_exec::store::{Access, Store};
+use slip_exec::store::{Access, Store, StoreError};
 use slip_exec::worker::{Post, PostImage};
 use slip_model::formats::content_id;
 use slip_model::{
@@ -1195,13 +1195,16 @@ fn s6_estimate_from_previous_run_record() {
 }
 
 /// Publishes a run record of `phase` of `plan`, started at `ns`, in which each of
-/// `peaks` is one attempt of that observer with that peak.
+/// `peaks` is one attempt of that observer with that peak. The last attempt of an
+/// observer completes, those before it crash.
 fn publish_peaks(store: &Store, plan: Digest, phase: Phase, ns: u64, peaks: &[(&Observer, u64)]) {
-    let job = |&(o, peak_rss): &(&Observer, u64)| slip_model::Job {
+    let of =
+        |o: &Observer, jobs: &[(&Observer, u64)]| jobs.iter().filter(|j| j.0.id == o.id).count();
+    let job = |(at, &(o, peak_rss)): (usize, &(&Observer, u64))| slip_model::Job {
         observer: o.id,
-        attempt: 1,
-        end: End::Completed,
-        shard: Some(Digest([9; 32])),
+        attempt: 1 + of(o, &peaks[..at]) as u64,
+        end: if of(o, &peaks[at + 1..]) == 0 { End::Completed } else { End::Crashed },
+        shard: (of(o, &peaks[at + 1..]) == 0).then_some(Digest([9; 32])),
         queued_ns: 0,
         wall_ns: 1,
         cpu_ns: 1,
@@ -1222,7 +1225,7 @@ fn publish_peaks(store: &Store, plan: Digest, phase: Phase, ns: u64, peaks: &[(&
         memory_budget: 0,
         peak_rss_sum: 0,
     };
-    let record = RunRecord { run, jobs: peaks.iter().map(job).collect() };
+    let record = RunRecord { run, jobs: peaks.iter().enumerate().map(job).collect() };
     store.publish_run(&plan, phase, 0, ns, &record.to_bytes()).unwrap();
 }
 
@@ -1352,6 +1355,59 @@ fn s6_1_estimate_reads_eight_records() {
         publish_peaks(&store, PLAN, Phase::Map, ns, &[(&obs[0], 4 * MIB * (10 - ns))]);
     }
     assert_eq!(map_estimates(store, &obs), [5 * MIB, 50 * MIB, MIB]);
+}
+
+/// §6.1 "Estimate": a unit with two jobs in one record has the larger of their peaks,
+/// whichever of the two came first.
+#[test]
+fn s6_estimate_takes_the_largest_job() {
+    let dir = scratch("estimate-largest");
+    let obs = observers(&["ok", "ok"]);
+    let store = open(&dir);
+    let peaks =
+        [(&obs[0], 20 * MIB), (&obs[1], 40 * MIB), (&obs[0], 40 * MIB), (&obs[1], 20 * MIB)];
+    publish_peaks(&store, PLAN, Phase::Map, 1, &peaks);
+    assert_eq!(map_estimates(store, &obs), [50 * MIB, 50 * MIB]);
+}
+
+/// §6.1 "Estimate": a record that does not decode has no peak and counts as one of the
+/// 8. So the ninth is not read, and the unit that it alone has takes its file's size.
+#[test]
+fn s6_1_undecodable_counts_among_eight() {
+    let dir = scratch("estimate-undecodable");
+    let obs = observers(&["ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[1], 40 * MIB)]);
+    for ns in 2..10 {
+        if ns == 5 {
+            fs::write(store.run_path(&PLAN, Phase::Map, 0, ns), b"not a record").unwrap();
+        } else {
+            publish_peaks(&store, PLAN, Phase::Map, ns, &[(&obs[0], 40 * MIB)]);
+        }
+    }
+    assert_eq!(map_estimates(store, &obs), [50 * MIB, MIB]);
+}
+
+/// §5.6 "Errors": an earlier run record that cannot be read, here a directory of its
+/// name, is an error of the store, returned before anything starts: no worker has a log
+/// or leaves a shard, and no run record is published.
+#[test]
+fn s5_6_read_error_of_a_run_record() {
+    let dir = scratch("estimate-read-error");
+    let obs = observers(&["fail"]);
+    let store = open(&dir);
+    let record = store.run_path(&PLAN, Phase::Map, 0, 1);
+    fs::create_dir_all(&record).unwrap();
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let r = run_bounded(store, &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    match r.result {
+        Err(PoolError::Store(StoreError::Io { path, .. })) => assert_eq!(path, record),
+        other => panic!("the run returns the error of the read: {other:?}"),
+    }
+    assert!(!log_of(&r.store, &obs[0], 1).exists(), "a worker was started");
+    assert!(r.store.read_shard(&PLAN, Phase::Map, 0, &obs[0].id).unwrap().is_none());
+    assert_eq!(fs::read_dir(record.parent().unwrap()).unwrap().count(), 1, "a run record");
 }
 
 /// §6 "Estimate": the records of another plan say nothing.

@@ -592,10 +592,23 @@ fn previous_peaks(
     Ok(out)
 }
 
+/// The run records of `phase` that the peaks are read from: the newest
+/// [`PEAK_RECORDS`], the newest first, without those among them that do not decode.
+/// A record is read when the iterator reaches it. A pool over another store that has
+/// these records estimates as one over `store`.
+pub fn peak_records(
+    store: &Store,
+    plan: &Digest,
+    phase: Phase,
+) -> Result<impl Iterator<Item = Result<RunRecord, StoreError>> + use<>, StoreError> {
+    let newest = store.runs_newest_first(plan, phase)?.take(PEAK_RECORDS);
+    Ok(newest.filter_map(|read| read.map(|bytes| RunRecord::from_bytes(&bytes?).ok()).transpose()))
+}
+
 /// The peak of each observer of `lacking` in the newest run record of `phase` that
 /// has one for it, which takes the observer out of `lacking`: the largest of its
-/// jobs there, where 0 is unknown. It reads the newest [`PEAK_RECORDS`] records, and
-/// none once `lacking` is empty. A record that is not valid has no peak.
+/// jobs there, where 0 is unknown. It reads the [`peak_records`], and
+/// none once `lacking` is empty.
 fn recorded_peaks(
     store: &Store,
     plan: &Digest,
@@ -606,8 +619,8 @@ fn recorded_peaks(
     if lacking.is_empty() {
         return Ok(out);
     }
-    for bytes in store.runs_newest_first(plan, phase)?.take(PEAK_RECORDS) {
-        let Some(Ok(record)) = bytes?.map(|b| RunRecord::from_bytes(&b)) else { continue };
+    for record in peak_records(store, plan, phase)? {
+        let record = record?;
         for j in record.jobs.iter().filter(|j| j.peak_rss != 0 && lacking.contains(&j.observer)) {
             let e = out.entry(j.observer).or_insert(0);
             *e = (*e).max(j.peak_rss);

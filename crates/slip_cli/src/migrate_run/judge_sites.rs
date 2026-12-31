@@ -1528,6 +1528,15 @@ pub(super) mod tests {
         offers.withhold(&BTreeSet::from([Digest([2; 32])]));
         assert_eq!(lists(&offers), (true, false, vec![1, 3], vec![1]));
         assert_eq!(bytes(&offers), known(2 + 1));
+        // Where two readers offer different bodies, the row has a pointer for each of them.
+        let mut other = body(&sites[0]);
+        other.start = JudgeRung::Full;
+        let other = offers.bodies.share(other);
+        let readings = offers.by_site.get_mut(&sites[0]).unwrap();
+        readings.insert(Digest([3; 32]), other, &mut Change::default());
+        assert!(matches!(&readings.bodies, Given::Each(each) if each.len() == 2));
+        let (rows, candidates) = known(2 + 1);
+        assert_eq!(bytes(&offers), (rows + bytes_of::<Arc<Body>>(2), 2 * candidates));
     }
 
     #[test]
