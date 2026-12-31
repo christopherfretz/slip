@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
+use super::one_pass::by_digest;
 use super::wp567_member_qualifier::refused_whole;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, run, stale};
@@ -24,6 +25,7 @@ use std::io::Write as _;
 /// `In` is inline.
 #[test]
 fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
+    let _judge = by_digest();
     let nested = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n";
     let inline = nested.replace("namespace In", "inline namespace In");
     let direct = "namespace legacy { struct Base { int m() { return 4; } }; }\n";
@@ -405,6 +407,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
 /// `acme` of the base `HasAcme`, and both modes write `x.::acme::In::IB::m()`.
 #[test]
 fn wp630_a_known_base_that_hides_the_new_name_gets_a_global_qualifier() {
+    let _judge = by_digest();
     let gcc = both_gcc();
     let source = "namespace legacy {\nstruct B { int m() { return 1; } };\n\
                   struct OB { int m() { return 2; } };\nnamespace In { typedef B IB; }\n}\n\
@@ -617,6 +620,7 @@ fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
 /// file, whether the template or what the argument names is in the namespace that moves.
 #[test]
 fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
+    let _judge = by_digest();
     const X: &str = "template <class T> struct X { static int k() { return sizeof(T); } };";
     const IN: &str = "namespace In { struct Tg { char c[3]; }; inline Tg mk() { return {}; } }";
     for (moves, before, argument, after) in [

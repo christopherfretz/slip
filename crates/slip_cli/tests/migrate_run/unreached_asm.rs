@@ -3,6 +3,7 @@
 //! what the move renames. Every reader here has a line that no digest decides,
 //! so without the rule nothing is published.
 use super::back_out;
+use super::one_pass::by_digest;
 use super::wp623_unedited::{Files, Judged, UNDECIDED, both_gccs, judge};
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -20,6 +21,7 @@ fn keeps_its_value(run: &Judged<'_>) {
 /// It took the rule from every reader of the header, and nothing was published.
 #[test]
 fn wp921_a_spin_wait_in_a_header_does_not_stop_the_run() {
+    let _judge = by_digest();
     let header = "#pragma once\ninline void spin() { __asm__ __volatile__(\"nop\"); }\n";
     let r = format!("#include \"spin.h\"\n{UNDECIDED}int other() {{ spin(); return 0; }}\n");
     let files: Files<'_> = &[("m.cpp", MOVES), ("spin.h", header), ("r.cpp", &r)];
@@ -64,6 +66,7 @@ fn wp921_a_label_that_names_what_moves_keeps_its_reader_judged() {
 /// accept the same reader, which is not `unchanged`, and the image is published.
 #[test]
 fn known_wrong_wp921_a_decided_reader_with_a_label_that_names_what_moves() {
+    let _judge = by_digest();
     let files: Files<'_> = &[("m.cpp", MOVES), ("r.cpp", LABEL)];
     for standard in STANDARDS {
         let run = judge("wp921-wrong-decided", standard, files, &[]);

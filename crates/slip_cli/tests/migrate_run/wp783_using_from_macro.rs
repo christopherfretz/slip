@@ -3,6 +3,7 @@
 //! `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()`. After the move the verify stage
 //! took the using-declarations for the dependency's and refused each reader.
 use super::back_out;
+use super::one_pass::by_digest;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
@@ -65,6 +66,7 @@ fn published(tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
 
 #[test]
 fn wp783_using_declarations_of_a_read_only_macro_move() {
+    let _judge = by_digest();
     let full = format!("{BITS}namespace acme {{ ENABLE(); }}\n");
     published("empty", MAIN, &[("dep/d.h", BITS), ("l.h", HEADER)], 7);
     published("full", MAIN, &[("dep/d.h", &full), ("l.h", HEADER)], 7);
@@ -72,6 +74,7 @@ fn wp783_using_declarations_of_a_read_only_macro_move() {
 
 #[test]
 fn wp783_the_same_in_a_nested_namespace() {
+    let _judge = by_digest();
     let n = format!("{BITS}namespace acme {{ ENABLE(); namespace n {{ int d(); }} }}\n");
     let full = format!("{BITS}namespace acme {{ ENABLE(); namespace n {{ ENABLE(); }} }}\n");
     for (tag, dep) in [("n-empty", BITS), ("n-there", &n), ("n-full", &full)] {
@@ -186,6 +189,7 @@ const KEPT_HEADER: &str = "#pragma once\n#include \"dep/d.h\"\n\
 /// alone, whose pair of rows WP-492 clears, is in `wp492_directives.rs`.
 #[test]
 fn wp783_a_kept_directive_is_published() {
+    let _judge = by_digest();
     let dep = "#pragma once
 namespace legacy { inline int old() { return 4; } }\nnamespace acme { struct Z {}; }\n";
     for standard in ["c++17", "c++23"] {

@@ -3,6 +3,7 @@
 //! too, or the program no longer links: verify reads one unit at a time and does
 //! not see it. The plan gives the two functions one side (`spec/migrate.md`
 //! §2.2, kind 3). `derived_rows/block_scope.txt` has the programs that move.
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_that_stops, run_with_standard};
 use super::*;
 
@@ -20,6 +21,7 @@ const MODES: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
 
 #[test]
 fn a_body_that_declares_a_function_that_stays_does_not_move() {
+    let _judge = by_digest();
     // The definition stays by the policy, is in a file that the run may not edit,
     // or is in no file that it reads.
     type Files = [(&'static str, &'static str)];
@@ -52,6 +54,7 @@ fn a_body_that_declares_a_function_that_stays_does_not_move() {
 /// only an unevaluated operand does.
 #[test]
 fn a_body_that_declares_a_function_no_file_defines_stays_only_if_it_uses_it() {
+    let _judge = by_digest();
     let bodies =
         [("unused", "1", true), ("sizeof", "sizeof(g()) == 4", true), ("used", "g()", false)];
     for (name, value, moves) in bodies {
@@ -78,6 +81,7 @@ fn a_body_that_declares_a_function_no_file_defines_stays_only_if_it_uses_it() {
 /// read, before there is a plan. A judged run publishes nothing either.
 #[test]
 fn a_body_that_no_unit_holds_stops_before_the_plan() {
+    let _judge = by_digest();
     let main = "namespace legacy {
 inline int f() { return 1; }
 static_assert([] { int g(); return true; }());

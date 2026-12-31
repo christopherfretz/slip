@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): programs whose end changes with the move of the
 //! Kiln pin to `69eb598d4`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
+use super::one_pass::by_digest;
 use super::wp463_ladders::{report, rows};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::stays;
@@ -226,6 +227,7 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_its_class(
 /// (WP-450), which is where the proof was asked for.
 #[test]
 fn wp630_a_friend_of_the_callee_does_not_keep_a_stringized_argument() {
+    let _judge = by_digest();
     let member = "struct R { static int F(int v, const char *) { return v; } };";
     let operator = "struct R { int operator()(int v, const char *) const { return v; } };";
     let constructor = "struct R { int v; R(int a, const char *) : v(a) {} };";

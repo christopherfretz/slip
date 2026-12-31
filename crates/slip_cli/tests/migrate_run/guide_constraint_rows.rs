@@ -12,6 +12,7 @@
 //! constrained constructor's guide and rejects them; `three-classes` it rejects
 //! as written too.
 use super::lost_calls::one_pass_refuses;
+use super::one_pass::by_digest;
 use super::trait_builtin_constrained::{assert_gcc13_exits, run_and_check_value};
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
@@ -203,6 +204,7 @@ fn assert_changes(
 /// the published image. The second deduces with `S` itself.
 #[test]
 fn a_right_program_with_a_synthesized_guides_constraint_moves() {
+    let _judge = by_digest();
     let right = format!("{}{USES_TUP}", TUP.replace('@', "%"));
     for standard in STANDARDS {
         for (name, source, value) in [("small", SMALL, 3), ("right", right.as_str(), 7)] {
@@ -237,6 +239,7 @@ fn run_with_gcc(tag: &str, standard: &str, source: &str) -> (Value, String) {
 /// Whatever the constraint looks like, the file is published in both modes.
 #[test]
 fn every_form_of_a_synthesized_guides_constraint_moves() {
+    let _judge = by_digest();
     for standard in STANDARDS {
         for (name, source) in forms() {
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {

@@ -3,6 +3,7 @@
 //! `migrate_at` runs the program before the run and from the published image,
 //! and both must return the same value.
 use super::built::{gcc, gcc_13, with_linker};
+use super::one_pass::by_digest;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, listed_first, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
@@ -656,6 +657,7 @@ int main() { return legacy::look(legacy::N{3}) - 3; }
 /// publishes once it is declared (WP-980).
 #[test]
 fn wp636_the_function_behind_a_staying_type_stays_too() {
+    let _judge = by_digest();
     for (name, make, unit) in [
         ("lambda", "auto make = [] { enum E { a = 7 }; return a; };", "legacy::make"),
         ("function", "auto make() { enum E { a = 7 }; return a; }", "legacy::make()"),
