@@ -666,41 +666,25 @@ fn wp1074_a_call_that_the_moved_directive_changes_is_an_item() {
     let dependent = "template <class T> int get(T t) const { return rate(t); }";
     let in_macro = "int get() const { return CALL; }";
     let added = "proof Added x.h:5";
-    let cases: [(&str, &str, &str, &str, &str, &[&str]); 4] = [
+    let cases: [([&str; 5], &[&str]); 4] = [
         (
-            "macro-t",
-            "USE_TOOLS",
-            dependent,
-            "rate(1)",
-            "get(1)",
+            ["macro-t", "USE_TOOLS", dependent, "rate(1)", "get(1)"],
             &["spelling sema_undeclared_var_use x.h:5"],
         ),
         (
-            "macro-c",
-            "USE_TOOLS",
-            in_macro,
-            "CALL",
-            "get()",
+            ["macro-c", "USE_TOOLS", in_macro, "CALL", "get()"],
             &["spelling sema_undeclared_var_use use.h:2"],
         ),
         (
-            "text-t",
-            "using namespace tools;",
-            dependent,
-            "rate(1)",
-            "get(1)",
+            ["text-t", "using namespace tools;", dependent, "rate(1)", "get(1)"],
             &[added, "proof Changed x.h:5", "proof DerivedChanged x.h:5"],
         ),
         (
-            "text-c",
-            "using namespace tools;",
-            in_macro,
-            "CALL",
-            "get()",
+            ["text-c", "using namespace tools;", in_macro, "CALL", "get()"],
             &[added, "proof Changed x.h:5"],
         ),
     ];
-    for (tag, directive, get, call, by, listed) in cases {
+    for ([tag, directive, get, call, by], listed) in cases {
         let x = format!("#pragma once\n#include \"dep/use.h\"\n{}", rated(directive, get, call));
         refused_as(tag, &main(by), &[("dep/use.h", USE_TOOLS), ("x.h", &x)], STAY_KEEP, listed);
     }
