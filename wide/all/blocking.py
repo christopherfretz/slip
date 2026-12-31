@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The roots of a list and the stayers, from a run's own files.
 
-    roots.py OUT ROOT [N]      ROOT: the folder of the stand-in; N: how many roots in full (default 20)
+    blocking.py OUT ROOT [N]      ROOT: the folder of the stand-in; N: how many roots in full (default 20)
 
 After wide/section/list.py, which prints the tables by class, kind and cause.
 Here: the readers and items of the list; the reasons of unknown digests in
