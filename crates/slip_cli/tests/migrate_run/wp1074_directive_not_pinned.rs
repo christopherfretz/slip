@@ -242,6 +242,30 @@ int main() { return legacy::M{1}.m + legacy::in::S::f() + legacy::N{3}.n - 5; }
     assert!(run.patch.contains("+int main() { return acme::M{1}.m"), "{}", run.patch);
 }
 
+type Files<'a> = &'a [(&'a str, &'a str)];
+
+/// The run ends with `conflicts` and the items `listed`: class, kind and place. It writes
+/// no patch, and the program returns 0.
+fn refused_as(tag: &str, main: &str, files: Files<'_>, steps: &str, listed: &[&str]) {
+    let root = test_root(&format!("wp1074-held-{tag}"));
+    let rounds = root.join("rounds");
+    let options = [&OPTIONS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let (code, said, summary) =
+        run_to_end(&root, ROUNDS, main, steps, files, (&options, "c++23"), |_| {});
+    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
+    let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
+    let item = |item: &Value| {
+        let place = match get_field(item, "place") {
+            Some(Value::Null) => "-".into(),
+            _ => format!("{}:{}", at(item).0, at(item).1),
+        };
+        format!("{} {} {place}", what(item)[0], what(item)[1])
+    };
+    assert_eq!(items(&list).iter().map(item).collect::<Vec<_>>(), listed, "{tag}: {list:?}");
+    assert!(!root.join("final.patch").exists(), "{tag}: {said}");
+    same_value("c++23", &root, &summary, 0);
+}
+
 /// What only the pin held, and what no other spelling helps: the plan lets it go, and the
 /// run lists what the image broke. On main each of these ended with everything in place,
 /// or with an opening that is not written (`unkeyed_unit`).
@@ -288,7 +312,7 @@ int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated(
 ";
     let unknown = "proof digest_unknown -";
     let (plus, uses_g) = (uses("", 4), uses("static_assert(legacy::in::S::g(1) == 1);", 4));
-    let cases: [(&str, &str, &[(&str, &str)], &str, &[&str]); 5] = [
+    let cases: [(&str, &str, Files<'_>, &str, &[&str]); 5] = [
         (
             "operator",
             &plus,
@@ -330,27 +354,7 @@ int main() { return legacy::caller() + qv() + legacy::K{}.v - 5; }
         ),
     ];
     for (tag, main, files, steps, listed) in cases {
-        let root = test_root(&format!("wp1074-held-{tag}"));
-        let rounds = root.join("rounds");
-        let options = [&OPTIONS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
-        let (code, said, summary) =
-            run_to_end(&root, ROUNDS, main, steps, files, (&options, "c++23"), |_| {});
-        assert_eq!(
-            (code, get_str(&summary, "stop_reason")),
-            (1, Some("conflicts")),
-            "{tag}: {said}"
-        );
-        let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-        let item = |item: &Value| {
-            let place = match get_field(item, "place") {
-                Some(Value::Null) => "-".into(),
-                _ => format!("{}:{}", at(item).0, at(item).1),
-            };
-            format!("{} {} {place}", what(item)[0], what(item)[1])
-        };
-        assert_eq!(items(&list).iter().map(item).collect::<Vec<_>>(), listed, "{tag}: {list:?}");
-        assert!(!root.join("final.patch").exists(), "{tag}: {said}");
-        same_value("c++23", &root, &summary, 0);
+        refused_as(tag, main, files, steps, listed);
     }
 }
 
