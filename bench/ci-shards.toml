@@ -568,7 +568,6 @@ kiln = 435.0
 "xtask::test::corpus_migrate" = 77.0
 "xtask::test::corpus_rename" = 6.7
 "xtask::test::corpus_script" = 0.5
-"xtask::test::corpus_survey" = 0.1
 "xtask::test::demo" = 0.3
 "xtask::test::executable_fixtures" = 10.2
 "xtask::test::fscheck" = 4.0
