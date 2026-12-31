@@ -40,8 +40,9 @@ fn replacement(
     let tail = old.strip_prefix(rule.from.as_slice())?;
     let new: Vec<_> = rule.to.iter().chain(tail).cloned().collect();
     let [old, new] = [old, &new].map(MigrateRule::format_path);
-    let opened =
-        |name: &String| unit.openings.get(name).is_some_and(|(file, at)| file != path || *at < point);
+    let opened = |name: &String| {
+        unit.openings.get(name).is_some_and(|(file, at)| file != path || *at < point)
+    };
     let one = format!("::{new}").into_bytes();
     let two = format!("::{old}; using namespace ::{new}").into_bytes();
     let text = match (opened(&old), opened(&new)) {

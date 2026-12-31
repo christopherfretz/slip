@@ -166,6 +166,7 @@ pub(super) fn with_engine_over<R>(
         late: late::Late::default(),
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
+        turned: BTreeMap::new(),
     })
 }
 

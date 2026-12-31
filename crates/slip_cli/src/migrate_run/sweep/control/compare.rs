@@ -449,6 +449,9 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
+        let mut names = found(&report, &image.overlay);
+        let directives: Vec<_> = slots.iter().filter(|at| self.is_directive(at)).collect();
+        names.retain(|name| !directives.iter().any(|at| name.is_at(at)));
         let evidence = Measured {
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
             by_rows,
@@ -465,7 +468,7 @@ impl Engine<'_, '_> {
             requests,
             rows,
             refutations: judged.blame.refutations,
-            found: found(&report, &image.overlay),
+            found: names,
             verdict: judged.verdict,
             // The diagnostics are rows by now.
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
@@ -502,6 +505,10 @@ impl Engine<'_, '_> {
             }
         }
         out
+    }
+
+    fn is_directive(&self, at: &Site) -> bool {
+        directive(self.context.table, at)
     }
 
     /// The files the reader opened. When that is not known, every file it
@@ -542,7 +549,9 @@ impl Engine<'_, '_> {
                 refused.entry(id).or_default().insert(at);
             }
         }
-        for (at, candidate) in slots.iter().zip(sites) {
+        // The records compare the namespace of a directive (`gate::judge`).
+        let asked = slots.iter().zip(sites).filter(|(at, _)| !self.is_directive(at));
+        for (at, candidate) in asked {
             for (&id, reading) in candidate.readers.iter().flatten() {
                 if *reading == CandidateReading::Answer(SiteAnswer::Refuted) {
                     refused.entry(id).or_default().insert(at);

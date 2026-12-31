@@ -470,7 +470,7 @@ pub(super) fn publishable(
 }
 
 /// The same but for what verify finds against single readers. `open` says of a slot whether
-/// no answer there is needed.
+/// its answer decides nothing.
 fn whole(
     checked: &MigrationReport,
     verdict: &publication::Verdict,
@@ -481,8 +481,8 @@ fn whole(
     use slip_verify::run::migration::MigrationReason;
     let answered = |(n, a): (usize, &SiteAnswer)| match a {
         SiteAnswer::Confirmed => true,
-        SiteAnswer::Unobserved => open(n),
-        SiteAnswer::Refuted | SiteAnswer::Blinded => false,
+        SiteAnswer::Refuted | SiteAnswer::Unobserved => open(n),
+        SiteAnswer::Blinded => false,
     };
     checked.sites.len() == slots
         && checked.sites.iter().enumerate().all(answered)

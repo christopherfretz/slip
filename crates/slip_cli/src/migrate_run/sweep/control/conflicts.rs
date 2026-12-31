@@ -328,6 +328,12 @@ pub(super) struct Found {
     name: String,
 }
 
+impl Found {
+    pub fn is_at(&self, site: &Site) -> bool {
+        covers(site, &self.path, self.at)
+    }
+}
+
 pub(super) fn found(report: &Report, image: &Overlay) -> Vec<Found> {
     let mut out = Vec::new();
     for (index, readers) in report.migration_refuted_bindings() {
@@ -1395,7 +1401,8 @@ impl Judged<'_> {
             row.used = about.used.as_ref().map(|(path, lo)| self.at(path, *lo));
             place = about.instead.clone().or(place);
         }
-        if let Some((name, nominees)) = place.as_ref().and_then(|at| self.turns(reason, at, sites)) {
+        if let Some((name, nominees)) = place.as_ref().and_then(|at| self.turns(reason, at, sites))
+        {
             // That the old nomination is gone and that the new one is there is one cause.
             row.kind = DIRECTIVE.into();
             row.nominees = nominees;
@@ -1502,7 +1509,9 @@ impl Judged<'_> {
                 })
                 .collect();
             let root = roots.iter().find(|(path, lo, readers, nominees, _)| {
-                path == file && lo < at && item.readers.is_subset(readers)
+                path == file
+                    && lo < at
+                    && item.readers.is_subset(readers)
                     && !nominees.is_disjoint(&spaces)
             });
             item.after = root.map(|(.., id)| id.clone());
@@ -2005,7 +2014,13 @@ impl Judged<'_> {
         let report = resolutions::to_file(class).then(|| {
             let at = item.row.at.is_some().then_some(&at);
             let unit = item.subjects.first().filter(|_| class == PLAN);
-            report(item, (at, unit.and_then(|key| self.name(key))), witness.as_deref(), &tried, name)
+            report(
+                item,
+                (at, unit.and_then(|key| self.name(key))),
+                witness.as_deref(),
+                &tried,
+                name,
+            )
         });
         let tried = tried.into_iter().map(|(text, by)| {
             let first = by.first(name).into_iter().map(Value::Str).collect();
