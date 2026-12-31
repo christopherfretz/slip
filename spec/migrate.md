@@ -3789,7 +3789,7 @@ Normative rules of this section:
 - **RQ-2** Every row is in exactly one class of 11.3; there is no default.
 - **RQ-3** (replaced by design 253r §2.6) P0 reads placements (π); the declarations on Kiln's recorded route of each walked component (the found declaration, using-shadows, using-directives, namespace aliases); and the written form of a directive's or alias's target. It computes no lookup set, decides for no declaration off the recorded route whether it is visible or hides another, and reads no overload. A reviewer who finds the walk reading a scope's contents, a declaration order or a candidate set reports emulation.
 - **RQ-4** A side is taken from the found declaration, not from its entity.
-- **RQ-14** (amended, 253r) The anchor is the first component that names neither a namespace nor a namespace alias (§11.1). The claim site is still the anchor's whole written name; the outcome is the name's. A row naming a namespace is never asked for a side.
+- **RQ-14** (amended, 253r) The anchor is the first component that names neither a namespace nor a namespace alias (§11.1). The claim site is still the anchor's whole written name; the outcome is the name's. A row naming a namespace is never asked for a side. (WP-1034) If a macro after the qualifier spells the anchor, the claim site is the qualifier alone (§11.3, class X).
 - **RQ-15** P0 is the table of §11.3 over the walk W of §11.3. A component's placement is read on every component from the leader through the anchor, not at the anchor alone.
 - **RQ-16** (amended, 253r2) A route that is not seen whole is `unseen`, with a cause (§11.3 causes): a record Kiln marks incomplete, ambiguous or fail-closed, two Kiln records that disagree, a missing record, a placement that parts from its view, a target that is not alive as written, an exposed step. `unseen` is never `keep`, never an edit, and is refused by K2.
 - **RQ-17** `reroot` changes only the root's own components. `spell` writes the path of the view holding the *found* declaration. No outcome writes the path of a namespace the name was merely looked up in.
@@ -4083,7 +4083,8 @@ class (RQ-14), in this order: L when its anchor is L (nothing of it is
 written); X when a component from the leader through the anchor is X, or the
 terminal's whole written name is not editable (a macro in the middle of a
 qualifier, `legacy::NS::f()` with `#define NS a`, makes the name X:
-`rq_row_class_x_macro_mid_qualifier`); D when the terminal's role is
+`rq_row_class_x_macro_mid_qualifier`; the exception is a qualifier of the
+file before an anchor that a macro spells, below); D when the terminal's role is
 declarative (a D role of the table, or a friend declarator), whatever the
 anchor's role (`legacy::C::f` in a qualified declarator-id is D although its
 anchor `C` is a type); else the anchor's class. The anchor row carries the
@@ -4092,6 +4093,19 @@ nothing (`prefix`, `tail`). Only an anchor whose name is class D or N has a
 claim site: its own whole written name's tier-0 range. A tail is found in the
 anchor's scope, so its spelling follows the anchor's and it is not asked
 again (design 195-Ka §3.1 does not name this outcome; it is `tail` here).
+
+**A qualifier before a last name that a macro spells** (WP-1034,
+[`landed/migrate/WP-1034.md`](landed/migrate/WP-1034.md)). In
+`vend::ALIAS_ID` with `#define ALIAS_ID other_id` the name is not X when
+every component before the anchor is file text of an owned file, the `::`
+after them is too, and the anchor's first token comes from a macro invoked
+after that `::` (object-like or function-like). The name then has the class
+of its role, D or N, and its claim site is the qualifier, `vend`. It gets the
+path that it gets before an anchor of the file (`::legacy::vend`, or the
+destination's spelling when the namespace moves). The invocation is left as
+written, and so is the macro. Where each token starts is read from Kiln:
+the location of the anchor, that of its outermost invocation, and the tokens
+that Kiln's lexer has before it.
 
 Class A's third source adds nothing to its second on a parsed unit: Kiln
 §18.12.4 states, for a specialisation's row `r` of an entry with found set `S`,

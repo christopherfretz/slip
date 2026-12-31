@@ -1364,10 +1364,11 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         // that none does, whether the reader is in scope or not (WP-798).
         let expected = if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed };
         assert_eq!(judge(&trial), expected);
-        trial.readers.as_mut().unwrap().insert(d(2), CandidateReading::BaseInputs);
+        trial.readers.as_mut().unwrap().extend_with([d(2)], CandidateReading::BaseInputs);
         assert_eq!(report.migration_base_readers().contains(&d(2)), !changed);
         assert_eq!(judge(&trial), expected);
-        trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
+        let refuted = CandidateReading::Answer(SiteAnswer::Refuted);
+        trial.readers.as_mut().unwrap().extend_with([d(1)], refuted);
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
     }
 }

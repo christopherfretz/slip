@@ -159,6 +159,10 @@ real path (`canonicalize`) is walked:
   files, `cdb.md` §5: the entry is excluded, `missing_file`); on a
   trusted case-sensitive device it is probed, not listed. A listing that
   failed is not kept: the next question lists again.
+- What the walk learnt of a directory (its listing, or that it does not
+  fold) holds for the directory of that path, as spelled on disk, and that
+  identity (device and inode), both: a file system may give a new directory
+  the inode number of one removed (`spec/landed/edits/WP-1059.md`).
 - **The tree does not change during a run** (a stated limit). The walk
   keeps what it learnt for its life (once per process; once per call in
   apply): on a volume that folds, a file or directory renamed in case

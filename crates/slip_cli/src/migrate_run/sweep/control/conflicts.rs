@@ -1305,7 +1305,7 @@ impl Judged<'_> {
         row.subjects = sites
             .iter()
             .filter_map(|at| ladders.get(at))
-            .flat_map(|l| &l.subjects)
+            .flat_map(|l| &*l.subjects)
             .copied()
             .collect();
         let mut place = match is.and_then(|is| is.place.as_ref()) {
@@ -1423,8 +1423,8 @@ impl Judged<'_> {
         row.message = self.root.without(&row.message);
         row.no_digest = Some(self.root.without(&said.reason));
         row.digest.clone_from(&said.rows);
-        (row.at, row.declared) = (None, None);
-        row.subjects.clear();
+        // Only the comparison of the compiled code gives such a row a place before.
+        row.at = None;
         let mut named = said.rows.iter().map(|of| self.of_refusal(of));
         let Some((first, at, told)) = named.next() else { return };
         (row.at, row.told) = (at, Some((first, told)));
@@ -1668,7 +1668,7 @@ impl Judged<'_> {
                     .ladders
                     .sites
                     .get(site)
-                    .map_or_else(BTreeSet::new, |l| l.subjects.clone());
+                    .map_or_else(BTreeSet::new, |l| (*l.subjects).clone());
                 out.push(row);
             }
         }
@@ -1745,13 +1745,20 @@ impl Judged<'_> {
         item.subjects.iter().chain(item.met.keys()).chain(around).map(side).collect()
     }
 
-    /// The spellings that the search judged at the place of an item.
+    /// The spellings that the search judged at the place of an item, or at the callee where the
+    /// place is in the arguments of a dependent call (WP-1038).
     fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
         let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
         let Some(At::Offset(path, lo)) = at else { return Vec::new() };
         let path = self.root.whole(path);
         let mut out = Vec::new();
-        for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
+        let mut judged: Vec<_> =
+            self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)).collect();
+        if judged.is_empty() {
+            let callee = self.p.survey.call_around(&path, *lo);
+            judged.extend(callee.and_then(|at| self.tried.get_key_value(at)));
+        }
+        for (at, rungs) in judged {
             for (rung, kinds) in rungs {
                 let text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
                 out.push((text, kinds.iter().cloned().collect()));

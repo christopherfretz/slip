@@ -676,6 +676,25 @@ fn wp820_the_name_and_then_the_place_choose_a_tie() {
     }
 }
 
+/// `spec/landed/migrate/WP-1047.md` §2: a name leads to a key only if one entity has it.
+/// Two overloads can have one name, and then nothing says which of them is meant. Two
+/// entities that are local to their files are told apart by the file.
+#[test]
+fn wp1057_a_name_leads_to_the_one_entity_that_has_it() {
+    let [a, b, one, two] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+    let mut table = Physical::default();
+    table.labels.insert(a, "old::f".to_owned());
+    assert_eq!(table.named("old::f", b"/a.cpp"), Some(a));
+    table.labels.insert(b, "old::f".to_owned());
+    assert_eq!(table.named("old::f", b"/a.cpp"), None);
+
+    let local = [(one, &b"/a.cpp"[..]), (two, b"/b.cpp")]
+        .map(|(key, file)| (key, (key, file), KeyKind::Function, "old::g".to_owned()));
+    table.name_locals(local.into_iter());
+    let of = |file: &[u8]| table.named("old::g", file);
+    assert_eq!([of(b"/a.cpp"), of(b"/b.cpp"), of(b"/c.cpp")], [Some(one), Some(two), None]);
+}
+
 /// WP-820. The links of a shared text all go to its lowest key, `hub`. The
 /// report has a tie to the entity that was asked for.
 #[test]
