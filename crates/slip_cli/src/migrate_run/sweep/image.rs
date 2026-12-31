@@ -89,6 +89,9 @@ impl Projection {
         applied: &BTreeSet<Digest>,
         declare: &Declare<'_>,
     ) -> Result<std::result::Result<Built, Refused>> {
+        slip_exec::progress::next("image");
+        slip_exec::progress::begin("image #", set.edits.len(), "edits");
+        slip_exec::progress::note(|| format!("{} units stay in it", applied.len()));
         let actions = offers.sweep_actions(&self.ladders);
         let mut choices = offers.sweep_choices(&actions);
         choices.retain(|site, choice| {

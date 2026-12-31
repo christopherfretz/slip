@@ -383,7 +383,7 @@ mod tests {
     fn winning_pass() -> (FoldOutput, ResultOfPass) {
         use super::super::{Counts, EditSet, Value, Winner};
         use slip_model::{migrate::MigrateRule, transform::Ownership};
-        use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
+        use slip_reduce::fold::{FoldOptions, NoFiles, Wraps, fold};
 
         // Start with an empty basis and supply the provisional partition
         // directly. Only b has a declaration write in the winning image.
@@ -401,9 +401,8 @@ mod tests {
         }
         let mut options = FoldOptions::new(
             MigrateRule::parse("legacy", "acme").unwrap(),
-            Ownership { owned: vec![b"/src".to_vec()], readonly: vec![], rebuilt: vec![] },
+            Ownership { owned: vec![b"/src".to_vec()], readonly: vec![] },
             Wraps::Wired,
-            Derived::Unwired,
         );
         let mut partition = fold(&Empty, &BTreeMap::new(), &NoFiles, &mut options).unwrap();
         let (a, b) = (Digest([1; 32]), Digest([2; 32]));

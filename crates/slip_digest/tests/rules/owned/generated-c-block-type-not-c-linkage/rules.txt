@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 (second review N-b, X14): generated gen.h writes namespace legacy and its struct Mine inside an extern "C" block. Neither has language linkage (only functions and variables do): with gen.h owned the relocation maps both, equal; read-only, the difference.

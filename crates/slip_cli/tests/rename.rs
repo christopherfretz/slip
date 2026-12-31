@@ -466,16 +466,15 @@ fn wp288_residue_keeps_its_exit_with_a_candidate_patch() {
     }
 }
 
-// §8.4, WP-118 (design row 39; second review N-a, X12): a rebuilt file is
-// not scanned for residue: it is not owned, and its spelling is the
-// build's to change. `src/gen/unused.cpp` spells `f` as `unused.cpp`
-// does in the test above; declared rebuilt, it is no residue.
+// §8.4: a read-only file is not scanned for residue. `src/gen/unused.cpp`
+// spells `f` as `unused.cpp` does in the test above; read-only, it is no
+// residue.
 #[test]
-fn s8_4_rebuilt_files_are_not_scanned() {
-    let t = Tree::three_files("residue-rebuilt");
+fn s8_4_read_only_files_are_not_scanned() {
+    let t = Tree::three_files("residue-read-only");
     t.write("src/gen/unused.cpp", "int f(int);\nint z = f(1);\n");
     let plan = t.plan("store");
-    let out = rename(&t, &plan, &["--rebuilt", "src/gen"]);
+    let out = rename(&t, &plan, &["--readonly", "src/gen"]);
     let unused = t.path("src/gen/unused.cpp").display().to_string();
     assert!(!out.stdout.contains(&unused), "{out:?}");
     assert_eq!(
@@ -3665,6 +3664,8 @@ fn wp294_uninstantiated_token_beside_a_by_outcome_rename() {
     assert_token_summaries(&t, &out, &[[0, 1, 0, 0, 1]]);
 }
 
+#[path = "rename/wp1009.rs"]
+mod wp1009;
 #[path = "rename/wp540.rs"]
 mod wp540;
 

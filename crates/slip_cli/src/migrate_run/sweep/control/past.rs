@@ -122,6 +122,12 @@ impl LookPast {
     }
 }
 
+/// The step that makes the list is about its items.
+fn count_items(list: &Value) {
+    let items = list.get("items").and_then(Value::as_array);
+    slip_exec::progress::count(items.map_or(0, <[Value]>::len));
+}
+
 impl Projection {
     /// Write the list of a run that ends with it.
     pub(super) fn list_alone(
@@ -129,6 +135,7 @@ impl Projection {
         (list, _, steps): conflicts::Listed,
         basis: &Basis<'_>,
     ) -> Result<()> {
+        count_items(&list);
         let Some(dir) = &basis.args.rounds_dir else { return Ok(()) };
         self.trace.past.add(list, steps);
         self.trace.past.write(dir, basis)
@@ -145,6 +152,7 @@ impl Projection {
         driver: &Driver,
         judges: u64,
     ) -> Result<bool> {
+        count_items(&list);
         let Some(dir) = &basis.args.rounds_dir else { return Ok(false) };
         self.trace.past.add(list, steps);
         let past = &self.trace.past;

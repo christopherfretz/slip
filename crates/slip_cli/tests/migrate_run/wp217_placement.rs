@@ -5,9 +5,13 @@ use std::path::Path;
 use slip_model::Shard;
 
 use super::{
-    Access, BasisRoot, Digest, Phase, Store, Value, fs, get_field, get_str, json, oracle, os,
-    run_slip_env, test_root,
+    Access, BasisRoot, Digest, ORDINARY, Phase, Store, Value, fs, get_field, get_str, json,
+    one_pass, oracle, os, run_slip_env, test_root,
 };
+
+/// The one pass with the images judged by the commands' compiler: the outcome digest
+/// decides nothing while a unit stays in an unnamed namespace.
+const COMPILED: [&str; 1] = ["--judged-control"];
 
 fn write_macro_headers(src: &Path) {
     // The same literal include is live in one entry and skipped in another.
@@ -94,9 +98,14 @@ fn placement_a5_requires_neutrality_in_every_command() {
         if only {
             args.extend(os(&["--only", "edit.cpp"]));
         }
+        args.extend(one_pass(&COMPILED));
         let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
-        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+        // A run of some of the units is no whole verification: it publishes nothing.
+        assert_eq!(status, i32::from(only), "{label}: {stdout}\n{stderr}");
         let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+        if only {
+            assert_eq!(get_str(&report, "stop_reason"), Some("incomplete_verification"));
+        }
         let assumptions = get_field(&report, "assumptions").unwrap();
         let a5 = get_field(assumptions, "a5").unwrap();
         assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(closed && requested && !only)));
@@ -109,11 +118,7 @@ fn placement_a5_requires_neutrality_in_every_command() {
             assert!(stdout.contains("macro=UINT64_MAX@"), "{stdout}");
         }
         if matches!(label, "foreign-definition" | "active-include") {
-            let Some(Value::Array(refused)) = get_field(a5, "refused") else {
-                panic!("{a5:?}");
-            };
-            assert!(refused.iter().any(|row| get_str(row, "name") == Some("UINT64_MAX")
-                && get_str(row, "reason").unwrap().starts_with("non-neutral:")));
+            assert_refused_as_non_neutral(a5);
         }
         assert_skipped_include_waivers(assumptions, label, expected);
         // `edit.cpp` is the only command that reads its cuts, so Kiln's
@@ -129,6 +134,14 @@ fn placement_a5_requires_neutrality_in_every_command() {
             "{label}: {patch}"
         );
     }
+}
+
+fn assert_refused_as_non_neutral(a5: &Value) {
+    let Some(Value::Array(refused)) = get_field(a5, "refused") else {
+        panic!("{a5:?}");
+    };
+    assert!(refused.iter().any(|row| get_str(row, "name") == Some("UINT64_MAX")
+        && get_str(row, "reason").unwrap().starts_with("non-neutral:")));
 }
 
 fn assert_skipped_include_waivers(assumptions: &Value, label: &str, expected: bool) {
@@ -238,6 +251,9 @@ fn assert_a6_arm_closure(
     if opt_in {
         args.push("--placement-assumptions".into());
     }
+    // The wrap whose member facts are rechecked closes in a second round only.
+    let pass = if conditional.is_empty() { COMPILED[0] } else { ORDINARY };
+    args.extend(one_pass(&[pass]));
     let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(status, 0, "{stdout}\n{stderr}");
     let report = json::parse(&fs::read(summary).unwrap()).unwrap();
@@ -418,10 +434,11 @@ fn check_rediscovered_arm(active: bool) {
     ] {
         args.extend([name.into(), path.as_os_str().to_owned()]);
     }
+    args.extend(one_pass(&COMPILED));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let report = json::parse(&fs::read(summary).unwrap()).unwrap();
-    assert_eq!(get_str(&report, "plan_state"), Some("complete"));
+    assert_eq!(get_str(&report, "plan_state"), Some("declared_partial"));
     assert_rediscovery_receipts(&report, active);
     // `other.cpp` vetoes the A6 arm, but it never reads `edit.cpp`: on A8
     // only `edit.cpp` carries the obligation for its cuts, so they move
@@ -562,10 +579,11 @@ fn placement_a5_reaches_all_requal_session_constructors() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
+        args.extend(one_pass(&COMPILED));
         let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
         let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
-        assert_eq!(get_str(&report, "plan_state"), Some("complete"), "{label}: {report:?}");
+        assert_eq!(get_str(&report, "plan_state"), Some("declared_partial"), "{label}: {report:?}");
         let a5 = get_field(get_field(&report, "assumptions").unwrap(), "a5").unwrap();
         let allowed = get_field(a5, "allowed").unwrap().as_array().unwrap();
         assert!(
@@ -656,6 +674,7 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     ] {
         args.extend([name.into(), path.as_os_str().to_owned()]);
     }
+    args.extend(one_pass(&COMPILED));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
@@ -686,6 +705,17 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     let patch = fs::read_to_string(&patch).unwrap();
     assert!(patch.contains("acme::move() + legacy::stay()"), "{patch}");
     assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
+}
+
+/// `round` names an opening in `file` that is not cut because its stays cannot be
+/// honoured there.
+fn refused_opening(round: &Value, file: &str) -> bool {
+    let sites = get_field(round, "site_ladders").and_then(|ladders| get_field(ladders, "sites"));
+    sites.and_then(Value::as_array).unwrap().iter().any(|site| {
+        get_str(site, "path").unwrap().ends_with(file)
+            && get_field(site, "classes").unwrap().as_array().unwrap()
+                == [Value::Str("stay_not_honoured".to_owned())]
+    })
 }
 
 /// WP-481: placement assumptions are never dropped silently.
@@ -827,6 +857,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         if let Some(sub) = only {
             args.extend(os(&["--only", sub]));
         }
+        args.extend(one_pass(&COMPILED));
         let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(code, expect_code, "{label}: {stdout}\n{stderr}");
         let doc = json::parse(&fs::read(&summary).unwrap()).unwrap();
@@ -883,9 +914,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     }
     let rounds_b = get_field(&doc_b, "rounds").unwrap().as_array().unwrap();
     assert!(
-        rounds_b.iter().any(|r| get_field(r, "sites_by_reason")
-            .and_then(Value::as_object)
-            .is_some_and(|m| !m.is_empty())),
+        rounds_b.iter().any(|r| refused_opening(r, "/ns_macro.h")),
         "refused site must be reported with its real cause: {rounds_b:?}"
     );
 
@@ -908,9 +937,10 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     assert_eq!(get_str(&disabled_c[0], "kind"), Some("round0_failed"));
     assert!(get_str(&disabled_c[0], "path").unwrap().ends_with("broken.cpp"));
 
-    // (d) `--only` leaving an observer unselected: disabled, named as unselected.
+    // (d) `--only` leaving an observer unselected: disabled, named as unselected, and
+    // nothing is published (no whole verification).
     let (out_d, err_d, doc_d, _, _) =
-        run_case("d-only", true, Some("first.cpp"), 0, base_entries());
+        run_case("d-only", true, Some("first.cpp"), 1, base_entries());
     assert!(out_d.contains("assumptions=off(0 excluded, 1 unselected, 0 failed)"), "{out_d}");
     assert!(
         err_d.contains("placement assumptions requested but disabled")
@@ -1028,6 +1058,7 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
+        args.extend(one_pass(&COMPILED));
         let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(code, 0, "{label}: {stdout}\n{stderr}");
         let patch = fs::read_to_string(&patch_path).unwrap();
@@ -1118,6 +1149,7 @@ fn wp482_discovery_and_publication_keep_both_friends() {
                 "acme".into(),
                 "--placement-assumptions".into(),
                 "--closed-world".into(),
+                COMPILED[0].into(),
                 "--owned".into(),
                 src.into_os_string(),
                 "--db".into(),
@@ -1305,6 +1337,8 @@ fn wp482_check_main_golden(
         "--patch",
         patch_path.to_str().unwrap(),
     ]);
+    // The summary goldens are of the runs of several rounds.
+    cmd.args(one_pass(&[ORDINARY]));
     let output = cmd.output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{name} failed:\n{stderr}");

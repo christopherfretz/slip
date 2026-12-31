@@ -275,11 +275,18 @@ pub struct OptLevelException {
 /// Every exception to opt-level 0 (`spec/harness.md` §2 "Build settings"). A
 /// new row needs its measured cost there, and a test refuses a row that names
 /// no crate of this workspace.
-pub const OPT_LEVEL_EXCEPTIONS: &[OptLevelException] = &[OptLevelException {
-    krate: "slip_model",
-    opt_level: "3",
-    reason: "every `slip migrate run` hashes its own executable with it",
-}];
+pub const OPT_LEVEL_EXCEPTIONS: &[OptLevelException] = &[
+    OptLevelException {
+        krate: "slip_model",
+        opt_level: "3",
+        reason: "every `slip migrate run` hashes its own executable with it",
+    },
+    OptLevelException {
+        krate: "slip_digest",
+        opt_level: "1",
+        reason: "the tests of `slip migrate run` spend most of their CPU time in it",
+    },
+];
 
 impl ParsedBuild {
     /// Requires debug assertions and overflow checks on every compiler

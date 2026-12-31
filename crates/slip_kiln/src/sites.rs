@@ -48,9 +48,6 @@ pub enum Reason {
     Directive,
     /// The file is read-only.
     NotOwned,
-    /// The file is rebuilt: the build writes its bytes (WP-118,
-    /// `spec/edits.md` §2.1).
-    Rebuilt,
     /// Kiln's text of the file is not its bytes (invalid UTF-8 replaced).
     FileRecoded,
     /// The bytes of the range are not the name's spelling.
@@ -67,7 +64,6 @@ impl Reason {
             Reason::NotAFile => WireReason::NotAFile,
             Reason::Directive => WireReason::Directive,
             Reason::NotOwned => WireReason::NotOwned,
-            Reason::Rebuilt => WireReason::Rebuilt,
             Reason::FileRecoded => WireReason::FileRecoded,
             Reason::NotPlain => WireReason::NotPlain,
         }
@@ -194,12 +190,7 @@ impl<'u, 'r> Sites<'u, 'r> {
             return refused(Reason::NotAFile, tiers::X, invocation);
         }
         if !self.is_owned(r.file) {
-            // WP-118 R7.1: a rebuilt file's bytes are the build's.
-            let reason = match self.class(r.file) {
-                FileClass::Rebuilt => Reason::Rebuilt,
-                FileClass::Owned | FileClass::ReadOnly => Reason::NotOwned,
-            };
-            return refused(reason, tier, range);
+            return refused(Reason::NotOwned, tier, range);
         }
         if !self.is_clean(r.file) {
             return refused(Reason::FileRecoded, tier, invocation);

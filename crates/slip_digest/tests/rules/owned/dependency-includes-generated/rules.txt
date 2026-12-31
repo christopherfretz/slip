@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 A4: read-only dep.h includes generated gen.h, written again under the new name. G is a dependency entity, no rule matches it, and the new name differs.

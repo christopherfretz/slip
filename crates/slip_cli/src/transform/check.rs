@@ -291,7 +291,6 @@ fn add_jobbed(
     {
         report.record_first_error_point(position, shard, &diagnostics);
     }
-    report.directory_at(position, &o.command.directory);
     Ok(())
 }
 
@@ -334,6 +333,7 @@ fn verify(
         files: None,
         base_image: None,
     };
+    slip_exec::progress::begin("judgment", chosen.len(), "readers");
     let run = pool::run_with(
         store,
         &input.plan_id,
@@ -396,7 +396,10 @@ fn fold_verify_observers(
     let last = verify_cmd::last_shards(run);
     let sidecars = diagnostics.map(|dir| verify_cmd::Sidecars::new(dir, input.plan_id, run));
     let mut ownership_fold = OwnershipFolder::new(store);
+    slip_exec::progress::begin("judgment, read", input.selected.len(), "readers");
+    let read = slip_exec::progress::counter();
     for (k, &i) in input.selected.iter().enumerate() {
+        read.add();
         if !pass.ok[k] {
             // Unparsed: counted by the result, no state in the report.
             continue;

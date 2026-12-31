@@ -1,0 +1,4 @@
+# S7: existing acme::y in read-only gen.h is a dependency entity, counted for
+# nothing.
+use 1 via 1 direct 0
+use 2 via 1 direct 0

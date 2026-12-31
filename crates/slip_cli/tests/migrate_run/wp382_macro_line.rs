@@ -71,6 +71,7 @@ fn migrate(name: &str, header: &str, source: &str) -> (case_scratch::Scratch, Va
         args.push(flag.into());
         args.push(path.into());
     }
+    args.extend(one_pass(&[ORDINARY]));
     let mut cmd = proc::program(slip_bin());
     cmd.args(&args).env("SLIP_HARNESS", "1");
     let out = cmd.output().unwrap();

@@ -4,6 +4,7 @@
 //! No line accepts a reader whose compiled code no judge found equal in the run.
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
 use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value};
+use super::one_pass::{ONE_PASS, by_compiler};
 use super::skipped_includes::copy_tree;
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
@@ -33,9 +34,14 @@ impl Program<'_> {
         let rounds = self.root.join("rounds");
         let [from, to] = self.names;
         let mut options = vec!["--from", from, "--to", to];
-        // `--site-ladders` is the other engine.
-        options.extend((!self.options.contains(&LADDERS)).then_some(ENGINE));
-        options.extend((!self.open_world).then_some("--closed-world"));
+        let has = |option| self.options.contains(&option);
+        if self.open_world || [LADDERS, "--records-only", "--outcome-digest"].into_iter().any(has) {
+            // `--site-ladders` is the other engine.
+            options.extend((!has(LADDERS)).then_some(ENGINE));
+            options.extend((!self.open_world).then_some("--closed-world"));
+        } else {
+            options.extend(ONE_PASS);
+        }
         options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
         options.extend(&self.options);
         let files: Vec<_> = self.files.iter().map(|(path, text)| (*path, &**text)).collect();
@@ -156,9 +162,11 @@ fn differing<'a>(root: &'a Path, standard: &'a str) -> Program<'a> {
     }
 }
 
-/// The lines that accept every item.
+/// The lines that accept every item. None can name the item of the digest, which has no
+/// evidence.
 fn all(word: &str, items: &[Value]) -> String {
-    items.iter().map(|item| line(word, item, "equal code, reviewed")).collect()
+    let named = items.iter().filter(|item| text(item, "kind") != "digest_different");
+    named.map(|item| line(word, item, "equal code, reviewed")).collect()
 }
 
 fn states(items: &[Value]) -> Vec<&str> {
@@ -173,7 +181,6 @@ fn counts(summary: &Value) -> [u64; 2] {
 }
 
 const NOT_COMPARED: &str = "not compared: no judge of compiled code ran on it and found it equal";
-const DIFFERS: &str = "not waivable: a row of the item differs, or is not shown to be equal";
 const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
                              entity; this tool has none yet; nothing is published";
 
@@ -234,7 +241,7 @@ fn wp952_a_line_without_a_refusal_is_stale() {
     let mut program = equal(&root, "c++17", "other");
     program.options.clear();
     let (out, _) = program.published("");
-    assert!(out.starts_with("moved 2/2, declared stays 0, waived 0\n"), "{out}");
+    assert!(out.starts_with("moved 2/2, declared stays 0, waived 0; "), "{out}");
     let line = "waive 0123456789abcdef 01234567 \"left over\"\n";
     program.fails(line, "stale: the judge accepts every reader");
 }
@@ -247,8 +254,10 @@ fn wp952_a_row_that_differs_is_accepted_by_no_line() {
         let root = test_root(&format!("wp952-differs-{standard}"));
         let program = differing(&root, standard);
         let items = program.refused("");
-        assert_eq!(items.len(), 1, "{items:?}");
-        program.fails(&all("waive", &items), DIFFERS);
+        let kinds: Vec<_> = items.iter().map(|i| text(i, "kind")).collect();
+        assert_eq!(kinds, ["DerivedChanged", "digest_different"], "{items:?}");
+        assert!(get_str(&items[1], "evidence").is_none(), "{items:?}");
+        program.fails(&all("waive", &items), NOT_COMPARED);
         let sources = || ["m.cpp", "asks.h"].map(|f| fs::read(root.join("src").join(f)).unwrap());
         let before = sources();
         program.fails(&all("accept-change", &items), NOT_AVAILABLE);
@@ -265,6 +274,8 @@ fn wp952_a_row_that_differs_is_accepted_by_no_line() {
 /// nothing.
 #[test]
 fn wp952_equal_records_without_a_compared_outcome_are_no_waiver() {
+    // digest accepts: see WP-1020.
+    let _judge = by_compiler();
     for standard in STANDARDS {
         for compiler in gccs("a call that GCC resolves in another way").into_iter().map(Rc::new) {
             for compared in [false, true] {
@@ -289,6 +300,8 @@ fn wp952_equal_records_without_a_compared_outcome_are_no_waiver() {
 /// in the place of the rows that a line was written for makes the line stale.
 #[test]
 fn wp952_what_the_comparison_finds_different_is_not_waivable() {
+    // digest accepts: see WP-1020.
+    let _judge = by_compiler();
     for standard in STANDARDS {
         for compiler in gccs("a call that GCC resolves in another way").into_iter().map(Rc::new) {
             let root = test_root(&format!("wp952-compiled-{standard}-{}", compiler.name));
@@ -405,6 +418,8 @@ fn wp952_a_comparison_that_cannot_compare_is_not_published() {
 /// takes it: alone, and beside a row that differs.
 #[test]
 fn wp952_an_image_that_does_not_compile_is_not_waived() {
+    // digest accepts: see WP-1020.
+    let _judge = by_compiler();
     let dep = "#pragma once\n\
         struct X { explicit constexpr X() {} };\n\
         struct Y { };\n\

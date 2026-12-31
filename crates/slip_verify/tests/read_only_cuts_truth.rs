@@ -28,11 +28,7 @@ use slip_verify::run::Report;
 
 fn run() -> Run {
     let mut run = Run::new(vec![rule(KeyKind::Namespace, "n", "m")], None);
-    let files = Ownership {
-        owned: vec![b"/s".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![b"/b/a".to_vec(), b"/b/c".to_vec()],
-    };
+    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![] };
     run.declared = run.declared.clone().with_files(Some(files));
     run
 }
@@ -40,7 +36,6 @@ fn run() -> Run {
 fn add(r: &mut Report, position: u64, s: &Shard) {
     let main = format!("/m/{:02x}.cc", s.observer.0[0]);
     r.add_at(position, &s.observer, main.as_bytes(), Some(&common::with_named(s)), common::MAP_OK);
-    r.directory_at(position, b"/b");
 }
 
 fn lines(r: &Report, prefix: &str) -> Vec<String> {

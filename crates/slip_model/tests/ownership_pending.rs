@@ -31,7 +31,6 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         existing_use: None,
         ownership: None,
         token_use: None,

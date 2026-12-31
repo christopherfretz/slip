@@ -1,0 +1,12 @@
+# WP-180 Decision 4: generated gen.inc is read-only, so its skipped
+# #include "own.h" makes own.h read-only, and fixed M agrees with the walk.
+added acme
+added acme::KeptOwned
+added acme::KeptOwned::v
+added use(acme::KeptOwned *)
+removed legacy
+removed legacy::KeptOwned
+removed legacy::KeptOwned::v
+removed use(legacy::KeptOwned *)
+use 1 via 0 direct 0
+fixed M acme::KeptOwned

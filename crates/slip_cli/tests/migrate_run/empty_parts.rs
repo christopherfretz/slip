@@ -335,14 +335,14 @@ const OTHER: &str =
 
 /// A run over `h.h` and `other.h`, where `dep` declares `Date` and `policy` may keep it.
 /// `uses` is a value that `main` adds to 5.
-fn beside_other(tag: &str, dep: &str, body: &str, policy: &str, uses: &str) -> reach_holds::Ran {
+fn beside_other(tag: &str, dep: &str, body: &str, policy: &str, uses: &str) -> judged_runs::Ran {
     let header = format!("#pragma once\n#include \"dep/dep.h\"\n{body}");
     let main = format!(
         "#include \"h.h\"\n#include \"other.h\"\nint main() {{ legacy::Other o{{3}}; \
          return o.v + legacy::two() + {uses} == 5 ? 0 : 1; }}\n"
     );
     let files = [("dep/dep.h", dep), ("h.h", &*header), ("other.h", OTHER), ("m.cpp", &*main)];
-    reach_holds::run_between(["legacy", "acme"], tag, &files, policy, "c++20")
+    judged_runs::run_between(["legacy", "acme"], tag, &files, policy, "c++20")
 }
 
 /// An opening of an inline namespace is not cut around. One opening can have the `inline`

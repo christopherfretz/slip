@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 R6.4 (S2): generated gen.h declares nothing and says `using namespace legacy;`, written again as `using namespace acme; using namespace legacy;` (dep.h keeps a dependency member of legacy, so acme is not the whole of legacy's key). generated-using-directive-owned is the same program with gen.h owned beside read-only dep.h.

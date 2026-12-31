@@ -632,7 +632,6 @@ mod tests {
             designator: None,
             ever_dependency: false,
             ever_owned: true,
-            ever_rebuilt_opening: false,
             ever_unit: true,
             units: BTreeSet::new(),
         };
@@ -924,7 +923,6 @@ mod tests {
             designator: None,
             ever_dependency: false,
             ever_owned: true,
-            ever_rebuilt_opening: false,
             ever_unit: true,
             units: BTreeSet::new(),
         };

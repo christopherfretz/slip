@@ -8,7 +8,7 @@ use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
 use slip_model::keys::KeyKind;
-use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact, RouteKind, UnitRef};
+use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
@@ -53,31 +53,6 @@ pub struct Physical {
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
-}
-
-/// Whether the trial of WP-819 holds a function by `row` (`docs/wp/WP-857.md`,
-/// the rule): the row has routes through classes alone, or its class is `h_op`
-/// or `h_imp`. A call by name that ordinary lookup finds too has a row in some
-/// places, among them a macro body, read-only text and a use of a
-/// using-declaration. If the row has the ordinary route it holds nothing: the
-/// plan respells the call, or the judge decides about the image. Some rows
-/// leave that route out when a class finds the function too, and hold.
-fn trial_reads(row: &HoldRow) -> bool {
-    match row.class {
-        // An operator that is not on dependent operands has `h_op` or `h_imp`
-        // whatever text it is in. They are the least classes: no other use
-        // replaces it in its file.
-        // `h_imp` with an ordinary route is an operator that no token writes,
-        // such as the `!=` of a range-`for`.
-        HoldClass::HOp | HoldClass::HImp => true,
-        HoldClass::HDep
-        | HoldClass::HRo
-        | HoldClass::HEnt
-        | HoldClass::HNamed
-        | HoldClass::HReach => {
-            row.routes.iter().all(|route| matches!(route.kind, RouteKind::AdlNs { .. }))
-        }
-    }
 }
 
 /// One member extent, regardless of observer count or template expansion
@@ -323,50 +298,6 @@ impl Physical {
             &|k| self.labels.get(k).cloned().unwrap_or_default(),
             true,
         )
-    }
-
-    /// WP-819 and WP-857, for the trial `SLIP_TRIAL_REACH_HOLDS` alone. The
-    /// functions that move although a row needs them to stay, each with what
-    /// stays and finds them: the bringers, or the holder of an ordinary route.
-    /// A row is a function's potential reach or a use in the run. In one file a
-    /// use replaces the potential reach with the same route
-    /// (`LookupHoldsFact::from_rows`), so the uses are read too: those that
-    /// `trial_reads` names. What is added stays for the rows after it, up to a
-    /// fixed point. A bringer or a holder is never added, and a unit that is
-    /// tied to a function is the fold's to add: ask again after it did.
-    pub fn reach_group(
-        &self,
-        stays: &dyn Fn(&Digest) -> bool,
-    ) -> BTreeMap<Digest, BTreeSet<UnitRef>> {
-        let uses = self.lookups.values().flat_map(BTreeMap::values).flatten();
-        let rows = self.reaches.iter().map(|(_, row)| row).chain(uses);
-        let rows: Vec<_> = rows.filter(|row| trial_reads(row)).collect();
-        let mut group = BTreeMap::<Digest, BTreeSet<UnitRef>>::new();
-        loop {
-            let mut next = group.clone();
-            let holds = |key: &Digest| stays(key) || group.contains_key(key);
-            for row in rows.iter().filter(|row| !row_is_alive(row, &holds)) {
-                // The first route that lives when its function alone stays too.
-                let cured = row.routes.iter().find_map(|route| match route.found {
-                    UnitRef::Keyed(function) if !holds(&function) => {
-                        let with = |key: &Digest| *key == function || holds(key);
-                        super::route_is_alive(route, row.holder, &with).then_some((function, route))
-                    }
-                    _ => None,
-                });
-                if let Some((function, route)) = cured {
-                    let from = next.entry(function).or_default();
-                    match &route.kind {
-                        RouteKind::AdlNs { bringers } => from.extend(bringers),
-                        RouteKind::OrdNs | RouteKind::OrdUdir { .. } => from.extend(row.holder),
-                    }
-                }
-            }
-            if next == group {
-                return group;
-            }
-            group = next;
-        }
     }
 
     /// Record the same-side constraint of a primary and its dependent.
@@ -749,158 +680,6 @@ fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
     assert_eq!(table.close([friend]), BTreeSet::from([friend]));
     assert_eq!(table.close([a]), BTreeSet::from([a]));
     assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
-}
-
-/// WP-819 (`docs/wp/WP-819.md`, the rule). A function follows its bringers if
-/// all of one row stay, whichever file the row is of. No bringer follows a
-/// function, and a function that already stays is not in the group.
-#[test]
-fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
-    use slip_model::migrate::HoldRoute;
-    let [class, other, one, two, both, dependency, kept, keyless] =
-        [1, 2, 3, 4, 5, 6, 7, 8].map(|n| {
-            let key = Digest([n; 32]);
-            (key, UnitRef::Keyed(key))
-        });
-    let reach = |found: UnitRef, bringers: &[UnitRef]| HoldRow {
-        class: HoldClass::HReach,
-        site: 0,
-        holder: None,
-        routes: vec![HoldRoute { found, kind: RouteKind::AdlNs { bringers: bringers.to_vec() } }],
-    };
-    let mut rows = vec![
-        (b"b.h".to_vec(), reach(one.1, &[class.1])),
-        (b"b.h".to_vec(), reach(two.1, &[class.1])),
-        (b"b.h".to_vec(), reach(two.1, &[other.1])),
-        (b"b.h".to_vec(), reach(both.1, &[class.1, other.1])),
-        // A row that names no bringer holds nothing.
-        (b"b.h".to_vec(), reach(both.1, &[])),
-        (b"b.h".to_vec(), reach(dependency.1, &[UnitRef::Fixed])),
-        // A class without a key cannot move, so it stays like a dependency's.
-        (b"b.h".to_vec(), reach(keyless.1, &[UnitRef::Pinned])),
-        (b"b.h".to_vec(), reach(kept.1, &[other.1])),
-    ];
-    let group = |rows: &[(Vec<u8>, HoldRow)], stays: &[Digest]| {
-        let table = Physical { reaches: rows.to_vec(), ..Physical::default() };
-        table.reach_group(&|key| stays.contains(key))
-    };
-    let fixed = (dependency.0, BTreeSet::from([UnitRef::Fixed]));
-    let pinned = (keyless.0, BTreeSet::from([UnitRef::Pinned]));
-    let by = |bringers: &[UnitRef]| bringers.iter().copied().collect::<BTreeSet<_>>();
-    // `kept` stays and `other`, its bringer, does not follow it.
-    assert_eq!(group(&rows, &[kept.0]), BTreeMap::from([fixed.clone(), pinned.clone()]));
-    let of_class = BTreeMap::from([
-        (one.0, by(&[class.1])),
-        (two.0, by(&[class.1])),
-        fixed.clone(),
-        pinned.clone(),
-    ]);
-    assert_eq!(group(&rows, &[class.0, kept.0]), of_class);
-    let of_both = BTreeMap::from([
-        (one.0, by(&[class.1])),
-        (two.0, by(&[class.1, other.1])),
-        (both.0, by(&[class.1, other.1])),
-        fixed,
-        pinned,
-    ]);
-    assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
-    // The first file by name is another one now.
-    rows.reverse();
-    rows.iter_mut().take(5).for_each(|(file, _)| *file = b"0.h".to_vec());
-    assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
-    // A row whose bringer joins only in the first pass over the rows.
-    let chain =
-        [(b"b.h".to_vec(), reach(two.1, &[one.1])), (b"b.h".to_vec(), reach(one.1, &[class.1]))];
-    assert_eq!(
-        group(&chain, &[class.0]),
-        BTreeMap::from([(one.0, by(&[class.1])), (two.0, by(&[one.1]))])
-    );
-}
-
-/// WP-857 (`docs/wp/WP-857.md`, the rule). In one file a use replaces the
-/// potential reach with the same route (`spec/migrate.md` §2.2, kind 7), so the
-/// uses that only a class finds are read too, whatever their class. A function
-/// joins only if a use has no other route that lives, and only the first that
-/// would cure it. With an ordinary route a use holds only as an operator, and
-/// no other use of the same routes and holder hides that one.
-#[test]
-fn wp857_a_use_holds_its_function_like_the_potential_reach_that_it_replaces() {
-    use super::{Derived, FoldOptions, Ownership, Wraps, macro_openings::Decisions};
-    use slip_model::migrate::{HoldRoute, LookupHoldsFact, MigrateRule};
-    let keys = [1, 2, 3, 4, 5, 6].map(|n| Digest([n; 32]));
-    let [class, other, function, second, holder, directive] = keys.map(UnitRef::Keyed);
-    let adl = |found, bringers: &[UnitRef]| HoldRoute {
-        found,
-        kind: RouteKind::AdlNs { bringers: bringers.to_vec() },
-    };
-    let ordinary = |found| HoldRoute { found, kind: RouteKind::OrdNs };
-    let through =
-        |found| HoldRoute { found, kind: RouteKind::OrdUdir { directives: vec![directive] } };
-    let row = |class, holder, routes| HoldRow { class, site: 0, holder, routes };
-    let group = |rows: Vec<HoldRow>, stays: &[UnitRef]| {
-        let fact = LookupHoldsFact::from_rows(rows).unwrap();
-        let rows: Vec<_> = fact.rows.into_iter().map(|row| (b"a.h".to_vec(), row)).collect();
-        let rule = MigrateRule::parse("llvm", "mason").unwrap();
-        let own = Ownership { owned: vec![], readonly: vec![], rebuilt: vec![] };
-        let options = FoldOptions::new(rule, own, Wraps::Wired, Derived::Unwired);
-        let (blocks, readings, entities) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        let mut table = Physical::default();
-        table.record(&options, &Decisions::default(), &blocks, &readings, &entities, &rows);
-        table.reach_group(&|key| stays.contains(&UnitRef::Keyed(*key)))
-    };
-    let held = |function, from: &[UnitRef]| {
-        let UnitRef::Keyed(key) = function else { unreachable!() };
-        BTreeMap::from([(key, from.iter().copied().collect::<BTreeSet<_>>())])
-    };
-    for used in (1..=7).map(|code| HoldClass::from_code(code).unwrap()) {
-        let both = || {
-            let routes = || vec![adl(function, &[class])];
-            vec![row(HoldClass::HReach, None, routes()), row(used, None, routes())]
-        };
-        assert_eq!(group(both(), &[class]), held(function, &[class]), "{used:?}");
-        assert!(group(both(), &[]).is_empty(), "{used:?}");
-        assert!(group(both(), &[class, function]).is_empty(), "{used:?}");
-    }
-    let one = |holder, routes| vec![row(HoldClass::HOp, holder, routes)];
-    // A bringer that moves still finds it.
-    let two = || one(None, vec![adl(function, &[class, other])]);
-    assert!(group(two(), &[class]).is_empty());
-    assert_eq!(group(two(), &[class, other]), held(function, &[class, other]));
-    // A use of what stays, by a class or by ordinary lookup: both must be lost.
-    let routes = || one(Some(holder), vec![adl(function, &[class]), ordinary(function)]);
-    assert!(group(routes(), &[class]).is_empty());
-    assert!(group(routes(), &[holder]).is_empty());
-    assert_eq!(group(routes(), &[class, holder]), held(function, &[class]));
-    let plain = || one(Some(holder), vec![ordinary(function)]);
-    assert!(group(plain(), &[class]).is_empty());
-    assert_eq!(group(plain(), &[holder]), held(function, &[holder]));
-    // Through a directive the function is found only beside it.
-    let udir = || one(Some(holder), vec![through(function)]);
-    assert!(group(udir(), &[holder]).is_empty());
-    assert_eq!(group(udir(), &[holder, directive]), held(function, &[holder]));
-    // One of two functions cures the use, so one stays.
-    let either = || one(None, vec![adl(function, &[class]), adl(second, &[class])]);
-    assert_eq!(group(either(), &[class]), held(function, &[class]));
-    // A function that stays holds neither its bringer nor the holder.
-    assert!(group(plain(), &[function]).is_empty());
-    assert!(group(two(), &[function]).is_empty());
-    // The ordinary routes of a use, by its class.
-    for used in (1..=6).map(|code| HoldClass::from_code(code).unwrap()) {
-        let operator = matches!(used, HoldClass::HOp | HoldClass::HImp);
-        for routes in [
-            vec![ordinary(function)],
-            vec![through(function)],
-            vec![adl(function, &[class]), ordinary(function)],
-        ] {
-            let stays = [class, holder, directive];
-            let by = if routes.len() == 2 { class } else { holder };
-            let of = |class| row(class, Some(holder), routes.clone());
-            let expected = if operator { held(function, &[by]) } else { BTreeMap::new() };
-            assert_eq!(group(vec![of(used)], &stays), expected, "{used:?} {routes:?}");
-            let beside = group(vec![of(used), of(HoldClass::HOp)], &stays);
-            assert_eq!(beside, held(function, &[by]), "{used:?} {routes:?}");
-        }
-    }
 }
 
 #[test]
