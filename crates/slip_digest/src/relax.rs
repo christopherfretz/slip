@@ -10,7 +10,8 @@
 //! causes remain byte-identical to a walk without `Relax`. The operator list of
 //! a dependent range-for is a candidate too, with the byte `4` (WP-876). Where
 //! the set of a call's callee is a site, what the strict stream says of the
-//! callee's form, bare or with a path, is left out too (WP-973).
+//! callee's form, bare or with a path, is left out too (WP-973). Of a callee that is
+//! a plain name nothing but the name and the site stays (WP-1038).
 //!
 //! In production (WP-187), [`Relax::production`] installs no site predicate
 //! (every candidate gets byte `0`, so no `RelaxedUnit` is ever produced and no

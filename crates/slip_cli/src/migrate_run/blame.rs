@@ -193,6 +193,15 @@ impl Survey {
         Ok(())
     }
 
+    /// The callee of the innermost dependent call whose arguments hold a place of the source.
+    pub fn call_around(&self, path: &[u8], offset: u64) -> Option<&Site> {
+        let around = self.calls.iter().filter(|&(site, &end)| {
+            let (file, _, hi, _) = coordinates(site);
+            file == path && (hi..end).contains(&offset)
+        });
+        around.map(|(site, _)| site).max_by_key(|site| coordinates(site).1)
+    }
+
     /// Take the plan's aliases at the movers' view, and drop those of the plan
     /// before it.
     pub fn turn_aliases(&mut self, plan: &slip_reduce::fold::FoldOutput) -> Result<()> {
@@ -647,17 +656,12 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
-    /// WP-1038: the callee of the innermost dependent call whose arguments hold `at`, a place of
-    /// the image, if it has a path and can go back to its name. The path may have taken away the
-    /// function that an instantiation needs. The front end says so at the argument that the
-    /// function of the path cannot take, not at the name.
+    /// WP-1038: the callee of the call around `at`, a place of the image, if it has a path and can
+    /// go back to its name. The path may have taken away the function that an instantiation
+    /// needs. The front end says so at the argument that the function of the path cannot take, not
+    /// at the name.
     fn callee_around(&self, at: Address<'_>) -> Option<&'a Site> {
-        let offset = before(self.image, at.path, at.lo);
-        let around = self.survey.calls.iter().filter(|&(site, &end)| {
-            let (path, _, hi, _) = coordinates(site);
-            path == at.path && (hi..end).contains(&offset)
-        });
-        let (callee, _) = around.max_by_key(|(site, _)| coordinates(site).1)?;
+        let callee = self.survey.call_around(at.path, before(self.image, at.path, at.lo))?;
         self.callees.values().find_map(|callees| callees.get(callee).copied())
     }
 

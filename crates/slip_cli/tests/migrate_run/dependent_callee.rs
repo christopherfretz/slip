@@ -135,24 +135,19 @@ impl Ended<'_> {
         assert_eq!(tried, ["::legacy::conv", "conv"], "{}", self.ran.at);
     }
 
-    /// Each item is an error of the last image in the line of the call. One at least is put on
-    /// the callee and has both forms, each with what refused it, and none has another form.
+    /// Each item is an error of the last image in the line of the call, at the name or at the
+    /// argument. It has both forms, each with what refused it.
     #[track_caller]
     fn lists_swab(&self, value_before: i32) {
         let list = self.refused(value_before);
-        let mut at_callee = 0;
+        assert!(!items(&list).is_empty(), "{}: {list:?}", self.ran.at);
         for item in items(&list) {
             assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{}: {item:?}", self.ran.at);
             let tried = rows(item, "tried");
-            if tried.is_empty() {
-                continue;
-            }
-            at_callee += 1;
             assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
             let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
             assert_eq!(tried, ["::legacy::swab", "swab"], "{}", self.ran.at);
         }
-        assert!(at_callee > 0, "{}: {list:?}", self.ran.at);
     }
 
     /// The bare name is published, but before C++20 GCC takes no image with it: a bare name that

@@ -2811,6 +2811,15 @@ no `RelaxedUnit` is emitted.
     `H("slip.relaxed.call.v1", bytes of each part)`. The set is the site's `payload` as for any
     other. So nothing that is left out is lost: step 2r compares both (`verify.md` §4). In a
     unit with such a site `frame` is `H("slip.relaxed.call.v1", frame ‖ each form)`.
+  - **A plain name (WP-1038)** has no template arguments. With a path, a function that is the only
+    one of its name is no set for the front end: the callee is a `DeclRefExpr` to it. So of a plain
+    callee `stream'` has the name and the site's byte alone, in one form for each node, with the
+    byte 2 before the name and behind the site, and all else is in the site's form. The set of a
+    `DeclRefExpr` with a path to a namespace, whose function is no template, no member and no
+    specialization, is that function; its element has the class of an unrelated declaration. The
+    selections of the instantiations are not in `sel` but in the form, as `picks`: `rows`,
+    `H("slip.relaxed.call.v1", selection rows)`, and `sole`, whether the set is one such function
+    and each row selects it. A `DeclRefExpr` has no rows and is `sole`.
   - Any other form is no site: a name in parentheses, whose lookup is closed without a path, a
     member of a class, a member call, an operator. `Fact::Found` has no form.
 - **S6 exclusions (KG3).** No set site is admitted inside a lambda's
