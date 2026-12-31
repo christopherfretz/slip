@@ -486,7 +486,7 @@ impl<'a> Index<'a> {
                 this.names.insert(site);
             }
             if ladder.goes_to_name() {
-                for &unit in &ladder.subjects {
+                for &unit in &*ladder.subjects {
                     this.callees.entry(unit).or_default().insert(site);
                 }
             }
@@ -1140,7 +1140,7 @@ impl Round {
                 && let Some(tags) = self.tags.remove(&(id, ordinal))
             {
                 for (writer, at) in tags {
-                    if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
+                    if writer == key && *ladders.sites[&at].subjects == BTreeSet::from([key]) {
                         self.unit_tags.entry(key).or_default().insert(at);
                     }
                 }
@@ -2384,9 +2384,9 @@ mod tests {
                 tags.insert((writer, range(4)));
             }
             let subjects = &mut ladders.sites.get_mut(&range(2)).unwrap().subjects;
-            *subjects = BTreeSet::from([KEY]);
+            *subjects = BTreeSet::from([KEY]).into();
             if shared {
-                subjects.insert(READER);
+                std::sync::Arc::make_mut(subjects).insert(READER);
             }
             round.tags.insert((reader, ordinal), tags);
             round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
@@ -2419,7 +2419,7 @@ mod tests {
         report.enable_ladder_findings();
         let mut rejected = publication::Verdict::default();
         rejected.rejected.insert(READER, publication::Rejection::default());
-        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]);
+        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]).into();
 
         // Diagnostic 0 does not target a unit; diagnostic 1 names KEY's unit.
         // A tag hit recorded on diagnostic 0 must not be credited to diagnostic 1.

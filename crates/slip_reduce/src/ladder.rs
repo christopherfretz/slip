@@ -3,6 +3,7 @@
 //! Coordinates and copies use paths in one checked base, never map indices.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use slip_model::Digest;
 use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange};
@@ -338,6 +339,7 @@ impl Proposals {
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
             }
+            let (rungs, subjects) = (Arc::new(rungs), Arc::new(subjects));
             let mut ladder =
                 Ladder { rungs, proposed, chosen_late: 0, subjects, reasons, unit, current: 0 };
             if unit.is_some() {
@@ -403,13 +405,14 @@ pub struct Base {
 /// except for a forced return to the original bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ladder {
-    /// The proposed rungs with the base among them, then the late ones.
-    rungs: Vec<(u32, Rung)>,
+    /// The proposed rungs with the base among them, then the late ones. Copies of a
+    /// ladder share them (WP-1050).
+    rungs: Arc<Vec<(u32, Rung)>>,
     /// How many are proposed. The late rungs begin here.
     proposed: usize,
     /// How many of the last ones came by [`Ladders::choose_late`].
     chosen_late: usize,
-    pub subjects: BTreeSet<Digest>,
+    pub subjects: Arc<BTreeSet<Digest>>,
     pub reasons: BTreeSet<Reason>,
     pub unit: Option<Digest>,
     current: usize,
@@ -609,7 +612,7 @@ impl Ladders {
         }
         let rank = ladder.rungs.iter().map(|(rank, _)| *rank).max().unwrap_or_default();
         ladder.current = ladder.rungs.len();
-        ladder.rungs.push((rank, rung.clone()));
+        Arc::make_mut(&mut ladder.rungs).push((rank, rung.clone()));
         ladder.chosen_late += 1;
         true
     }

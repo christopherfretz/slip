@@ -225,6 +225,11 @@ impl Image {
         self.overlay.as_ref().map(|o| (o.id, &*o.overlay))
     }
 
+    /// The same, for one who holds the overlay together with the image.
+    pub(crate) fn shared_overlay(&self) -> Option<(Digest, Arc<Overlay>)> {
+        self.overlay.as_ref().map(|o| (o.id, Arc::clone(&o.overlay)))
+    }
+
     /// A test's hook (`docs/wp/WP-074.md` "Tests"): the loading loop of an
     /// overlay image stops after `parses` parses, whatever it would load
     /// next, so that the last parse can read an overlay file from disk
@@ -675,7 +680,7 @@ impl Image {
 }
 
 /// [`Image::from_post`] of `PostImage::Overlay(id)`.
-fn read_overlay(store: &Store, id: &Digest) -> Result<Image, String> {
+pub(crate) fn read_overlay(store: &Store, id: &Digest) -> Result<Image, String> {
     let path = store.object_path(Object::Overlay, id);
     let bytes = store
         .read_object(Object::Overlay, id)

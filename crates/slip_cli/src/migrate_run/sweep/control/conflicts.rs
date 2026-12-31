@@ -1298,7 +1298,7 @@ impl Judged<'_> {
         row.subjects = sites
             .iter()
             .filter_map(|at| ladders.get(at))
-            .flat_map(|l| &l.subjects)
+            .flat_map(|l| &*l.subjects)
             .copied()
             .collect();
         let mut place = match is.and_then(|is| is.place.as_ref()) {
@@ -1661,7 +1661,7 @@ impl Judged<'_> {
                     .ladders
                     .sites
                     .get(site)
-                    .map_or_else(BTreeSet::new, |l| l.subjects.clone());
+                    .map_or_else(BTreeSet::new, |l| (*l.subjects).clone());
                 out.push(row);
             }
         }

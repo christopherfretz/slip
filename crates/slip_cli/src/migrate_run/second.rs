@@ -837,12 +837,12 @@ fn found_differs(counters: std::result::Result<Vec<Counter>, String>) -> Option<
 fn found_in(
     store: &Store,
     (plan, round): (&Digest, u64),
-    readers: &[Reader<'_>],
+    readers: &[Opened<'_>],
     id: Digest,
 ) -> Option<String> {
     let reader = readers.iter().find(|r| r.observer.id == id);
     let reader = reader.ok_or_else(|| format!("{id} is no reader of the image"));
-    let of = |r: &Reader<'_>| shard(store, (plan, Phase::Verify, round), r.observer);
+    let of = |r: &Opened<'_>| shard(store, (plan, Phase::Verify, round), r.observer);
     found_differs(reader.and_then(of).map(|(shard, _)| shard.counters))
 }
 
@@ -931,19 +931,13 @@ impl Second {
             return Ok(());
         }
         let stored = |e| commands::store_failure(basis.store.root(), &e);
-        let mut changed = BTreeMap::new();
-        for file in overlay.files.iter().filter(|f| f.pre != f.post) {
-            let bytes = basis.store.read_blob(&file.post.content).map_err(stored)?;
-            let bytes = bytes.ok_or_else(|| {
-                Failure::Input(format!("the image of {} is missing", path(&file.path).display()))
-            })?;
-            changed.insert(path(&file.path), bytes);
-        }
-        let readers = basis.selected.iter().map(|observer| Reader {
-            observer,
-            inputs: inputs.get(&observer.id).map(|files| files.iter().map(|f| path(f)).collect()),
-        });
-        let (readers, against): (Vec<Reader<'_>>, Vec<_>) =
+        let edited = || overlay.files.iter().filter(|f| f.pre != f.post);
+        let changed: BTreeSet<PathBuf> = edited().map(|f| path(&f.path)).collect();
+        let readers = basis
+            .selected
+            .iter()
+            .map(|observer| Opened { observer, inputs: inputs.get(&observer.id) });
+        let (readers, against): (Vec<Opened<'_>>, Vec<_>) =
             readers.partition(|r| !refused.contains(&r.observer.id));
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
@@ -959,8 +953,17 @@ impl Second {
             .chain(against.iter().filter(|r| {
                 over.get(&r.observer.id).is_some_and(|over| over.asks_compiler(self.digests))
             }))
-            .map(|r| Reader { observer: r.observer, inputs: r.inputs.clone() })
+            .map(Opened::for_compiler)
             .collect();
+        // Only a compiler reads the texts of the image (WP-1050).
+        let mut image = BTreeMap::new();
+        for file in edited().filter(|_| !to_compile.is_empty()) {
+            let bytes = basis.store.read_blob(&file.post.content).map_err(stored)?;
+            let bytes = bytes.ok_or_else(|| {
+                Failure::Input(format!("the image of {} is missing", path(&file.path).display()))
+            })?;
+            image.insert(path(&file.path), bytes);
+        }
         let asked: BTreeSet<Digest> = to_compile.iter().map(|r| r.observer.id).collect();
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
@@ -981,7 +984,7 @@ impl Second {
         };
         let (mut answers, by_order) = self
             .judge
-            .compare(&to_compile, &changed, &near, &known)
+            .compare(&to_compile, &image, &near, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
@@ -1023,7 +1026,7 @@ impl Second {
         });
         said.texts.extend(texts);
         let mut digests = digests.of;
-        let marked = |reader: &&Reader<'_>| {
+        let marked = |reader: &&Opened<'_>| {
             let id = &reader.observer.id;
             verdict.undecided.contains_key(id) && !settled.accepted.contains(id)
         };
@@ -1172,7 +1175,7 @@ impl Second {
             let movers = self.entities.refused(*observer, (keys, nameless), movers, &owners);
             let nameless = nameless.keys().cloned().collect();
             // That asks the compiler, so not of a reader that it is not asked about.
-            let unlisted = answer.map(|_| self.unlisted(*observer, &readers, &changed));
+            let unlisted = answer.map(|_| self.unlisted(*observer, &to_compile, &changed));
             let unlisted = unlisted.unwrap_or_default();
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
@@ -1255,7 +1258,7 @@ impl Second {
         &self,
         reader: Digest,
         readers: &[Reader<'_>],
-        changed: &BTreeMap<PathBuf, Vec<u8>>,
+        changed: &BTreeSet<PathBuf>,
     ) -> BTreeSet<Vec<u8>> {
         let Some(reader) = readers.iter().find(|r| r.observer.id == reader) else {
             return BTreeSet::new();
@@ -1263,7 +1266,7 @@ impl Second {
         let read = self.judge.reads(reader.observer).ok().flatten();
         let listed = |f: &PathBuf| reader.inputs.as_ref().is_some_and(|files| files.contains(f));
         let files = read.iter().flat_map(|read| read.iter());
-        let files = files.filter(|f| changed.contains_key(*f) && !listed(f));
+        let files = files.filter(|f| changed.contains(*f) && !listed(f));
         files.map(|f| f.as_os_str().as_bytes().to_vec()).collect()
     }
 
@@ -1303,7 +1306,7 @@ struct Settled {
 fn settle_by_digest(
     how: (DigestUse, bool, bool),
     digests: &mut BTreeMap<Digest, Digested>,
-    (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
+    (readers, changed): (&[Opened<'_>], &BTreeSet<PathBuf>),
     verdict: &mut Verdict,
 ) -> Settled {
     let (uses, closed_world, hold) = how;
@@ -1348,11 +1351,27 @@ fn settle_by_digest(
     out
 }
 
+/// A reader, with the files that the front end opened for it in the image.
+struct Opened<'a> {
+    observer: &'a Observer,
+    /// `None` if it does not say.
+    inputs: Option<&'a BTreeSet<Vec<u8>>>,
+}
+
+impl<'a> Opened<'a> {
+    fn for_compiler(&self) -> Reader<'a> {
+        let inputs = self.inputs.map(|files| files.iter().map(|f| path(f)).collect());
+        Reader { observer: self.observer, inputs }
+    }
+}
+
 /// Whether the front end reads no file of `changed` for `reader`. Its digest then
 /// says nothing of the image.
-fn reads_nothing(reader: &Reader<'_>, changed: &BTreeMap<PathBuf, Vec<u8>>) -> bool {
-    let unread = |files: &BTreeSet<PathBuf>| !changed.keys().any(|f| files.contains(f));
-    reader.inputs.as_ref().is_some_and(unread)
+fn reads_nothing(reader: &Opened<'_>, changed: &BTreeSet<PathBuf>) -> bool {
+    let unread = |files: &BTreeSet<Vec<u8>>| {
+        !changed.iter().any(|f| files.contains(f.as_os_str().as_bytes()))
+    };
+    reader.inputs.is_some_and(unread)
 }
 
 /// The rows of those of `readers` in which a spelled text changes and nothing but texts
@@ -1360,12 +1379,12 @@ fn reads_nothing(reader: &Reader<'_>, changed: &BTreeMap<PathBuf, Vec<u8>>) -> b
 fn spelled_texts<'a>(
     (uses, closed_world, _): (DigestUse, bool, bool),
     digests: &BTreeMap<Digest, Digested>,
-    (readers, changed): (impl Iterator<Item = &'a Reader<'a>>, &BTreeMap<PathBuf, Vec<u8>>),
+    (readers, changed): (impl Iterator<Item = &'a Opened<'a>>, &BTreeSet<PathBuf>),
 ) -> Vec<(Digest, TextRows)> {
     if uses == DigestUse::Off || !closed_world {
         return Vec::new();
     }
-    let of = |reader: &Reader<'_>| {
+    let of = |reader: &Opened<'_>| {
         let texts = &digests.get(&reader.observer.id)?.texts;
         let spelled = texts.iter().any(|row| TextClass::Spelled.is_in(row));
         (spelled && !reads_nothing(reader, changed)).then(|| (reader.observer.id, texts.clone()))
@@ -1379,12 +1398,12 @@ fn spelled_texts<'a>(
 fn over_records(
     (uses, closed_world, hold): (DigestUse, bool, bool),
     digests: &mut BTreeMap<Digest, Digested>,
-    (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
+    (readers, changed): (&[Opened<'_>], &BTreeSet<PathBuf>),
 ) -> BTreeMap<Digest, Over> {
     if uses == DigestUse::Off || !closed_world {
         return BTreeMap::new();
     }
-    let ask = |reader: &Reader<'_>| {
+    let ask = |reader: &Opened<'_>| {
         let id = reader.observer.id;
         let mut digest = digests.remove(&id)?;
         let unread = reads_nothing(reader, changed);
@@ -2123,9 +2142,9 @@ pub(super) mod tests {
         changes: bool,
     ) -> Option<Over> {
         let observer = Observer { id: reader, ..observer() };
-        let edits = BTreeMap::from([("/s/a.h".into(), Vec::new())]);
-        let file = if changes { "/s/a.h" } else { "/s/b.h" };
-        let readers = [Reader { observer: &observer, inputs: Some([file.into()].into()) }];
+        let edits = BTreeSet::from(["/s/a.h".into()]);
+        let inputs = BTreeSet::from([if changes { b"/s/a.h" } else { b"/s/b.h" }.to_vec()]);
+        let readers = [Opened { observer: &observer, inputs: Some(&inputs) }];
         let mut digests = BTreeMap::from([(reader, Digested::of(said, true))]);
         over_records(how, &mut digests, (&readers, &edits)).remove(&reader)
     }
