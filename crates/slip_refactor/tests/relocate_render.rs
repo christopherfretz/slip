@@ -4885,7 +4885,8 @@ fn render_mfg2_variants() {
 /// SF-G1 (WG4): linkage specifications inside the root are members of its opening,
 /// recorded at the block's span (one text: a stayer inside pins the block's other
 /// units). Braced `extern "C"` / `extern "C++"` with movers only, a stayer inside, before
-/// and outside, an S2 stayer inside, holding a nested opening, written in an included
+/// and outside, a declared-only function inside (an S2 stayer with C++ language linkage
+/// only, WP-1075), holding a nested opening, written in an included
 /// header; unbraced on a function and a variable; the libc++abi `cxa_guard.cpp` shape.
 #[test]
 #[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
@@ -4938,13 +4939,17 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             "namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n"
         );
         let a = format!(
-            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v + legacy::w(); }}\n{MINE7}"
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v + $(legacy::w)(); }}\n{MINE7}"
         );
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
         // WP-252 H-F (`hf_kept_whole`, carried): the root is kept whole (was: Z moved).
-        assert!(r.stays("legacy::Y") && r.stays("legacy::Z"), "{tag}: {}", r.summary());
-        assert!(hf_kept_whole(&r, "x.h"), "{tag}: {}", r.summary());
+        // WP-1075: S2 does not hold a function with C language linkage, so all of it moves.
+        let kept = lk == "cxx";
+        assert_eq!(r.stays("legacy::Y"), kept, "{tag}: {}", r.summary());
+        assert_eq!(r.stays("legacy::Z"), kept, "{tag}: {}", r.summary());
+        assert_eq!(r.stays("legacy::w()"), kept, "{tag}: {}", r.summary());
+        assert_eq!(hf_kept_whole(&r, "x.h"), kept, "{tag}: {}", r.summary());
 
         let x = format!(
             "namespace legacy {{\nstruct B {{ int v; }};\n{open}namespace v2 {{\nstruct Y {{ int v; }};\n}}\n}}\n\
@@ -13507,30 +13512,6 @@ fn rq_c1b_clinkage_unqualified_redecl_kept() {
     if verify_target() {
         assert_eq!(e.verified, Some(true), "{m}");
     }
-}
-
-/// The verify target's outcome for `done` is exactly the rejection of a
-/// C-linkage stayer `name` (`c_linkage_stayer`, `spec/verify.md` §2.3): `kept
-/// unfit` (and `kept unheld`) of that key, every observer verified, nothing
-/// else. A C-linkage entity a declaration of which stays is kept by the plan,
-/// and verify cannot yet say where its declarations lie, so it never accepts
-/// such a run, right or wrong.
-fn only_c_linkage_stayer(done: &Done, name: &str) -> Result<(), String> {
-    let e = engine(done);
-    let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
-    let Some(verify_cli::Outcome::Rejected(r)) = outcome else {
-        return Err(format!("not a rejection: {outcome:?}"));
-    };
-    let kept = |line: &str, how: &str| {
-        line.strip_prefix(how).and_then(|l| l.split_once(' ')).is_some_and(|(_, n)| n == name)
-    };
-    let ok = r.lines.iter().all(|l| {
-        kept(l, "kept unfit ")
-            || kept(l, "kept unheld ")
-            || l == "verdict not_verified"
-            || l.strip_prefix("observers verified=").is_some_and(|n| n.parse::<u64>().is_ok())
-    });
-    if ok && r.lines.iter().any(|l| kept(l, "kept unfit ")) { Ok(()) } else { Err(r.text.clone()) }
 }
 
 /// WP-252 (`spec/migrate.md` §11.5; Kiln WP-5408): the wp406 C-linkage case

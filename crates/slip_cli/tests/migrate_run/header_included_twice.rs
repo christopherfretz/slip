@@ -20,6 +20,7 @@ use slip_digest::{Detail, Input, Options, ReadOnly};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::keys::RuleTable;
 
+use super::one_pass::by_digest;
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp636_stays::{answered, first_search};
@@ -1862,6 +1863,7 @@ int main() {}
 /// judged engine (`--judge-rounds 40`) and site ladders across C++17 and C++23.
 #[test]
 fn a_header_included_twice_keeps_both_inclusions_distinct_when_published() {
+    let _judge = by_digest();
     for case in PUBLISHED_CASES {
         for standard in STANDARDS {
             assert_frontend_has_two_differing_readings_at_one_offset(

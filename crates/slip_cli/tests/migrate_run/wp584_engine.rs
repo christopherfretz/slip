@@ -2,6 +2,7 @@
 //! with the ladder loop, at a rejected reader, or with the image that the
 //! ladder loop publishes too. Every program runs as C++23.
 use super::built::{gcc, judged_texts, with_linker};
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at, migrate_limited, migrate_within};
@@ -112,6 +113,7 @@ const CALLS_INT: &str = "#include \"h.h\"\nint g();\nint main() { return CALL(1)
 /// right for each of them, and it is one candidate (WP-610).
 #[test]
 fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
+    let _judge = by_digest();
     let other = "#include \"h.h\"\nint g() { return CALL(1.0); }\n";
     let extra = [("h.h", TWO_OVERLOADS), ("b.cpp", other)];
     for standard in ["c++20", "c++23"] {
@@ -283,6 +285,7 @@ fn wp584_a_run_without_every_reader_judges_nothing() {
 /// the gate of each accepts the image of the other.
 #[test]
 fn wp584_both_searches_publish_the_same_image() {
+    let _judge = by_digest();
     let ambiguous = "#include \"h.h\"
 namespace other { namespace acme { int k(); } }
 using namespace other;
@@ -308,6 +311,7 @@ namespace legacy { template <class T> int f(T x) { return x; } }
 /// Today's output, not wanted behaviour: two directives name the destination.
 #[test]
 fn wp584_limit_a_directive_may_be_doubled() {
+    let _judge = by_digest();
     let main = "namespace legacy { inline int a() { return 1; } }
 namespace acme { inline int z() { return 2; } }
 using namespace legacy;

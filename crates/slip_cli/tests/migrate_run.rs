@@ -3125,3 +3125,6 @@ mod wp1073_name_after_a_line_splice;
 
 #[path = "migrate_run/wp1074_directive_not_pinned.rs"]
 mod wp1074_directive_not_pinned;
+
+#[path = "migrate_run/wp1075_two_stay_seeds.rs"]
+mod wp1075_two_stay_seeds;

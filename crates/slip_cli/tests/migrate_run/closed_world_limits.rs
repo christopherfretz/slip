@@ -8,6 +8,7 @@ use super::emitted_images::{Compiler, Ran, clang, gccs};
 use super::equal_undecided::{
     CAN, Case, ENGINE, LADDERS, OTHER, decided_in, dep, left_open, moved, value,
 };
+use super::one_pass::ONE_PASS;
 use super::wp463_ladders::rows;
 use super::wp569_limits::{DEP, LAMBDA, NOT_REACHED, header_with, instantiation};
 use super::wp584_compilers::movers;
@@ -253,9 +254,17 @@ fn wp794_a_substitution_in_the_standard_library_is_decided_by_the_comparison() {
 #[test]
 fn known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_published() {
     let case = prints_and_asks();
-    for mode in MODES {
-        let ran = compared(&case, &clang(), mode);
-        let image = published(&ran, &clang(), "/u00.cpp", 3);
+    for options in [ONE_PASS, &[LADDERS]] {
+        let ran = case.run(&clang(), STANDARD, options);
+        let image = if options == ONE_PASS {
+            // No compiler is asked. The digest finds each reader equal, as Clang does.
+            let [_, image] = moved(&ran, &clang(), STANDARD, [7, 7]);
+            assert_eq!(movers(&ran.summary), Some(3), "{}", ran.at);
+            assert_eq!(get_u64(&ran.summary, "decided_by_digest"), Some(2), "{}", ran.said);
+            image
+        } else {
+            published(&ran, &clang(), "/u00.cpp", 3)
+        };
         for gcc in gccs("a library trait in the closed world") {
             assert_eq!(value(&gcc, STANDARD, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
             assert_eq!(value(&gcc, STANDARD, &image, "-O0"), 50, "{}", ran.at);

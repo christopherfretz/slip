@@ -2547,6 +2547,8 @@ read_elsewhere sema_resolved_lookup rules/observers/s8-u0 (A) main.cpp:2:33 Unre
 read_elsewhere sema_resolved_lookup rules/observers/s8-u0 (B) main.cpp:2:33 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/c-linkage-redeclared-in-generated (A) main.cpp:3:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/c-linkage-redeclared-in-generated (B) main.cpp:4:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-local-in-unnamed-namespace (A) main.cpp:2:59 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-local-in-unnamed-namespace (B) main.cpp:2:57 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-block-scope (A) main.cpp:2:53 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-block-scope (B) main.cpp:2:51 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/owned/dependency-macro-using-other-overload (A) main.cpp:2:53 UnresolvedLookupExpr

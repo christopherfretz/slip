@@ -440,18 +440,20 @@ impl Measured {
     }
 }
 
-/// The answers, less what only a reader without a verdict leaves open: that refuses no
-/// other reader (WP-1072).
-fn without_unheard(
-    slots: &[Site],
-    answers: &[SiteAnswer],
+/// The readers without a key at a place that nothing decided. What only a reader without a
+/// verdict leaves open refuses no other reader (WP-1072).
+fn unread(
+    unkeyed: &judge_sites::Unkeyed,
+    choices: &[judge_sites::Site],
+    (slots, answers): (&[Site], &[SiteAnswer]),
     unheard: &BTreeSet<Site>,
-) -> Vec<SiteAnswer> {
+) -> BTreeMap<Digest, RecheckFailure> {
     let of = |(at, answer): (&Site, &SiteAnswer)| match answer {
         SiteAnswer::Unobserved if unheard.contains(at) => SiteAnswer::Confirmed,
         answer => *answer,
     };
-    slots.iter().zip(answers).map(of).collect()
+    let open: Vec<_> = slots.iter().zip(answers).map(of).collect();
+    judge_sites::unread(unkeyed, choices, &open)
 }
 
 impl Engine<'_, '_> {
@@ -529,7 +531,8 @@ impl Engine<'_, '_> {
         let publishes = only.is_none() && judged.publishes();
         let front_end = self.said(&basis, round, &image.overlay)?;
         let misnamed = self.misnamed(&judged.blame.failures, &judged.unheard, &requests, &rows);
-        let open = without_unheard(&slots, &checked.sites, &judged.unheard);
+        let answers = (&slots[..], &checked.sites[..]);
+        let unread = unread(&image.unkeyed, &image.choices, answers, &judged.unheard);
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
         let unaccepted = &judged.verdict.unaccepted;
         let unverified = unverified
@@ -548,7 +551,7 @@ impl Engine<'_, '_> {
             errors: judged.blame.errors,
             unverifiable,
             refused,
-            unread: judge_sites::unread(&image.unkeyed, &image.choices, &open),
+            unread,
             requests,
             rows,
             refutations: judged.blame.refutations,

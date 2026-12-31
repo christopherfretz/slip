@@ -3,6 +3,7 @@
 //! move, in the same file, in the files that share a header with it, and in those
 //! that use it. A unit that names what a read-only file adds to a namespace stayed
 //! too. Since WP-896 the name is written with its path, and the unit moves.
+use super::one_pass::by_digest;
 use super::wp571_split::{listed_first, migrate_at};
 use super::wp584_operators::write_image;
 use super::wp636_stays::{gccs, same_value, stays};
@@ -129,6 +130,7 @@ namespace acme { namespace ext { inline int z() { return 9; } } }\n";
 /// opening that is not written has to be declared (WP-980).
 #[test]
 fn wp636_one_unit_stays_and_the_other_files_move() {
+    let _judge = by_digest();
     for standard in ["c++17", "c++20", "c++23"] {
         for p in PROGRAMS {
             let tag = format!("programs-{}", p.name);

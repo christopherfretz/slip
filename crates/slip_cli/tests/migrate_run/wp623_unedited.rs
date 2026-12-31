@@ -75,7 +75,12 @@ pub(super) fn judge_compared<'a>(
 }
 
 /// Runs the one pass over `files`, and the digest judges.
-fn judge<'a>(tag: &str, standard: &'a str, files: Files<'a>, options: &[&str]) -> Judged<'a> {
+pub(super) fn judge<'a>(
+    tag: &str,
+    standard: &'a str,
+    files: Files<'a>,
+    options: &[&str],
+) -> Judged<'a> {
     judge_program(tag, standard, Program { files, ..Program::default() }, options)
 }
 
