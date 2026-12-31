@@ -24,7 +24,7 @@ fn judged(tag: &str, [one, main]: [&str; 2], more: [&str; 2]) -> (Option<i32>, R
         [("own.h", OWN), ("dep/dep.h", more[0]), ("more.h", more[1]), (one, ONE), (main, MAIN)];
     let compiler = oracle::oracle().as_command_word();
     let names = ["legacy", "acme"];
-    run_to_end(compiler, names, &format!("rows-{tag}"), &files, "", &JUDGED, "17")
+    run_to_end(compiler, names, &format!("rows-{tag}"), &files, "", &JUDGED, "c++17")
 }
 
 /// `more.h` adds an overload that moves too: each reader has its own set, and both keep it.
