@@ -120,7 +120,7 @@ fn s6_estimate_from_previous_peak() {
     assert_eq!(a.estimate(0), u64::MAX);
 }
 
-/// §6 "Estimate" rule 2: base plus per-byte times the main file's size,
+/// §6 "Estimate" rule 3: base plus per-byte times the main file's size,
 /// also when the previous peak is 0 ("unknown") or another observer's.
 #[test]
 fn s6_estimate_from_main_file_size() {

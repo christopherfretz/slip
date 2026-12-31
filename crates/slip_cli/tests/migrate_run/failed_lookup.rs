@@ -4,11 +4,15 @@
 //! reason of each refusal (`verify/failed_lookup.rs`).
 //!
 //! Both modes publish nothing of a program that verify refuses, wrong or right.
+//! The one pass is asked of the programs with a failed operand.
 //! No result depends on the standard. Each program runs at C++20, and one of
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
-use super::failed_lookup_programs::{self as programs, BY_OUTCOME, Program, UNRESOLVED, VERIFIED};
+use super::failed_lookup_programs::{
+    self as programs, BY_OUTCOME, Program, ROW, UNRESOLVED, VERIFIED,
+};
+use super::lost_calls::{one_pass_changes_the_value_with_gcc, one_pass_refuses};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
@@ -86,11 +90,42 @@ fn a_function_declared_behind_the_use_is_not_published_however_it_is_declared() 
     check("ways", &programs::ways_into_the_namespace());
 }
 
-/// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
+/// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50. The one pass
+/// publishes the two with a constraint, which the next test has, and no other.
 #[test]
 fn a_function_behind_a_failed_operand_is_not_published() {
-    let _back_out = back_out::back_out();
-    check("operand", &programs::behind_a_failed_operand());
+    let mut programs = programs::behind_a_failed_operand();
+    let back_out = back_out::back_out();
+    check("operand", &programs);
+    drop(back_out);
+    programs.retain(|p| p.said != UNRESOLVED);
+    assert_eq!(programs.len(), 14);
+    let others = ["c++17", "c++23"].map(|standard| (standard, &programs[0]));
+    for (standard, p) in programs.iter().map(|p| ("c++20", p)).chain(others) {
+        let at = format!("failed-lookup-operand-{}-one-pass-{standard}", p.name);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        let causes = one_pass_refuses(&at, standard, &main, ("dep/dep.h", &p.dep));
+        let kind = if p.said == ROW { "DerivedChanged" } else { "DerivedIndeterminate" };
+        let [cause] = &causes[..] else { panic!("{at}: {causes:?}") };
+        assert!(cause.starts_with(&format!("{kind} dep/dep.h:")), "{at}: {cause}");
+    }
+}
+
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1018.md` §3). An operand
+/// of the constraint names something undeclared, and `hit` is behind it. GCC looks
+/// `hit` up all the same and finds the destination's: 7 before and 50 after. Clang
+/// 19, and so the front end, does not, and gives 7 for both.
+#[test]
+fn limit_other_compiler_a_function_behind_a_failed_operand_of_a_constraint_is_published() {
+    let mut programs = programs::behind_a_failed_operand();
+    programs.retain(|p| p.said == UNRESOLVED);
+    let names: Vec<_> = programs.iter().map(|p| &*p.name).collect();
+    assert_eq!(names, ["requires_clause", "concept"]);
+    for p in &programs {
+        let tag = format!("failed-lookup-limit-{}", p.name);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        one_pass_changes_the_value_with_gcc(&tag, &p.dep, &main, None);
+    }
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.

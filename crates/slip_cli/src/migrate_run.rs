@@ -1240,6 +1240,9 @@ fn run_steps(
             progress::note(|| format!("{} offers", offers.offered_readings()));
         }
         let _ = fs::remove_dir_all(&sites_dir);
+        if let Some(offers) = judge_offers.as_ref().filter(|o| o.offered_readings() > 0) {
+            let _ = writeln!(err, "slip: {}", offers.held());
+        }
 
         // A unit that nothing in the plan writes stays, and the rest is planned
         // again. They are movers, so this ends.

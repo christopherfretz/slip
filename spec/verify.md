@@ -2914,12 +2914,13 @@ same in both images, and refuses the image. For the same cause `source`, `source
 `second_opened`, `other_class` and `ordinary_lookup` are accepted by outcome
 only (§7.1). They are wrong images all the same.
 
-The ordinary mode alone publishes one more form, as *published, not verified*. In
-a `requires` clause or a concept, an operand names something undeclared, and the
+The ordinary mode and a run that the outcome digest decides publish one more
+form, the ordinary mode as *published, not verified*. In a `requires` clause or a concept, an operand names something undeclared, and the
 lookup is behind it. Such a row is always indeterminate
 (`substitution/row-unresolved`), so no finding decides. A read-only file declares
 the function in the destination. GCC tries it, 7 and 50, and Clang does not. The
-ladders and the engine publish nothing there (`requires_clause`, `concept`).
+ladders, and the engine without the digest, publish nothing there
+(`requires_clause`, `concept`).
 
 A `constexpr` variable can have two values without a move and without a lookup
 that fails. A function template has `static constexpr int s =
