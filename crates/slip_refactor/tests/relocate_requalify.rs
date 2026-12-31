@@ -5098,16 +5098,11 @@ fn rq_unqualified_udir_outer_link_other_side_not_keep() {
 /// (`spec/migrate.md` §2.2, kind 7). The hold keeps the caller with the first
 /// directive, as one directive does in `rq_route_unqualified_udir_held_caller_keeps`
 /// (p8): `g1`, the first directive a read-only dependency's, keeps
-/// `legacy::g()` on S; `g2`, all owned, keeps `legacy::g()` and `legacy::mv()`
-/// on S (the owned `using namespace A2;` in `legacy` is content-keyed and pins
-/// its root, as its single-link twin is refused `unkeyed_unit`; not the `Fixed`
-/// outer link: review 245 N-5, WP-305 notes), and the
-/// plan refuses the opening (`UnkeyedUnit`, pinned by `legacy::mv()`). No
-/// claim replaces anything, so `keep` is right and the image is the pre-image:
-/// clang 19 pre and post exit 1 (`x::f(int)`) in both. `slip verify` with the
-/// rule plus `kept legacy::g()`: `g1` verified; `g2` (plus `kept legacy::mv()`)
-/// verifies its observer with no finding, and agreement lists the directive
-/// `legacy::(unnamed)` as stale, as a refused unit is.
+/// `legacy::g()` on S, and `keep` is right with no claim that replaces anything
+/// (clang 19 exits 1, `x::f(int)`, before and after). `g2`, all owned, kept
+/// `legacy::mv()` too until WP-1074, as the owned `using namespace A2;` pinned its
+/// root. It moves now with the directive, `legacy::g()` stays, and its call gets
+/// the namespace.
 #[test]
 fn rq_unqualified_udir_outer_link_calls_held_keep() {
     let dep = "#pragma once\nnamespace x { inline int f(int) { return 1; } }\nnamespace A2 { using namespace x; }\ninline int f(long) { return 2; }\nnamespace legacy { using namespace A2; }\n";
@@ -5122,15 +5117,10 @@ fn rq_unqualified_udir_outer_link_calls_held_keep() {
     let s = one("rq-g2", &[("a.cpp", a2)], None, "");
     let d = dump(&s);
     assert_eq!(s.side("legacy::g()", 5), Side::S, "{d}");
-    assert_eq!(s.side("legacy::mv()", 4), Side::S, "{d}");
+    assert_eq!(s.side("legacy::mv()", 4), Side::M, "{d}");
     let f = s.row(5, "f");
-    assert_eq!((f.proposal_text.as_str(), f.unseen), ("keep", None), "g2: {d}");
-    assert!(s.claims().iter().all(|c| c.stance != Stance::Replace), "g2: {:#?}", s.claims());
-    assert!(
-        s.claims().iter().any(|c| c.text == "namespace" && c.stance == Stance::Refuse),
-        "g2: {:#?}",
-        s.claims()
-    );
+    assert_eq!((f.proposal_text.as_str(), f.unseen), ("spell_out x", None), "g2: {d}");
+    assert!(s.claims().iter().all(|c| c.stance != Stance::Refuse), "g2: {:#?}", s.claims());
 }
 
 /// Review 245 MF-1, end-to-end pin `t10_block_chain_capture` of the fold's
@@ -5276,9 +5266,9 @@ fn rq_step_from_file_scope_directive() {
 /// `legacy`, one staying, one moving) has no fold basis: two directives to one
 /// target in one namespace on two sides are one content key, which the fold
 /// refuses (`ContentKeySplit`); through `using namespace legacy;` at file scope
-/// the call is two hops, which extraction refuses (kind 7); and here the
-/// fold's S4 hold keeps every directive on the call's routes with its staying
-/// holder, so `legacy::mv` stays and the walk keeps, rightly. The walk's rule
+/// the call is two hops, which extraction refuses (kind 7). Here one directive
+/// stays with `h` and `legacy`'s moves with `legacy::mv` (until WP-1074 the call
+/// pinned it), so the walk spells the namespace, rightly. The walk's rule
 /// that every route of an anchor must hold is pinned on hand-built routes
 /// (`rq_walk_anchor_every_route_must_hold`, `rows.rs`); the reader's half
 /// (M11) has no parsed killer while those three rules stand.
@@ -5292,13 +5282,13 @@ fn rq_walk_every_selected_route_is_read() {
     let src = format!("{x}{mv}{st}{tail}");
     let s = one("rq-every-route", &[("a.cpp", src.as_str())], None, "stay legacy::q::h\n");
     let d = dump(&s);
-    assert_eq!(s.side("legacy::mv()", 2), Side::S, "{d}");
+    assert_eq!(s.side("legacy::mv()", 2), Side::M, "{d}");
     let r = s.row(3, "f");
     assert!(
         r.facts.contains("routes=Complete[\"x::f(int)@a.cpp:1\", \"x::f(int)@a.cpp:1\"] sel=**"),
         "{d}"
     );
-    assert_eq!((r.proposal_text.as_str(), r.unseen), ("keep", None), "{d}");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("spell_out x", None), "{d}");
     // `legacy`'s directive after `h` is not on the route (C++ looks up at the
     // point of use): one route, and `legacy::mv` moves.
     let src = format!("{x}{st}{mv}{tail}");

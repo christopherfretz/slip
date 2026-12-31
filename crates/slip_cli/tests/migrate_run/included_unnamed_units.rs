@@ -4,10 +4,13 @@
 //! (`spec/landed/migrate/WP-988.md`). The unit is recorded in that opening and
 //! its id is made with the header's file. The extract took this for an error,
 //! and one such translation unit ended the whole run with `fold_error`.
+use super::conflict_list::{at, items, what};
+use super::conflict_resolutions::file;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
 use super::wp571_split::listed_first;
 use super::*;
+use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 /// [`ONE_PASS`](super::one_pass::ONE_PASS) with what these programs need.
@@ -77,7 +80,9 @@ impl Ran {
 
 fn run(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str, &str)]) -> Ran {
     let root = test_root(&format!("included-unnamed-{name}-{}", &standard[3..]));
-    let parse = (ENGINE, standard);
+    let rounds = root.join("rounds");
+    let options = [ENGINE, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let parse = (&options[..], standard);
     let (code, said, summary) = run_to_end(&root, "", main, policy, files, parse, |_| ());
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     Ran { root, code, said, summary, patch }
@@ -86,11 +91,13 @@ fn run(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str, &st
 /// The run of a list whose opening is not written. The `entries` stay for it, so the
 /// first run publishes nothing and proposes a line for each (WP-980). This is the run
 /// with these lines.
-fn declared(name: &str, standard: &str, main: &str, entries: [&str; 2]) -> Ran {
+fn declared(name: &str, standard: &str, main: &str, entries: &[&str]) -> Ran {
     let files = [("list.h", LIST)];
     let tag = format!("included-unnamed-{name}-{}", &standard[3..]);
-    let (_, lines) = listed_first(standard, &tag, main, &files, "", ENGINE, &entries);
-    assert_eq!(lines, entries.map(|entry| format!("stay {entry}\n")).concat(), "{tag}");
+    let (_, lines) = listed_first(standard, &tag, main, &files, "", ENGINE, entries);
+    let proposed: BTreeSet<_> = lines.lines().collect();
+    let stays: Vec<_> = entries.iter().map(|entry| format!("stay {entry}")).collect();
+    assert_eq!(proposed, stays.iter().map(String::as_str).collect(), "{tag}");
     run(name, standard, &lines, main, &files)
 }
 
@@ -209,37 +216,48 @@ fn unit_that_is_not_local_ends_as_before() {
 }
 
 /// A list of macro calls in a header. The braces that a macro writes in a header
-/// are not edited (`macro_body`), so the text of each entry stays. A directive in
-/// it holds what it names, and an assertion gets no wrap. All of it stays, and
-/// the run ends without a refusal. The same text with no unit that is local to
-/// the translation unit ended so before. Where the entries themselves stay for the
-/// opening and not for a directive, the run ends so once they are declared.
+/// are not edited (`macro_body`), so the text of each entry stays. An entry finds `reg`
+/// through its directive, so `reg` stays with it, and an assertion gets no wrap. The first
+/// run publishes nothing and lists the openings. Once what stays for them is declared, all
+/// of it stays, and the run ends without a refusal. The directive itself holds nothing
+/// (WP-1074): with one the run ended so before, without a line.
 #[test]
 fn macro_list_with_an_unnamed_unit_stays_whole() {
     let named = "#define ENTRY(NAME, CODE) namespace in { static_assert(CODE > 0, \"positive\"); \
                  int NAME##_entry = reg::add(CODE); }\n#include \"list.h\"\n#undef ENTRY\n";
     let directive = "using namespace reg; int NAME##_entry = add(CODE);";
     let assertion = "static_assert(CODE > 0, \"positive\"); int NAME##_entry = reg::add(CODE);";
-    let pinned: &[(&str, u64)] = &[("-:unkeyed_unit", 4)];
+    let all_named: &[(&str, u64)] = &[("S3:policy", 4)];
+    let reg = ["legacy::proj::reg::add(int)", "legacy::proj::reg::registered"];
+    let in_list = [
+        "legacy::proj::(anonymous namespace)::alpha_entry",
+        "legacy::proj::(anonymous namespace)::beta_entry",
+    ];
+    let found_by = |entries: [&'static str; 2]| [entries, reg].concat();
     let no_wrap: &[(&str, u64)] = &[("-:stay_not_honoured", 2), ("S3:policy", 2)];
     let in_named = ["legacy::proj::in::alpha_entry", "legacy::proj::in::beta_entry"];
     for standard in STANDARDS {
         for (name, main, entries, kept) in [
-            ("list-in-unnamed", listed(directive, true), None, pinned),
-            ("list", listed(directive, false), None, pinned),
-            ("list-assertion", listed(assertion, true), Some(IN_UNNAMED), no_wrap),
-            ("list-named", program(named, 3), Some(in_named), no_wrap),
+            ("list-in-unnamed", listed(directive, true), found_by(IN_UNNAMED), all_named),
+            ("list", listed(directive, false), found_by(in_list), all_named),
+            ("list-assertion", listed(assertion, true), IN_UNNAMED.to_vec(), no_wrap),
+            ("list-named", program(named, 3), in_named.to_vec(), no_wrap),
         ] {
-            let at = format!("{name} {standard}");
-            let ran = match entries {
-                Some(entries) => declared(name, standard, &main, entries),
-                None => run(name, standard, "", &main, &[("list.h", LIST)]),
-            };
-            assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{at}: {}", ran.said);
-            assert_eq!(ran.patch, "", "{at}");
+            let at_name = format!("{name} {standard}");
+            let first = run(&format!("{name}-listed"), standard, "", &main, &[("list.h", LIST)]);
+            let list = json::parse(file(&first.root, "conflicts.json").as_bytes()).unwrap();
+            let listed: Vec<_> = items(&list).iter().map(|item| (what(item), at(item))).collect();
+            let opening = ["spelling", "opening_not_written", "gap", "refused"];
+            assert_eq!(listed, [1, 2].map(|line| (opening, ("list.h", line, 1))), "{at_name}");
+            for item in items(&list) {
+                assert_eq!(get_str(item, "message"), Some("macro_body"), "{at_name}: {item:?}");
+            }
+            let ran = declared(name, standard, &main, &entries);
+            assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{at_name}: {}", ran.said);
+            assert_eq!(ran.patch, "", "{at_name}");
             let kept: Vec<_> = kept.iter().map(|&(rule, n)| (rule.to_owned(), n)).collect();
-            assert_eq!(ran.kept(), kept, "{at}");
-            assert_eq!(value_of(&ran.root, "src", &["m.cpp"], standard), 0, "{at}");
+            assert_eq!(ran.kept(), kept, "{at_name}");
+            assert_eq!(value_of(&ran.root, "src", &["m.cpp"], standard), 0, "{at_name}");
         }
     }
 }
@@ -252,7 +270,7 @@ fn program_with_no_included_unnamed_unit_keeps_its_patch() {
     let moved = "--- m.cpp\n+++ m.cpp\n";
     for standard in STANDARDS {
         let main = listed("int NAME##_entry = reg::add(CODE);", true);
-        let ran = declared("same-list", standard, &main, IN_UNNAMED);
+        let ran = declared("same-list", standard, &main, &IN_UNNAMED);
         assert_eq!(ran.patch, format!("{moved}{SAME_LIST}"), "{standard}");
         ran.is_published(standard, &["m.cpp"], standard);
         let ran = run("same-source", standard, "", &program(PART, 1), &[]);
