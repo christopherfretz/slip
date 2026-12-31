@@ -700,23 +700,31 @@ int main() {
     );
 }
 
-/// A `static_assert` has no key, so the fold keeps it. It finds the operator by
-/// ordinary lookup.
+/// A `static_assert` finds the operator by ordinary lookup. It stays beside a class
+/// that stays. Beside nothing that stays it moves with the operator (WP-1074).
 #[test]
 fn an_operator_that_an_assertion_finds_is_missed_by_it() {
-    let header = "#pragma once
+    let header = |beside: &str| {
+        format!(
+            "#pragma once
 #include \"dep/p.h\"
-namespace llvm {
-constexpr int operator+(const dep::P &p, int x) { return p.n + x; }
-}
-namespace llvm { static_assert(dep::P{1} + 1 == 2, \"\"); }
-namespace llvm {
-inline int other(int x) { return x + 1; }
-}
-";
+namespace llvm {{
+constexpr int operator+(const dep::P &p, int x) {{ return p.n + x; }}
+}}
+namespace llvm {{ {beside}static_assert(dep::P{{1}} + 1 == 2, \"\"); }}
+namespace llvm {{
+inline int other(int x) {{ return x + 1; }}
+}}
+"
+        )
+    };
     let main = "#include \"h.h\"\nint main() { return llvm::other(1) == 2 ? 0 : 1; }\n";
-    let files = [("dep/p.h", DEP), ("h.h", header), ("m.cpp", main)];
-    conflicts("assert", &files, "", &SINCE_17, &[("m.cpp", ADDED)]);
+    let [kept, alone] = ["struct Kept { int k; }; ", ""].map(header);
+    let files = [("dep/p.h", DEP), ("h.h", &kept), ("m.cpp", main)];
+    conflicts("assert", &files, "stay llvm::Kept\n", &SINCE_17, &[("m.cpp", ADDED)]);
+    let files = [("dep/p.h", DEP), ("h.h", &alone), ("m.cpp", main)];
+    let written = "+namespace mason { static_assert(dep::P{1} + 1 == 2, \"\"); }";
+    publishes("assert-moves", &files, "", &SINCE_17, 2, written);
 }
 
 /// A member of a class that stays calls a function in the body of a macro, and one
