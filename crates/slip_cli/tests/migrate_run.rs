@@ -3046,6 +3046,8 @@ mod long_note_name;
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
+#[path = "migrate_run/macro_last_name.rs"]
+mod macro_last_name;
 #[path = "migrate_run/macro_written_unit.rs"]
 mod macro_written_unit;
 #[path = "migrate_run/made_guide_unit.rs"]

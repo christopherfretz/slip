@@ -1206,7 +1206,7 @@ pub const CMDLINE_BY_MACRO_MAX: usize = 20;
 #[derive(Clone, Debug)]
 struct OverlayRun {
     id: Digest,
-    overlay: Overlay,
+    overlay: Arc<Overlay>,
     fold: Fold,
     residue_paths: BTreeSet<Vec<u8>>,
     residue_observers: BTreeSet<Digest>,
@@ -2016,20 +2016,29 @@ impl Report {
     /// If called after an `add`, a second time, or with a header whose
     /// `image` is not empty: each is a defect of the caller.
     pub fn overlay(&mut self, id: Digest, overlay: &Overlay) {
+        self.shared_overlay(id, Arc::new(overlay.clone()));
+    }
+
+    /// [`Report::overlay`] of one that the caller holds too.
+    ///
+    /// # Panics
+    ///
+    /// As [`Report::overlay`].
+    pub fn shared_overlay(&mut self, id: Digest, overlay: Arc<Overlay>) {
         assert!(self.selected == 0, "Report::overlay after Report::add");
         assert!(self.overlay.is_none(), "Report::overlay called twice");
         assert!(self.header.image.is_empty(), "Report::overlay with a tree image in the header");
         self.relaxed_fold.overlay_has_spans = overlay.has_spans();
         self.overlay = Some(Box::new(OverlayRun {
             id,
-            overlay: overlay.clone(),
-            fold: Fold::new(overlay),
+            fold: Fold::new(&overlay),
             residue_paths: overlay.residue.iter().map(|site| site.path.clone()).collect(),
             residue_observers: overlay
                 .residue
                 .iter()
                 .flat_map(|site| site.observers.iter().copied())
                 .collect(),
+            overlay,
             base_readers: BTreeMap::new(),
         }));
     }
@@ -3899,7 +3908,7 @@ impl Report {
 
     /// The overlay given to [`Report::overlay`], if any.
     pub(crate) fn overlay_given(&self) -> Option<&Overlay> {
-        self.overlay.as_ref().map(|o| &o.overlay)
+        self.overlay.as_ref().map(|o| &*o.overlay)
     }
 
     /// The observer at plan position `position` that is the `first` of an
