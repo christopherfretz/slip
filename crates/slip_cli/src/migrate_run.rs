@@ -5894,3 +5894,5 @@ mod tests {
         assert_eq!(MacroLine::of(&[]), MacroLine::default());
     }
 }
+#[cfg(test)]
+mod zz_wp1050_no_text_without_a_compiler;

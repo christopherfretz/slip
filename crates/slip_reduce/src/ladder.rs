@@ -713,3 +713,6 @@ impl Endpoints {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "zz_wp1050_ladder.rs"]
+mod zz_wp1050_ladder;

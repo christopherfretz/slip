@@ -1533,3 +1533,5 @@ fn wp631_an_unplaced_side_effect_rejects_its_reader() {
     assert_eq!(unplaced.keys().collect::<Vec<_>>(), [&d(1)]);
     assert_eq!(unplaced[&d(1)].iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["flag(Tag)"]);
 }
+#[path = "zz_wp1050_places.rs"]
+mod zz_wp1050_places;
