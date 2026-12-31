@@ -1961,14 +1961,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let alias =
             ast.decls.get(d).kind() == DeclKind::NamespaceAlias && !self.fallback.contains(&d);
         let kept = alias || (self.block_directive(d) && !self.udirs.contains_key(&d));
-        if alias
-            && walked == Err(Cause::AliasDead)
-            && let Some((lost, side, holder)) = self.lost_alias(found.last(), cx)
-        {
-            let denoted = self.denotes(lost, cx)?.side();
-            cx.respell.insert(d, Ok((side, holder)));
-            return Ok(denoted);
-        }
         let side = walked?;
         if kept && let Some(respell) = self.nominee_respell(&components, &found, (start, alias), cx)
         {
@@ -2066,29 +2058,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
             (ast.decls.get(parent).kind() == DeclKind::Namespace).then_some((side, parent))
         });
         Some(written.ok_or(Cause::AliasDead))
-    }
-
-    /// WP-1036: the one alias that the target of another alias `found` (Kiln's route records),
-    /// where that target's walk is dead, with the side it is placed on and the namespace that
-    /// holds it. The target is written toward it by its own name: `namespace V = L;` in a
-    /// block that moves is `namespace V = ::legacy::L;` when `L` stays. `None` for an alias
-    /// in a function, which no path reaches, and for one outside the root.
-    fn lost_alias(
-        &self,
-        found: Option<&Vec<DeclId>>,
-        cx: &mut WalkCx<'_, '_, '_, '_>,
-    ) -> Option<(DeclId, Side, DeclId)> {
-        let ast = self.ast;
-        let &lost = found?.first()?;
-        let one = |&f: &DeclId| ast.entity_key(f) == ast.entity_key(lost);
-        if ast.decls.get(lost).kind() != DeclKind::NamespaceAlias || !found?.iter().all(one) {
-            return None;
-        }
-        let holder = ast.primary_context(ast.redecl_context(ast.decls.get(lost).ctx()?));
-        let Event::Need(side @ (Side::S | Side::M)) = self.need_placed(lost, cx) else {
-            return None;
-        };
-        (ast.decls.get(holder).kind() == DeclKind::Namespace).then_some((lost, side, holder))
     }
 
     /// The path of `f` when it is a namespace under the root, not the root.

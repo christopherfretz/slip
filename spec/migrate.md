@@ -866,10 +866,11 @@ becomes `namespace V = ::acme::proj::inst;` when `legacy::proj::inst` moves. The
 alias then denotes that side in the walks of the names through it, so those
 names and an alias of the alias keep their text. A nominee that both sides
 declare, or neither, is not written: `alias_dead`. A target that is itself an
-alias, and that the walk no longer finds, is spelled toward the namespace that
-holds that alias, and keeps its name: `namespace V = L;` becomes
-`namespace V = ::legacy::L;`. The alias then denotes what `L` does. A target
-whose every component is found on its side keeps its text. The facts are Kiln's
+alias, and that the walk no longer finds, is dead as written, and so is each
+name through it (RQ-20). The judge's candidates for it are paths of the
+namespace that holds that alias, which keeps its name: `namespace V = L;`
+becomes `namespace V = legacy::L;`. A target whose every component is found on
+its side keeps its text. The facts are Kiln's
 `ns-alias` row of the target and the routes of its components.
 
 One line can name two namespaces: `namespace L = in;` in a file that is

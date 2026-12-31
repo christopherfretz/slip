@@ -780,8 +780,7 @@ fn wp1036(name: &str, policy: &str, [dep, own]: [&str; 2], unit: &str, image: &s
 
 /// The read-only namespace that stays, and the owned one that moves.
 const WP1036_STAYS: &str = "namespace legacy::vend {\nenum Id { real_id = 1 };\n\
-    namespace sub { inline int one() { return 1; } }\n}\n\
-    namespace legacy { namespace other = vend; }\n";
+    namespace sub { inline int one() { return 1; } }\n}\n";
 const WP1036_MOVES: &str = "namespace legacy::proj::inst { enum Id { real_id = 1 }; }\n";
 
 /// WP-1036 (`spec/migrate.md`, the U3 decision): the target of an alias that moves with its
@@ -816,12 +815,6 @@ fn wp1036_an_alias_of_a_relative_name_of_a_namespace_that_stays_is_respelled() {
             "stays-chain",
             "namespace V = vend;\nnamespace W = V;\ninline int h() { return W::real_id; }",
             "namespace V = ::legacy::vend;\nnamespace W = V;\ninline int h() { return W::real_id; }",
-        ),
-        // The target is a read-only alias. The namespace that holds it is before it.
-        (
-            "stays-alias",
-            "namespace V = other;\ninline int h() { return V::real_id; }",
-            "namespace V = ::legacy::other;\ninline int h() { return V::real_id; }",
         ),
     ] {
         wp1036(name, "", [WP1036_STAYS, ""], &unit("legacy", before), &unit("acme", after));

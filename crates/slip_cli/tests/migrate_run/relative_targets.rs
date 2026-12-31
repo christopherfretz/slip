@@ -10,6 +10,9 @@ use super::*;
 /// Read-only, and stays.
 const VEND: &str =
     "#pragma once\nnamespace legacy::vend { enum Id { real_id = 1, other_id = 2 }; }\n";
+/// The same, with an alias of it that stays too.
+const OTHER: &str = "#pragma once\nnamespace legacy::vend { enum Id { real_id = 1 }; }\n\
+    namespace legacy { namespace other = vend; }\n";
 /// Owned, and moves.
 const INST: &str =
     "#pragma once\nnamespace legacy::proj::inst { enum Id { real_id = 1, other_id = 2 }; }\n";
@@ -18,19 +21,28 @@ const MAIN: &str = "#include \"u.h\"\nint b();\n\
 const B: &str = "#include \"u.h\"\nint b() { return legacy::proj::unit::h(); }\n";
 
 /// The alias moves with its block and its namespace stays, so the target is written from the
-/// root. Both readers are published, and the program returns what it did.
+/// root. Both readers are published, and the program returns what it did. A target that is
+/// itself an alias which stays keeps its name: the judge is given the path of what holds it.
 #[test]
 fn wp1036_an_alias_of_a_relative_name_is_published() {
-    let header = "#pragma once\n#include \"dep/vend.h\"\nnamespace legacy::proj::unit {\n\
-        namespace V = vend;\ninline int h() { return V::real_id; }\n}\n";
-    let files = [("dep/vend.h", VEND), ("u.h", header), ("b.cpp", B)];
-    for standard in ["c++20", "c++23"] {
-        let tag = format!("wp1036-alias-{standard}");
+    for (standard, dep, target, written) in [
+        ("c++20", VEND, "vend", "::legacy::vend"),
+        ("c++23", VEND, "vend", "::legacy::vend"),
+        ("c++23", OTHER, "other", "legacy::other"),
+    ] {
+        let header = format!(
+            "#pragma once\n#include \"dep/vend.h\"\nnamespace legacy::proj::unit {{\n\
+             namespace V = {target};\ninline int h() {{ return V::real_id; }}\n}}\n"
+        );
+        let files = [("dep/vend.h", dep), ("u.h", &*header), ("b.cpp", B)];
+        let tag = format!("wp1036-alias-{target}-{standard}");
         let run = migrate_at(standard, &tag, MAIN, &files, "", ONE_PASS, None);
         assert_eq!((run.stop(), run.code), ("refusal_free", 0), "{tag}: {:?}", run.summary);
-        let new = "\n+namespace acme::proj::unit {\n+namespace V = ::legacy::vend;\n inline int h() \
-                   { return V::real_id; }\n";
-        assert!(run.patch.contains(new), "{tag}: {}", run.patch);
+        let new = format!(
+            "\n+namespace acme::proj::unit {{\n+namespace V = {written};\n inline int h() \
+             {{ return V::real_id; }}\n"
+        );
+        assert!(run.patch.contains(&new), "{tag}: {}", run.patch);
         // The patch applies to the sources, and gives the image that was built and run.
         let src = run.root.join("src");
         let mut git = proc::tool("git");
@@ -38,7 +50,7 @@ fn wp1036_an_alias_of_a_relative_name_is_published() {
         let out = git.env("GIT_CEILING_DIRECTORIES", &*run.root).output().unwrap();
         assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
         let moved = |text: &str| text.replace("legacy::proj::unit", "acme::proj::unit");
-        let image = moved(header).replace("V = vend", "V = ::legacy::vend");
+        let image = moved(&header).replace(&format!("V = {target}"), &format!("V = {written}"));
         for (file, text) in [("u.h", image), ("b.cpp", moved(B)), ("m.cpp", moved(MAIN))] {
             assert_eq!(fs::read_to_string(src.join(file)).unwrap(), text, "{tag}: {file}");
         }
