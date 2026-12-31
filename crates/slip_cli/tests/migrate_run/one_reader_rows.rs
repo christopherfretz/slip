@@ -25,14 +25,30 @@ const ONE: &str = "#include \"own.h\"\nint one() { return legacy::go(3) + legacy
 const MAIN: &str = "#include \"more.h\"\n#include \"own.h\"\nint one();\n\
      int main() { return legacy::go(3L) + legacy::og(3L) + one(); }\n";
 
-/// `one` reads `own.h` alone and `main` reads it below `more`. The files' names say which of
-/// them is the first reader.
-fn judged(tag: &str, [one, main]: [&str; 2], more: [&str; 2]) -> (Option<i32>, Ran) {
-    let files =
-        [("own.h", OWN), ("dep/dep.h", more[0]), ("more.h", more[1]), (one, ONE), (main, MAIN)];
+/// `one.cpp` reads `own.h` alone, and `main.cpp` reads it below `more.h`. The worker takes the
+/// larger reader first (`spec/exec.md` §6), so a long comment in `one.cpp` turns the order.
+fn judged(tag: &str, main_is_first: bool, [dep, more]: [&str; 2]) -> (Option<i32>, Ran) {
+    let comment = if main_is_first { String::new() } else { "// larger than main\n".repeat(100) };
+    let one = comment + ONE;
+    let files = [
+        ("own.h", OWN),
+        ("dep/dep.h", dep),
+        ("more.h", more),
+        ("one.cpp", one.as_str()),
+        ("main.cpp", MAIN),
+    ];
     let compiler = oracle::oracle().as_command_word();
-    let names = ["legacy", "acme"];
-    run_to_end(compiler, names, &format!("rows-{tag}"), &files, "", &ONE_WORKER, "c++17")
+    let tag = format!("rows-{tag}-{main_is_first}");
+    let (code, ran) =
+        run_to_end(compiler, ["legacy", "acme"], &tag, &files, "", &ONE_WORKER, "c++17");
+    let units = rows(&ran.summary, "units").iter().map(|u| file(u, "main_path"));
+    let order = if main_is_first { ["main.cpp", "one.cpp"] } else { ["one.cpp", "main.cpp"] };
+    assert_eq!(units.collect::<Vec<_>>(), order, "{}", ran.out);
+    (code, ran)
+}
+
+fn file<'a>(of: &'a Value, path: &str) -> &'a str {
+    Path::new(get_str(of, path).unwrap()).file_name().unwrap().to_str().unwrap()
 }
 
 /// `more.h` adds an overload that moves too: each reader has its own set, and both keep it.
@@ -41,8 +57,8 @@ fn wp1090_each_reader_of_one_worker_keeps_its_own_set() {
     let more = "#pragma once\n#include \"dep/dep.h\"\n\
                 namespace legacy { inline int zip(third::Far) { return 9; } }\n";
     let dep = "#pragma once\nnamespace third { struct Far { int n; }; }\n";
-    for (tag, names) in [("own", ["a.cpp", "b.cpp"]), ("own-turned", ["b.cpp", "a.cpp"])] {
-        let (code, ran) = judged(tag, names, [dep, more]);
+    for main_is_first in [false, true] {
+        let (code, ran) = judged("own", main_is_first, [dep, more]);
         assert_eq!(code, Some(0), "{}", ran.out);
         assert_eq!(get_u64(&ran.summary, "decided_by_records"), Some(2), "{}", ran.out);
         assert_eq!(ran.end().movers, 5);
@@ -65,12 +81,12 @@ fn wp1090_each_reader_of_one_worker_keeps_its_own_set() {
 /// The destination has a `zip` in a read-only header that `main` alone reads, so the set of
 /// `main` at the place is another one after the move. The sets at `zap` differ between the
 /// readers and stay as they are: with the rows of another reader that place is refused too.
-fn refused(tag: &str, names: [&str; 2]) {
+fn refused(main_is_first: bool) {
     let dep = "#pragma once\nnamespace third { struct Far { int n; }; }\n\
                namespace acme { inline int zip(third::Far) { return 9; } }\n";
     let more = "#pragma once\n#include \"dep/dep.h\"\n\
                 namespace legacy { inline int zap(third::Far) { return 9; } }\n";
-    let (code, ran) = judged(tag, names, [dep, more]);
+    let (code, ran) = judged("refused", main_is_first, [dep, more]);
     assert_eq!(code, Some(1), "{}", ran.out);
     assert_eq!(ran.patch(), "", "{}", ran.out);
     assert_eq!(get_u64(&ran.summary, "decided_by_records"), Some(1), "{}", ran.out);
@@ -78,8 +94,7 @@ fn refused(tag: &str, names: [&str; 2]) {
     let control = get_field(get_field(round, "site_ladders").unwrap(), "judged_control").unwrap();
     let unpublished = get_field(control, "unpublished").unwrap();
     let [reader] = rows(unpublished, "readers") else { panic!("{}", ran.out) };
-    let main = Path::new(get_str(reader, "main").unwrap()).file_name().unwrap();
-    assert_eq!(main.to_str(), Some(names[1]), "{}", ran.out);
+    assert_eq!(file(reader, "main"), "main.cpp", "{}", ran.out);
     // The name is bound to another set, which its row says, and the comparison finds the same.
     let mut causes: Vec<_> =
         rows(reader, "rows").iter().map(|row| get_str(row, "reason").unwrap()).collect();
@@ -93,10 +108,10 @@ fn refused(tag: &str, names: [&str; 2]) {
 
 #[test]
 fn wp1090_the_second_reader_is_refused_by_its_own_row() {
-    refused("second", ["a.cpp", "b.cpp"]);
+    refused(false);
 }
 
 #[test]
 fn wp1090_the_first_reader_is_refused_by_its_own_row() {
-    refused("first", ["b.cpp", "a.cpp"]);
+    refused(true);
 }
