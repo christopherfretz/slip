@@ -768,10 +768,12 @@ int main() { return n; }
 /// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
 /// the front end stop at `foo`, so no row says that something changed. Of the
 /// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The judged
-/// engine and the site ladders publish none of the four. The one pass publishes
-/// the last, which the next test has, and no other.
+/// engine and the site ladders ask the compiler of the database, Clang here: they
+/// publish the last, for which Clang's code is the same, and none of the others.
+/// So does the one pass, which the next test has.
 #[test]
 fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
+    let gcc = gcc("the arguments of a failed member call");
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; }
 int asked = hit(legacy::E{});
@@ -807,6 +809,9 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 (&["--judged-control"][..], "base_verified"),
                 (&["--site-ladders"], "reader_not_accepted"),
             ] {
+                // The comparison asks the compiler of the database, and it is Clang here.
+                let equal = name == "pointer-to-member";
+                let stop = if equal { "refusal_free" } else { stop };
                 let at = format!("member-call-{name}-{standard}{}", mode.concat());
                 let root = test_root(&at);
                 let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
@@ -814,8 +819,12 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 let extra = [("dep/dep.h", dep.as_str())];
                 let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
-                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                assert!(patch.is_empty(), "{at}: published\n{patch}");
+                if equal {
+                    published_value_changes_with_gcc(&at, standard, &root, gcc.as_ref());
+                } else {
+                    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                    assert!(patch.is_empty(), "{at}: published\n{patch}");
+                }
                 if stop == "base_verified" {
                     // The engine keeps `E` for rows that nothing decides.
                     let rows = refusals_at("post", &summary);

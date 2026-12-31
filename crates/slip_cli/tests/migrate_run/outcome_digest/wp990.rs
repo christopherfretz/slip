@@ -301,10 +301,9 @@ fn wp990_a_row_of_another_class_stays_refused() {
     }
 }
 
-/// §1: without a digest, and in an open world, nothing is accepted for its texts, and nothing
-/// is said of one.
+/// §1: without a digest nothing is accepted for its texts, and nothing is said of one.
 #[test]
-fn wp990_without_the_digest_or_the_closed_world_nothing_changes() {
+fn wp990_without_the_digest_nothing_changes() {
     let [asserts, directive] = PROGRAMS;
     for standard in STANDARDS {
         for says in [LITERAL, NAMED] {
@@ -317,18 +316,6 @@ fn wp990_without_the_digest_or_the_closed_world_nothing_changes() {
                     }
                     for word in ["outcome digest", "digest:", "spelled", "overrul"] {
                         assert!(!ended.out.contains(word), "{}", ended.out);
-                    }
-                }
-            }
-            for of in [FIRST, ONLY] {
-                for program in [asserts, directive] {
-                    let ended = program.run(standard, says, mode(&[of[0], of[1], OPEN_WORLD]));
-                    let items = all_items(&ended);
-                    for kind in program.kinds() {
-                        assert!(items.contains(&kind), "{items:?}");
-                    }
-                    for key in ["accepted_spelled_text", "overruled_records"] {
-                        assert!(get_field(&ended.ran.summary, key).is_none(), "{}", ended.out);
                     }
                 }
             }

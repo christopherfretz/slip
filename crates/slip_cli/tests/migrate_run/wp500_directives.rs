@@ -6,7 +6,6 @@ use super::*;
 const SPARE: &str = "namespace legacy {int spare(){return 42;}}\n";
 
 fn published(root: &Path, summary: &Value, files: &[&str]) -> String {
-    assert_eq!(summary.get("closed_world"), Some(&Value::Bool(false)));
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
     assert!(rows(summary, "frozen_observers").is_empty());
     let gate = rows(summary, "rounds")[0].get("publication").unwrap();

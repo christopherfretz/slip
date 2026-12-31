@@ -24,8 +24,7 @@ use slip_model::migrate::FactBlob;
 use slip_model::{Phase, Plan, RunRecord, Shard};
 
 /// The one pass.
-const ONE_PASS: [&str; 6] =
-    ["migrate", "run", "--judged-control", "--closed-world", "--outcome-digest", "only"];
+const ONE_PASS: [&str; 5] = ["migrate", "run", "--judged-control", "--outcome-digest", "only"];
 
 fn test_root(name: &str) -> case_scratch::Scratch {
     case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-round0-{name}"))
@@ -1180,7 +1179,7 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
             "--survey-to".into(),
             "acme".into(),
             "--survey-cover-records".into(),
-            "--closed-world-declared".into(),
+            "--every-compile-planned".into(),
         ],
         env_remove: vec![],
     };

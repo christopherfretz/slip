@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 /// The options of a run on a directory with a blank and a quote in its name.
 fn run() -> MigrateRunArgs {
-    let words = "migrate run --closed-world --judged-control --judge-rounds 40 --from a::old \
+    let words = "migrate run --judged-control --judge-rounds 40 --from a::old \
                  --to neu --db x=/w/cdb.json --db y=/w/two.json --readonly /w/src/dep --store /w/store \
                  --summary /w/summary.json --policy /w/policy -j 2 --memory 7000000";
     let mut words: Vec<OsString> = words.split_whitespace().map(Into::into).collect();

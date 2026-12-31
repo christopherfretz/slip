@@ -3330,7 +3330,7 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         ("u2.cpp", "-DDEP_NO_A=1 -DDEP_WANT_B=1 -UDEP_WANT_B"),
         ("u3.cpp", "-DDEP_WANT_B=1 -UDEP_WANT_B"),
     ];
-    let cdb: Vec<String> = entries
+    let mut cdb: Vec<String> = entries
         .iter()
         .map(|(u, flags)| {
             format!(
@@ -3339,6 +3339,11 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
             )
         })
         .collect();
+    // A compile that the plan leaves out: the skipped includes stay undecided.
+    cdb.push(format!(
+        "{{\"directory\": \"{dir}\", \"file\": \"left.cpp\", \
+         \"arguments\": [\"cl\", \"/c\", \"left.cpp\"]}}"
+    ));
     f.write("cdb.json", &format!("[\n{}\n]\n", cdb.join(",\n")));
     let plan = f.parse();
 

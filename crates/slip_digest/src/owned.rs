@@ -75,7 +75,7 @@ pub struct ReadOnly<'a> {
 /// [`ReadOnly::with_skipped_includes`].
 #[derive(Clone, Copy)]
 pub struct SkippedIncludePolicy<'a> {
-    /// The run declares its closed world: a skipped include of an owned
+    /// The run sees every compile of its databases: a skipped include of an owned
     /// file is listed and refuses nothing, and a computed inclusion in
     /// read-only text is judged by what its operand read (WP-901).
     pub closed_world: bool,
@@ -1168,6 +1168,9 @@ impl Walk<'_> {
         if n.kind() != DeclKind::CXXRecord
             || n.has(DeclFlags::IMPLICIT)
             || ast.definition(d) == Some(d)
+            // An explicit specialisation is a `CXXRecord` too. No test tells this line: no
+            // digest and no list showed a difference without it, since the key of a
+            // specialisation is that of its template, which is asked by itself (WP-1058).
             || ast.templ_link(d).get().is_some()
         {
             return false;
@@ -1679,7 +1682,7 @@ impl Walk<'_> {
     /// `#embed` a skipped group of a read-only file holds, by the file
     /// Kiln's record says it names, whatever decided the group. One that
     /// names an owned file is a pending row of its own, unless
-    /// the run declares its closed world. A name Kiln found no file for
+    /// the run sees every compile of its databases. A name Kiln found no file for
     /// counts when an owned file's path ends with it, unless a header of the
     /// C++ library or of the compiler holds the directive (it asks for a
     /// file of the compiler's build). A found read-only file this unit did

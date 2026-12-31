@@ -4,7 +4,7 @@
 //! standard header, and a program returns 7 unless a test says otherwise.
 use super::built::{gcc, with_linker};
 use super::emitted_images::{compiled_by, gccs};
-use super::equal_undecided::{NOT_CLOSED, OTHER};
+use super::equal_undecided::OTHER;
 use super::refused::{self, refused_for};
 use super::wp438_judge::run_fixture;
 use super::wp463_ladders::{report, rows};
@@ -60,7 +60,7 @@ pub(super) struct Judged<'a> {
     program: Program<'a>,
 }
 
-/// Runs the judged control over `files` in the closed world.
+/// Runs the judged control over `files`.
 pub(super) fn judge<'a>(
     tag: &str,
     standard: &'a str,
@@ -77,7 +77,7 @@ fn judge_program<'a>(
     options: &[&str],
 ) -> Judged<'a> {
     let root = test_root(&format!("wp623-{tag}-{standard}"));
-    let options = [&["--judged-control", "--closed-world"], options].concat();
+    let options = [&["--judged-control"], options].concat();
     let summary = run_program(&root, standard, program, &options);
     Judged { root, summary, standard, program }
 }
@@ -313,7 +313,7 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
 fn wp623_the_ladder_loop_does_not_accept_an_unedited_reader() {
     let b = format!("{UNDECIDED}int other() {{ return 0; }}\n");
     let files = [("m.cpp", MOVES), ("b.cpp", &b)];
-    let options = ["--site-ladders", "--closed-world"];
+    let options = ["--site-ladders"];
     for standard in ALL {
         let root = test_root(&format!("wp623-ladders-{standard}"));
         let program = Program { files: &files, ..Program::default() };
@@ -529,11 +529,10 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
 }
 
 /// One undecided header for an unedited and an edited reader: only the edited
-/// one is judged. In the closed world the comparison accepts it and all moves
-/// (WP-794). Without it that reader keeps the image back. What moved in it
-/// stays then, so no edit reaches it any more, and the rest is published. With
-/// a header that the digest decides, both move without a comparison and without
-/// the closed world (WP-923). The
+/// one is judged. The comparison accepts it and all moves (WP-794). With
+/// `--records-only` that reader keeps the image back. What moved in it stays
+/// then, so no edit reaches it any more, and the rest is published. With a
+/// header that the digest decides, both move without a comparison (WP-923). The
 /// wrong twin is `wp623_a_reader_of_an_edited_header_is_judged`.
 #[test]
 fn wp623_the_same_header_in_an_edited_reader_is_judged() {
@@ -559,13 +558,12 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
 
         let program = Program { files: &files, ..Program::default() };
         let root = test_root(&format!("wp623-both-open-{standard}"));
-        let summary = run_program(&root, standard, program, &["--judged-control"]);
+        let options = ["--judged-control", "--records-only"];
+        let summary = run_program(&root, standard, program, &options);
         let run = Judged { root, summary, standard, program };
         assert_eq!(movers(&run.summary), Some(1), "{standard}");
-        let stay = format!(
-            "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: \
-             all that b.cpp reads: legacy::also()"
-        );
+        let stay = "unaccounted spelling/pseudo-destructor-qualifier: all that b.cpp reads: \
+                    legacy::also()";
         assert_eq!(causes(&run.root, &run.summary), [stay], "{standard}");
         run.refused_first(&["b.cpp"], "legacy::also()", (7, 7), &gcc_14());
         run.published();
@@ -578,7 +576,8 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
         files[3].1 = KEPT;
         let program = Program { files: &files, ..Program::default() };
         let root = test_root(&format!("wp623-both-kept-{standard}"));
-        let summary = run_program(&root, standard, program, &["--judged-control"]);
+        let options = ["--judged-control", "--records-only"];
+        let summary = run_program(&root, standard, program, &options);
         let run = Judged { root, summary, standard, program };
         run.published();
         assert_eq!(movers(&run.summary), Some(2), "{standard}");
@@ -684,7 +683,7 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     ];
     for standard in ALL {
         let root = test_root(&format!("wp623-second-{standard}"));
-        let options = ["--site-ladders", "--closed-world", "--passes", "2"];
+        let options = ["--site-ladders", "--passes", "2"];
         // A ladder run publishes nothing with the undecided line.
         let mut decided = files;
         decided[2].1 = "#include \"fun.h\"\nint third() { return 1; }\n";
@@ -992,7 +991,7 @@ fn effect_between_units(
             if standards.contains(standard) {
                 let root = test_root(&format!("wp623-{tag}-ladders-{standard}"));
                 let program = Program { files: &files, ..Program::default() };
-                let options = ["--closed-world", "--site-ladders"];
+                let options = ["--site-ladders"];
                 let summary = run_program(&root, standard, program, &options);
                 let (stop, same) = if undecided {
                     ("reader_not_accepted", "")
@@ -1205,7 +1204,7 @@ return other(); }
             let root = test_root(&format!("wp623-entries-{tag}-{standard}"));
             let src = root.join("src");
             let own = format!("\"-c\", \"{}\"", src.join("b.cpp").display());
-            let options = ["--judged-control", "--closed-world"];
+            let options = ["--judged-control"];
             let summary =
                 run_fixture(&root, "40", main, "", &files[1..], (&options, standard), |cdb| {
                     let text = fs::read_to_string(cdb).unwrap();
@@ -1267,7 +1266,7 @@ fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
             slip_kiln::tree::run_kiln(&args).expect("the module file");
             let program =
                 Program { files: &files, flags: &flags, units: &["m.cppm"], ..Program::default() };
-            let options = ["--judged-control", "--closed-world"];
+            let options = ["--judged-control"];
             let summary = run_program(&root, standard, program, &options);
             let run = Judged { root, summary, standard, program };
             assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");

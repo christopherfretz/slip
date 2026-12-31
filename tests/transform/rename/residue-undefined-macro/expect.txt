@@ -23,5 +23,6 @@ residue: dependent 0, not_compiled 2, not_planned 0; mentions 0
 result <id>
 state verified_with_residue
 written 1 file(s)
-residue not_compiled: a.cpp:5:13
-residue not_compiled: a.cpp:7:30
+renamed 2 places; 0 written unjudged; 2 left
+place a.cpp:5:13: other, left
+place a.cpp:7:30: dropped_argument, left

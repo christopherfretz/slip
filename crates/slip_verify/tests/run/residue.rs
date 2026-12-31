@@ -75,7 +75,7 @@ fn assert_row(row: &Value, observer: u8, independent: State) {
 #[test]
 fn residue_matches_recorded_inputs_in_either_image() {
     let mut r = report(3, &[]);
-    r.set_pattern_premise(true, true, false);
+    r.set_pattern_premise(true);
     let mut post = with_overlay(verified(2));
     post.inputs = Some(input(FILE));
     r.record_residue_inputs(&d(1), &map(1, FILE));
@@ -157,7 +157,7 @@ fn residue_grade_blocks_unchanged_shortcut() {
 #[test]
 fn residue_grade_blocks_outcome_waiver_and_keeps_findings() {
     let mut r = report(2, &[1]);
-    r.set_pattern_premise(true, true, false);
+    r.set_pattern_premise(true);
     for observer in 1..=2 {
         let shard = with_overlay(tier_shard(observer, u64::from(observer), true));
         r.add_at(u64::from(observer - 1), &d(observer), MAIN, Some(&shard), MAP_OK);

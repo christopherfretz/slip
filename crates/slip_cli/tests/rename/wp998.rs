@@ -59,7 +59,7 @@ fn rename_to(t: &Tree, to: &str, more: &[&str]) -> Out {
 }
 
 pub fn rename_within(bound: Duration, t: &Tree, to: &str, more: &[&str]) -> Out {
-    let plan = t.slip(&["plan", "--closed-world", "--db", "cdb.json", "--store", "store"]);
+    let plan = t.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(plan.code(), Some(0), "{plan:?}");
     let plan = plan.value("plan").unwrap().to_owned();
     let mut args = vec!["rename", "--plan", &plan, "--from", "legacy::format", "--to", to];
@@ -338,7 +338,7 @@ fn wp998_text_that_is_no_reference() {
     assert!(out.has_line("residue mention: "), "{out:?}");
 }
 
-/// `#if 0`: no reader compiles it. In a closed world it is left and listed.
+/// `#if 0`: no reader compiles it. It is left and listed.
 #[test]
 fn wp998_text_no_build_compiles_is_left() {
     let files = [
@@ -664,7 +664,7 @@ fn wp998_v16_the_move_after_the_rename() {
     t.write("steps", "rename legacy::format format_legacy namespace\n");
     let run = || {
         let mut args = vec!["migrate", "run", "--from", "legacy", "--to", "acme"];
-        args.extend(["--closed-world", "--judged-control", "--outcome-digest", "only"]);
+        args.extend(["--judged-control", "--outcome-digest", "only"]);
         args.extend(["--steps", "steps", "--db", "cdb.json", "--owned", "src"]);
         args.extend(["--store", "moved", "--rounds-dir", "rounds", "--summary", "summary.json"]);
         args.extend(["--relative-to", ".", "--patch", "final.patch", "--vfs", "vfs.json"]);

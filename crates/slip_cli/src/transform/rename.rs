@@ -82,7 +82,7 @@ fn run_steps(a: &RenameArgs, out: &mut dyn Write, err: &mut dyn Write) -> comman
     // so what no observer compiles no build compiles. It is listed, and
     // does not need `--allow-residue`.
     let every_build = !a.options.strict_residue
-        && crate::skipped_includes::closed_world_holds(&s.plan, s.selected.len());
+        && crate::skipped_includes::runs_every_compile(&s.plan, s.selected.len());
 
     // Everything from the map phase on publishes the record, whatever
     // happens (§10.6).

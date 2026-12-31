@@ -38,7 +38,7 @@ fn visit_result_alias_root_reaches_the_outcome_tier() {
     f.write("s/t.cpp", PRE);
     f.write("post/t.cpp", &PRE.replace("llvm", "mason"));
     f.db(&["t.cpp"]);
-    let out = f.slip(&["plan", "--db", "cdb.json", "--store", "store", "--closed-world"]);
+    let out = f.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     let plan = out.value("plan").unwrap().to_owned();
     let parse = f.slip(&["parse", "--plan", &plan, "--store", "store", "-j", "2"]);

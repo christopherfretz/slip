@@ -5,7 +5,7 @@ use super::*;
 
 /// The one pass whose images the compiler of each command judges, not the outcome
 /// digest: the digest decides nothing while a unit stays in an unnamed namespace.
-const COMPILED: [&str; 2] = ["--judged-control", "--closed-world"];
+const COMPILED: [&str; 1] = ["--judged-control"];
 
 /// The options `pass` with `policy`, written in `root`.
 fn options_under(root: &Path, pass: &[&str], policy: &str) -> Vec<String> {

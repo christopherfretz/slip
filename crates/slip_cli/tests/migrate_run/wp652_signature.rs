@@ -3,7 +3,9 @@
 //! limits of the places where a class can be declared.
 use super::refused::{TEXTS, refused_for};
 use super::wp567_member_qualifier::refused_whole;
-use super::wp652_placed_class::{CXX, JUDGED_MODES, MODES, MOVES, Run, migrated, publishes};
+use super::wp652_placed_class::{
+    CXX, JUDGED_MODES, MODES, MOVES, Run, migrated, publishes, publishes_by_code,
+};
 use super::*;
 
 /// The member function whose noexcept-specifier declares the class `E`, by form. `pick` of it is
@@ -173,7 +175,8 @@ fn befriended() -> [(&'static str, String); 2] {
 
 /// LIMIT: a friend declaration in a local class declares the class of the block first, and no
 /// list has it. The function stays indeterminate, also where the class is named again behind
-/// it. No mode publishes. The ends are those without the digest of this unit.
+/// it. By the records alone the engine and the site ladders publish nothing. The comparison finds
+/// the same code, and then both publish.
 #[test]
 fn wp652_limit_a_class_that_a_friend_declares_first() {
     let _back_out = back_out::back_out();
@@ -182,7 +185,10 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
             for standard in CXX {
                 let tag = format!("friend-{form}-{mode}-{standard}");
                 let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
-                let run = migrated(&tag, standard, options, &files);
+                let compared = migrated(&format!("{tag}-compared"), standard, options, &files);
+                publishes_by_code(&tag, &compared, [5, 5]);
+                let options = [options, &["--records-only"]].concat();
+                let run = migrated(&tag, standard, &options, &files);
                 publishes_nothing(&tag, &run, stop_of(mode), 5);
             }
         }
@@ -215,14 +221,24 @@ const ENUMERATOR: [(&str, &str); 2] = [
 
 /// LIMIT, with no class of a block in it: a lambda in the initializer of an enumerator has no
 /// digest, so the enumerator is indeterminate. The destination's `pick` is the better match for
-/// the call in it. No mode publishes.
+/// the call in it. No mode publishes the enumerator, and only the site ladders with the comparison
+/// publish the rest.
 #[test]
 fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
     let _back_out = back_out::back_out();
     for (mode, options) in JUDGED_MODES {
         for standard in ["c++20", "c++23"] {
             let tag = format!("enumerator-{mode}-{standard}");
-            let run = migrated(&tag, standard, options, &ENUMERATOR);
+            let mut options = options.to_vec();
+            if mode == "ladders" {
+                // With the comparison `A` alone stays: `f` moves, and names it by its path.
+                let tag = format!("{tag}-compared");
+                let run = migrated(&tag, standard, &options, &ENUMERATOR);
+                publishes_by_code(&tag, &run, [5, 5]);
+                assert!(run.patch.contains("return ::legacy::A;"), "{tag}: {}", run.patch);
+                options.push("--records-only");
+            }
+            let run = migrated(&tag, standard, &options, &ENUMERATOR);
             publishes_nothing(&tag, &run, stop_of(mode), 5);
         }
     }

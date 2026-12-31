@@ -292,19 +292,20 @@ pub(crate) fn verify_pass(
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let verdicts = migration.is_some_and(|m| m.verdicts);
-    let closed_world = plan.closed_world
-        && !a.strict_patterns
-        && selected.len() == plan.observers.len()
-        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+    // The judge of a migration compares every pattern without the premise
+    // (`spec/verify.md` §1.1). One reader that does not parse ends it for the run,
+    // and the rows of the others that rest on it would be told as conflicts.
+    let every_compile = migration.is_none_or(|m| m.moved.is_none())
+        && crate::skipped_includes::runs_every_compile(plan, selected.len());
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
-    if closed_world {
-        worker.args.push("--closed-world".into());
+    if every_compile {
+        worker.args.push("--every-compile-run".into());
     }
-    push_declared_world(&mut worker.args, plan);
+    push_planned_compiles(&mut worker.args, plan);
     if let Some(evidence) = &mut evidence {
         let inputs = evidence.inputs.is_some().then(Default::default);
         **evidence = crate::verify_diagnostics::Evidence {
@@ -361,7 +362,7 @@ pub(crate) fn verify_pass(
         image,
         &summary,
         pre_round,
-        closed_world,
+        every_compile,
     );
     if evidence.is_some() {
         report.enable_ladder_findings();
@@ -433,11 +434,11 @@ pub(crate) fn verify_pass(
     Ok((summary, report))
 }
 
-/// Tells the verify workers that the plan declares its closed world
+/// Tells the verify workers that the plan lacks no compile of its databases
 /// (`spec/verify.md` §2.1 limit (iii); WP-242).
-pub(crate) fn push_declared_world(args: &mut Vec<OsString>, plan: &slip_model::Plan) {
-    if crate::skipped_includes::declares_closed_world(plan) {
-        args.push("--closed-world-declared".into());
+pub(crate) fn push_planned_compiles(args: &mut Vec<OsString>, plan: &slip_model::Plan) {
+    if crate::skipped_includes::plans_every_compile(plan) {
+        args.push("--every-compile-planned".into());
     }
 }
 
@@ -449,7 +450,7 @@ fn report_for_pass(
     image: &Image,
     summary: &pool::Summary,
     pre_round: u64,
-    closed_world: bool,
+    every_compile: bool,
 ) -> Report {
     let header = Header {
         plan: plan_id,
@@ -464,7 +465,7 @@ fn report_for_pass(
     };
     let mut report = Report::new(header, declared);
     report.pre_round(pre_round);
-    report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
+    report.set_pattern_premise(every_compile);
     crate::skipped_includes::tell_left_out(&mut report, plan);
     if let Some((ov_id, ov)) = image.shared_overlay() {
         report.shared_overlay(ov_id, ov);

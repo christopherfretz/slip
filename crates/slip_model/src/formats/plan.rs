@@ -21,7 +21,8 @@ const TOOL: u64 = 1;
 const CONFIGURATIONS: u64 = 2;
 const OBSERVERS: u64 = 3;
 const EXCLUDED: u64 = 4;
-const CLOSED_WORLD: u64 = 5;
+// 5 was the premise of a plan made with an option that is gone (WP-1019). The
+// number is not used again.
 
 // ---------------------------------------------------------------------------
 // Invariants
@@ -207,28 +208,21 @@ pub(super) fn encode(p: &Plan, extras: &[Extra<'_>]) -> Vec<u8> {
         enc_enum(&mut excluded, x.reason);
         excluded.str(&x.detail);
     }
-    let mut sections = vec![
+    let sections = [
         (TOOL, tool.as_bytes()),
         (CONFIGURATIONS, configurations.as_bytes()),
         (OBSERVERS, observers.as_bytes()),
         (EXCLUDED, excluded.as_bytes()),
     ];
-    if p.closed_world {
-        sections.push((CLOSED_WORLD, &[1]));
-    }
     seal(Plan::KIND, Plan::VERSION, &sections, extras)
 }
 
 /// The plan, its unknown ignorable sections and its content id.
 pub(super) fn decode(bytes: &[u8]) -> Result<(Plan, Vec<Extra<'_>>, Digest)> {
-    let opened = open(
-        bytes,
-        Plan::KIND,
-        Plan::VERSION,
-        [TOOL, CONFIGURATIONS, OBSERVERS, EXCLUDED, CLOSED_WORLD],
-    )?;
+    let opened =
+        open(bytes, Plan::KIND, Plan::VERSION, [TOOL, CONFIGURATIONS, OBSERVERS, EXCLUDED])?;
     let end = opened.end;
-    let [tool, configurations, observers, excluded, premise] = opened.sections;
+    let [tool, configurations, observers, excluded] = opened.sections;
 
     let mut d = super::required(tool, end, "plan has no tool section")?;
     let tool_slip = d.str()?.to_owned();
@@ -262,17 +256,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Plan, Vec<Extra<'_>>, Digest)> {
     })?;
     d.finish()?;
 
-    let closed_world = if let Some(mut d) = premise {
-        let at = d.offset();
-        if d.uv()? != 1 {
-            return Err(malformed(at, "closed_world must be 1"));
-        }
-        d.finish()?;
-        true
-    } else {
-        false
-    };
-    let plan = Plan { tool_slip, tool_kiln, closed_world, configurations, observers, excluded };
+    let plan = Plan { tool_slip, tool_kiln, configurations, observers, excluded };
     if let Some((l, what)) = violation(&plan, false) {
         let at = match l {
             Loc::ConfigurationName(i) => configuration_offsets[i],
@@ -291,12 +275,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Plan, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 5] = [
+const NAMES: [SectionName; 4] = [
     SectionName { id: TOOL, name: "tool", required: true },
     SectionName { id: CONFIGURATIONS, name: "configurations", required: true },
     SectionName { id: OBSERVERS, name: "observers", required: true },
     SectionName { id: EXCLUDED, name: "excluded", required: true },
-    SectionName { id: CLOSED_WORLD, name: "closed_world", required: false },
 ];
 
 fn json_observer(o: &Observer) -> Value {
@@ -351,15 +334,12 @@ pub(super) fn render(p: &Plan, extras: &[Extra<'_>]) -> Value {
             ])
         })
         .collect();
-    let mut sections = vec![
+    let sections = vec![
         ("tool", tool),
         ("configurations", Value::Array(configurations)),
         ("observers", Value::Array(p.observers.iter().map(json_observer).collect())),
         ("excluded", Value::Array(excluded)),
     ];
-    if p.closed_world {
-        sections.push(("closed_world", Value::Bool(true)));
-    }
     render_container(Plan::KIND, Plan::VERSION, &NAMES, sections, extras)
 }
 
@@ -385,8 +365,7 @@ fn read_observer(v: &Value, at: &At<'_>) -> JResult<Observer> {
 /// The plan and the unknown ignorable sections of a JSON rendering.
 pub(super) fn read(v: &Value) -> JResult<(Plan, OwnedExtras)> {
     let s = read_container(v, Plan::KIND, Plan::VERSION, &NAMES)?;
-    let [Some(tool), Some(configurations), Some(observers), Some(excluded), premise] = s.known
-    else {
+    let [Some(tool), Some(configurations), Some(observers), Some(excluded)] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -417,17 +396,7 @@ pub(super) fn read(v: &Value) -> JResult<(Plan, OwnedExtras)> {
         })
     })?;
 
-    let closed_world = match premise {
-        None => false,
-        Some(Value::Bool(true)) => true,
-        Some(_) => {
-            return Err(JsonFormError {
-                path: "sections.closed_world".to_owned(),
-                message: "closed_world must be true".to_owned(),
-            });
-        }
-    };
-    let plan = Plan { tool_slip, tool_kiln, closed_world, configurations, observers, excluded };
+    let plan = Plan { tool_slip, tool_kiln, configurations, observers, excluded };
     if let Some((l, what)) = violation(&plan, true) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
