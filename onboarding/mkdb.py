@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Copy a compilation database for Slip. The original stays as it is.
 
-    mkdb.py IN.json OUT.json /path/to/g++ [PARSE_ERR] [--drop=-fOPTION]... [--std=gnu++17]
+    mkdb.py IN.json OUT.json /path/to/g++ [PARSE_ERR] [--drop=-fOPTION]... [--add=-DNAME=1]...
+               [--std=gnu++17]
 
 Keeps the C++ entries, puts `--gcc-install-dir=<that g++'s folder>` as the
 first word after the compiler (so that the front end reads the same libstdc++
@@ -9,6 +10,8 @@ as the compiler), and, when PARSE_ERR (the standard error of `slip parse`) is
 given, leaves out the files it names. A launcher such as `ccache` is left out.
 
 --drop=WORD   leaves this word out of every command; give it once for each word
+--add=WORD    puts this word into every command, before the command's own words;
+              give it once for each word; a word that a command has already is not repeated
 --std=WORD    puts -std=WORD in the place of each -std= word
 """
 import argparse
@@ -41,6 +44,7 @@ def main():
     p.add_argument('gxx')
     p.add_argument('parse_err', nargs='?')
     p.add_argument('--drop', action='append', default=[])
+    p.add_argument('--add', action='append', default=[])
     p.add_argument('--std')
     o = p.parse_args()
     if os.path.exists(o.dst) and os.path.samefile(o.src, o.dst):
@@ -70,7 +74,8 @@ def main():
             rest = ['-std=' + o.std if w.startswith('-std=') else w for w in rest]
         e = dict(e)
         e.pop('command', None)
-        e['arguments'] = [a[0], '--gcc-install-dir=' + folder] + rest
+        added = [w for w in o.add if w not in rest]
+        e['arguments'] = [a[0], '--gcc-install-dir=' + folder] + added + rest
         out.append(e)
     with open(o.dst, 'w', encoding='utf-8', errors='surrogateescape') as f:
         json.dump(out, f, indent=1, ensure_ascii=False)

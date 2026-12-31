@@ -9,12 +9,13 @@ Start with [first-look.md](first-look.md) to build and try it. To run a migratio
 | [`first-look.md`](first-look.md) | Does Slip's front end read this code base, and what stops a first namespace migration run? Read-only. |
 | [`up-front.md`](up-front.md) | A namespace migration in one judged pass: it publishes, or it lists what is in the way; you resolve the list by steps and run again. **A rename edits the checkout.** |
 | [`after-first-verify.md`](after-first-verify.md) | What a long run found once its first verify step ended, read from its output folder while it goes on or after it was stopped: counts and times only. Read-only. |
+| [`whole-run-again.md`](whole-run-again.md) | A further run over a whole code base, after one that ended with a list: the settings, two short checks before it, what to watch, what to bring back, and the causes this version knows. A measurement; nothing is resolved. |
 
 Scripts used by the procedures are in this folder:
 
 | Script | What it does |
 |---|---|
-| `mkdb.py` | writes a changed copy of a compilation database |
+| `mkdb.py` | writes a changed copy of a compilation database (`--add=WORD` puts a word into every command) |
 | `mkwhich.py`, `which.cpp` | show which standard library the front end reads |
 | `gxx-wrapper.sh` | removes the front end’s GCC directory option before calling the build compiler |
 | `counts.py` | prints the counts of a census and of a run, and the times of a run's steps, with no path, name or source text |
@@ -42,6 +43,14 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
 git rev-parse HEAD
 ```
+
+**A procedure for v0.16, added 2026-12-31: [whole-run-again.md](whole-run-again.md).** No source of the
+tool changed: `git pull --ff-only` for the file and for `mkdb.py`, and **do not rebuild** a build of v0.16.
+It is for a second run over every command of a code base. Its five settings: one macro in the commands that
+Slip reads, against the standard library's weak references (`mkdb.py --add=…`); leave out a unit that had
+no verdict; `waive-class name-text` in the steps file and no proposed `stay`; `--judge-rounds 3` with a new
+store; room for a store three times as large. It has two checks of minutes before the long run, the one
+reason to stop early, and a table of the causes this version knows, each marked gone or left.
 
 **v0.16, 2026-12-31.** Update as above (**the front end's revision changed**: do not skip the
 `git submodule update` line), rebuild, and use a new output directory with a new `--store`. Run
