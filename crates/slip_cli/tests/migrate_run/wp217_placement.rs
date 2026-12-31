@@ -24,8 +24,6 @@ fn write_macro_headers(src: &Path) {
 
 #[test]
 fn placement_a5_requires_neutrality_in_every_command() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     let root = test_root("placement-a5");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -164,15 +162,11 @@ fn assert_skipped_include_waivers(assumptions: &Value, label: &str, expected: bo
 
 #[test]
 fn placement_a6_refuses_an_arm_read_by_a_command_that_refuses_the_cut() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     assert_a6_arm_closure(true, true, false, "");
 }
 
 #[test]
 fn placement_a6_closes_an_arm_read_by_no_command() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     assert_a6_arm_closure(false, true, true, "");
     assert_a6_arm_closure(false, false, false, "");
 }
@@ -732,8 +726,6 @@ fn refused_opening(round: &Value, file: &str) -> bool {
 #[test]
 #[allow(clippy::too_many_lines, reason = "runs all five WP-481 fixture subcases (a)-(e)")]
 fn wp481_placement_assumptions_never_dropped_silently() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     let root = test_root("wp481-assumptions");
     let src = root.join("src");
     let extra = root.join("extra");
@@ -985,8 +977,6 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
     use slip_exec::store::{Access, Store};
     use slip_model::{Phase, RunRecord};
 
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     let root = test_root("wp482-placement-id");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();

@@ -96,7 +96,7 @@ fn declared(name: &str, standard: &str, main: &str, entries: [&str; 2]) -> Ran {
 
 #[test]
 fn header_that_writes_an_unnamed_namespace_is_published() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    // digest different, a stay that the plan moves: see WP-1080.
     let _judge = one_pass::by_compiler();
     let assertion = "namespace {\nstatic_assert(sizeof(int) >= 2, \"int has at least 16 bits\");\n\
                      int alpha_entry = reg::add(1);\n}\n";
@@ -127,7 +127,7 @@ fn header_that_writes_an_unnamed_namespace_is_published() {
 /// key at one span and two files, so they are two units.
 #[test]
 fn two_headers_of_one_include_write_two_units() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    // digest different, a stay that the plan moves: see WP-1080.
     let _judge = one_pass::by_compiler();
     let other = "namespace {\nusing namespace reg;\nint beta_entry = add(2);\n}\n";
     let files = [
@@ -147,7 +147,7 @@ fn two_headers_of_one_include_write_two_units() {
 /// made with the header's file.
 #[test]
 fn two_sources_of_one_header_have_one_unit() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
+    // digest different, a stay that the plan moves: see WP-1080.
     let _judge = one_pass::by_compiler();
     let reg = "#pragma once\nnamespace legacy { namespace proj { namespace reg {\n\
                inline int registered = 0;\n\
@@ -168,6 +168,25 @@ fn two_sources_of_one_header_have_one_unit() {
         assert_eq!(ran.kept(), [], "{standard}");
         ran.is_published(standard, &["m.cpp", "b.cpp"], standard);
     }
+}
+
+/// A gap of Slip (WP-1080). The unnamed namespace is written in the included header, whose
+/// `namespace {` no edit touches. The control lists its members as kept, though the opening
+/// around the `#include` moves them. So the front end is told of a stay, and finds the
+/// function in the other namespace: a right image is refused. The compiler accepts it.
+#[test]
+fn gap_a_header_inside_an_opening_that_moves_has_a_member_called_kept() {
+    let main = "namespace legacy {\n#include \"part.h\"\nint g() { return f(); }\n}\n\
+                int main() { return legacy::g() - 1; }\n";
+    let files = [("part.h", "namespace {\nint f() { return 1; }\n}\n")];
+    let ran = run("gap", "c++17", "", main, &files);
+    assert_eq!((ran.code, ran.stop(), &*ran.patch), (1, "conflicts", ""), "{}", ran.said);
+    assert!(ran.said.contains("1 different, 0 unknown; undecided"), "{}", ran.said);
+    let _judge = one_pass::by_compiler();
+    let ran = run("gap-compiler", "c++17", "", main, &files);
+    ran.is_published("compiler", &["m.cpp"], "c++17");
+    let tree = fs::read_to_string(ran.root.join("src/m.cpp")).unwrap();
+    assert_eq!(tree, main.replace("legacy", "acme"));
 }
 
 /// One unit whose copies would end on two sides is still an error of the fold,
@@ -247,8 +266,6 @@ fn macro_list_with_an_unnamed_unit_stays_whole() {
 /// The patches of two programs with no such unit, byte for byte as they were.
 #[test]
 fn program_with_no_included_unnamed_unit_keeps_its_patch() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
     let moved = "--- m.cpp\n+++ m.cpp\n";
     for standard in STANDARDS {
         let main = listed("int NAME##_entry = reg::add(CODE);", true);

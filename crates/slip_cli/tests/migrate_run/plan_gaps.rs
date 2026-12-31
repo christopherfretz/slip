@@ -35,6 +35,13 @@ const PLACED: &str = "namespace legacy::proj {\n\
     int run() { return use(); }\n}\n\
     extern \"C\" int ext_count_() { return 0; }\n\
     int main() { return legacy::proj::run(); }\n";
+/// What is published of [`PLACED`].
+const PLACED_AFTER: &str = "namespace acme::proj {\n\
+    namespace { }} namespace legacy::proj { namespace { extern \"C\" { int ext_count_(); } }} \
+    namespace acme::proj { namespace { int use() { return legacy::proj::ext_count_(); } }\n\
+    int run() { return use(); }\n}\n\
+    extern \"C\" int ext_count_() { return 0; }\n\
+    int main() { return acme::proj::run(); }\n";
 /// The elaborated type declares `legacy::Y` in a class body outside the namespace, and
 /// the extract refuses the whole file (`wp652_placed_class`).
 pub(super) const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
@@ -236,8 +243,6 @@ fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
 /// It has a place now, and the run publishes.
 #[test]
 fn wp992_a_c_function_of_an_unnamed_namespace_is_no_plan_gap() {
-    // digest unknown, `StayInUnnamedNamespace`: see WP-1064.
-    let _judge = one_pass::by_compiler();
     for standard in STANDARDS {
         let ran = run("placed", standard, "", &[("m.cpp", PLACED)], &[]);
         assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{}", ran.said);
@@ -247,6 +252,10 @@ fn wp992_a_c_function_of_an_unnamed_namespace_is_no_plan_gap() {
         let patch = fs::read_to_string(ran.root.join("final.patch")).unwrap();
         assert!(patch.contains("+namespace acme::proj {"), "{patch}");
         assert!(patch.contains("return legacy::proj::ext_count_(); }"), "{patch}");
+        // The C function is declared once, under its old name, and what calls it moves.
+        unplanned_reader::apply(&ran.root);
+        let tree = fs::read_to_string(ran.root.join("src/m.cpp")).unwrap();
+        assert_eq!(tree, PLACED_AFTER, "{}", ran.said);
     }
 }
 
