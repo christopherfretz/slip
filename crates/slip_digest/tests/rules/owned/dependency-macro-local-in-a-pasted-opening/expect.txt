@@ -1,0 +1,5 @@
+# WP-1075: no file spells the name of the opening, so cell stays the dependency's.
+changed use()
+added acme (the dependency's part of acme)
+added acme::cell(int)
+removed legacy::cell(int)

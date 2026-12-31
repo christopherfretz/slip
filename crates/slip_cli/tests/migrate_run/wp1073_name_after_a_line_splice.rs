@@ -1,7 +1,7 @@
 //! WP-1073 (`spec/landed/migrate/WP-1073.md`): a qualified name directly after a line splice
 //! (a backslash and a newline), with no blank between them. The front end's written range starts
 //! at the name (`docs/requests/KL2-token-start-after-a-splice.md`), so the place is a site.
-use super::conflict_list::{at, items, what};
+use super::conflict_list::{at, entities, items, what};
 use super::emitted_images::{Compiler, Ran, gccs};
 use super::equal_undecided::{Case, moved};
 use super::*;
@@ -48,6 +48,18 @@ fn published(case: &Case, lines: &[&str], value: i32) {
     });
 }
 
+/// Exit 0, the published files are `files`, byte for byte, and the source and the image compile
+/// and return `value`.
+fn published_as(case: &Case, files: &[(&str, &str)], value: i32) {
+    each(case, |compiler, code, out, ran| {
+        assert_eq!(code, 0, "{}: {out}", ran.at);
+        let [_, image] = moved(ran, compiler, STANDARD, [value; 2]);
+        for (file, text) in files {
+            assert_eq!(fs::read_to_string(image.join(file)).unwrap(), *text, "{}: {file}", ran.at);
+        }
+    });
+}
+
 /// Exit 1, no patch, and the one item of the list: class, kind, and its file, line and column.
 fn listed(case: &Case, want: [&str; 2], place: (&str, u64, u64)) {
     each(case, |_, code, out, ran| {
@@ -72,14 +84,9 @@ const UNDECLARED: [&str; 2] = ["spelling", "sema_undeclared_var_use"];
 #[test]
 fn wp1073_an_edit_after_a_splice_changes_no_other_byte() {
     let case = case("whole", TWO_NAMES, MAIN, &[]);
-    published(&case, &[], 4);
-    each(&case, |_, _, _, ran| {
-        let text = |tree: &str, file: &str| fs::read_to_string(ran.root.join(tree).join(file));
-        let want = format!("{SINK}{}", TWO_NAMES.replace("legacy::", "::acme::"))
-            .replace("namespace legacy ", "namespace acme ");
-        assert_eq!(text("image", "t.h").unwrap(), want, "{}", ran.at);
-        assert_eq!(text("image", "m.cpp").unwrap(), MAIN, "{}", ran.at);
-    });
+    let want = format!("{SINK}{}", TWO_NAMES.replace("legacy::", "::acme::"))
+        .replace("namespace legacy ", "namespace acme ");
+    published_as(&case, &[("t.h", &*want), ("m.cpp", MAIN)], 4);
 }
 
 /// Program a: both names of the `#define` are respelled.
@@ -172,15 +179,7 @@ fn wp1073_a_name_after_a_splice_outside_a_macro_is_edited() {
     let main = "#include \"t.h\"\nint f(const \\\nlegacy::app::trace::Sink& s) { return s.out(); }
 int main() { return f(legacy::app::trace::Sink::the()); }\n";
     let case = case("file", "", main, &[]);
-    let lines = [
-        "acme::app::trace::Sink& s) { return s.out(); }",
-        "int main() { return f(acme::app::trace::Sink::the()); }",
-    ];
-    published(&case, &lines, 3);
-    each(&case, |_, _, _, ran| {
-        let image = fs::read_to_string(ran.root.join("image/m.cpp")).unwrap();
-        assert_eq!(image, main.replace("legacy", "acme"), "{}", ran.at);
-    });
+    published_as(&case, &[("m.cpp", &*main.replace("legacy", "acme"))], 3);
 }
 
 /// Program h: a splice inside a name of a macro's body, in a component or between two. The name
@@ -263,4 +262,46 @@ fn wp1078_a_rooted_name_does_not_join_the_colon_before_the_splice() {
     let define = "#define PICK(c) c?0:\\\nlegacy::app::trace::Sink::the().out()\n";
     let main = "#include \"t.h\"\nint main(int n, char **) { return PICK(n > 5); }\n";
     listed(&case("joins", define, main, &[]), UNDECLARED, ("t.h", 10, 21));
+}
+
+/// The macro is used in the namespace that moves and that its name goes through, so the front
+/// end is asked for a certificate, and it gives none for a text with a splice. With a blank
+/// after the splice the same program is published.
+#[test]
+fn gap_wp1078_a_name_after_a_splice_in_a_macro_used_where_it_moves() {
+    let main = "#include \"t.h\"\nnamespace legacy { namespace app { int use() { return OUT; } } }
+int main() { return legacy::app::use(); }\n";
+    let of =
+        |before: &str| format!("#define OUT \\\n{before}legacy::app::trace::Sink::the().out()\n");
+    listed(&case("inside", &of(""), main, &[]), UNDECLARED, ("t.h", 10, 13));
+    let blank = case("inside-blank", &of(" "), main, &[]);
+    published(&blank, &[" ::acme::app::trace::Sink::the().out()"], 3);
+}
+
+/// The name of a namespace's opening after a splice is edited, and the judge refuses the image:
+/// it takes the opening for one that is split. With a blank after the splice it is published.
+#[test]
+fn gap_wp1078_an_opening_whose_name_is_after_a_splice() {
+    let of = |before: &str| {
+        format!(
+            "namespace \\\n{before}legacy {{ int k() {{ return 3; }} }}\nint main() {{ return legacy::k(); }}\n"
+        )
+    };
+    let main = of("");
+    let case = Case::new("wp1078-opening", &[("m.cpp", &*main)]);
+    each(&case, |_, code, out, ran| {
+        assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
+        let list = fs::read(ran.root.join("rounds/conflicts.json")).unwrap();
+        let list = json::parse(&list).unwrap();
+        let [item] = items(&list) else { panic!("{}: {list:?}", ran.at) };
+        assert_eq!(what(item)[..2], ["proof", "split"], "{}: {item:?}", ran.at);
+        let [subject] = &entities(item)[..] else { panic!("{}: {item:?}", ran.at) };
+        assert_eq!(*subject, ["legacy::k()", "subject", "stays"], "{}", ran.at);
+    });
+    let main = of(" ");
+    let case = Case::new("wp1078-opening-blank", &[("m.cpp", &*main)]);
+    each(&case, |_, code, out, ran| {
+        assert_eq!(code, 0, "{}: {out}", ran.at);
+        assert!(ran.patch.contains("\n+ acme { int k() { return 3; } }\n"), "{}", ran.patch);
+    });
 }

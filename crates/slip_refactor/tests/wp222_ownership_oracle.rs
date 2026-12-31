@@ -512,8 +512,9 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 1) + g(legacy::a) + g(legacy::
 #[test]
 fn wp222_oracle_p8_extern_c_and_using() {
     // 1. Exact reviewer probe: `extern "C" wp222_cfun` declared in `legacy` and defined at
-    //    global scope stays via S2DeclaredOnly while `Q`, `a`, `b`, `S` and all friend
-    //    templates move; ownership oracle and fold must pass cleanly.
+    //    global scope moves with `Q`, `a`, `b`, `S` and all friend templates: S2 does not
+    //    hold a function with C language linkage (WP-1075). Ownership oracle and fold must
+    //    pass cleanly.
     let src_global_def = "namespace legacy {
 struct S {};
 extern \"C\" int wp222_cfun(S *);
@@ -527,10 +528,9 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 1) + legacy::wp222_cfun(nullpt
     let c = run("o222_p8_global", "legacy", "acme", &[("t.cpp", src_global_def)], &["t.cpp"], "");
     check_oracle("o222_p8_global", &c);
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("o222_p8_global: fold: {e}"));
-    // WP-407: `S` brings `wp222_cfun(S *)`, but that potential reach (kind 7 `h_reach`) is
-    // forward-only: the staying function holds nothing, `S` moves and the reach is lost.
-    assert_eq!(out.stay_set.entries.len(), 1, "only the global-defined extern C decl stays");
-    assert_eq!(out.adl_reach_lost.len(), 1, "{:?}", out.adl_reach_lost);
+    // WP-407: `S` brings `wp222_cfun(S *)`. The two move together, so no reach is lost.
+    assert_eq!(out.stay_set.entries.len(), 0, "{:?}", out.stay_set.entries);
+    assert_eq!(out.adl_reach_lost.len(), 0, "{:?}", out.adl_reach_lost);
 
     // 2. Same shape with `extern "C"` defined inside `legacy`: everything moves & verifies.
     all_move(

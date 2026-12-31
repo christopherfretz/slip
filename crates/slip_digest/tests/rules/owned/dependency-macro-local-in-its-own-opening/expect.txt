@@ -1,0 +1,7 @@
+# WP-1075: the macro of dep.h writes the opening too, so no owned file names it. cell is local to its
+# translation unit and stays the dependency's.
+changed use()
+added acme
+added acme::cell(int)
+removed legacy
+removed legacy::cell(int)

@@ -39,11 +39,7 @@ int main() { return acme::pick(4) - 3; }\n";
     }
 }
 
-/// The C function has its definition outside `legacy`, so its declaration stays, and the
-/// function beside it moves. Each is in one unnamed namespace of the image, not in both.
-#[test]
-fn wp1080_a_c_declaration_stays_beside_a_function_that_moves() {
-    let main = "namespace legacy {
+const TICK: &str = "namespace legacy {
 namespace {
 extern \"C\" int tick(int);
 int twice(int n) { return 2 * tick(n); }
@@ -52,6 +48,23 @@ int run(int n) { return twice(n) + tick(n); }
 }
 extern \"C\" int tick(int n) { return n + 1; }
 int main() { return legacy::run(1) - 6; }\n";
+
+/// The C function has its definition outside `legacy`. Its declaration moves with the function
+/// beside it, and the calls keep their text (WP-1075).
+#[test]
+fn wp1080_a_c_declaration_moves_with_the_function_beside_it() {
+    let image = TICK.replace("legacy", "acme");
+    let run = Run { tag: "wp1080-c-moves", dep: "", main: TICK, policy: "", more: &[] };
+    for by in compilers("wp1080_a_c_declaration_moves_with_the_function_beside_it") {
+        equal(&run, &image, &by);
+    }
+}
+
+/// The policy keeps the declaration of the C function, and the function beside it moves. Each is
+/// in one unnamed namespace of the image, not in both.
+#[test]
+fn wp1080_a_c_declaration_stays_beside_a_function_that_moves() {
+    let policy = "stay legacy::(anonymous namespace)::tick(int)\n";
     let image = "namespace acme {
 namespace {
 }} namespace legacy { namespace { extern \"C\" int tick(int); }} namespace acme { namespace {
@@ -61,7 +74,7 @@ int run(int n) { return twice(n) + legacy::tick(n); }
 }
 extern \"C\" int tick(int n) { return n + 1; }
 int main() { return acme::run(1) - 6; }\n";
-    let run = Run { tag: "wp1080-c-linkage", dep: "", main, policy: "", more: &[] };
+    let run = Run { tag: "wp1080-c-linkage", dep: "", main: TICK, policy, more: &[] };
     for by in compilers("wp1080_a_c_declaration_stays_beside_a_function_that_moves") {
         equal(&run, image, &by);
     }

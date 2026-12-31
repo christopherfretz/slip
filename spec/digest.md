@@ -4287,6 +4287,11 @@ WP-1054 moves `scheme` to **27**. No strict stream, key or table row changes. Wh
 declarations are owned does (`spec/verify.md` §2.1: a class that a read-only list
 declares in an owned opening), so the owned lists of an older store lack them.
 
+WP-1075 moves `scheme` to **28**. No strict stream, key or table row changes. Which
+declarations are owned does (`spec/verify.md` §2.1: one that a read-only macro writes in an
+owned opening and that is local to its translation unit), so the owned lists of an older
+store lack them.
+
 WP-1078 moves `scheme` to **34** (the numbers between are left to changes made beside
 it). No stream, key or table row changes. The written range of a token directly after a
 line splice starts at the token and not at the splice, so the places in an older store

@@ -171,8 +171,8 @@ int main() { return legacy::use() - 16; }\n";
 
 /// Two instances of a `constexpr` function have internal linkage, no key and no use at run
 /// time. Their names are taken in an order that the digest cannot tell then. Two unnamed
-/// classes that have no key lead to it. Two internal variables as the arguments do not: they have a key, and so
-/// has what is made of them.
+/// classes that have no key lead to it. Two internal variables as the arguments do not: they
+/// have a key, and so has what is made of them.
 #[test]
 fn gap_wp1046_the_order_of_two_early_names_without_a_key_is_unknown() {
     let of = |half: &str, sum: &str| {

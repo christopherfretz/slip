@@ -242,19 +242,17 @@ int main() { return legacy::run() - 3; }\n";
     }
 }
 
-/// The text of the macro has the name of the unit itself. That is an entity of the header
-/// (`spec/verify.md` §2.1), and it stays: a template as a function.
+/// The text of the macro has the name of the unit itself, a function or a template. Only
+/// this translation unit knows it, so it moves with the opening that is written in the
+/// source (WP-1075). Before, it stayed and the image did not parse.
 #[test]
-fn a_macro_that_spells_the_name_of_the_unit_writes_one_that_stays() {
+fn a_macro_that_spells_the_name_of_the_unit_writes_one_that_moves() {
     for (name, head) in [
         ("spells-function", "int identity(int x)"),
         ("spells-template", "template <class T> int identity(T x)"),
     ] {
         let header = format!("#define DEFINE() {head} {{ return x; }}\n");
-        let ran = run_one(name, &header, &program("DEFINE()", "identity(3)"));
-        let expected =
-            ["spelling", "sema_undeclared_var_use", "use of undeclared identifier 'identity'"];
-        assert_eq!(words(&ran.item()), expected, "{name}");
+        published(name, &header, "DEFINE()", "identity(3)");
     }
 }
 
