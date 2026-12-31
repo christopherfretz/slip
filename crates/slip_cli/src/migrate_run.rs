@@ -1313,7 +1313,7 @@ fn run_steps(
             }
             Ok(())
         };
-        commands::with_readers(&a.run, |threads| {
+        commands::with_readers(&a.run, selected.len(), |threads| {
             // The four tables have a thread each, while this one waits.
             let apart = threads > 5;
             let readers = if apart { threads - 3 } else { threads };
@@ -1370,7 +1370,7 @@ fn run_steps(
         let of_failed =
             FailedMapSurveys { shards: survey_shards, round: survey_round, failed: &failed };
         let (basis, opts) = (&fold_out.basis, &mut fold_opts);
-        match commands::with_readers(&a.run, |threads| {
+        match commands::with_readers(&a.run, sel_indices.len(), |threads| {
             opts.threads = threads;
             verify_basis_with_surveys(
                 basis,

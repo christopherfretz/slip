@@ -458,7 +458,7 @@ section says.
   the tokens that can be had without waiting, at most `-j` of them, and
   uses one thread for each, at least one. They go back when that work ends.
   `migrate run` reads and reduces the shards of a round and of its judge on at
-  most 12, and there it takes tokens until none has come for 20 ms.
+  most 12, and there it takes tokens until none has come for 150 ms.
   No result depends on the number of threads. A measuring aid, not an option: when
   `SLIP_REDUCE_THREADS` names a directory, `migrate run` appends the number of
   threads of each reduce to a file there; what cannot be written is dropped.

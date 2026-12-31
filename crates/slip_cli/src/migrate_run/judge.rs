@@ -913,7 +913,7 @@ impl Basis<'_> {
             };
             Ok(usable_pre_image(read(pre)?.as_ref(), read(round)?.as_ref()))
         };
-        commands::with_readers(&self.args.run, |threads| {
+        commands::with_readers(&self.args.run, planned.len(), |threads| {
             in_order(threads, planned.len(), usable, |at, usable| {
                 counted.add();
                 if !std::mem::replace(usable, Ok(true))? {

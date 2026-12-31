@@ -228,8 +228,8 @@ fn with_threads_within<T>(tokens: &Pool, refill: Duration, f: impl FnOnce(usize)
 const READERS: usize = 12;
 
 /// How long a step over a round's shards waits for one more slot. A jobserver may keep
-/// few of its free slots in the pipe and add more, some milliseconds later, as they go.
-const REFILL: Duration = Duration::from_millis(20);
+/// few of its free slots in the pipe and look only now and then whether they are gone.
+const REFILL: Duration = Duration::from_millis(150);
 
 /// The threads of a step over a round's shards: at most `most` and [`READERS`].
 fn with_round_threads<T>(run: &RunArgs, most: usize, f: impl FnOnce(usize) -> T) -> T {
@@ -238,9 +238,10 @@ fn with_round_threads<T>(run: &RunArgs, most: usize, f: impl FnOnce(usize) -> T)
     with_threads_within(&tokens.with_jobs(most), REFILL, f)
 }
 
-/// Runs `f` with the threads that may read a round's shards.
-pub(crate) fn with_readers<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
-    with_round_threads(run, READERS, f)
+/// Runs `f` with the threads that may read `shards` of a round: one for each, and the
+/// caller's.
+pub(crate) fn with_readers<T>(run: &RunArgs, shards: usize, f: impl FnOnce(usize) -> T) -> T {
+    with_round_threads(run, shards.saturating_add(1), f)
 }
 
 /// The environment variable that names a directory where `migrate run`
