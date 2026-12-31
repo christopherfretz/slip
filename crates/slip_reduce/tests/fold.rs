@@ -8307,6 +8307,37 @@ fn k3_an_owned_macro_root_refuses_macro_body() {
     assert!(root_refusals(&out).is_empty(), "{:?}", root_refusals(&out));
 }
 
+/// WP-1077 (`spec/landed/migrate/WP-1077.md`): a macro writes the braces of an unnamed
+/// namespace in an included file, and the root's name is in the includer. There is nothing
+/// to edit here, so nothing is refused. One view with the root in this file is enough to
+/// refuse, whichever observer has it.
+#[test]
+fn wp1077_macro_braces_refuse_unless_every_view_has_its_root_in_an_includer() {
+    let k = d(1);
+    let mut store = BTreeMap::new();
+    let written = |path: &[&str], included: bool| NamespaceOpening {
+        in_included_root: included,
+        ..opening_at(path, 0, 0, 110, &[(51, 71, k)], false)
+    };
+    let there = written(&["legacy", "shop", "(anonymous)"], true);
+    let here = written(&["legacy"], false);
+    let mut blob =
+        |of: NamespaceOpening| x_reading_blob(&mut store, vec![of], vec![inst(&[], &[0])]);
+    let (there, here) = (blob(there), blob(here));
+    let files = blank_x(110);
+    let refused = |a: Digest, b: Digest| {
+        let mut options = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
+        let out = fold(&two_observers(a, b), &store, &files, &mut options).unwrap();
+        root_refusals(&out)
+    };
+    assert_eq!(refused(there, there), vec![]);
+    let braces = (0, 111, BlockRefusalKind::MacroBody, vec![k]);
+    assert_eq!(refused(here, here), std::slice::from_ref(&braces));
+    for (a, b) in [(there, here), (here, there)] {
+        assert!(refused(a, b).contains(&braces), "{:?}", refused(a, b));
+    }
+}
+
 /// One writer writes both rows: a block row whose blob has no complete role row
 /// with its offset, name and path is a malformed blob. An opaque instance in the
 /// blob exempts it (no roles there; the guard refuses the block). Kills "skip

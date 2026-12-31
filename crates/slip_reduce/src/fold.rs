@@ -2832,13 +2832,18 @@ fn fold_from_summary(
                 // subtree movers so the whole block stays intact (`09` §5.3). WP-193 K3
                 // An owned macro header can keep its spelling through a checked
                 // file cut. Without such a cut these braces pin the root's movers.
+                // WP-1077: when every view has its root opening in an includer, the name
+                // to edit is there and this file needs no edit: its text moves whole.
+                let root_elsewhere = acc.views.iter().all(|(_, inc)| *inc);
                 if macro_cut[root_of[i]].is_none()
                     && !physical
                         .as_ref()
                         .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
                     && (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
-                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
+                        || (disposition == BlockDisposition::AllMovers
+                            && enclosing[i].is_none()
+                            && !root_elsewhere))
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
@@ -3235,8 +3240,14 @@ fn fold_from_summary(
                 // The census needs *every* declaration, including a root
                 // where no reader will propose a write. A nested namespace
                 // moves with the outer component selected by the rule.
+                // WP-1077: a block that moves whole under a root of its includers has
+                // no name to write here. Their rows list its units.
+                let written_elsewhere = dispositions[r] == BlockDisposition::AllMovers
+                    && !block_refused[r]
+                    && ordered[r].1.views.iter().all(|(_, inc)| *inc);
                 if let Some(table) = &mut physical
                     && !subtree_movers[r].is_empty()
+                    && !written_elsewhere
                 {
                     let (open, acc) = ordered[r];
                     let sites = if let Some(at) = first_cut {
