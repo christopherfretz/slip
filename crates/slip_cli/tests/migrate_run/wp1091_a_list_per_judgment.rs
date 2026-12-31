@@ -236,8 +236,11 @@ fn wp1091_the_list_of_a_judgment_accepts_nothing() {
         assert!(mains(judged).concat().contains(&"c.cpp"), "{judged:?}");
     }
     // The final list applies the line.
-    let of_text = |list| mains(list).concat().contains(&"c.cpp");
-    assert_eq!((of_text(end), items(end) == items(waived)), (true, false), "{waived:?}");
+    let state = |list: &Value| {
+        let of_text = items(list).iter().find(|item| what(item)[1] == "name_text");
+        get_str(of_text.unwrap(), "state").unwrap().to_owned()
+    };
+    assert_eq!([end, waived, &judged[1]].map(state), ["open", "waived", "open"]);
 
     // Alone, the line publishes, once the search has ended.
     let root = test_root("wp1091-waived-alone");
@@ -286,7 +289,7 @@ fn wp1091_a_stopped_run_leaves_the_list_of_its_last_judgment() {
     use std::os::unix::process::ExitStatusExt as _;
 
     // Each reader of the header is judged again, one after the other.
-    const READERS: usize = 60;
+    const READERS: usize = 150;
     let root = test_root("wp1091-stopped");
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
