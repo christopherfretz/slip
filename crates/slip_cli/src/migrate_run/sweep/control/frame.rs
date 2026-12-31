@@ -121,6 +121,7 @@ impl Frame {
             refusals: _,
             refused: _,
             contested: _,
+            clashes: _,
             // The same, but for `directive_sites` and `alias_slots`, which each
             // comparison fills afresh before it reads them.
             survey: _,
@@ -137,7 +138,6 @@ impl Frame {
             // Set once, from the published comparison.
             placement: _,
             last_round: _,
-            clashes: _,
         } = p;
         let rest = ladders.without_sites();
         let (sites, rest, checked_slots, base_readers) = match other {
