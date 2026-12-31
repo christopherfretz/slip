@@ -3777,7 +3777,7 @@ built on A8 and admitted only when every observation closed with the
 session's witness and the session's group closed. An A8 session's own
 assumption sets are empty, so it is never certified by them. For each
 admitted A8 cut Slip asks Kiln's step-7 report under A8
-(`placement_hazards`): a blocking finding refuses the cut, and each waived
+(`placement_hazard_cut`): a blocking finding refuses the cut, and each waived
 finding becomes a record, with Kiln's observed part of it as Kiln states it
 (`PlacementHazard::observed`: the raising site's order to the cut, the
 obligation, `ChainState`, `IncludeState` or `Agreement`, and whether fleet
