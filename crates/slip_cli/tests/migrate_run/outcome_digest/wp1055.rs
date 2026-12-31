@@ -120,6 +120,196 @@ int main() { return CALL(pick, 'c') + CALL(pick, 1L) - 3; }\n";
     });
 }
 
+/// Two overloads that a macro names in its body.
+const BODY: &str = "namespace acme { struct There {}; }
+namespace legacy {
+inline int pick(int) { return 1; }
+inline int pick(long) { return 2; }
+}
+#define CALL(x) ::legacy::pick(x)\n";
+/// Its body has a whole name. What it calls is declared by each unit.
+const CALLS_PICK: &str = "#pragma once
+namespace acme { struct There {}; }
+#define CALL(x) ::legacy::pick(x)\n";
+const CALLS_INT: &str = "#include \"c.h\"
+namespace legacy { inline int pick(int) { return 0; } }
+int other();
+int main() { return CALL(1) + other(); }\n";
+const CALLS_LONG: &str = "#include \"c.h\"
+namespace legacy { inline int pick(long) { return 2; } }
+int other() { return CALL(1L) - 2; }\n";
+/// The argument is read once as each overload.
+const TWO: &str = "#define TWO(name) \\
+  static_cast<int (*)(int)>(name)(1) + static_cast<int (*)(long)>(name)(1L)\n";
+
+/// §1: the name is in the body with its qualifier, and the arguments choose the overload.
+#[test]
+fn wp1055_two_overloads_of_a_name_in_the_body_are_one_edit() {
+    let main = format!("{BODY}int main() {{ return CALL(1) + CALL(1L) - 3; }}\n");
+    equal("body", &main, &[], "+#define CALL(x) ::acme::pick(x)\n");
+}
+
+/// §1: as above, and a type chooses the overload.
+#[test]
+fn wp1055_two_overloads_that_a_type_chooses_are_one_edit() {
+    let main = "#include \"m.h\"
+#define AS(t) static_cast<t>(::legacy::m::pick)
+int main() { return AS(int (*)(int))(1) + AS(int (*)(long))(1L) - 3; }\n";
+    let edit = "+#define AS(t) static_cast<t>(::acme::m::pick)\n";
+    equal("body-type", main, &[("m.h", PICK)], edit);
+}
+
+/// §1: the whole name is an argument that the macro uses twice.
+#[test]
+fn wp1055_two_overloads_of_a_name_in_an_argument_are_one_edit() {
+    let main = format!(
+        "#include \"m.h\"\n{TWO}int main() {{ return TWO(::legacy::m::pick) - 3; }}\n"
+    );
+    let edit = "+int main() { return TWO(::acme::m::pick) - 3; }\n";
+    equal("argument", &main, &[("m.h", PICK)], edit);
+}
+
+/// §1: two units read the body of one header, and neither declares what the other calls.
+#[test]
+fn wp1055_two_units_of_a_name_in_the_body_are_one_edit() {
+    let more = [("c.h", CALLS_PICK), ("b.cpp", CALLS_LONG)];
+    equal("body-units", CALLS_INT, &more, "+#define CALL(x) ::acme::pick(x)\n");
+}
+
+/// §1: other pairs of entities at a name in a body or in an argument.
+#[test]
+fn wp1055_more_names_that_are_read_as_two_entities_are_one_edit() {
+    let own = |of: &str| {
+        format!("namespace acme {{ struct There {{}}; }}\nnamespace legacy {{ {of} }}\n")
+    };
+    let template = own("template <class T> int pick(T *) { return 1; } \
+         inline int pick(int) { return 2; }");
+    let member = own("struct S { static int pick(int) { return 1; } \
+         static int pick(long) { return 2; } };");
+    let three = own("inline int pick(int) { return 1; } inline int pick(long) { return 2; } \
+         inline int pick(char) { return 9; }");
+    let instances = own("template <class T> int size(T) { return sizeof(T) == 1 ? 1 : 2; }");
+    let kinds = own("struct stat { int v; }; inline int stat(int) { return 2; }");
+    let calls = "#define CALL(x) ::legacy::pick(x)\nint main() { char c = 0; (void)c; return ";
+    let text = "+#define CALL(x) ::acme::pick(x)\n";
+    let programs = [
+        ("m-template", format!("{template}{calls}CALL(&c) + CALL(1) - 3; }}\n"), text),
+        ("m-three", format!("{three}{calls}CALL(1) + CALL(1L) - 3; }}\n"), text),
+        (
+            "m-member",
+            format!(
+                "{member}#define CALL(x) ::legacy::S::pick(x)
+int main() {{ return CALL(1) + CALL(1L) - 3; }}\n"
+            ),
+            "+#define CALL(x) ::acme::S::pick(x)\n",
+        ),
+        (
+            "m-inner",
+            format!(
+                "{BODY}#define BOTH(a, b) (CALL(a) + CALL(b))
+int main() {{ return BOTH(1, 1L) - 3; }}\n"
+            ),
+            text,
+        ),
+        (
+            "m-instances",
+            format!(
+                "{instances}#define SIZE(x) ::legacy::size(x)
+int main() {{ return SIZE('c') + SIZE(1L) - 3; }}\n"
+            ),
+            "+#define SIZE(x) ::acme::size(x)\n",
+        ),
+        (
+            "m-kinds",
+            format!(
+                "{kinds}#define NAME ::legacy::stat
+int main() {{ struct NAME s{{1}}; return s.v + NAME(1) - 3; }}\n"
+            ),
+            "+#define NAME ::acme::stat\n",
+        ),
+        (
+            "m-using",
+            format!(
+                "{BODY}{TWO}namespace u {{ using ::legacy::pick; }}
+int main() {{ return TWO(u::pick) + TWO(legacy::pick) - 6; }}\n"
+            ),
+            "TWO(acme::pick) - 6; }\n",
+        ),
+    ];
+    for (tag, main, edit) in &programs {
+        equal(tag, main, &[], edit);
+    }
+}
+
+/// §1: the bytes of a file that is included twice are one place, also outside a macro.
+#[test]
+fn wp1055_a_file_that_is_included_twice_has_one_edit() {
+    let main = format!(
+        "{BODY}#undef CALL
+#define ONE(f, t) inline int f(t x) {{
+ONE(a, int)
+#include \"x.inc\"
+}}
+ONE(b, long)
+#include \"x.inc\"
+}}
+int main() {{ return a(1) + b(1L) - 3; }}\n"
+    );
+    let more = [("x.inc", "return ::legacy::pick(x);\n")];
+    equal("included-twice", &main, &more, "+return ::acme::pick(x);\n");
+}
+
+/// §1: a type that is an alias for one unit and a class for the other.
+#[test]
+fn wp1055_an_alias_and_a_class_in_two_units_are_one_edit() {
+    let header = "#pragma once
+namespace acme { struct There {}; }
+namespace legacy {
+#ifdef ALIAS
+using T = int;
+#else
+struct T { int v; };
+#endif
+}
+#define TYPE ::legacy::T\n";
+    let main = "#include \"c.h\"
+int other();
+int main() { TYPE t{1}; return t.v + other() - 3; }\n";
+    let other = "#define ALIAS
+#include \"c.h\"
+int other() { TYPE t{2}; return t; }\n";
+    let more = [("c.h", header), ("b.cpp", other)];
+    equal("alias", main, &more, "+#define TYPE ::acme::T\n");
+}
+
+/// §1: the counterpart. The edit is one, and in the image an expansion calls what the
+/// destination has already. Its reader is refused and nothing is published.
+#[test]
+fn wp1055_an_equal_edit_that_resolves_otherwise_is_refused() {
+    let main = format!(
+        "#include \"dep/dep.h\"\n{BODY}int main() {{ return CALL('c') + CALL(1L) - 3; }}\n"
+    );
+    let dep = "namespace acme { inline int pick(char) { return 4; } }\n";
+    let run = Run { tag: "wp1055-body-otherwise", dep, main: &main, policy: "", more: &[] };
+    ends(&run, |ended, _, _| {
+        assert_eq!(items(ended), [["proof", "Changed"]], "{}", ended.out);
+        assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
+    });
+    // One of two units sees an overload of the destination that is better for its call.
+    let other = "#include \"c.h\"
+#include \"dep/dep.h\"
+namespace legacy { inline int pick(int) { return 2; } }
+int other() { return CALL(1L) - 2; }\n";
+    let dep = "namespace acme { inline int pick(long) { return 4; } }\n";
+    let more = [("c.h", CALLS_PICK), ("b.cpp", other)];
+    let main = CALLS_INT.replace("pick(int)", "pick(char)");
+    let run = Run { tag: "wp1055-units-otherwise", dep, main: &main, policy: "", more: &more };
+    ends(&run, |ended, _, _| {
+        assert_eq!(items(ended), [["proof", "Changed"]], "{}", ended.out);
+        assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
+    });
+}
+
 /// The place of `item` in the sources: file, line and column.
 fn place(ended: &Ended, item: &Value) -> String {
     let at = get_field(item, "place").unwrap();

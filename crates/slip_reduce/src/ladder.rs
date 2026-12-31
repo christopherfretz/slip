@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
-use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange};
+use slip_model::edits::{
+    Edits, GroupMember, InsertStance, Reason, Stance, TokenRange, split_name,
+};
 
 use crate::groups::Ties;
 use crate::pass1::kpieces;
@@ -82,6 +84,52 @@ impl Rung {
             }
         }
         out
+    }
+
+    /// The entities that it names at its writes.
+    fn named(&self) -> impl Iterator<Item = &Digest> {
+        let pieces = if let Self::Write { pieces, .. } = self { &pieces[..] } else { &[] };
+        pieces.iter().filter_map(|piece| match piece {
+            Piece::Spelled { key, .. } => Some(key),
+            Piece::Identifier { key, .. } => key.as_ref(),
+            Piece::Literal(_) | Piece::Copy(_) | Piece::Dependent { .. } => None,
+        })
+    }
+
+    /// Whether it ends with a name of which it does not say what it denotes.
+    fn ends_unnamed(&self) -> bool {
+        let Self::Write { pieces, .. } = self else { return false };
+        matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }))
+    }
+
+    /// The same write without the entities.
+    fn unnamed(&self) -> Self {
+        let Self::Write { pieces, token } = self else { return self.clone() };
+        let mut out = Vec::with_capacity(pieces.len() + 1);
+        for piece in pieces {
+            match piece {
+                Piece::Spelled { text, .. } => {
+                    let (path, name) = split_name(text.clone());
+                    out.extend((!path.is_empty()).then_some(Piece::Literal(path)));
+                    let name = (!name.is_empty()).then_some(name);
+                    out.extend(name.map(|text| Piece::Identifier { text, key: None }));
+                }
+                Piece::Identifier { text, .. } => {
+                    out.push(Piece::Identifier { text: text.clone(), key: None });
+                }
+                piece => out.push(piece.clone()),
+            }
+        }
+        Self::Write { pieces: out, token: *token }
+    }
+
+    /// Whether both are the same edit: the same bytes, of an insertion at the same token.
+    pub(crate) fn is_edit_of(&self, other: &Self) -> bool {
+        let token = |rung: &Self| match rung {
+            Self::Base => None,
+            Self::Write { token, .. } => Some(*token),
+        };
+        token(self) == token(other) && self.spelling() == other.spelling()
     }
 
     /// What it writes, if no byte of that is copied.
@@ -375,29 +423,26 @@ impl Proposals {
     }
 }
 
-/// By rank, then by text. Of equal texts keep the first. Every reader is
-/// judged on what it selected itself, so the lost key decides nothing.
+/// By rank, then by text. Of equal texts keep the first. If two of them name different
+/// entities, or one does not name its own, the kept one names none: each reader is judged
+/// on what it finds there itself (`spec/landed/migrate/WP-1055.md` §1).
 fn ranked(rungs: BTreeMap<Rung, u32>) -> Vec<(u32, Rung)> {
     let mut rungs: Vec<_> = rungs.into_iter().map(|(rung, rank)| (rank, rung)).collect();
     rungs.sort_unstable_by(|(pa, a), (pb, b)| {
         pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
     });
-    let first: Vec<bool> = {
-        let mut seen = BTreeSet::new();
-        rungs
-            .iter()
-            .map(|(_, rung)| {
-                let token = match rung {
-                    Rung::Base => None,
-                    Rung::Write { token, .. } => Some(*token),
-                };
-                seen.insert((token, rung.spelling()))
-            })
-            .collect()
-    };
-    let mut first = first.into_iter();
-    rungs.retain(|_| first.next() == Some(true));
-    rungs
+    let mut kept: Vec<(u32, Rung)> = Vec::with_capacity(rungs.len());
+    for (rank, rung) in rungs {
+        let Some((_, first)) = kept.iter_mut().find(|(_, first)| first.is_edit_of(&rung)) else {
+            kept.push((rank, rung));
+            continue;
+        };
+        let others = rung.named().next().is_some() && !rung.named().eq(first.named());
+        if first.named().next().is_some() && (others || rung.ends_unnamed()) {
+            *first = first.unnamed();
+        }
+    }
+    kept
 }
 
 /// Position of the implicit base rung, and whether to start on it.

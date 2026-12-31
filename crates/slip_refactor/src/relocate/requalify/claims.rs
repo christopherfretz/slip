@@ -2328,14 +2328,17 @@ fn settle(
     mut group: Vec<Claim>,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
-    let texts: Vec<&Vec<Piece>> = group
-        .iter()
-        .filter_map(|c| match &c.stance {
-            Stance::Replace { pieces, .. } => Some(pieces),
-            _ => None,
-        })
-        .collect();
-    if texts.windows(2).any(|w| w[0] != w[1]) {
+    let texts = group.iter().filter_map(|c| match &c.stance {
+        Stance::Replace { pieces, .. } => Some(pieces),
+        _ => None,
+    });
+    if let Some(one) = landings::joined(texts.clone()) {
+        for c in &mut group {
+            if let Stance::Replace { pieces, .. } = &mut c.stance {
+                pieces.clone_from(&one);
+            }
+        }
+    } else if texts.count() > 1 {
         let at = group.iter().position(|c| matches!(c.stance, Stance::Replace { .. }));
         let mut refusal: Option<Claim> = None;
         let mut rest = Vec::with_capacity(group.len());
@@ -3530,6 +3533,21 @@ fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'stat
     }
 }
 
+/// The entity that a piece names is no part of the edit. A write that two readings
+/// expect to be two entities names none, and the judge compares what each reader finds
+/// there in the image (`spec/landed/migrate/WP-1055.md` §1).
+impl landings::Edit for Vec<Piece> {
+    fn join(&self, other: &Self) -> Option<Self> {
+        let text = spell::text_of(self)?;
+        if Some(&text) != spell::text_of(other).as_ref() {
+            return None;
+        }
+        let (path, name) = slip_model::edits::split_name(text);
+        let name = (!name.is_empty()).then_some(Piece::Identifier { text: name, key: None });
+        Some((!path.is_empty()).then_some(Piece::Literal(path)).into_iter().chain(name).collect())
+    }
+}
+
 /// One landing's vote for [`landings::combine`]: its claim's stance (a
 /// spelled keep is a keep), its rooted spelling and whether a guard holds it.
 fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
@@ -3802,6 +3820,7 @@ fn combine_landings(
             else {
                 return Ok(None);
             };
+            let unkeyed = unkeyed || is_unkeyed_piece(pieces.last());
             Stance::Replace { pieces, rung, unkeyed, pins: all }
         }
         Combined::Replace { pieces, rooted: true } => {
