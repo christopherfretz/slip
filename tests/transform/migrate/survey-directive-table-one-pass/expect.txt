@@ -1,3 +1,0 @@
-## 11. census
-census: clean (1 observers)
-m4.s0.directive_table_passes: max=1
