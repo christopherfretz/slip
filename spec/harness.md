@@ -603,10 +603,17 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   **Opt-level exceptions.** A workspace crate with a row in
   `OPT_LEVEL_EXCEPTIONS` (`xtask/src/test_runner.rs`) must have exactly the
   opt-level of its row, and every other one exactly 0. Debug assertions and
-  overflow checks stay required for all. The only row is `slip_model` at 3:
-  every `slip migrate run` hashes its own executable with that crate, and a
-  run over one file of two lines takes 3.7 s of CPU time at opt-level 0 and
-  0.5 s at 3. A new row needs its reason and measured cost here. A row that
+  overflow checks stay required for all. There are two rows.
+  `slip_model` is at 3: every `slip migrate run` hashes its own executable
+  with that crate, and a run over one file of two lines takes 3.7 s of CPU
+  time at opt-level 0 and 0.5 s at 3.
+  `slip_digest` is at 1: the tests of `slip migrate run` spend most of their
+  CPU time in it. Three modules of `migrate_run` (`tried_candidates`,
+  `equal_undecided`, `skipped_includes`; 73 tests) take 2,791 s of CPU time
+  with it at 0 and 2,121 s at 1, and its own unit tests 144 s and 101 s. The
+  price is its build: the crate and its test binaries take 142 s of CPU time
+  at 0 and 530 s at 1 (x86_64; `docs/wp/WP-1029.md`).
+  A new row needs its reason and measured cost here. A row that
   names no workspace crate fails a test of xtask.
   **Dev-only dependency-profile limit.** Standalone `lint`, `fmt`, `test`
   and `release` steps lack a checked dev build. `test` checks the test
