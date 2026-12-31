@@ -6,7 +6,8 @@
 Reads OUT/rounds/run.log (steps, folds and judgments with the minute), the
 judgment files OUT/rounds/site-ladders-*.json, and OUT/summary.json when the
 run wrote it. Refused and not parsed are DISTINCT readers of the refutations
-(`diagnostic` = the image does not parse).
+(`diagnostic` = the image does not parse); a refutation without a reader is not
+counted as one. Readers accepted = all readers less these.
 """
 import collections
 import glob
@@ -35,11 +36,13 @@ for path in sorted(glob.glob(out + '/rounds/site-ladders-*.json')):
     s = d.get('site_ladders') or d
     blame = (s.get('blame') or [{}])[-1]
     ref = blame.get('refutations') or []
-    parsed = {r['reader'] for r in ref if r.get('reason') != 'diagnostic'}
+    parsed = {r['reader'] for r in ref if r.get('reason') != 'diagnostic' and r.get('reader')}
     bad = {r['reader'] for r in ref if r.get('reason') == 'diagnostic'}
     pins = len(s.get('pins') or [])
-    print('%s: map round %s, verify round %s, readers not parsed %d, refused otherwise %d, pins %d, openings not written %d' % (
-        os.path.basename(path), d.get('map_round'), d.get('verify_round'), len(bad), len(parsed - bad), pins,
+    silent = set(blame.get('no_verdict') or [])
+    print('%s: map round %s, verify round %s, readers not parsed %d, refused otherwise %d, cut short %d (%d of them not among the others), pins %d, openings not written %d' % (
+        os.path.basename(path), d.get('map_round'), d.get('verify_round'), len(bad), len(parsed - bad),
+        len(silent), len(silent - bad - parsed), pins,
         len(s.get('unwritten_openings') or [])))
     now = collections.Counter((r.get('reason'), (r.get('evidence') or {}).get('message') or (r.get('evidence') or {}).get('kind')) for r in ref)
     for (a, b), n in now.most_common(6):
