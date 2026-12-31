@@ -2037,3 +2037,31 @@ fn wp1031_the_same_bytes_in_another_file_map_the_reader() {
         assert!(err.contains(why), "{tag}: {err}");
     }
 }
+
+/// The limit of what a shard says about its lookups (`spec/landed/migrate/WP-1031.md` §5).
+/// The front end drops an `-I` directory that is also an `-isystem` one, and the shard has
+/// no place in it. So a link that was such a duplicate and then leads to another directory
+/// is not seen: the shard is taken, and the run ends, where one on an empty store
+/// publishes. A shard that has the dropped directory turns this test.
+#[test]
+fn wp1031_a_dropped_search_directory_that_leads_elsewhere_is_not_seen() {
+    let t = configured("dropped-dir", "v1/cfg.h");
+    let main = t.src.join("a.cpp");
+    let text = fs::read_to_string(&main).unwrap();
+    fs::write(&main, text.replace("\"dep/v1/cfg.h\"", "<cfg.h>")).unwrap();
+    let dep = t.root.join("dep");
+    relink("v1", &dep.join("cur"));
+    let db = fs::read_to_string(&t.db).unwrap();
+    let dirs = format!("\"-I{0}/cur\", \"-isystem\", \"{0}/v1\", \"-c\"", dep.display());
+    fs::write(&t.db, db.replace("\"-c\"", &dirs)).unwrap();
+    let store = t.store("store");
+    let (first, err) = t.run_to(&store, "acme");
+    assert_eq!(first.code, 0, "{err}");
+    relink("v2", &dep.join("cur"));
+    let (code, _, err) = run_slip(&t.args(&store, &[]));
+    assert_eq!((code, maps(&store).len()), (3, 1), "{err}");
+    assert!(err.contains("basis_stale"), "{err}");
+    let (cold, err) = t.run_to(&t.store("empty"), "acme");
+    assert_eq!(cold.code, 0, "{err}");
+    assert!(cold.patch().unwrap().contains("+int u = acme::only();"), "{cold:?}");
+}
