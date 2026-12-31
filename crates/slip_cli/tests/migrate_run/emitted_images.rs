@@ -76,12 +76,24 @@ impl Program<'_> {
         flags: &[&str],
         beside: &[(&str, &str)],
     ) -> Ran {
+        self.run_options(compiler, standard, &[mode], flags, beside)
+    }
+
+    /// The same with the options `mode`.
+    pub fn run_options(
+        &self,
+        compiler: &Compiler,
+        standard: &str,
+        mode: &[&str],
+        flags: &[&str],
+        beside: &[(&str, &str)],
+    ) -> Ran {
         let tag = format!("{}{}", self.tag, flags.concat());
-        let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
+        let at = format!("wp713-{tag}-{}-{standard}{}", compiler.name, mode.concat());
         let root = test_root(&at);
         let extra = [&[("dep/dep.h", self.dep)], beside].concat();
         let main = format!("#include \"dep/dep.h\"\n{}", self.main);
-        let summary = run_configured(&root, "40", &main, "", &extra, &[mode], |db| {
+        let summary = run_configured(&root, "40", &main, "", &extra, mode, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
             let options = [&[&*format!("-std={standard}")], flags].concat().join("\",\"");

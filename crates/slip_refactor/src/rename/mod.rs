@@ -87,6 +87,11 @@ impl Ctx<'_, '_, '_> {
     pub fn asks_for_namespaces(&self) -> bool {
         self.request.kind == TargetKind::Namespace
     }
+
+    /// The request asks for an enumeration (WP-1065), by the same rule.
+    pub fn asks_for_enumerations(&self) -> bool {
+        self.request.kind == TargetKind::Enumeration
+    }
 }
 
 /// The declaration names of the unit that matter to the rename.

@@ -127,6 +127,7 @@ fn classify(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> Class {
         ),
         TargetKind::Class => key.kind == KeyKind::Class,
         TargetKind::Namespace => key.kind == KeyKind::Namespace,
+        TargetKind::Enumeration => key.kind == KeyKind::Enumeration,
         TargetKind::AnyWithClass => matches!(
             key.kind,
             KeyKind::Function

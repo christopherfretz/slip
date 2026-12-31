@@ -3,8 +3,10 @@
 //! limits of the places where a class can be declared.
 use super::refused::{TEXTS, refused_for};
 use super::wp567_member_qualifier::refused_whole;
+use super::wp623_unedited::{NAME_TEXT, accepts_the_text_of};
+use super::wp630_kiln_pin::LADDERS;
 use super::wp652_placed_class::{
-    CXX, JUDGED_MODES, MODES, MOVES, Run, migrated, publishes, publishes_by_code,
+    CXX, JUDGED_MODES, MOVES, Run, migrated, publishes, publishes_by_code,
 };
 use super::*;
 
@@ -135,7 +137,7 @@ fn wp652_the_one_pass_refuses_a_class_of_a_member_s_noexcept_specifier() {
 }
 
 /// The harmless form, in code that no move touches, beside the movers in one file. Without the
-/// digest of this unit the engine and the site ladders publish nothing. Now each mode publishes.
+/// digest of this unit the one pass and the site ladders publish nothing. Now both publish.
 #[test]
 fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_run() {
     for (form, functions) in [
@@ -149,9 +151,9 @@ fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_ru
         ),
     ] {
         let source = format!("namespace other {{ {functions} }}\n{MOVES}");
-        for (mode, options) in MODES {
+        for (mode, options) in [("one-pass", &ONE_PASS[..]), ("ladders", LADDERS)] {
             for standard in CXX {
-                if standard != "c++23" && mode != "engine" {
+                if standard != "c++23" && mode != "one-pass" {
                     continue;
                 }
                 let tag = format!("signature-elsewhere-{form}-{mode}-{standard}");
@@ -258,14 +260,18 @@ fn wp652_limit_the_one_pass_refuses_a_lambda_in_an_enumerator_s_initializer() {
 /// `typeid(T).name()`, which is not compared ("Open questions" there). The move
 /// changes the text of `__PRETTY_FUNCTION__` and of `typeid(...).name()`, and a program that
 /// reads it returns another value. The control has no class of a block and always ended like
-/// this in the two judged modes. With such a class beside it the function had no digest, which hid
-/// the limit from the engine and the site ladders: they published nothing. These two compare the
-/// compiled programs and refuse the changed text of `__PRETTY_FUNCTION__` (WP-713), so the run
-/// releases the reader; the image with `typeid` they publish. The one pass publishes that one too,
-/// and refuses the other.
+/// this in the site ladders. With such a class beside it the function had no digest, which hid
+/// the limit from them: they published nothing. They compare the compiled programs and refuse the
+/// changed text of `__PRETTY_FUNCTION__` (WP-713), so the run releases the reader; the image with
+/// `typeid` they publish. The one pass publishes that one too, and the other only with the line
+/// of the steps file that accepts such a text.
 #[test]
 fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
     let refused = refused_for(TEXTS);
+    let steps = test_root("wp652-name-text-steps");
+    let steps = steps.join("steps");
+    fs::write(&steps, NAME_TEXT).unwrap();
+    let accepted = [&ONE_PASS[..], &["--steps", steps.to_str().unwrap()]].concat();
     let class = "struct Q *p = nullptr; if (p) return 99; ";
     let mut programs = Vec::new();
     for (form, values) in [("pretty", [108, 97]), ("typeid", [101, 99])] {
@@ -283,19 +289,23 @@ fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
                 )
             };
             programs.push((form, beside, source.clone(), values));
-            for (mode, options) in JUDGED_MODES {
+            let one_pass = if form == "pretty" { &accepted[..] } else { &ONE_PASS };
+            for (mode, options) in [("accepted", one_pass), ("ladders", LADDERS)] {
                 for standard in CXX {
-                    if standard != "c++20" && mode != "engine" {
+                    if standard != "c++20" && mode != "accepted" {
                         continue;
                     }
                     let tag = format!("name-{form}-{beside}-{mode}-{standard}");
                     let run = migrated(&tag, standard, options, &[("a.cpp", &source)]);
                     publishes(&tag, &run, values);
+                    if (form, mode) == ("pretty", "accepted") {
+                        accepts_the_text_of(&run.summary, "r(legacy::S)", "/a.cpp");
+                    }
                 }
             }
         }
     }
-    refused.runs(8);
+    refused.runs(2);
     for (form, beside, source, values) in &programs {
         for standard in CXX {
             let tag = format!("name-{form}-{beside}-one-pass-{standard}");
