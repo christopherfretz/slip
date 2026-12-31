@@ -1616,7 +1616,7 @@ instances of the rows above, and 2, 70 and a signal are as above.
   record's path in the store, the declaration file given, or
   `the request` for `map` and `rename`. Every command that parses
   (`parse`, `verify`, `declare`, `units`, `toolchain`, `map`, `rename`,
-  `check`, `migrate survey`, `migrate run`) exits 3 before opening the
+  `check`, `migrate run`) exits 3 before opening the
   store, with empty standard output and
   `slip: <var> is set: Slip does not parse under a Kiln check it does not model`,
   whenever a Kiln check switch Slip does not model

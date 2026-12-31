@@ -1,5 +1,5 @@
-//! Explicit qualified operator expressions (WP-766): engine, ladders and
-//! ordinary runs across operator calls, `<<`, rooted `::ns::operator==`,
+//! Explicit qualified operator expressions (WP-766): engine and ladder
+//! runs across operator calls, `<<`, rooted `::ns::operator==`,
 //! address-of, user-defined literal operators, dependent template arguments,
 //! macro arguments, member/allocation/conversion forms (`()`, `[]`, `->`,
 //! `new[]`/`delete[]`, qualified conversion target), inline namespaces,
@@ -23,7 +23,6 @@ use super::wp636_stays::{causes, same_value};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
-const ORDINARY: &[&str] = &[];
 
 fn gcc_major(major: &str) -> Option<oracle::Subject> {
     let versioned = format!("g++-{major}");
@@ -163,8 +162,7 @@ fn wp766_explicit_qualified_operator_forms_publish_without_forwarder() {
     let expected = 82;
 
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("wp766-forms-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", ALL_FORMS_SOURCE, "", &[], mode, standard);
@@ -227,9 +225,8 @@ fn wp766_explicit_qualified_operator_forms_publish_without_forwarder() {
     }
 }
 
-/// Braced-temporary arguments (`C{C{}}`) across C++17/20/23 and all three
-/// modes, plus C++20/23 `operator<=>` and `operator co_await` across all three
-/// modes.
+/// Braced-temporary arguments (`C{C{}}`) across C++17/20/23 and both modes,
+/// plus C++20/23 `operator<=>` and `operator co_await` across both modes.
 #[test]
 fn wp766_cxx20_spaceship_co_await_and_braced_temporaries() {
     let braced_src = r"namespace legacy {
@@ -245,8 +242,7 @@ int main() {
 }
 ";
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("wp766-braced-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", braced_src, "", &[], mode, standard);
@@ -299,8 +295,7 @@ int main() {
 ";
     // r1=4, r2=0, r3=3 => 7.
     for standard in ["c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("wp766-cxx20-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", cxx20_src, "", &[], mode, standard);
@@ -337,7 +332,7 @@ int main() {
 }
 
 fn check_wrong_twin(case_name: &str, dep: &str, src: &str, standard: &str) {
-    for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)] {
+    for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
         let tag = format!("wp766-wrong-{case_name}-{standard}-{mode_name}");
         let root = test_root(&tag);
         let extra: &[(&str, &str)] = if dep.is_empty() { &[] } else { &[("dep/ro.h", dep)] };
@@ -458,7 +453,7 @@ int main() { return legacy::operator+(Tag{3}, 4); }
 
 /// Dependent calls to qualified operator overload sets, operator templates,
 /// stream overload sets, and template-argument operator calls inside macro
-/// arguments publish cleanly in engine, ladders, and ordinary across
+/// arguments publish cleanly in engine and ladders across
 /// C++17, C++20, and C++23.
 #[test]
 fn wp766_dependent_operator_overload_sets_and_templates() {
@@ -507,9 +502,7 @@ int main() { return go(Tag{3}); }
         ("macro-tmpl-args", macro_tmpl_args_src, 11, "I(acme::operator+<long>(t, 4))"),
     ] {
         for standard in ["c++17", "c++20", "c++23"] {
-            for (mode_name, mode) in
-                [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-            {
+            for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
                 let tag = format!("wp766-dep-{name}-{standard}-{mode_name}");
                 let root = test_root(&tag);
                 let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
@@ -522,7 +515,7 @@ int main() { return go(Tag{3}); }
                 if mode_name == "engine" {
                     assert!(patch.contains(needle), "{tag}:\n{patch}");
                     assert_eq!(get_u64(&summary, "alias_count"), Some(0), "{tag}:\n{patch}");
-                } else if name != "macro-tmpl-args" || mode_name != "ordinary" {
+                } else {
                     assert!(!patch.is_empty(), "{tag}: empty patch");
                 }
                 check_values_all_compilers(
@@ -551,7 +544,7 @@ int main() { return go(Tag{3}); }
 /// Non-canonical written operator spellings (`operator +`, line break after
 /// `operator`, alternative tokens like `operator and`, `operator"" _x`, and
 /// comments inside the operator-id) copy the terminal bytes verbatim from
-/// Kiln's recorded range and publish cleanly across C++17/20/23 and all modes.
+/// Kiln's recorded range and publish cleanly across C++17/20/23 and both modes.
 #[test]
 fn wp766_written_operator_spellings_and_trivia_publish() {
     let src = r#"namespace legacy {
@@ -574,8 +567,7 @@ int main() {
 "#;
     // (34-30) + (34-30) + 7 + 6 + (34-30) + 1 = 4 + 4 + 7 + 6 + 4 + 1 = 26.
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("wp766-spellings-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
@@ -615,7 +607,7 @@ int main() {
 }
 
 /// Literal operator inside a macro argument and out-of-line qualified literal
-/// operator definition publish cleanly across C++17/20/23 and all three modes.
+/// operator definition publish cleanly across C++17/20/23 and both modes.
 #[test]
 fn wp766_literal_operator_macro_arg_and_out_of_line_redecl() {
     let src = r#"#define T(E) (E)
@@ -627,8 +619,7 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 "#;
     // 6 + 5 = 11.
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("wp766-litop-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
@@ -729,8 +720,7 @@ int main() {
 }
 "#;
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-        {
+        for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("wp766-ro-stay-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary =
@@ -773,8 +763,8 @@ int main() {
 /// macro argument) stay outside WP-766's qualified-name admission: each mode's
 /// end is pinned as a known cost (the engine keeps the caller, of the call in the
 /// macro since WP-898), and dropping `RouteKind::Qualified` in
-/// either `anchor_piece` or `qualified_operator_anchor` fails this test. All
-/// three modes run at C++17, C++20 and C++23.
+/// either `anchor_piece` or `qualified_operator_anchor` fails this test. Both
+/// modes run at C++17, C++20 and C++23.
 #[test]
 fn wp766_unqualified_operator_call_stays_unadmitted() {
     let _back_out = back_out::back_out();
@@ -794,9 +784,7 @@ int main() { return legacy::go(); }
 
     for standard in ["c++17", "c++20", "c++23"] {
         for (variant, src) in [("plain", plain_src), ("macro", macro_src)] {
-            for (mode_name, mode) in
-                [("engine", JUDGED), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-            {
+            for (mode_name, mode) in [("engine", JUDGED), ("ladders", LADDERS)] {
                 let tag = format!("wp766-unqual-op-{variant}-{standard}-{mode_name}");
                 let root = test_root(&tag);
                 let summary =
@@ -804,7 +792,6 @@ int main() { return legacy::go(); }
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                 let census = summary.get("stayer_census").expect("stayer_census");
                 let movers = census.get("movers").and_then(Value::as_u64);
-                let pinned_by_class = census.get("pinned_by_class");
 
                 check_values_all_compilers(
                     &root,
@@ -840,7 +827,7 @@ int main() { return legacy::go(); }
                         assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
                         assert_eq!(movers, Some(0), "{tag}: {summary:?}");
                     }
-                    ("plain", "ladders" | "ordinary") | ("macro", "ordinary") => {
+                    ("plain", "ladders") => {
                         assert_eq!(
                             get_str(&summary, "stop_reason"),
                             Some("refusal_free"),
@@ -848,20 +835,6 @@ int main() { return legacy::go(); }
                         );
                         assert_eq!(movers, Some(1), "{tag}: only mv() moves: {summary:?}");
                         assert!(!patch.contains("::legacy::operator+"), "{tag}:\n{patch}");
-                        if mode_name == "ordinary" {
-                            let expected_pin = if variant == "plain" {
-                                "spell_rejected:operator_not_qualified_redecl"
-                            } else {
-                                "crossing"
-                            };
-                            assert_eq!(
-                                pinned_by_class
-                                    .and_then(|m| m.get(expected_pin))
-                                    .and_then(Value::as_u64),
-                                Some(1),
-                                "{tag}: expected pin {expected_pin}: {summary:?}"
-                            );
-                        }
                         check_values_all_compilers(
                             &root,
                             standard,
@@ -888,54 +861,35 @@ int legacy::operator+(C a, C b) { return a.v + b.v; }
 ";
 
 /// Runs `MACRO_WRITTEN_COMMON` and `form`, a name of `legacy::operator+` that
-/// the requalifier refuses with `code`, at C++17, C++20 and C++23. In both
-/// modes the operator stays, `form` stays as written, and `C` moves: in the
-/// engine for the refuted name (WP-884), in the ordinary mode pinned by that
-/// code alone. `caller`, given the namespace that holds `C`, is a `main` appended to
+/// the requalifier refuses, in the engine at C++17, C++20 and C++23. The
+/// operator stays for the refuted name (WP-884), `form` stays as written, and
+/// `C` moves. `caller`, given the namespace that holds `C`, is a `main` appended to
 /// the compiled copies where `form` has none; the program returns 7 before and
 /// after.
-fn check_macro_written_name(
-    case: &str,
-    form: &str,
-    code: &str,
-    caller: Option<fn(&str) -> String>,
-) {
+fn check_macro_written_name(case: &str, form: &str, caller: Option<fn(&str) -> String>) {
     let src = format!("{MACRO_WRITTEN_COMMON}{form}\n");
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ordinary", ORDINARY)] {
-            let tag = format!("wp814-{case}-{standard}-{mode_name}");
-            let root = test_root(&tag);
-            let summary = run_with_standard(&root, "40", &src, "", &[], mode, standard);
-            let stop = get_str(&summary, "stop_reason");
-            let census = summary.get("stayer_census").expect("stayer_census");
-            let movers = get_u64(census, "movers");
-            if mode_name == "engine" {
-                let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
-                assert_eq!(causes(&root, &summary), [kept], "{tag}");
-            } else {
-                assert_eq!(
-                    get_u64(
-                        census.get("pinned_by_class").expect("pinned_by_class"),
-                        &format!("spell_rejected:{code}")
-                    ),
-                    Some(1),
-                    "{tag}: expected pin {code}: {summary:?}"
-                );
-            }
-            assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
-            assert_eq!(movers, Some(1), "{tag}: only C moves: {summary:?}");
-            assert_eq!(get_u64(census, "stayers"), Some(1), "{tag}: {summary:?}");
-            let image = fs::read_to_string(published(&root)).unwrap();
-            assert!(image.contains("int legacy::operator+(::acme::C a"), "{tag}:\n{image}");
-            let written = form.rsplit("legacy::").next().unwrap();
-            assert!(image.contains(&format!("legacy::{written}")), "{tag}:\n{image}");
-            for (text, namespace, when) in [(&src, "legacy", "pre"), (&image, "acme", "post")] {
-                let main = root.join(format!("{when}.cpp"));
-                let calls = caller.map(|caller| caller(namespace)).unwrap_or_default();
-                fs::write(&main, format!("{text}{calls}")).unwrap();
-                let tag = format!("{tag}-{when}");
-                check_values_all_compilers(&root, standard, &main, &root.join("src"), 7, &tag);
-            }
+        let tag = format!("wp814-{case}-{standard}");
+        let root = test_root(&tag);
+        let summary = run_with_standard(&root, "40", &src, "", &[], JUDGED, standard);
+        let stop = get_str(&summary, "stop_reason");
+        let census = summary.get("stayer_census").expect("stayer_census");
+        let movers = get_u64(census, "movers");
+        let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
+        assert_eq!(causes(&root, &summary), [kept], "{tag}");
+        assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
+        assert_eq!(movers, Some(1), "{tag}: only C moves: {summary:?}");
+        assert_eq!(get_u64(census, "stayers"), Some(1), "{tag}: {summary:?}");
+        let image = fs::read_to_string(published(&root)).unwrap();
+        assert!(image.contains("int legacy::operator+(::acme::C a"), "{tag}:\n{image}");
+        let written = form.rsplit("legacy::").next().unwrap();
+        assert!(image.contains(&format!("legacy::{written}")), "{tag}:\n{image}");
+        for (text, namespace, when) in [(&src, "legacy", "pre"), (&image, "acme", "post")] {
+            let main = root.join(format!("{when}.cpp"));
+            let calls = caller.map(|caller| caller(namespace)).unwrap_or_default();
+            fs::write(&main, format!("{text}{calls}")).unwrap();
+            let tag = format!("{tag}-{when}");
+            check_values_all_compilers(&root, standard, &main, &root.join("src"), 7, &tag);
         }
     }
 }
@@ -954,7 +908,6 @@ fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
     check_macro_written_name(
         "using-object-macro",
         "namespace ns2 { using legacy::OPER +; }",
-        "operator_range_mismatch",
         Some(call_through_ns2),
     );
 }
@@ -967,7 +920,6 @@ fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
     check_macro_written_name(
         "using-macro-argument",
         "namespace ns2 { using legacy::ID(operator) +; }",
-        "operator_range_mismatch",
         Some(call_through_ns2),
     );
 }
@@ -981,7 +933,6 @@ fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
     check_macro_written_name(
         "call-macro-argument",
         "int main() { legacy::C a{3}, b{4}; return I(legacy::ID(operator+)(a, b)); }",
-        "operator_range_mismatch",
         None,
     );
 }
@@ -995,13 +946,11 @@ fn wp814_macro_keyword_in_a_call_is_refused() {
     check_macro_written_name(
         "call-object-macro",
         "int main() { legacy::C a{3}, b{4}; return legacy::OPER +(a, b); }",
-        "operator_keyword_unlocated",
         None,
     );
 }
 
-/// Runs `src` in the engine, then in the ordinary mode, at C++17, C++20 and
-/// C++23: all `movers` declarations move, nothing is pinned, the image holds
+/// Runs `src` in the engine at C++17, C++20 and C++23: all `movers` declarations move, nothing is pinned, the image holds
 /// `declarator`, no `legacy` is left, and the program returns `value` before and
 /// after.
 fn check_using_declarator_publishes(
@@ -1012,34 +961,26 @@ fn check_using_declarator_publishes(
     value: i32,
 ) {
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode_name, mode) in [("engine", JUDGED), ("ordinary", ORDINARY)] {
-            let tag = format!("wp814-{case}-{standard}-{mode_name}");
-            let root = test_root(&tag);
-            let summary = run_with_standard(&root, "40", src, "", &[], mode, standard);
-            assert_eq!(
-                get_str(&summary, "stop_reason"),
-                Some("refusal_free"),
-                "{tag}: {summary:?}"
-            );
-            let census = summary.get("stayer_census").expect("stayer_census");
-            assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {summary:?}");
-            assert_eq!(get_u64(census, "stayers"), Some(0), "{tag}: {summary:?}");
-            assert_eq!(
-                census.get("pinned_by_class"),
-                Some(&Value::Object(Vec::new())),
-                "{tag}: {summary:?}"
-            );
-            if mode_name == "engine" {
-                assert_eq!(get_u64(&summary, "alias_count"), Some(0), "{tag}: {summary:?}");
-            }
-            let post = published(&root);
-            let image = fs::read_to_string(&post).unwrap();
-            assert!(image.contains(declarator), "{tag}:\n{image}");
-            assert!(!image.contains("legacy"), "{tag}:\n{image}");
-            for (main, when) in [(root.join("src/m.cpp"), "pre"), (post, "post")] {
-                let tag = format!("{tag}-{when}");
-                check_values_all_compilers(&root, standard, &main, &root.join("src"), value, &tag);
-            }
+        let tag = format!("wp814-{case}-{standard}");
+        let root = test_root(&tag);
+        let summary = run_with_standard(&root, "40", src, "", &[], JUDGED, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+        let census = summary.get("stayer_census").expect("stayer_census");
+        assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {summary:?}");
+        assert_eq!(get_u64(census, "stayers"), Some(0), "{tag}: {summary:?}");
+        assert_eq!(
+            census.get("pinned_by_class"),
+            Some(&Value::Object(Vec::new())),
+            "{tag}: {summary:?}"
+        );
+        assert_eq!(get_u64(&summary, "alias_count"), Some(0), "{tag}: {summary:?}");
+        let post = published(&root);
+        let image = fs::read_to_string(&post).unwrap();
+        assert!(image.contains(declarator), "{tag}:\n{image}");
+        assert!(!image.contains("legacy"), "{tag}:\n{image}");
+        for (main, when) in [(root.join("src/m.cpp"), "pre"), (post, "post")] {
+            let tag = format!("{tag}-{when}");
+            check_values_all_compilers(&root, standard, &main, &root.join("src"), value, &tag);
         }
     }
 }

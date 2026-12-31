@@ -83,7 +83,6 @@ pub(crate) mod pending;
 pub(crate) mod placement;
 pub mod protocol;
 mod publication;
-mod reach;
 mod renames;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
@@ -683,8 +682,11 @@ fn run_steps(
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
-                    placement_report.write_plan_hazards(&sites, &selected, out)
+                    placement_report.write_plan_hazards(&sites, out)
                 })?;
+                if let Some(line) = placement_report.hazard_cost() {
+                    let _ = writeln!(err, "{line}");
+                }
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
@@ -955,44 +957,6 @@ fn run_steps(
             }
         };
 
-        // WP-819, a trial: the functions found only through what the first fold
-        // keeps stay in the first plan. Each further fold closes their ties.
-        if round == 1 && a.judged_control && reach::enabled() {
-            let (mut reached, mut folds) = (BTreeMap::new(), 1);
-            let mut next: Option<(FoldOptions, FoldOutput)> = None;
-            let refused = loop {
-                let last = next.as_ref().map_or(&fold_out, |(_, folded)| folded);
-                let table = last.physical.as_ref().expect("ladder fold");
-                let held = table
-                    .reach_group(&|key| last.stay_set.contains(key) || reached.contains_key(key));
-                if held.is_empty() {
-                    break None;
-                }
-                reached.extend(held);
-                let keys = reached.keys().copied().collect();
-                let mut opts = options(&keys, true, &judge_driver);
-                match fold(survey_shards, &file_source, &mut opts) {
-                    Ok(folded) => next = Some((opts, folded)),
-                    Err(e) => break Some(e.to_string()),
-                }
-                folds += 1;
-            };
-            let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
-            if refused.is_none()
-                && let Some(next) = next
-            {
-                fold_opts = next.0;
-                let first = std::mem::replace(&mut fold_out, next.1);
-                let table = first.physical.as_ref().expect("ladder fold");
-                let keys = reached.keys().copied().collect();
-                let ties = census::follows(&first, &fold_out, &keys);
-                let kept = sweep_trace.hold_reached(&reached, (&ties, table), &pins.adopted)?;
-                pins.replace(kept, sweep_trace.causes(), &mut pinned_by, &mut follows);
-            }
-            // Also if nothing is held: the report then says that the trial ran.
-            sweep_trace.stay_at_plan(rows, folds, refused);
-        }
-
         steps_unchecked |= !fold_out.unbound.is_empty();
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
@@ -1072,7 +1036,7 @@ fn run_steps(
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
-                    placement_report.write_plan_hazards(&sites_dir, &selected, out)
+                    placement_report.write_plan_hazards(&sites_dir, out)
                 })?;
             }
             Ok(summary)
@@ -1084,6 +1048,9 @@ fn run_steps(
                 return Err(e);
             }
         };
+        if let Some(line) = placement_report.hazard_cost() {
+            let _ = writeln!(err, "{line}");
+        }
 
         let round_peaks = WorkerPeaks::from_run(&map_summary.run);
         plan_peaks.max = plan_peaks.max.max(round_peaks.max);

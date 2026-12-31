@@ -5,8 +5,7 @@
 //! the guide's satisfaction has an account, with one place that was not judged
 //! (`substitution/unaccounted`). Before, it had none (`substitution/no-account`)
 //! and the engine and the site ladders accepted no reader with it. They publish
-//! the right programs now, as the ordinary mode did before. They publish none
-//! of the wrong ones.
+//! the right programs now, and none of the wrong ones.
 //!
 //! The values are those of g++ 13 and clang 19. For the wrong twins of the
 //! first part clang 19 has none after the move, because it still picks the
@@ -15,12 +14,10 @@
 use super::trait_builtin_constrained::{assert_gcc13_exits, run_and_check_value};
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
-use super::wp584_compilers::published;
 use super::wp636_stays::control;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
-const ORDINARY: &[&str] = &[];
 const LADDERS: &[&str] = &["--site-ladders"];
 const ENGINE: &[&str] = &["--judged-control"];
 
@@ -208,9 +205,7 @@ fn a_right_program_with_a_synthesized_guides_constraint_moves() {
     let right = format!("{}{USES_TUP}", TUP.replace('@', "%"));
     for standard in STANDARDS {
         for (name, source, value) in [("small", SMALL, 3), ("right", right.as_str(), 7)] {
-            for (mode, options) in
-                [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-            {
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("guide-rows-{name}-{mode}-{standard}");
                 let (summary, patch) =
                     run_and_check_value(&tag, standard, source, "", options, value);
@@ -238,14 +233,12 @@ fn run_with_gcc(tag: &str, standard: &str, source: &str) -> (Value, String) {
     (summary, patch)
 }
 
-/// Whatever the constraint looks like, the file is published in every mode.
+/// Whatever the constraint looks like, the file is published in both modes.
 #[test]
 fn every_form_of_a_synthesized_guides_constraint_moves() {
     for standard in STANDARDS {
         for (name, source) in forms() {
-            for (mode, options) in
-                [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", ORDINARY)]
-            {
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("guide-rows-form-{name}-{mode}-{standard}");
                 let (summary, patch) = run_and_check_value(&tag, standard, &source, "", options, 3);
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
@@ -272,14 +265,11 @@ fn a_synthesized_guides_wrong_twin_is_never_published() {
     ];
     for standard in STANDARDS {
         for (name, header, owned, clang) in &twins {
-            for (mode, options, stop) in [
-                ("engine", ENGINE, "base_verified"),
-                ("ladders", LADDERS, "base_verified"),
-                ("ordinary", ORDINARY, "base_verified"),
-            ] {
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("guide-rows-wrong-{name}-{mode}-{standard}");
                 let (root, summary) = run_with_header(&tag, standard, header, owned, options);
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+                let stop = get_str(&summary, "stop_reason");
+                assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                 assert!(patch.is_empty(), "{tag}: published\n{patch}");
                 if mode != "engine" {
@@ -420,45 +410,6 @@ fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
                     }
                 }
             }
-        }
-    }
-}
-
-/// The ordinary mode looks at changed rows only. It publishes nothing of the
-/// three, which have one.
-#[test]
-fn what_a_guides_constraint_keeps_too_early_is_refused_in_the_ordinary_mode() {
-    for standard in STANDARDS {
-        for (name, shape, uses) in KEPT {
-            let (header, owned) = earlier(shape, uses);
-            let tag = format!("guide-rows-kept-{name}-{standard}");
-            let (root, summary) = run_with_header(&tag, standard, &header, &owned, ORDINARY);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            assert!(patch.is_empty(), "{tag}: published\n{patch}");
-        }
-    }
-}
-
-/// KNOWN WRONG, not a wanted result, and the same before WP-774: the ordinary
-/// mode publishes an image whose only rows are undecided, 50 for 7 here. The
-/// engine publishes none of these programs (the test before the last).
-#[test]
-fn known_wrong_a_start_up_order_that_a_guides_constraint_changes_is_published_by_the_ordinary_mode()
-{
-    for standard in STANDARDS {
-        for (name, shape, uses) in START {
-            let (header, owned) = earlier(shape, uses);
-            let tag = format!("guide-rows-start-{name}-{standard}");
-            let (root, summary) = run_with_header(&tag, standard, &header, &owned, ORDINARY);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-            let image = published(&root);
-            assert_eq!(
-                fs::read_to_string(&image).unwrap(),
-                format!("#include \"dep/shape.h\"\n{}", owned.replace("legacy", "acme")),
-                "{tag}"
-            );
-            assert_changes(&tag, standard, &root, (&header, &owned), BOTH);
         }
     }
 }

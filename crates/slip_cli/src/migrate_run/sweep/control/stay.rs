@@ -7,13 +7,12 @@ use super::proposals;
 use super::written::{Reached, sites_json};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
-    Result, Trace, Value, compare, json_obj, json_u64, protocol,
+    Result, Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::census::Follows;
 use crate::migrate_run::issues;
 use crate::migrate_run::judge::{Basis, Driver};
-use crate::migrate_run::reach;
 use crate::migrate_run::second::Refusal;
 use crate::migrate_run::sweep::coordinates;
 use slip_verify::run::migration::SiteAnswer;
@@ -90,26 +89,6 @@ impl Measured {
             RowId { place, ..RowId::bare(reader, "definition_recheck") }
         });
         self.rows.ids(&rejected).chain(unread).collect()
-    }
-}
-
-impl Trace {
-    /// WP-819: the units that a trial kept back before the first plan, or was
-    /// to, had the fold not refused that plan. No image was judged for them.
-    pub(in super::super::super) fn stay_at_plan(
-        &mut self,
-        units: Vec<Value>,
-        folds: u64,
-        refused: Option<String>,
-    ) {
-        let mut stay = vec![("units", Value::Array(units)), ("files", Value::Array(vec![]))];
-        if let Some(why) = refused {
-            stay.push(("why", Value::Str(why)));
-            self.refused_stay = Some(json_obj(stay));
-        } else {
-            stay.push((reach::FOLDS, json_u64(folds)));
-            self.stays.push(json_obj(stay));
-        }
     }
 }
 
@@ -283,7 +262,7 @@ impl Projection {
             }
             json_obj(row)
         });
-        let mut rows: Vec<_> = rows.collect();
+        let rows = Value::Array(rows.collect());
         let files = files.into_iter().map(|file| {
             json_obj(vec![
                 ("main", file.main),
@@ -295,31 +274,8 @@ impl Projection {
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
         let Some(refold) = basis.refold else { return Ok(None) };
-        let mut pins = self.trace.run.pins_with(units.keys().copied());
-        // WP-819, a trial. The fold closes the ties of what stays, and what is
-        // found only through all that stays then joins it, until nothing does.
-        let (mut reached, mut folds) = (BTreeMap::new(), 0);
-        let follows = loop {
-            let follows = match refold(&Pins::Exactly(pins.clone()), driver) {
-                Ok(follows) => follows,
-                Err(why) => break Err(why),
-            };
-            folds += 1;
-            if !reach::enabled() {
-                break Ok(follows);
-            }
-            let held = table.reach_group(&|key| {
-                basis.fold.stay_set.contains(key) || pins.contains(key) || follows.contains_key(key)
-            });
-            if held.is_empty() {
-                break Ok(follows);
-            }
-            pins.extend(held.keys());
-            reached.extend(held);
-        };
-        rows.extend(reach::rows(&reached, table));
-        let rows = Value::Array(rows);
-        let follows = match follows {
+        let pins = self.trace.run.pins_with(units.keys().copied());
+        let follows = match refold(&Pins::Exactly(pins), driver) {
             Ok(follows) => follows,
             Err(why) => {
                 let why = Value::Str(why);
@@ -331,7 +287,6 @@ impl Projection {
         for (reader, named, units) in doubts {
             driver.images.hold(reader, named, units);
         }
-        units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
         let mut stay = vec![
@@ -341,9 +296,6 @@ impl Projection {
             ("files", files),
             ("unpublished", why),
         ];
-        if reach::enabled() {
-            stay.push((reach::FOLDS, json_u64(folds)));
-        }
         if !taken.is_empty() {
             stay.push(("sites", Value::Array(sites_json(&taken, basis))));
         }

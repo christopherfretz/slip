@@ -1063,84 +1063,19 @@ fn s10_1_dependent_on_map_and_rename() {
     }
 }
 
+/// `slip migrate` has one subcommand, `run`: the read-only `migrate survey` is gone
+/// (WP-1022), and `migrate` alone runs nothing.
 #[test]
-fn wp192_migrate_survey_options() {
-    use slip_cli::args::SurveyFormat;
-
-    let ok = parse(&[
-        "migrate",
-        "survey",
-        "--db",
-        "a=c1.json",
-        "--db",
-        "b=c2.json",
-        "--owned",
-        "src",
-        "--readonly",
-        "dep",
-        "--rebuilt",
-        "gen",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "--policy",
-        "p.txt",
-        "--format",
-        "json",
-        "--store",
-        "st",
-        "-j",
-        "2",
-    ]);
-    match ok {
-        Ok(Invocation::MigrateSurvey(a)) => {
-            assert_eq!(a.from, "legacy");
-            assert_eq!(a.to, "acme");
-            assert_eq!(a.owned.len(), 1);
-            assert_eq!(a.readonly.len(), 1);
-            assert_eq!(a.rebuilt.len(), 1);
-            assert_eq!(a.format, SurveyFormat::Json);
-            assert_eq!(a.run.jobs, Some(2));
-            assert!(!a.unlisted_readonly);
-        }
-        other => panic!("unexpected parse result: {other:?}"),
+fn wp1022_migrate_run_is_the_only_migrate_command() {
+    let rest = ["--db", "c.json", "--owned", "src", "--from", "legacy", "--to", "acme"];
+    assert!(matches!(
+        parse(&[&["migrate", "run"][..], &rest].concat()),
+        Ok(Invocation::MigrateRun(_))
+    ));
+    for words in [&["migrate", "survey"][..], &["migrate"]] {
+        let err = usage_error(&[words, &rest].concat());
+        assert!(err.contains("unknown command `migrate`"), "{words:?}: {err}");
     }
-
-    // WP-254 (OWN-G2): `--unlisted-readonly` opt-in flag.
-    match parse(&[
-        "migrate",
-        "survey",
-        "--db",
-        "c.json",
-        "--owned",
-        "src",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "--unlisted-readonly",
-    ]) {
-        Ok(Invocation::MigrateSurvey(a)) => assert!(a.unlisted_readonly),
-        other => panic!("unexpected parse result: {other:?}"),
-    }
-
-    // Non-survey `slip migrate` remains unknown until M4-C1.
-    let err = usage_error(&["migrate", "--from", "legacy", "--to", "acme"]);
-    assert!(err.contains("unknown command `migrate`"), "{err}");
-
-    // Bad `--format` or missing required options.
-    assert!(
-        usage_error(&[
-            "migrate", "survey", "--db", "c.json", "--owned", "src", "--from", "legacy", "--to",
-            "acme", "--format", "yaml"
-        ])
-        .contains("is not `text` or `json`")
-    );
-    assert!(
-        usage_error(&["migrate", "survey", "--db", "c.json", "--from", "legacy", "--to", "acme"])
-            .contains("--owned")
-    );
 }
 
 #[test]
@@ -1334,20 +1269,12 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
 fn wp827_only_the_judged_control_takes_the_trial_switch() {
     let given = |line: &str| {
         let words: Vec<_> = line.split_whitespace().collect();
-        match parse(&words).unwrap() {
-            Invocation::MigrateRun(args) => args.run.trial_friend_lines,
-            Invocation::MigrateSurvey(args) => args.run.trial_friend_lines,
-            other => panic!("{other:?}"),
-        }
+        let Invocation::MigrateRun(args) = parse(&words).unwrap() else { panic!("{line}") };
+        args.run.trial_friend_lines
     };
     let base = "--db c.json --owned /s --from legacy --to acme";
     assert!(given(&format!("migrate run {base} --judged-control")));
-    for line in [
-        "migrate run",
-        "migrate run --site-ladders",
-        "migrate run --judge-rounds 7",
-        "migrate survey",
-    ] {
+    for line in ["migrate run", "migrate run --site-ladders", "migrate run --judge-rounds 7"] {
         assert!(!given(&format!("{line} {base}")), "{line}");
     }
 }
@@ -1408,21 +1335,16 @@ fn wp799_hold_unseen_rows_is_for_a_run_that_compares() {
 /// `spec/landed/migrate/WP-952.md` §1: `--steps` is a second name of `--policy`.
 #[test]
 fn wp952_steps_is_a_second_name_of_the_policy() {
-    for command in ["migrate survey", "migrate run"] {
-        let run = |options: &str| {
-            let base = "--db c.json --owned /s --from legacy --to acme";
-            let line = format!("{command} {base} {options}");
-            parse(&line.split_whitespace().collect::<Vec<_>>())
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>())
+    };
+    for option in ["--policy", "--steps"] {
+        let Invocation::MigrateRun(args) = run(&format!("{option} /s/steps")).unwrap() else {
+            panic!("{option}")
         };
-        for option in ["--policy", "--steps"] {
-            let policy = match run(&format!("{option} /s/steps")).unwrap() {
-                Invocation::MigrateRun(args) => args.policy,
-                Invocation::MigrateSurvey(args) => args.policy,
-                other => panic!("{command}: {other:?}"),
-            };
-            assert_eq!(policy.as_deref(), Some(Path::new("/s/steps")), "{command} {option}");
-        }
-        let both = run("--policy /a --steps /b").unwrap_err().to_string();
-        assert!(both.contains("name the same file: give one"), "{command}: {both}");
+        assert_eq!(args.policy.as_deref(), Some(Path::new("/s/steps")), "{option}");
     }
+    let both = run("--policy /a --steps /b").unwrap_err().to_string();
+    assert!(both.contains("name the same file: give one"), "{both}");
 }

@@ -722,7 +722,7 @@ pub(super) fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, Strin
 
 /// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
 ///
-/// Relative paths resolve under `<corpus>` (`layout.dir`), matching `corpus survey`.
+/// Relative paths resolve under `<corpus>` (`layout.dir`).
 /// For `llvm`, omitting `--owned` defaults to [`LLVM_DEFAULT_OWNED`] (and
 /// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]),
 /// and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
@@ -2695,11 +2695,11 @@ pub fn moved_text(movers: u64, stayers: u64) -> String {
 
 /// `<units>/<readers>` of the searches' `judged_control` reports: the units
 /// that a judged stay keeps back, and the readers whose rejections it answers.
-/// Each counts once. A stay without `unpublished` answers no judgment (WP-819).
+/// Each counts once.
 pub(super) fn stay_after_reject(searches: &[Value]) -> String {
     let (mut units, mut readers) = (BTreeSet::new(), BTreeSet::new());
     let stays = searches.iter().filter_map(|s| s.get("stays")).filter_map(members).flatten();
-    for stay in stays.filter(|stay| stay.get("unpublished").is_some()) {
+    for stay in stays {
         let named = |v: Option<&Value>, key| -> Vec<String> {
             let all = v.and_then(members).unwrap_or_default().iter();
             all.filter_map(|v| get_str(v, key)).map(str::to_owned).collect()
