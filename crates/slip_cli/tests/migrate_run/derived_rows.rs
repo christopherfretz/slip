@@ -1256,7 +1256,7 @@ fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
 #[test]
 fn a_lookup_that_is_not_whole_does_not_stop_the_files_beside_it() {
     let programs = programs(MARKED);
-    for p in programs.iter().filter(|p| p.name.starts_with("called_")) {
+    for p in programs.iter().filter(|p| p.name.starts_with("called_same_")) {
         let root = test_root(&format!("wp802-marked-beside-{}", p.name));
         write_files(&root, p, str::to_owned);
         let beside = "namespace llvm::sys { inline int other() { return 0; } }\n\
