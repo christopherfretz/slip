@@ -140,6 +140,26 @@ pub struct MigratePlan {
     pub old_names: BTreeSet<OldName>,
     /// The names refused at each place, for the judged search only (WP-898).
     pub refused_names: BTreeSet<RefusedName>,
+    /// What the readings of one macro place want there, for the judged search only
+    /// (WP-1055).
+    pub readings: BTreeSet<PlaceReading>,
+}
+
+/// What one reading of the bytes `lo..hi` of `path` wants there. A place in a macro's
+/// body or argument is read once by each use, and each can name another entity.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct PlaceReading {
+    pub path: Vec<u8>,
+    pub lo: u64,
+    pub hi: u64,
+    /// The unit that moves or stays with the entity.
+    pub unit: Digest,
+    /// The entity's name, as a person reads it.
+    pub name: String,
+    /// None for the text that is there.
+    pub text: Option<Vec<u8>>,
+    /// The text that is there is wrong for this reading.
+    pub edits: bool,
 }
 
 /// One name that was refused at `lo..hi` of `path`. Many can be at one place, such
@@ -231,6 +251,7 @@ pub struct MigrateClaimBuilder {
     pub(super) wanted: Wanted,
     pub(super) next_rungs: Vec<NextRung>,
     pub(super) old_names: BTreeSet<OldName>,
+    pub(super) readings: BTreeSet<PlaceReading>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
     /// unpaired, which the survey walks the same way.
@@ -264,6 +285,7 @@ impl MigrateClaimBuilder {
             wanted: Wanted::Claims,
             next_rungs: Vec::new(),
             old_names: BTreeSet::new(),
+            readings: BTreeSet::new(),
             judge_sites: None,
             unpaired: HashSet::new(),
             insertions: Vec::new(),
@@ -1480,6 +1502,7 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
     let old_names = std::mem::take(&mut builder.old_names);
     let next_rungs = std::mem::take(&mut builder.next_rungs);
     let refused_names = builder.refused_names();
+    let readings = std::mem::take(&mut builder.readings);
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
     MigratePlan {
@@ -1491,6 +1514,7 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
         next_rungs,
         old_names,
         refused_names,
+        readings,
     }
 }
 

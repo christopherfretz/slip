@@ -91,6 +91,31 @@ fn wp945_neither_the_order_of_the_rows_nor_a_reader_decides_an_item() {
     }
 }
 
+/// A clash is before every error of its reader, whatever the order of the rows, and no
+/// error of its own: a reader that parses stays one that parses (WP-1055).
+#[test]
+fn wp1055_a_clash_is_the_root_of_what_its_reader_says() {
+    let clash = |id| {
+        let mut row = Row::new(Some(reader(id)), Class::Spelling, READ_TWO_WAYS);
+        row.at = Some(At::Offset(b"/src/m.h".to_vec(), 3));
+        row.clash = Some(Site::Range(Range { path: b"/src/m.h".to_vec(), lo: 3, hi: 11 }));
+        row
+    };
+    let changed = Row { class: Class::Proof, error: None, ..error(2, 0, 9) };
+    let rows = vec![error(1, 0, 7), clash(1), changed, clash(2), error(3, 0, 7)];
+    for turn in 0..rows.len() {
+        let mut turned = rows.clone();
+        turned.rotate_left(turn);
+        let items = group(turned, &name);
+        let [first, second, last] = &items[..] else { panic!("{items:?}") };
+        assert_eq!((first.row.kind.as_str(), first.readers.len()), (READ_TWO_WAYS, 2));
+        assert!(first.after.is_none() && first.not_parsed);
+        // The error is the first one of another reader, which has no clash.
+        assert_eq!((second.after.as_ref(), second.readers.len()), (None, 2));
+        assert_eq!((last.after.as_ref(), last.not_parsed), (Some(&first.id), false));
+    }
+}
+
 /// The id has the class, the kind, the place and the subjects in it, and neither
 /// the reader, the message, the evidence nor the place in the image.
 #[test]
