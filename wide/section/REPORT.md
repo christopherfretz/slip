@@ -1,6 +1,21 @@
 section clang-analysis, 305 units (0 left out: did not parse), 64 CPUs: first judgment reached y at minute 42; ended by itself y (exit 1, stop conflicts), judgments 3; list y: 334 items, conflicts 0, gaps 334, blocked readers 76 of 305, accepted 229; top process peak 3.6 GiB; all processes peak 81.3 GiB
 
-# One section of the wide stand-in, to its list
+# Two sections of the wide stand-in, to their lists
+
+The first section ended by itself before minute 100, so a second one, `clang-ast-sema`, was run the same way. Its part is at the end, "The second section".
+
+| | `clang-analysis` | `clang-ast-sema` |
+|---|---|---|
+| Units | 305 | 308 (1 more did not parse) |
+| First judgment ended at minute | 42 | 17 |
+| Whole pass, minutes | 89.8 | 20.7 |
+| Judgments; why the search ended | 3; the budget | 2; nothing more to propose |
+| Readers accepted | 229 | 51 |
+| Readers refused / not parsed | 61 / 15 | 1 / 256 |
+| Items; roots | 334; 207 | 12,024; 8 |
+| Top process peak, GiB | 3.6 | 11.3 |
+
+# The first section: `clang-analysis`
 
 **Yes: one whole section now reaches its first judgment and writes its list.** The pass took 89.8 minutes on 64 CPUs. The first judgment began at minute 23 and ended at minute 42, after two plan rounds. Nothing was published. All 334 items are labelled `gap`; there is no `conflict` and no plan gap.
 
@@ -24,7 +39,8 @@ x86_64 (AMD EPYC 9555P, 64 CPUs), container of 109 GiB; LLVM and clang 19.1.7 wi
 - Kit: `probes/onboarding` at `bb6581d3db29aaecc01b956ed38220c8ec0582bb`. Stand-in: `probes/wide-llvm` at `b87bf18484972f8402a1591ba3d443f49af5b8fd`.
 - Command: `wide/run-section-80g.sh`, which is `wide/run-section.sh` with two changes: `--memory 80G` for `--memory 9G`, and `--judge-rounds 3` added. No `-j`; the tool used up to 64 workers.
 - Set-up: build of the tool 3.8 minutes, stand-in 4.2 minutes. All 305 units of the section parsed.
-- During the last minutes of the first section and after it, small read-only scripts ran beside the tool.
+- Small read-only scripts ran beside the tool in the last minutes of the first section and during the second.
+- After both runs no process of the tool was left, and the job slots of the machine showed `over` 0 and `lost` 0.
 
 ## (b) Every step
 
@@ -70,7 +86,7 @@ The steps the top process does alone, summed over the pass (`analysis/run-times.
 
 After judgment 2 the tool made 75 images one after the other, for 1,385 s, before judgment 3 began. Each took about 18 s: `reduce` 5.6 s, a re-read of definition sets 11.8 s, the image 1.0 s. The re-read parsed 2 units each time for the same count of 69 sites.
 
-No step ended for 20 minutes by the watcher's count, so two stack samples were taken, 15 s apart. `eu-stack` and `gdb` are not on the machine; `perf record -p` was used.
+No step ended for 20 minutes by the watcher's count, so two stack samples of the top process were taken at minute 75, 15 s apart, and the run was left to go on. `eu-stack` and `gdb` are not on the machine; `perf record -p` was used.
 
 - Sample 1: the top process waits for its two workers in `slip_exec::pool::run_with`, called by `reread::run`, `Offers::recheck_definitions`, `Engine::prepare_like`, `Engine::project`, and with inlined frames resolved `Search::charge` (`protocol/search.rs:468`), `Search::trial`, `Search::forward`.
 - Sample 2: nearly all samples are in one of the two workers, parsing.
@@ -194,13 +210,73 @@ The first row is the front end's refusal itself. The item names no place and no 
 
 **Plan gaps:** none. **Refused readers:** the 61 above, 60 for `StayInUnnamedNamespace` and 1 for the `format` collision by the table at the top.
 
-**Second section:** `clang-ast-sema` was started 15 s after this run ended and is still running; its results are added here.
+**How much of the list comes from the cut.** The section owns the folders of `Analysis`, `CrossTU`, `Index` and `StaticAnalyzer`. `BO_PtrMemD` and the 91 errors after it come from an enumerator of `AST`, which this section does not own and which therefore stays in `clang`. That is one root and 92 items; one more root is in a header of `Sema`. The other roots with a place are in owned files (119) or in LLVM and third-party headers (75).
 
 ## (f)
 
 Not needed: there is a list.
 
-## (g) Not measured
+# The second section: `clang-ast-sema`
+
+section clang-ast-sema, 309 units (1 left out: did not parse), 64 CPUs: first judgment reached y at minute 17; ended by itself y (exit 1, stop conflicts), judgments 2; list y: 12024 items, conflicts 0, gaps 12024, blocked readers 257 of 308, accepted 51; top process peak 11.3 GiB; all processes peak 58.7 GiB
+
+Same commit, kit, command and labels, a new folder, `--stop-after 69`. It ended by itself after 20.7 minutes; no signal was sent. The unit left out is `clang/lib/AST/ParentMapContext.cpp`: `invalid application of 'sizeof' to an incomplete type 'clang::ParentMapContext::ParentMap'`, seen in `unique_ptr.h` of libstdc++ 13.
+
+**The pass was short because the image does not parse, not because the section is easy.** 259 of 308 readers did not parse in judgment 1 and 256 in judgment 2. The search then had nothing to propose (`forward_stop nothing_to_propose`) and ended with one judgment left.
+
+## Steps
+
+| Step | From minute | Wall, s | CPU s a unit | Slowest / mean | Workers at once | Top process at its end, MiB |
+|---|---|---|---|---|---|---|
+| survey | 0.0 | 153 | 27.4 | 2.9 | 64 | 21 |
+| survey placements: discover | 2.7 | 41 | 7.5 | 2.9 | 64 | 237 |
+| survey placements: check | 3.4 | 38 | 7.1 | 3.0 | 64 | 251 |
+| survey placements: rediscover (68 units) | 4.1 | 11 | 4.7 | 2.3 | 64 | 254 |
+| survey with placements | 4.2 | 126 | 23.0 | 3.1 | 64 | 288 |
+| plan 1 placements: discover | 6.5 | 61 | 11.3 | 3.0 | 64 | 428 |
+| plan 1 placements: check | 7.5 | 38 | 7.1 | 2.9 | 64 | 428 |
+| plan 1 placements: rediscover (48 units) | 8.1 | 18 | 6.9 | 2.5 | 48 | 428 |
+| plan 1 | 8.4 | 150 | 27.3 | 3.1 | 64 | 443 |
+| map of the unedited tree | 12.1 | 92 | 15.5 | 3.4 | 64 | 1,470 |
+| judgment 1 | 15.1 | 92 | 16.1 | 3.4 | 64 | 3,835 |
+| judgment 2 | 18.1 | 100 | 13.9 | 3.6 | 49 | 7,407 |
+| list | 20.1 | 23 | | | | 9,536 |
+
+One plan round ran before the first judgment: fold 1 had 2,857 movers and 2,583 stayers (`S1` dependency 2,150, `PhysicalFriend` 421, `S7` 12), and no pin was made after it. The first image had 71,146 edits in 684 files and took 68 s. The three images took 82 s in all; there was no long run of them as in the first section.
+
+**Memory.** The top process grew from 1.4 GiB after the map to 11.3 GiB at its peak, three times the first section. No unit was started twice, every worker completed, the largest sum of workers was 64.9 GiB by the tool and the largest worker 1.9 GiB. No step was down to one worker for more than 4 s. `summary.json` is 941 MB (267 MB in the first section) and `round-1.json` 833 MB; they stay on the machine.
+
+## Slowest units
+
+- **survey** (mean 27.4 s, slowest / mean 2.9): `ASTImporterTest.cpp` 79 s, `SemaExpr.cpp` 77 s, `SemaExprCXX.cpp` 73 s, `SemaOpenMP.cpp` 72 s, `SemaTemplate.cpp` 71 s, `SemaDeclCXX.cpp` 67 s, `SemaTemplateInstantiate.cpp` 66 s, `SemaDecl.cpp` 66 s, `SemaTemplateDeductionGuide.cpp` 65 s, `SemaTemplateDeduction.cpp` 65 s
+- **plan 1** (mean 27.3 s, slowest / mean 3.1): `SemaExpr.cpp` 85 s, `ASTImporterTest.cpp` 81 s, `SemaTemplate.cpp` 76 s, `SemaExprCXX.cpp` 76 s, `SemaTemplateInstantiate.cpp` 73 s, `SemaTemplateDeduction.cpp` 73 s, `SemaDeclCXX.cpp` 72 s, `SemaDeclAttr.cpp` 72 s, `SemaOpenMP.cpp` 71 s, `SemaTemplateDeductionGuide.cpp` 70 s
+- **judgment 1** (mean 16.1 s, slowest / mean 3.4): `SarifTest.cpp` 55 s, `CommentLexer.cpp` 45 s, `Sarif.cpp` 42 s, `FileManagerTest.cpp` 40 s, `SourceManager.cpp` 39 s, `Diagnostic.cpp` 38 s, `SourceLocation.cpp` 35 s, `CommentLexer.cpp` 35 s, `SemaDeclCXX.cpp` 32 s, `SemaExpr.cpp` 32 s
+- **judgment 2** (mean 13.9 s, slowest / mean 3.6): `SarifTest.cpp` 49 s, `SourceManager.cpp` 38 s, `CommentLexer.cpp` 38 s, `FileManagerTest.cpp` 37 s, `Sarif.cpp` 36 s, `DarwinSDKInfoTest.cpp` 32 s, `Diagnostic.cpp` 31 s, `CommentTextTest.cpp` 31 s, `SourceLocation.cpp` 31 s, `SemaExpr.cpp` 30 s
+
+## The list: 12,024 items from 8 roots
+
+12,023 items are `spelling` and 1 is `proof`; all are `gap`, none `conflict`, and there is no plan gap. 12,016 of them are later errors. `ast-sema/counts.txt` is the output of `counts.py`; `ast-sema/list.md` has every root in full with its source.
+
+| Readers of the root | Later errors after it | Root | Place |
+|---|---|---|---|
+| 219 | 5,239 | `cannot initialize a member subobject of type 'Bits' with an rvalue of type 'int'` | `clang/include/clang/AST/DependenceFlags.h:148` |
+| 105 | 308 | `invalid operands to binary expression ('FloatModeKind' and 'FloatModeKind')` | `clang/include/clang/Basic/TargetInfo.h:979` |
+| 75 | 1 | `unknown type name 'StringRef'` | `clang/include/clang/Lex/ModuleMap.h:66` |
+| 74 | 0 | `unknown type name 'StringRef'` | `clang/include/clang/APINotes/APINotesManager.h:85` |
+| 1 | 6,409 | `no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'` | `clang/lib/Basic/DiagnosticIDs.cpp:168` |
+| 1 | 53 | `unknown type name 'StringRef'` | `clang/include/clang/CodeGen/ObjectFilePCHContainerOperations.h:19` |
+| 1 | 6 | `reference to 'diag' is ambiguous` | `clang/unittests/Basic/DiagnosticTest.cpp:41` |
+| 1 | 0 | `the outcome digest is unknown: ... StayInUnnamedNamespace` | none given; the reader is `clang/lib/AST/CommentCommandTraits.cpp` |
+
+A reader can have more than one root, so the first column does not add up to 257.
+
+What the summary and the source show about the roots, without a trial of any edit:
+
+- **Enumerations stay while their operators move.** `clang::FloatModeKind` and `clang::TypeDependenceScope` are stayers (`S1` dependency). `clang::operator|` and `clang::operator&`, which `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` declares by `using ::llvm::BitmaskEnumDetail::operator|` and so on, are movers. By the source, the two roots with most readers are places where a staying enumeration needs such an operator in `clang`.
+- **Three roots come from the cut.** `Lex`, `APINotes` and `CodeGen` are not owned by this section, so their headers stay in `clang`, while the using-declaration `clang::StringRef` (`clang/Basic/LLVM.h:73`) moves. A run that owns those folders may not have these roots.
+- **More than half of the items are in one file.** 6,410 of 12,024 come from `DiagnosticIDs.cpp:168` and what follows it. The unnamed enumerations of `clang::diag` are divided: some move and some stay.
+
+## (g) Not measured (both sections)
 
 - Which declaration makes the front end say `StayInUnnamedNamespace`. Not looked for beyond the names of the stayers.
 - What the list would be with more than 3 judgments, or if the 76 readers had a digest. More can be hidden behind an unknown digest.
@@ -208,8 +284,10 @@ Not needed: there is a list.
 - The number of edits in the batch that the 23 minutes went through, and whether that time grows in proportion.
 - A run with another `--memory`: whether more than 80 GiB would shorten judgment 1.
 - The top process was not profiled apart from the two samples.
+- Which readers of `clang-ast-sema` would be accepted if its 256 readers parsed; their real differences are not on the list.
+- The readings marked "by the source" below: no edit was tried.
 - Every figure is from one run.
 
 ## Files
 
-`../run-section-80g.sh` (the run), `records.py` (steps, admission, slowest units), `narrow.py` (one-worker stretches), `list.py` (the list), `analysis/` (outputs of the first section). The stores, logs and samples stay on the machine.
+`../run-section-80g.sh` (the run), `records.py` (steps, admission, slowest units), `narrow.py` (one-worker stretches), `list.py` (the list), `analysis/` and `ast-sema/` (outputs of the two sections). The stores, logs and samples stay on the machine.

@@ -1,0 +1,22 @@
+judgment_1 verify_round                                          9223372036854775808
+judgment_1 readers                                               308
+judgment_1 accepted                                              6
+judgment_1 verified                                              3
+judgment_1 vbo                                                   3
+judgment_1 rejected                                              43
+judgment_1 not_parsed                                            259
+judgment_1 not_waived r3 : unaccounted substitution/row-unresolved : satisfaction 43
+judgment_1 not_waived r1 : added : added                         1
+judgment_1 not_waived r1 : changed : changed                     1
+judgment_1 not_waived r1 : removed : removed                     1
+judgment_2 verify_round                                          9223372036854775809
+judgment_2 readers                                               308
+judgment_2 accepted                                              6
+judgment_2 verified                                              3
+judgment_2 vbo                                                   3
+judgment_2 rejected                                              46
+judgment_2 not_parsed                                            256
+judgment_2 not_waived r3 : unaccounted substitution/row-unresolved : satisfaction 46
+judgment_2 not_waived r1 : added : added                         1
+judgment_2 not_waived r1 : changed : changed                     1
+judgment_2 not_waived r1 : removed : removed                     1

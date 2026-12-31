@@ -1,0 +1,7 @@
+section clang-ast-sema: 309 units, clang -> llvm, destination full
+library read: front_end_reads<13, 20250514>
+survey: exit 1, 81 s
+309 entries; 0 not C++; 1 named in the error file; 308 kept; 0 words left out; GCC folder ends in x86_64-linux-gnu/13
+pass: exit 1, 1244 s
+section run clang-ast-sema, 309 units: ended exit 1, conflicts, survey 1.3 min, whole pass 20.7 min, CPU 14.9 h, coordinating process peak 8.88 GiB, largest worker 1.36 GiB; units that did not parse: 1; plan gaps: 0; readers: 51 accepted / 1 refused / 256 not parsed / 0 without a verdict, of 308; list items by class: {'spelling': 12023, 'proof': 1}
+store: 12042 MiB

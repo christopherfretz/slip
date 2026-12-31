@@ -1,0 +1,116 @@
+run_stop conflicts                                               1
+run rounds                                                       1
+plan_1 movers                                                    0
+plan_1 stayers                                                   5440
+census movers                                                    0
+census stayers                                                   5440
+census followers                                                 0
+census unexplained                                               0
+census by_rule -:abandoned                                       2857
+census by_rule S1:dependency                                     2150
+census by_rule PhysicalFriend:physical_friend                    421
+census by_rule S7:dependent_to_primary                           8
+census by_rule S7:primary_to_dependent                           4
+emitted_readers readers                                          308
+emitted_readers compared                                         0
+emitted_readers no_changed_file                                  4
+emitted_readers not_accepted_by_verify                           256
+emitted_readers not_compiled                                     0
+emitted_readers undecided                                        4
+emitted_readers decided_by_records                               5
+emitted_readers accepted_undecided                               43
+emitted_readers decided_by_compiler                              0
+emitted_readers refused                                          259
+emitted_readers accepted                                         48
+unconfirmed_now refused                                          4
+unconfirmed_now equal                                            0
+unconfirmed_now not_compared                                     0
+unconfirmed_now not_compiled                                     0
+unconfirmed_now not_confirmed                                    0
+unconfirmed_now unchanged                                        0
+unconfirmed_now undecided                                        0
+run decided_by_records                                           48
+run decided_by_compiler_equal_rows                               0
+run decided_by_compiler_differing_rows                           0
+run not_decided                                                  259
+run decided_by_digest                                            44
+run decided_by_digest_over_records                               1
+run front_end_reading_only                                       51
+run openings_not_written                                         0
+digest_table accepted equal                                      6
+digest_table accepted equal_in_core                              0
+digest_table accepted different                                  0
+digest_table accepted unknown                                    0
+digest_table undecided equal                                     42
+digest_table undecided equal_in_core                             3
+digest_table undecided different                                 0
+digest_table undecided unknown                                   1
+digest_table refused equal                                       0
+digest_table refused equal_in_core                               0
+digest_table refused different                                   0
+digest_table refused unknown                                     256
+decided_by_digest_as equal                                       44
+decided_by_digest_as equal_in_core name_text                     0
+decided_by_digest_as equal_in_core spelled_text                  3
+refused_over_records readers                                     0
+records_accept_digest_unknown readers                            0
+digest_equal_but_refused readers                                 0
+accepted_spelled_text readers                                    3
+accepted_spelled_text rows                                       10
+run round                                                        1
+judged_control stop rejected                                     1
+judged_control forward_stop nothing_to_propose                   1
+judged_control judgments                                         2
+judged_control unpublished                                       1
+judged_control stays                                             0
+judged_control holds                                             0
+phase survey wall_ms                                             381311
+phase survey peak_rss_mib                                        1339
+phase plan wall_ms                                               847905
+phase plan peak_rss_mib                                          1965
+phase apply wall_ms                                              5143
+phase apply peak_rss_mib                                         0
+phase coordinator wall_ms                                        1235474
+phase coordinator peak_rss_mib                                   11564
+conflicts items                                                  12024
+conflicts root                                                   8
+conflicts later_error                                            12016
+conflicts label gap                                              12024
+conflicts class spelling                                         12023
+conflicts class proof                                            1
+conflicts kind sema_no_member                                    6538
+conflicts kind other                                             2016
+conflicts kind sema_undeclared_var_use                           1918
+conflicts kind sema_unknown_typename                             1429
+conflicts kind sema_ovl_no_viable_function_in_call               38
+conflicts kind sema_ovl_no_viable_ctor                           36
+conflicts kind sema_not_found_by_two_phase_lookup                21
+conflicts kind sema_typename_nested_not_found                    9
+conflicts kind sema_ambiguous_reference                          7
+conflicts kind sema_undeclared_var_use_suggest                   7
+conflicts kind sema_ovl_ambiguous_ctor                           2
+conflicts kind sema_static_assert_requirement_failed_msg         2
+conflicts kind digest_unknown                                    1
+conflicts state open                                             12024
+conflicts root_label gap                                         8
+conflicts root_class spelling                                    7
+conflicts root_class proof                                       1
+conflicts readers total                                          308
+conflicts readers accepted                                       51
+conflicts readers not_parsed                                     256
+conflicts readers refused                                        1
+conflicts readers no_verdict                                     0
+conflicts blocked_readers_distinct                               257
+conflicts blocked_readers_summed_over_items                      89361
+conflicts decided_by_records                                     48
+conflicts decided_by_compiler_equal_rows                         0
+conflicts decided_by_compiler_differing_rows                     0
+conflicts not_decided                                            259
+conflicts decided_by_digest                                      44
+conflicts decided_by_digest_over_records                         1
+conflicts proposed_movers                                        2857
+conflicts declared_stays                                         0
+conflicts look_past_plans                                        0
+conflicts tool_gaps                                              0
+conflicts ready_step_workaround stay                             2955
+conflicts without_ready_step                                     9069
