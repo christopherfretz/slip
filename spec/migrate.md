@@ -837,8 +837,9 @@ Where the plan has written a pair already, that pair is judged first, and if a
 reader refutes its old name and none its new one, the new name alone is next. The
 records name a directive by its namespace, so they differ for a reader that has
 another part of it. That holds no form back where nothing else is against the
-reader and its outcome digest is equal. If no form passes, nothing is published
-and one item at the name of the directive has the forms and who refused each.
+reader and its outcome digest is equal. If no form passes, nothing is published,
+and where a reader of the last image refuses the directive, one item at its name has the
+forms and who refused each.
 The rule is in `spec/landed/migrate/WP-1045.md`.
 
 For a single-component root, P0 may replace the pair with a new-only

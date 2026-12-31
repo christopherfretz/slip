@@ -283,7 +283,6 @@ pub(super) fn run(
         movers,
         mut tried,
         turned,
-        alone,
         front_end,
         ..
     } = engine;
@@ -307,7 +306,6 @@ pub(super) fn run(
             let judged = conflicts::Judged {
                 m: &m,
                 tried: &tried,
-                unsettled: &conflicts::Unsettled::new(),
                 front_end: basis.args.spelling_query.uses().then_some(&front_end),
                 refused: basis.selected.iter().map(|o| o.id).collect(),
                 image: (&m.image, &image),
@@ -367,17 +365,11 @@ pub(super) fn run(
                 if !publishes {
                     slip_exec::progress::next("list");
                     slip_exec::progress::begin_uncounted("list #", "items");
-                    let refused: BTreeSet<_> =
-                        rejected.iter().map(|&id| Digest(id)).chain(outside).collect();
-                    let chosen = alone.keys().filter_map(|delta| steps.get(delta));
-                    let of = (&m, &refused);
-                    let unsettled = conflicts::unsettled(&tried, of, context.table, chosen);
                     let mut judged = conflicts::Judged {
                         m: &m,
                         tried: &tried,
-                        unsettled: &unsettled,
                         front_end: basis.args.spelling_query.uses().then_some(&front_end),
-                        refused,
+                        refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
                         image: (&c.image.overlay, &c.image.movers),
                         proposed: &movers,
                         plan,

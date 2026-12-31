@@ -161,14 +161,9 @@ fn left(
     left_of(name, &files, (class, kind, reader), forms);
 }
 
-/// [`left`] of these files.
+/// Nothing is published. The list of a run with these files.
 #[track_caller]
-fn left_of(
-    name: &str,
-    files: &[(&str, &str)],
-    (class, kind, reader): (&str, &str, &str),
-    forms: &[(&str, &[&str], &[&str])],
-) -> Value {
+fn list_of(name: &str, files: &[(&str, &str)]) -> Value {
     let root = test_root(&format!("wp1045-{name}"));
     let rounds = root.join("rounds");
     let options = [ONE_PASS, &["--rounds-dir", rounds.to_str().unwrap()]].concat();
@@ -177,16 +172,29 @@ fn left_of(
     let stop = get_str(&summary, "stop_reason");
     assert_eq!((code, stop), (1, Some("conflicts")), "{name}: {said}");
     assert!(!root.join("final.patch").exists(), "{name}: {said}");
-    let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
+    json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap()
+}
+
+/// The last file name of each of the first readers.
+fn short(of: &Value) -> Vec<String> {
+    strings(of, "first").iter().map(|r| r.rsplit('/').next().unwrap().to_string()).collect()
+}
+
+/// [`left`] of these files.
+#[track_caller]
+fn left_of(
+    name: &str,
+    files: &[(&str, &str)],
+    (class, kind, reader): (&str, &str, &str),
+    forms: &[(&str, &[&str], &[&str])],
+) {
+    let list = list_of(name, files);
     // What is not the directive is only what follows from it.
     let of = |item: &&Value| get_str(item, "after").is_none();
     let first: Vec<_> = items(&list).iter().filter(of).collect();
     let [item] = first[..] else { panic!("{name}: {list:?}") };
     assert_eq!(what(item)[..2], [class, kind], "{name}: {item:?}");
     assert_eq!(at(item), ("u.h", 4, 17), "{name}: {item:?}");
-    let short = |of: &Value| -> Vec<String> {
-        strings(of, "first").iter().map(|r| r.rsplit('/').next().unwrap().to_string()).collect()
-    };
     assert_eq!(short(readers(item)), [reader], "{name}: {item:?}");
     let tried: Vec<_> = rows(item, "tried")
         .iter()
@@ -200,7 +208,7 @@ fn left_of(
     // What a person files with the owner of the tool names them too.
     let letter = get_str(item, "report");
     assert_eq!(letter.is_some(), class == "spelling", "{name}: {item:?}");
-    let Some(letter) = letter else { return list };
+    let Some(letter) = letter else { return };
     for (form, by, of) in &forms {
         let said = format!("\ntried: `{form}`, refuted by {} in ", by.join(", "));
         let line = letter.split_once(&said).unwrap_or_else(|| panic!("{name}: {letter}")).1;
@@ -208,48 +216,101 @@ fn left_of(
         let named: Vec<_> = line.split(", ").map(|r| r.rsplit('/').next().unwrap()).collect();
         assert_eq!(named, *of, "{name}: {letter}");
     }
-    list
 }
 
-/// WP-1045: a use in the block of the directive is written from the root, so `b.cpp` accepts the
-/// new name alone, and `m.cpp` refuses only the use. The directive is the cause all the same, and
-/// the use comes after it. In the second program the part that stays hides a global function,
-/// which `m.cpp` calls.
+/// `inst` moves but for the read-only `part`, which only `b.cpp` has. `u.h` uses a function of
+/// that part. The list has one item, at this line of `u.h`, and it is of `m.cpp` alone.
+#[track_caller]
+fn named_at_the_use(tag: &str, (inst, part): (&str, &str), u: &str, line: u64) {
+    let b = format!("#include \"dep/part.h\"\n{B}");
+    let list = list_of(tag, &[("inst.h", inst), ("dep/part.h", part), ("u.h", u), ("b.cpp", &b)]);
+    let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+    assert_eq!((at(item).0, at(item).1), ("u.h", line), "{tag}: {item:?}");
+    assert_eq!(what(item)[..2], ["spelling", "sema_no_member"], "{tag}: {item:?}");
+    assert_eq!(short(readers(item)), ["m.cpp"], "{tag}: {item:?}");
+    assert_eq!(get_str(item, "after"), None, "{tag}: {item:?}");
+}
+
+const OWN: &str =
+    "#pragma once\nnamespace legacy::proj::inst { inline int f(int) { return 1; } }\n";
+const LONG: &str =
+    "#pragma once\nnamespace legacy::proj::inst { inline int f(long) { return 6; } }\n";
+
+/// A stated limit (WP-1045, section 4 of the spec): a use in the block of the directive is
+/// written from the root, so `b.cpp` accepts the new name alone, and `m.cpp` does not parse at
+/// the use. The use was found through the directive, but no record of the front end says so.
+/// Without that evidence the list names the use and claims nothing of the directive. In the
+/// second program the part that stays hides a global function, which `m.cpp` calls.
 #[test]
-fn wp1045_a_directive_in_a_block_is_an_item_where_its_use_is_refused() {
-    let part = |name: &str, of: &str| {
-        format!(
-            "#pragma once\nnamespace legacy::proj::inst {{ inline int {name}({of}) {{ return 6; }} }}\n"
-        )
-    };
+fn limit_wp1045_a_block_scope_directive_whose_reader_does_not_parse_is_named_at_the_use() {
     let user = |name: &str| {
         format!(
             "#pragma once\n#include \"inst.h\"\nnamespace legacy::proj::unit {{\n\
              using namespace inst;\ninline int h() {{ return {name}(5L); }}\n}}\n"
         )
     };
-    let own = "#pragma once\nnamespace legacy::proj::inst { inline int f(int) { return 1; } }\n";
     let global = "#pragma once\ninline int g(long) { return 1; }\n\
                   namespace legacy::proj::inst { inline int f(int) { return 1; } }\n";
-    let b =
-        "#include \"dep/part.h\"\n#include \"u.h\"\nint b() { return legacy::proj::unit::h(); }\n";
-    let undeclared: &[_] = &["sema_no_member"];
-    let forms: &[(_, &[_], &[_])] = &[
-        ("::legacy::proj::inst; using namespace ::acme::proj::inst", undeclared, &["m.cpp"]),
-        ("::acme::proj::inst", undeclared, &["m.cpp"]),
+    let hides = "#pragma once\nnamespace legacy::proj::inst { inline int g(int) { return 6; } }\n";
+    named_at_the_use("block-use-f", (OWN, LONG), &user("f"), 5);
+    named_at_the_use("block-use-g", (global, hides), &user("g"), 5);
+}
+
+/// `u.h` with a directive that `h1` needs, and then `later`.
+fn unrelated(later: &str) -> String {
+    format!(
+        "#pragma once\n#include \"inst.h\"\nnamespace legacy::proj::unit {{\nusing namespace inst;\n\
+         inline int h1() {{ return f(1); }}\n{later}}}\n"
+    )
+}
+
+/// WP-1045: the refused name is written through its namespace, in the block of the directive.
+/// It is not found through the directive, so the directive has no item.
+#[test]
+fn wp1045_a_qualified_use_in_the_block_is_no_item_of_the_directive() {
+    let u = unrelated(
+        "inline int k() { return inst::f(5L); }\ninline int h() { return h1() + k() - 1; }\n",
+    );
+    named_at_the_use("qualified", (OWN, LONG), &u, 6);
+}
+
+/// WP-1045: the same with the use in another namespace, after the block of the directive.
+#[test]
+fn wp1045_a_use_behind_the_block_is_no_item_of_the_directive() {
+    let u = unrelated(
+        "}\nnamespace legacy::proj::other {\ninline int k() { return inst::f(5L); }\n}\n\
+         namespace legacy::proj::unit {\n\
+         inline int h() { return h1() + legacy::proj::other::k() - 1; }\n",
+    );
+    named_at_the_use("behind", (OWN, LONG), &u, 8);
+}
+
+/// WP-1045: with the directives at file scope the use stays `f`, so `b.cpp` refuses the new name
+/// alone, and the last image does not parse at the second directive. That refusal makes its item.
+/// `b.cpp` refuses the first directive for its records alone: a directive has no binding answer
+/// (section 2 of the spec), so nothing says `not_confirmed` of it.
+#[test]
+fn wp1045_a_directive_at_file_scope_is_an_item_by_its_own_refusal() {
+    let u = format!(
+        "#pragma once\n#include \"inst.h\"\n{BOTH}namespace legacy::proj::unit {{\n\
+         inline int h() {{ return f(5L); }}\n}}\n"
+    );
+    let b = format!("#include \"dep/part.h\"\n{B}");
+    let files = [("inst.h", OWN), ("dep/part.h", LONG), ("u.h", &*u), ("b.cpp", &*b)];
+    let list = list_of("file-use", &files);
+    let found: Vec<_> = items(&list)
+        .iter()
+        .map(|item| (at(item).1, what(item)[1], short(readers(item)), rows(item, "tried").len()))
+        .collect();
+    let reader = |name: &str| vec![name.to_string()];
+    let expected = [
+        (4, "sema_no_member", reader("m.cpp"), 3),
+        (6, "denotes_other", reader("b.cpp"), 1),
+        (3, "using_directive", reader("b.cpp"), 1),
     ];
-    for (name, inst, of) in [("f", own, "long"), ("g", global, "int")] {
-        let (part, u) = (part(name, of), user(name));
-        let files = [("inst.h", inst), ("dep/part.h", &*part), ("u.h", &*u), ("b.cpp", b)];
-        let tag = format!("block-use-{name}");
-        let list = left_of(&tag, &files, ("spelling", "sema_no_member", "m.cpp"), forms);
-        let [directive, follower] = items(&list) else { panic!("{tag}: {list:?}") };
-        let said = get_str(directive, "message").unwrap();
-        let (_, by_digest) = said.split_once("the outcome digest alone accepts it, in ").unwrap();
-        assert!(by_digest.ends_with("/b.cpp") && !by_digest.contains(", "), "{tag}: {said}");
-        assert_eq!(at(follower).1, 5, "{tag}: {follower:?}");
-        assert_eq!(get_str(follower, "after"), get_str(directive, "id"), "{tag}: {list:?}");
-    }
+    assert_eq!(found, expected, "{list:?}");
+    let first = &rows(&items(&list)[2], "tried")[0];
+    assert_eq!(strings(first, "refuted_by"), ["Added", "Removed"], "{first:?}");
 }
 
 /// `b.cpp` finds a name of the part that stays through the directive, so the new name alone is
