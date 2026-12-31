@@ -243,12 +243,12 @@ fn wp1045_a_directive_in_a_block_is_an_item_where_its_use_is_refused() {
         let files = [("inst.h", inst), ("dep/part.h", &*part), ("u.h", &*u), ("b.cpp", b)];
         let tag = format!("block-use-{name}");
         let list = left_of(&tag, &files, ("spelling", "sema_no_member", "m.cpp"), forms);
-        let [directive, used] = items(&list) else { panic!("{tag}: {list:?}") };
+        let [directive, follower] = items(&list) else { panic!("{tag}: {list:?}") };
         let said = get_str(directive, "message").unwrap();
         let (_, by_digest) = said.split_once("the outcome digest alone accepts it, in ").unwrap();
         assert!(by_digest.ends_with("/b.cpp") && !by_digest.contains(", "), "{tag}: {said}");
-        assert_eq!(at(used).1, 5, "{tag}: {used:?}");
-        assert_eq!(get_str(used, "after"), get_str(directive, "id"), "{tag}: {list:?}");
+        assert_eq!(at(follower).1, 5, "{tag}: {follower:?}");
+        assert_eq!(get_str(follower, "after"), get_str(directive, "id"), "{tag}: {list:?}");
     }
 }
 
