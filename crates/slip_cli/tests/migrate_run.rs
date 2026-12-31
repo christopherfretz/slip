@@ -3110,3 +3110,6 @@ mod written_stays;
 
 #[path = "migrate_run/wp1054_opening_with_a_list.rs"]
 mod wp1054_opening_with_a_list;
+
+#[path = "migrate_run/wp1075_two_stay_seeds.rs"]
+mod wp1075_two_stay_seeds;

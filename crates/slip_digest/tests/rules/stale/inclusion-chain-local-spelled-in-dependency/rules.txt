@@ -1,0 +1,4 @@
+# WP-1075, the mirror of its rule in `only_by_inclusion`: own2.h is owned and is entered through dep.h,
+# and the definition of cell is in an owned opening, with its name in the body of dep.h's macro. No binary
+# has a symbol for cell. It is a dependency entity by the inclusion alone, and is counted (direct 1).
+relocate legacy => :: acme

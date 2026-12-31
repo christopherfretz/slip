@@ -4885,7 +4885,8 @@ fn render_mfg2_variants() {
 /// SF-G1 (WG4): linkage specifications inside the root are members of its opening,
 /// recorded at the block's span (one text: a stayer inside pins the block's other
 /// units). Braced `extern "C"` / `extern "C++"` with movers only, a stayer inside, before
-/// and outside, an S2 stayer inside, holding a nested opening, written in an included
+/// and outside, a declared-only function inside (an S2 stayer with C++ language linkage
+/// only, WP-1075), holding a nested opening, written in an included
 /// header; unbraced on a function and a variable; the libc++abi `cxa_guard.cpp` shape.
 #[test]
 #[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
@@ -4943,8 +4944,12 @@ fn render_sfg1_linkage_blocks_in_the_root() {
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
         // WP-252 H-F (`hf_kept_whole`, carried): the root is kept whole (was: Z moved).
-        assert!(r.stays("legacy::Y") && r.stays("legacy::Z"), "{tag}: {}", r.summary());
-        assert!(hf_kept_whole(&r, "x.h"), "{tag}: {}", r.summary());
+        // WP-1075: S2 does not hold a function with C language linkage, so all of it moves.
+        let kept = lk == "cxx";
+        assert_eq!(r.stays("legacy::Y"), kept, "{tag}: {}", r.summary());
+        assert_eq!(r.stays("legacy::Z"), kept, "{tag}: {}", r.summary());
+        assert_eq!(r.stays("legacy::w()"), kept, "{tag}: {}", r.summary());
+        assert_eq!(hf_kept_whole(&r, "x.h"), kept, "{tag}: {}", r.summary());
 
         let x = format!(
             "namespace legacy {{\nstruct B {{ int v; }};\n{open}namespace v2 {{\nstruct Y {{ int v; }};\n}}\n}}\n\

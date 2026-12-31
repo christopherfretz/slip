@@ -1,0 +1,3 @@
+# spec/verify.md §2.1, WP-1075, the counterpart: the macro writes the opening too, so the read-only
+# file says of which namespace `cell` is a member.
+relocate legacy => :: acme

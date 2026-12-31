@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-1075. A function with internal linkage, with no unnamed namespace around it.
+relocate legacy => :: acme

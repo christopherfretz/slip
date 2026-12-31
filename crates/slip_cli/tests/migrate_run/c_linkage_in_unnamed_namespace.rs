@@ -1,14 +1,18 @@
 //! WP-991: a function or a variable with C language linkage that is declared in
 //! an unnamed namespace (`spec/landed/migrate/WP-991.md`). It has external
 //! linkage, so it is one entity for every file that declares it, and its unit id
-//! has no file. The declaration has no definition under `--from`, so it stays.
-//! With a file in the id the fold did not find the unit and refused the plan, and
-//! with the right id the caller that moves needs a path to the declaration.
+//! has no file. With a file in the id the fold did not find the unit and refused the
+//! plan.
+//!
+//! The declaration has no definition under `--from`, and it stayed for that until
+//! WP-1075 (`spec/landed/migrate/WP-1075.md`): a caller that moved got a path to it. No
+//! namespace is in its symbol, so it moves now and the callers keep their text. The
+//! digest judges every program here.
 //!
 //! Every run of this module goes through [`run_with`], which has the property of the
 //! package: a program that the build before it published is published ([`BEFORE`]).
 use super::conflict_list::{items, what};
-use super::one_pass::{ONE_PASS, by_compiler};
+use super::one_pass::ONE_PASS;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -21,7 +25,6 @@ const BLOCK: &str = "extern \"C\" {\nint ext_count_(int);\n}\n";
 const USE: &str = "int use() { return ext_count_(3); }\n";
 const DEFINITION: &str = "extern \"C\" int ext_count_(int x) { return x; }\n";
 const MAIN: &str = "int main() { return legacy::proj::run(); }\n";
-const FUNCTION: &str = "legacy::proj::(anonymous namespace)::ext_count_(int)";
 
 const VIA: &str = "inline int via() { return ext_count_(3); }\n";
 /// The same function, declared at global scope.
@@ -88,18 +91,6 @@ const BEFORE: &[(&str, bool)] = &[
     ("kept-overload-step", true),
 ];
 
-/// Published before, and now only with a step that someone declares
-/// (`uses_in_a_header_that_get_no_path_need_a_declared_step`).
-const NEEDS_A_STEP: &[&str] = &[
-    "macro-body",
-    "macro-argument",
-    "stringized-argument",
-    "macro-for-the-name",
-    "dependent-call",
-    "using-declaration",
-    "kept-overload",
-];
-
 /// `before`, then `unnamed` in an unnamed namespace of `legacy::proj` that
 /// follows `near`, and a function `run` that calls `use`.
 fn program(before: &str, near: &str, unnamed: &str, after: &str) -> String {
@@ -160,6 +151,19 @@ impl Ran {
             .collect()
     }
 
+    /// Nothing stays, and no edit touches a line with the C function or variable, except
+    /// for the name of the opening on it: no use gets a path, and no opening is cut around
+    /// the block.
+    fn all_moves(&self, at: &str) {
+        assert_eq!(self.stayers(), [], "{at}: {}", self.patch);
+        let of = |sign: char, root: &str| -> Vec<String> {
+            let lines = self.patch.lines().filter_map(|line| line.strip_prefix(sign));
+            lines.filter(|line| line.contains("ext_")).map(|l| l.replace(root, "")).collect()
+        };
+        assert_eq!(of('-', "namespace legacy"), of('+', "namespace acme"), "{at}: {}", self.patch);
+        assert!(!self.patch.contains("namespace legacy::proj { namespace {"), "{}", self.patch);
+    }
+
     /// The run publishes, and the program has `value` before and after.
     fn is_published(&self, at: &str, units: &[&str], standard: &str, value: i32) {
         assert_eq!((self.code, self.stop()), (0, "refusal_free"), "{at}: {}", self.said);
@@ -184,19 +188,17 @@ fn run_with(name: &str, standard: &str, policy: &str, main: &str, files: &[(&str
     let ran = Ran { root, code, said, summary, patch };
     let known = BEFORE.iter().find(|(program, _)| *program == name);
     let (_, published) = known.unwrap_or_else(|| panic!("{name}: no end of the build before"));
-    if *published && !NEEDS_A_STEP.contains(&name) {
+    if *published {
         let end = (ran.code, ran.stop());
         assert_eq!(end, (0, "refusal_free"), "{name} {standard} was published: {}", ran.said);
     }
     ran
 }
 
-/// The declaration stays in an opening of the old namespace, and the call that
-/// moves names it with its path, which has no component for the unnamed one.
+/// The declaration moves with its opening, and the caller keeps its text. Before WP-1075
+/// the declaration stayed, and the call got the path `legacy::proj::ext_count_`.
 #[test]
-fn declared_function_stays_and_its_caller_moves() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
+fn declared_function_moves_with_its_caller() {
     let nested = program("", "", &[BLOCK, USE].concat(), DEFINITION)
         .replace("namespace legacy::proj {", "namespace legacy { namespace proj {")
         .replace("use(); }\n}", "use(); }\n} }");
@@ -208,9 +210,7 @@ fn declared_function_stays_and_its_caller_moves() {
         ] {
             let at = format!("{name} {standard}");
             let ran = run(name, standard, &main, &[]);
-            assert_eq!(ran.stayers(), [(FUNCTION, "S2:declared_only")], "{at}");
-            let call = "int use() { return legacy::proj::ext_count_(3); }\n";
-            assert!(ran.patch.contains(call), "{at}: {}", ran.patch);
+            ran.all_moves(&at);
             ran.is_published(&at, &["m.cpp"], standard, 3);
         }
     }
@@ -220,13 +220,11 @@ fn declared_function_stays_and_its_caller_moves() {
 /// compiles, and it is the same image but for the definition.
 #[test]
 fn declared_function_without_a_definition_is_published() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
     for standard in STANDARDS {
         let main = program("", "", &[BLOCK, USE].concat(), "");
         let ran = run("undefined", standard, &main, &[]);
         assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{standard}: {}", ran.said);
-        assert_eq!(ran.stayers(), [(FUNCTION, "S2:declared_only")], "{standard}");
+        ran.all_moves(standard);
         apply(&ran.root);
         // The definition in a file of its own is what the image lacks.
         fs::write(ran.root.join("src/d.cpp"), DEFINITION).unwrap();
@@ -236,11 +234,9 @@ fn declared_function_without_a_definition_is_published() {
 }
 
 /// Two sources that declare it, each in its own unnamed namespace, declare one
-/// unit: the census has one row. The definition is in a third.
+/// unit, and it moves in both. The definition is in a third.
 #[test]
 fn two_sources_declare_one_unit() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
     let source = |name: &str| {
         format!(
             "namespace legacy::proj {{\nnamespace {{\n{BLOCK}{USE}}}\n\
@@ -253,45 +249,37 @@ fn two_sources_declare_one_unit() {
     let files = [("b.cpp", &*source("of_b")), ("c.cpp", DEFINITION)];
     for standard in STANDARDS {
         let ran = run("two", standard, &main, &files);
-        assert_eq!(ran.stayers(), [(FUNCTION, "S2:declared_only")], "{standard}");
+        ran.all_moves(standard);
         ran.is_published(standard, UNITS, standard, 6);
     }
 }
 
 /// The declaration and an inline function that calls it are in a header that two
-/// sources read. Both readers judge the one new name.
+/// sources read. Both readers judge the call as it is written.
 #[test]
 fn call_in_a_header_that_two_sources_read() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
     let files = header("", BLOCK, VIA, "");
     for standard in STANDARDS {
         let ran = run_header("header", standard, "", &files, DEFINITION, &[]);
-        assert_eq!(ran.stayers(), [(FUNCTION, "S2:declared_only")], "{standard}");
-        let call = "+inline int via() { return legacy::proj::ext_count_(3); }\n";
-        assert!(ran.patch.contains(call), "{standard}: {}", ran.patch);
+        ran.all_moves(standard);
         ran.is_published(standard, UNITS, standard, 6);
     }
 }
 
 /// One of the two readers of the header declares the function at global scope first,
 /// itself or through a C header, which can be read-only. For the other reader the
-/// block is the first declaration. The use found the block in both, so both offer the
-/// path, and the caller moves (§3).
+/// block is the first declaration. The block moves for both.
 #[test]
 fn global_declaration_that_one_reader_of_the_header_has_first() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
     let c_header = "#include \"c_api.h\"\n";
     let read_only = "#include \"dep/c_api.h\"\n";
     let flag = "extern \"C\" {\nextern int ext_flag_;\n}\n";
     let flag_via = "inline int via() { return ext_flag_; }\n";
     let flag_definition = "extern \"C\" { int ext_flag_ = 3; }\n";
-    let function = (BLOCK, VIA, DEFINITION, FUNCTION);
-    let variable =
-        (flag, flag_via, flag_definition, "legacy::proj::(anonymous namespace)::ext_flag_");
+    let function = (BLOCK, VIA, DEFINITION);
+    let variable = (flag, flag_via, flag_definition);
     for standard in STANDARDS {
-        for (name, (block, via, definition, stays), first, api) in [
+        for (name, (block, via, definition), first, api) in [
             ("global-first", function, GLOBAL, None),
             ("c-header-first", function, c_header, Some("c_api.h")),
             ("read-only-first", function, read_only, Some("dep/c_api.h")),
@@ -301,12 +289,11 @@ fn global_declaration_that_one_reader_of_the_header_has_first() {
             let files = header("", block, via, first);
             let api: Vec<_> = api.map(|path| (path, GLOBAL)).into_iter().collect();
             let ran = run_header(name, standard, "", &files, definition, &api);
-            assert_eq!(ran.stayers(), [(stays, "S2:declared_only")], "{at}");
+            ran.all_moves(&at);
             // The whole patch, which has nothing in the C header.
             let expected = SHARED.replace("@FIRST@", first.trim_end());
             let expected = if name == "variable-first" {
-                let block = expected.replace("int ext_count_(int)", "extern int ext_flag_");
-                block.replace("ext_count_(3)", "ext_flag_")
+                expected.replace("int ext_count_(int)", "extern int ext_flag_")
             } else {
                 expected
             };
@@ -325,20 +312,13 @@ const SHARED: &str = r#"--- b.cpp
 +namespace acme::proj { int of_b() { return via(); } }
 --- h.h
 +++ h.h
-@@ -1,9 +1,9 @@
+@@ -1,5 +1,5 @@
  #pragma once
 -namespace legacy::proj {
--namespace {
 +namespace acme::proj {
-+} namespace legacy::proj { namespace {
+ namespace {
  extern "C" {
  int ext_count_(int);
- }
--}
--inline int via() { return ext_count_(3); }
-+} } namespace acme::proj {
-+inline int via() { return legacy::proj::ext_count_(3); }
- }
 --- m.cpp
 +++ m.cpp
 @@ -1,3 +1,3 @@
@@ -350,11 +330,9 @@ const SHARED: &str = r#"--- b.cpp
 "#;
 
 /// Each kind of use after a declaration at global scope, in one source and in a header.
-/// Before, the source had the names as written, and the header was left as it was.
+/// Each keeps its text. With a declaration that stayed, each of the seven had the path.
 #[test]
-fn every_kind_of_use_after_a_global_declaration_gets_the_path() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
+fn every_kind_of_use_after_a_global_declaration_keeps_its_text() {
     let uses = "inline int call(int (*f)(int)) { return f(3); }\n\
         struct Has { int v; Has() : v(ext_count_(3)) {} int g() const { return ext_count_(v); } };\n\
         template <int (*F)(int)> struct Of { static int g() { return F(3); } };\n\
@@ -370,21 +348,16 @@ fn every_kind_of_use_after_a_global_declaration_gets_the_path() {
         let files = header("", BLOCK, &via, GLOBAL);
         let two = run_header("every-use-in-a-header", standard, "", &files, DEFINITION, &[]);
         for (ran, units, value) in [(&one, &["m.cpp"][..], 18), (&two, UNITS, 36)] {
-            let added = ran.patch.lines().filter(|line| line.starts_with('+'));
-            let added: Vec<_> = added.filter(|line| line.contains("ext_count_")).collect();
-            let count = |name: &str| added.iter().map(|line| line.matches(name).count()).sum();
-            let (all, paths): (usize, usize) =
-                (count("ext_count_"), count("legacy::proj::ext_count_"));
-            assert_eq!((all, paths), (7, 7), "{standard}: {}", ran.patch);
+            ran.all_moves(standard);
             ran.is_published(standard, units, standard, value);
         }
     }
 }
 
 /// Two calls after the block, with one more declaration at global scope between them.
-/// Both had the name as written before.
+/// Both keep their text.
 #[test]
-fn call_after_one_more_global_declaration_gets_the_path_too() {
+fn call_after_one_more_global_declaration_keeps_its_text_too() {
     let main = format!(
         "{GLOBAL}namespace legacy::proj {{\nnamespace {{\n{BLOCK}}}\n\
          int one() {{ return ext_count_(1); }}\n}}\n{GLOBAL}namespace legacy::proj {{\n\
@@ -392,15 +365,13 @@ fn call_after_one_more_global_declaration_gets_the_path_too() {
     );
     for standard in STANDARDS {
         let ran = run("two-calls", standard, &main, &[]);
-        for line in ["return legacy::proj::ext_count_(1)", "one() + legacy::proj::ext_count_(2)"] {
-            assert!(ran.patch.contains(line), "{standard}: {}", ran.patch);
-        }
+        assert!(!ran.patch.contains("legacy::proj::ext_count_"), "{standard}: {}", ran.patch);
         ran.is_published(standard, &["m.cpp"], standard, 3);
     }
 }
 
-/// The uses that get no path, in a source that has the declaration at global scope
-/// first: the name as written finds it, and the source is published as before.
+/// The uses that no edit could give a path, in a source that has the declaration at global
+/// scope first. They were published before the declaration moved too.
 #[test]
 fn uses_without_a_path_keep_their_name_after_a_global_declaration() {
     let uses = "#define CALL(x) ext_count_(x)\n#define ID(x) x\n#define AS(x) ((void)#x, (x))\n\
@@ -415,14 +386,11 @@ fn uses_without_a_path_keep_their_name_after_a_global_declaration() {
     }
 }
 
-/// More headers that one reader reads after a declaration of the function. Before, the
-/// header was left as it was and both sources called `::legacy::proj::via()`. Now `via`
-/// moves with the line that is given here.
+/// More headers that one reader reads after a declaration of the function. `via` moves
+/// with the line that is written there. With a declaration that stayed, it had the path.
 #[test]
 fn inline_caller_moves_whatever_one_reader_declares_first() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
-    let call = "inline int via() { return legacy::proj::ext_count_(3); }\n";
+    let written = "inline int via() { return legacy::proj::ext_count_(3); }\n";
     let given = BLOCK.replace("(int)", "(int = 3)");
     let nested = format!("namespace d {{\n{BLOCK}}}\n");
     let user = format!("{BLOCK}inline int in() {{ return ext_count_(3); }}\n");
@@ -433,17 +401,16 @@ fn inline_caller_moves_whatever_one_reader_declares_first() {
     let reader = format!("{GLOBAL}int read_only() {{ return ext_count_(4); }}\n");
     let reader = [("dep/r.cpp", &*reader)];
     for standard in STANDARDS {
-        for (name, first, near, block, via, line, more) in [
-            ("first-elsewhere", &*elsewhere, "", BLOCK, VIA, call, &[][..]),
-            ("first-in-the-parent", &parent, "", BLOCK, VIA, call, &[]),
-            ("written-path", GLOBAL, "", BLOCK, call, call, &[]),
+        for (name, first, near, block, via, more) in [
+            ("first-elsewhere", &*elsewhere, "", BLOCK, VIA, &[][..]),
+            ("first-in-the-parent", &parent, "", BLOCK, VIA, &[]),
+            ("written-path", GLOBAL, "", BLOCK, written, &[]),
             (
                 "default-argument",
                 GLOBAL,
                 "",
                 &given,
                 "inline int via() { return ext_count_(); }\n",
-                "inline int via() { return legacy::proj::ext_count_(); }\n",
                 &[],
             ),
             (
@@ -452,29 +419,24 @@ fn inline_caller_moves_whatever_one_reader_declares_first() {
                 "",
                 &nested,
                 "inline int via() { return d::ext_count_(3); }\n",
-                "inline int via() { return legacy::proj::d::ext_count_(3); }\n",
                 &[],
             ),
-            (
-                "caller-in-the-block",
-                GLOBAL,
-                "",
-                &user,
-                "inline int via() { return in(); }\n",
-                "inline int in() { return legacy::proj::ext_count_(3); }\n",
-                &[],
-            ),
-            ("moving-pointer", GLOBAL, &pointer, BLOCK, VIA, call, &[]),
-            ("moving-char", GLOBAL, &char, BLOCK, VIA, call, &[]),
-            ("moving-long", GLOBAL, &long, BLOCK, VIA, call, &[]),
-            ("read-only-reader", GLOBAL, "", BLOCK, VIA, call, &reader),
+            ("caller-in-the-block", GLOBAL, "", &user, "inline int via() { return in(); }\n", &[]),
+            ("moving-pointer", GLOBAL, &pointer, BLOCK, VIA, &[]),
+            ("moving-char", GLOBAL, &char, BLOCK, VIA, &[]),
+            ("moving-long", GLOBAL, &long, BLOCK, VIA, &[]),
+            ("read-only-reader", GLOBAL, "", BLOCK, VIA, &reader),
         ] {
             let at = format!("{name} {standard}");
             let files = header(near, block, via, first);
             let ran = run_header(name, standard, "", &files, DEFINITION, more);
-            // The written path is the same text in both images.
-            let sign = if via == line { ' ' } else { '+' };
-            assert!(ran.patch.contains(&format!("\n{sign}{line}")), "{at}: {}", ran.patch);
+            let path = "+inline int via() { return acme::proj::ext_count_(3); }\n";
+            if name == "written-path" {
+                assert!(ran.patch.contains(path), "{at}: {}", ran.patch);
+                assert_eq!(ran.stayers(), [], "{at}");
+            } else {
+                ran.all_moves(&at);
+            }
             let b = "\n+namespace acme::proj { int of_b() { return via(); } }\n";
             assert!(ran.patch.contains(b), "{at}: {}", ran.patch);
             ran.is_published(&at, UNITS, standard, 6);
@@ -483,28 +445,22 @@ fn inline_caller_moves_whatever_one_reader_declares_first() {
 }
 
 /// The header declares the function in the block and again beside it, and the use found
-/// both. One in the unnamed namespace is enough: the path reaches the function.
+/// both. Both move.
 #[test]
-fn use_that_found_a_second_declaration_beside_the_block_gets_the_path() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
+fn use_that_found_a_second_declaration_beside_the_block_keeps_its_text() {
     let twice = format!("{BLOCK}}}\n{GLOBAL}namespace {{\n");
     for standard in STANDARDS {
         let files = header("", &twice, VIA, GLOBAL);
         let ran = run_header("declared-beside-too", standard, "", &files, DEFINITION, &[]);
-        let call = "+inline int via() { return legacy::proj::ext_count_(3); }\n";
-        assert!(ran.patch.contains(call), "{standard}: {}", ran.patch);
+        ran.all_moves(standard);
         ran.is_published(standard, UNITS, standard, 6);
     }
 }
 
-/// Two sources with a block each, and one or both read the C header first. Before, the
-/// source without the header kept its block in the text that moves and had a second
-/// declaration of the entity in `acme`. Now each block stays, as the census says.
+/// Two sources with a block each, and one or both read the C header first. Each block
+/// moves with its source.
 #[test]
-fn own_blocks_after_a_c_header_stay_in_both_sources() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
+fn own_blocks_after_a_c_header_move_in_both_sources() {
     let source = |first: &str, name: &str| {
         format!(
             "{first}namespace legacy::proj {{\nnamespace {{\n{BLOCK}{USE}}}\n\
@@ -515,18 +471,14 @@ fn own_blocks_after_a_c_header_stay_in_both_sources() {
     let run_of_both =
         "namespace legacy::proj { int of_b(); int run() { return of_m() + of_b(); } }\n";
     for standard in STANDARDS {
-        // An entity that every source declares outside first has no row in the census.
-        let row = [(FUNCTION, "S2:declared_only")];
-        for (name, first, stays) in [("own-one", "", &row[..]), ("own-both", api, &[])] {
+        for (name, first) in [("own-one", ""), ("own-both", api)] {
             let at = format!("{name} {standard}");
             let main = [&source(first, "of_m"), run_of_both, MAIN].concat();
             let b = source(api, "of_b");
             let files = [("b.cpp", &*b), ("c.cpp", DEFINITION), ("c_api.h", GLOBAL)];
             let ran = run(name, standard, &main, &files);
-            assert_eq!(ran.stayers(), stays, "{at}");
-            let hunks: Vec<_> = ran.patch.split("--- ").skip(1).collect();
-            assert_eq!(hunks.len(), 2, "{at}: {}", ran.patch);
-            assert!(hunks.iter().all(|hunk| hunk.contains(OWN)), "{at}: {}", ran.patch);
+            ran.all_moves(&at);
+            assert_eq!(ran.patch.matches(OWN).count(), 2, "{at}: {}", ran.patch);
             ran.is_published(&at, UNITS, standard, 6);
         }
     }
@@ -536,116 +488,83 @@ const OWN: &str = r#"
 -namespace legacy::proj {
 +namespace acme::proj {
  namespace {
--extern "C" {
-+}} namespace legacy::proj { namespace { extern "C" {
+ extern "C" {
  int ext_count_(int);
--}
--int use() { return ext_count_(3); }
-+} }} namespace acme::proj { namespace {
-+int use() { return legacy::proj::ext_count_(3); }
- }
 "#;
 
-/// The step, the line and the kind of each resolution of an item.
-fn steps(item: &Value) -> Vec<(&str, &str)> {
-    let all = rows(item, "resolutions").iter();
-    all.map(|step| (get_str(step, "step").unwrap(), get_str(step, "line").unwrap())).collect()
-}
-
-/// In a header of two readers, one of which declares the function at global scope
-/// first, a use that gets no path. The build before published these programs by an
-/// accident: the readers had two ids for the function, the opening that the header
-/// needs was not honoured, and so the caller stayed. Now the caller moves, the judge
-/// refuses its name, and no run keeps an entity back for that (WP-942 §1). The list
-/// has the step, and with that line the program is published.
+/// In a header of two readers, one of which declares the function at global scope first, a
+/// use that no edit can give a path. While the declaration stayed, the judge refused each
+/// name, and the program was published only with the `stay` that its item offered. The
+/// declaration moves with the use now, and no step is needed. A person who keeps the use
+/// keeps the function with a second `stay`; the first alone leaves a name that nothing
+/// declares, which is an item of the list.
 #[test]
-fn uses_in_a_header_that_get_no_path_need_a_declared_step() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
-    let stay_via = "stay legacy::proj::via()";
-    let by_stay: &[_] = &[("stay", stay_via)];
+fn uses_in_a_header_that_can_get_no_path_need_no_step() {
     let kept = "stay legacy::proj::ext_count_(char)\n";
     let overload = "inline int ext_count_(char) { return 7; }\n";
     let via = |help: &str, value: &str| format!("{help}inline int via() {{ return {value}; }}\n");
-    let undeclared = ["spelling", "sema_undeclared_var_use"];
+    let stay_via = "stay legacy::proj::via()";
     for standard in STANDARDS {
-        for (name, policy, near, via, class, expected) in [
-            (
-                "macro-body",
-                "",
-                "",
-                via("#define CALL(x) ext_count_(x)\n", "CALL(3)"),
-                undeclared,
-                by_stay,
-            ),
-            (
-                "macro-argument",
-                "",
-                "",
-                via("#define ID(x) x\n", "ID(ext_count_(3))"),
-                undeclared,
-                by_stay,
-            ),
+        for (name, policy, near, via, stay) in [
+            ("macro-body", "", "", via("#define CALL(x) ext_count_(x)\n", "CALL(3)"), stay_via),
+            ("macro-argument", "", "", via("#define ID(x) x\n", "ID(ext_count_(3))"), stay_via),
             (
                 "stringized-argument",
                 "",
                 "",
                 via("#define AS(x) ((void)#x, (x))\n", "AS(ext_count_(3))"),
-                undeclared,
-                by_stay,
+                stay_via,
             ),
-            (
-                "macro-for-the-name",
-                "",
-                "",
-                via("#define NAME ext_count_\n", "NAME(3)"),
-                undeclared,
-                by_stay,
-            ),
+            ("macro-for-the-name", "", "", via("#define NAME ext_count_\n", "NAME(3)"), stay_via),
             (
                 "dependent-call",
                 "",
                 "",
                 via("template <class T> inline int t(T x) { return ext_count_(x); }\n", "t(3)"),
-                undeclared,
-                &[("stay", "stay legacy::proj::t")],
+                "stay legacy::proj::t",
             ),
             (
                 "using-declaration",
                 "",
                 "",
                 via("namespace q { using proj::ext_count_; }\n", "q::ext_count_(3)"),
-                ["spelling", "sema_no_member"],
-                &[("stay", "stay legacy::proj::q::ext_count_")],
+                "stay legacy::proj::q::ext_count_",
             ),
-            ("kept-overload", kept, overload, VIA.to_owned(), undeclared, by_stay),
+            ("kept-overload", kept, overload, VIA.to_owned(), stay_via),
         ] {
             let at = format!("{name} {standard}");
             let files = header(near, BLOCK, &via, GLOBAL);
             let ran = run_header(name, standard, policy, &files, DEFINITION, &[]);
-            assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{at}: {}", ran.said);
-            assert_eq!(ran.patch, "", "{at}");
-            let list = fs::read(ran.root.join("rounds/conflicts.json")).unwrap();
-            let list = json::parse(&list).unwrap();
-            let first = &items(&list)[0];
-            assert_eq!(what(first)[..2], class, "{at}: {list:?}");
-            assert_eq!(steps(first), expected, "{at}");
+            assert!(!ran.patch.contains("::ext_count_(3)"), "{at}: {}", ran.patch);
+            let stays: Vec<_> = ran.stayers().iter().map(|(name, _)| *name).collect();
+            let expected: &[_] =
+                if policy.is_empty() { &[] } else { &["legacy::proj::ext_count_(char)"] };
+            assert_eq!(stays, expected, "{at}: {}", ran.patch);
+            ran.is_published(&at, UNITS, standard, 6);
 
-            let (_, stay) = expected.last().unwrap();
-            let policy = format!("{policy}{stay}\n");
+            let function = "stay legacy::proj::(anonymous namespace)::ext_count_(int)";
+            let both = format!("{policy}{stay}\n{function}\n");
             let step = format!("{name}-step");
-            let ran = run_header(&step, standard, &policy, &files, DEFINITION, &[]);
+            let ran = run_header(&step, standard, &both, &files, DEFINITION, &[]);
             assert_eq!(get_str(&ran.summary, "plan_state"), Some("declared_partial"), "{at}");
             ran.is_published(&at, UNITS, standard, 6);
+            if name == "macro-body" {
+                let alone = format!("{stay}\n");
+                let ran = run_header("alone", standard, &alone, &files, DEFINITION, &[]);
+                assert_eq!(ran.stop(), "conflicts", "{at}: {}", ran.said);
+                let list = items(&ran.root);
+                let [item] = &list[..] else { panic!("{at}: {list:?}") };
+                assert_eq!(what(item), ("spelling", "sema_undeclared_var_use"), "{at}");
+            }
         }
     }
 }
 
 /// An overload that the policy keeps beside the block, and a declaration at global
-/// scope before it. The path names the overload, and the judge refuses it. The name as
-/// it was written, the form after the path, finds the global declaration.
+/// scope before it. The call keeps its text. While the C function stayed, a path was tried
+/// first, which names the overload and which the judge refused.
 #[test]
-fn name_as_written_follows_a_path_that_the_judge_refused() {
+fn call_beside_an_overload_that_stays_keeps_its_text() {
     for standard in STANDARDS {
         for (name, kind) in [("kept-char", "char"), ("kept-long", "long")] {
             let at = format!("{name} {standard}");
@@ -679,15 +598,12 @@ fn outside_name_through_an_unnamed_namespace_gets_no_path() {
 
 /// A variable is declared this way too.
 #[test]
-fn declared_variable_stays_and_its_reader_moves() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
+fn declared_variable_moves_with_its_reader() {
     let unnamed = "extern \"C\" {\nextern int ext_flag_;\n}\nint use() { return ext_flag_; }\n";
-    let name = "legacy::proj::(anonymous namespace)::ext_flag_";
     for standard in STANDARDS {
         let main = program("", "", unnamed, "extern \"C\" { int ext_flag_ = 3; }\n");
         let ran = run("variable", standard, &main, &[]);
-        assert_eq!(ran.stayers(), [(name, "S2:declared_only")], "{standard}");
+        ran.all_moves(standard);
         ran.is_published(standard, &["m.cpp"], standard, 3);
     }
 }
@@ -697,8 +613,6 @@ fn declared_variable_stays_and_its_reader_moves() {
 /// leads. The call still reaches the C function.
 #[test]
 fn call_reaches_the_same_function_past_its_namesakes() {
-    // digest refuses: see WP-1020.
-    let _judge = by_compiler();
     let there = "namespace acme::proj { inline int ext_count_(int) { return 7; } }\n";
     let there_long = there.replace("(int)", "(long)");
     let beside = "int ext_count_(long);\n";
@@ -712,54 +626,49 @@ fn call_reaches_the_same_function_past_its_namesakes() {
         ] {
             let at = format!("{name} {standard}");
             let ran = run(name, standard, &main, &[]);
-            assert_eq!(ran.stayers(), [(FUNCTION, "S2:declared_only")], "{at}");
+            assert_eq!(ran.stayers(), [], "{at}: {}", ran.patch);
             ran.is_published(&at, &["m.cpp"], standard, 3);
         }
     }
 }
 
-/// The overload beside the unnamed namespace stays there, and a qualified name does
-/// not look into the unnamed namespace past it. So the offered path names the
-/// overload, which takes the argument too. The judge sees that the call is bound to
-/// another function, and nothing is published.
+/// The overload beside the unnamed namespace stays there. The call moves with the C
+/// function, which it finds in its own namespace first. While the function stayed, the
+/// offered path named the overload, which takes the argument too, and the judge refused it.
+/// The definition at global scope keeps its text: it declares where it stands.
 #[test]
-fn path_that_names_another_function_is_refused_by_the_judge() {
+fn overload_that_stays_beside_the_block_is_not_called() {
     let beside = "inline int ext_count_(char) { return 7; }\n";
     let policy = "stay legacy::proj::ext_count_(char)\n";
     for standard in STANDARDS {
         let main = program("", beside, &[BLOCK, USE].concat(), DEFINITION);
         let ran = run_with("other", standard, policy, &main, &[]);
-        assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{standard}: {}", ran.said);
-        assert_eq!(ran.patch, "", "{standard}");
-        let rounds = rows(&ran.summary, "rounds");
-        let ladders = get_field(&rounds[0], "site_ladders").unwrap();
-        let control = get_field(ladders, "judged_control").unwrap();
-        let readers = rows(get_field(control, "unpublished").unwrap(), "readers");
-        let reasons: Vec<_> =
-            rows(&readers[0], "rows").iter().map(|row| get_str(row, "reason").unwrap()).collect();
-        assert!(reasons.contains(&"binding"), "{standard}: {reasons:?}");
+        let stays = [("legacy::proj::ext_count_(char)", "S3:policy")];
+        assert_eq!(ran.stayers(), stays, "{standard}: {}", ran.patch);
+        assert!(!ran.patch.contains("::ext_count_"), "{standard}: {}", ran.patch);
+        ran.is_published(standard, &["m.cpp"], standard, 3);
     }
 }
 
-/// A name in a macro's body gets no path, as for every other view in an unnamed
-/// namespace. The judge refuses the image, and nothing is published.
+/// A name in a macro's body could get no path, so the judge refused the image while the
+/// declaration stayed. It needs none now.
 #[test]
-fn call_in_a_macro_body_is_refused_by_the_judge() {
+fn call_in_a_macro_body_is_published() {
     let call = "#define CALL(x) ext_count_(x)\nint use() { return CALL(3); }\n";
     for standard in STANDARDS {
         let main = program("", "", &[BLOCK, call].concat(), DEFINITION);
         let ran = run("body", standard, &main, &[]);
-        assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{standard}: {}", ran.said);
-        assert_eq!(ran.patch, "", "{standard}");
+        ran.all_moves(standard);
+        ran.is_published(standard, &["m.cpp"], standard, 3);
     }
 }
 
-/// Programs that were published before are still published and return the same. Four
-/// have the patch of before, byte for byte: a block that is directly in the namespace, a
-/// declaration that nothing calls, a function that is local, and a handler that is
-/// defined there and passed by its address. The fifth declares the function at global
-/// scope first. It had the name as written, and has the path now (`FIRST`), as the
-/// call found the block.
+/// Programs that were published before WP-991 are still published and return the same.
+/// Three have the patch of then, byte for byte: a declaration that nothing calls, a
+/// function that is local, and a handler that is defined there and passed by its address.
+/// The other two have a declaration that stayed until WP-1075, and whose opening was cut
+/// for it: a block that is directly in the namespace (`DIRECT`), and one after a
+/// declaration at global scope (`FIRST`).
 #[test]
 fn programs_that_were_published_are_still_published_and_return_the_same() {
     let direct = format!(
@@ -789,14 +698,11 @@ fn programs_that_were_published_are_still_published_and_return_the_same() {
 
 const DIRECT: &str = r#"@@ -1,8 +1,8 @@
 -namespace legacy::proj {
--extern "C" {
 +namespace acme::proj {
-+} namespace legacy::proj { extern "C" {
+ extern "C" {
  int ext_count_(int);
--}
--int run() { return ext_count_(3); }
-+} } namespace acme::proj {
-+int run() { return ::legacy::proj::ext_count_(3); }
+ }
+ int run() { return ext_count_(3); }
  }
  extern "C" int ext_count_(int x) { return x; }
 -int main() { return legacy::proj::run(); }
@@ -844,19 +750,14 @@ const HANDLER: &str = r#"@@ -1,4 +1,4 @@
 +int main() { return acme::proj::run(); }
 "#;
 
-const FIRST: &str = r#"@@ -1,12 +1,12 @@
+const FIRST: &str = r#"@@ -1,5 +1,5 @@
  extern "C" int ext_count_(int);
 -namespace legacy::proj {
 +namespace acme::proj {
  namespace {
--extern "C" {
-+}} namespace legacy::proj { namespace { extern "C" {
+ extern "C" {
  int ext_count_(int);
--}
--int use() { return ext_count_(3); }
-+} }} namespace acme::proj { namespace {
-+int use() { return legacy::proj::ext_count_(3); }
- }
+@@ -9,4 +9,4 @@
  int run() { return use(); }
  }
  extern "C" int ext_count_(int x) { return x; }
