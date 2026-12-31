@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
-//!         [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
+//!         [--slip <path>] [-j <n>] [--verify-timeout <seconds>]
 //!         [--test-timeout <seconds>] [--keep]
 //! ```
 //!
@@ -36,7 +36,7 @@ use crate::transform::run::{Bounded, run_measured};
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
-               [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
+               [--slip <path>] [-j <n>] [--verify-timeout <seconds>]
                [--test-timeout <seconds>] [--keep]";
 
 /// The corpus of the `support` target.
@@ -55,8 +55,6 @@ pub struct Options {
     pub work: Option<PathBuf>,
     pub slip: Option<PathBuf>,
     pub jobs: Option<usize>,
-    /// `--max-rounds`; without it the registry row's.
-    pub max_rounds: Option<u64>,
     pub verify_timeout: Option<u64>,
     pub test_timeout: Duration,
     pub keep: bool,
@@ -82,7 +80,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut work = None;
     let mut slip = None;
     let mut jobs = None;
-    let mut max_rounds = None;
     let mut verify_timeout = None;
     let mut test_timeout = None;
     let mut keep = false;
@@ -101,7 +98,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--slip" if slip.is_none() => slip = Some(PathBuf::from(value()?)),
             "-j" if jobs.is_none() => jobs = Some(positive(arg, &value()?)? as usize),
-            "--max-rounds" if max_rounds.is_none() => max_rounds = Some(positive(arg, &value()?)?),
             "--verify-timeout" if verify_timeout.is_none() => {
                 verify_timeout = Some(positive(arg, &value()?)?);
             }
@@ -109,8 +105,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--keep" if !keep => keep = true,
-            "--from" | "--to" | "--work" | "--slip" | "-j" | "--max-rounds"
-            | "--verify-timeout" | "--test-timeout" | "--keep" => {
+            "--from" | "--to" | "--work" | "--slip" | "-j" | "--verify-timeout"
+            | "--test-timeout" | "--keep" => {
                 return Err(format!("`{arg}` is given twice"));
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -129,7 +125,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             work,
             slip,
             jobs,
-            max_rounds,
             verify_timeout,
             test_timeout: test_timeout.unwrap_or(DEFAULT_TEST_TIMEOUT),
             keep,
@@ -1129,7 +1124,6 @@ pub fn alias_options(repo: &Path, args: &[String]) -> Result<RunOptions, String>
         verify_timeout: o.verify_timeout.map(Duration::from_secs),
         keep: o.keep,
         test_timeout: Some(o.test_timeout),
-        max_rounds: o.max_rounds,
         work: o.work,
         ..RunOptions::default()
     })
@@ -1165,7 +1159,6 @@ mod tests {
         let (c, o) = parse_args(&args("llvm --from llvm --to mason")).unwrap();
         assert_eq!(c, "llvm");
         assert_eq!((o.from.as_str(), o.to.as_str(), o.keep), ("llvm", "mason", false));
-        assert_eq!(o.max_rounds, None);
         assert_eq!(o.test_timeout, DEFAULT_TEST_TIMEOUT);
         let (_, o) =
             parse_args(&args("llvm --from a --to b -j 4 --keep --test-timeout 60")).unwrap();
@@ -1190,39 +1183,15 @@ mod tests {
         let repo = crate::repo_root();
         let o = alias_options(
             &repo,
-            &args("llvm --from llvm --to mason -j 4 --keep --test-timeout 60 --max-rounds 3"),
+            &args("llvm --from llvm --to mason -j 4 --keep --test-timeout 60"),
         )
         .unwrap();
         assert_eq!(o.target, "support");
-        assert_eq!((o.jobs, o.keep, o.max_rounds), (Some(4), true, Some(3)));
+        assert_eq!((o.jobs, o.keep), (Some(4), true));
         assert_eq!(o.test_timeout, Some(Duration::from_mins(1)));
         assert!(!o.no_tests && !o.plan_only);
         let e = alias_options(&repo, &args("llvm --from llvm --to acme")).unwrap_err();
         assert!(e.contains("registry target `support`"), "{e}");
-    }
-
-    /// H-2 review round 1 F5: without `--max-rounds` the alias leaves the
-    /// row's `max_rounds` (here 6) alone; with it, the flag wins.
-    #[test]
-    fn the_alias_keeps_the_row_s_max_rounds_without_the_flag() {
-        let dir =
-            crate::case_scratch::Scratch::in_absolute_test_root_or_temp("h2-alias", "").unwrap();
-        let repo = dir.path();
-        fs::create_dir_all(repo.join("bench")).unwrap();
-        fs::write(repo.join("bench/corpora.toml"), "[llvm]\nkiln = \"llvm\"\n").unwrap();
-        fs::write(
-            repo.join(targets::REGISTRY),
-            "[support]\ncorpus = \"llvm\"\nfrom = \"llvm\"\nto = \"mason\"\n\
-             tests = [\"SupportTests\"]\ntier = \"landing\"\nstate = \"met\"\nmax_rounds = 6\n",
-        )
-        .unwrap();
-        let registry = targets::load(repo).unwrap();
-        let t = targets::find(&registry, TARGET).unwrap();
-        let o = alias_options(repo, &args("llvm --from llvm --to mason")).unwrap();
-        assert_eq!(o.max_rounds, None);
-        assert_eq!(targets::migrate_options(repo, t, &o).max_rounds, 6);
-        let o = alias_options(repo, &args("llvm --from llvm --to mason --max-rounds 3")).unwrap();
-        assert_eq!(targets::migrate_options(repo, t, &o).max_rounds, 3);
     }
 
     fn report(cases: &str) -> Vec<u8> {

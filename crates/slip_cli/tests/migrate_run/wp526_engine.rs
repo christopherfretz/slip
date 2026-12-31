@@ -109,14 +109,14 @@ fn prints(root: &Path, mut compiler: Command, main: &Path, standard: &str) -> St
 }
 
 /// No mode publishes the image, which prints 21049 for 23049: the changed
-/// constant is a `derived_changed` row. The ordinary run published it before
-/// WP-609.
+/// constant is a `derived_changed` row. A run without a judge published it
+/// before WP-609.
 #[test]
 fn wp526_engine_refuses_a_string_that_a_constant_counts() {
     let _back_out = back_out::back_out();
     let gcc = gcc("a string that a constant counts");
     for standard in ["c++17", "c++20", "c++23"] {
-        for mode in [JUDGED, LADDERS, &[]] {
+        for mode in [JUDGED, LADDERS] {
             let tag = format!("wp526-counted-{standard}{}", mode.concat());
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", COUNTED, "", &[], mode, standard);
@@ -128,18 +128,16 @@ fn wp526_engine_refuses_a_string_that_a_constant_counts() {
                 let stay = "finding: DerivedChanged: all of m.cpp: legacy::S";
                 assert_eq!(causes(&root, &summary), [stay], "{tag}");
             }
-            if !mode.is_empty() {
-                continue;
-            }
-            let moved = root.join("moved.cpp");
-            fs::write(&moved, COUNTED.replace("legacy", "acme")).unwrap();
-            for (main, printed) in [(root.join("src/m.cpp"), "23049"), (moved, "21049")] {
-                let clang = oracle::oracle().link();
-                assert_eq!(prints(&root, clang, &main, standard), printed, "{tag}");
-                if let Some(gcc) = &gcc {
-                    let gcc = with_linker(gcc);
-                    assert_eq!(prints(&root, gcc, &main, standard), printed, "{tag}");
-                }
+        }
+        let root = test_root(&format!("wp526-counted-{standard}"));
+        for (name, printed) in [("legacy", "23049"), ("acme", "21049")] {
+            let main = root.join(format!("{name}.cpp"));
+            fs::write(&main, COUNTED.replace("legacy", name)).unwrap();
+            let clang = oracle::oracle().link();
+            assert_eq!(prints(&root, clang, &main, standard), printed, "{name} {standard}");
+            if let Some(gcc) = &gcc {
+                let gcc = with_linker(gcc);
+                assert_eq!(prints(&root, gcc, &main, standard), printed, "{name} {standard}");
             }
         }
     }

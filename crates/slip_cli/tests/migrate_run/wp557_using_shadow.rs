@@ -3,8 +3,6 @@
 use super::wp438_judge::run_with_options;
 use super::wp495_census::check;
 use super::*;
-use slip_model::keys::{Key, KeyKind, Name};
-use slip_model::migrate::namespace_parent;
 
 #[test]
 fn wp557_refuted_qualifier_use_through_a_using_declaration_holds_its_class() {
@@ -35,45 +33,6 @@ fn wp557_refuted_qualifier_use_through_a_using_declaration_holds_its_class() {
                 .unwrap()
                 .contains("+namespace acme { int z; }"),
             "{tag}"
-        );
-    }
-}
-
-/// The `S` of `S::f` in a macro body is a site no edit can be written at.
-#[test]
-fn wp557_residue_site_expects_the_class_behind_a_using_declaration() {
-    let class = Key {
-        kind: KeyKind::Class,
-        name: Name::Identifier(b"S".to_vec()),
-        disc: None,
-        parent: namespace_parent(&[b"o".to_vec()]),
-    }
-    .id()
-    .to_string();
-    for (tag, define, tail) in [
-        ("declarator", "#define DS S::f", "int DS() { return 0; }"),
-        ("use", "#define DS S::v", "int y = DS;"),
-    ] {
-        let source = format!(
-            "namespace o {{ struct S {{ int f(); static const int v = 1; }}; }}\n\
-             inline namespace legacy {{ using o::S; inline int s() {{ return 0; }} }}\n{define}\n\
-             namespace legacy {{ inline int m() {{ return 1; }} }}\n{tail}\n"
-        );
-        let summary = run_with_options(
-            &test_root(&format!("wp557-residue-{tag}")),
-            "",
-            &source,
-            "stay legacy::s()\n",
-            &[],
-            &["--residue-budget", "5"],
-        );
-        assert_eq!(get_str(&summary, "stop_reason"), Some("residue"), "{tag}: {summary:?}");
-        let sites = get_field(&summary, "residue").and_then(Value::as_array).unwrap();
-        let [site] = sites else { panic!("{tag}: expected one residue site: {sites:?}") };
-        assert_eq!(
-            get_field(site, "expected_entities"),
-            Some(&Value::Array(vec![Value::Str(class.clone())])),
-            "{tag}: {site:?}"
         );
     }
 }

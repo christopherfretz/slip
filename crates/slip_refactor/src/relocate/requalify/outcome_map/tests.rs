@@ -30,19 +30,25 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
             let special = ast.decls.ids().find(|&d| ast.spec_info(d).is_some()).unwrap();
             let primary = ast.spec_info(special).unwrap().1.template;
             let name = |d| slip_digest::display_name(ast, d);
+            // The words, of the two declarations that are given with them.
+            let refusal = |error: &Error, incoming| {
+                let (words, named) = refusal(ast, error);
+                assert_eq!(named, [incoming, existing]);
+                words
+            };
             let collision =
-                |kind| refusal(ast, &Error::DestinationCollision { incoming, existing, kind });
+                |kind| refusal(&Error::DestinationCollision { incoming, existing, kind }, incoming);
             let mut told = vec![
                 (collision(Clash), "DestinationCollision Clash".to_owned()),
                 (
                     refusal(
-                        ast,
                         &Error::DestinationAmbiguous { incoming, scope: ast.tu, existing },
+                        incoming,
                     ),
                     "DestinationAmbiguous".to_owned(),
                 ),
                 (
-                    refusal(ast, &Error::DestinationInlineMismatch { incoming, existing }),
+                    refusal(&Error::DestinationInlineMismatch { incoming, existing }, incoming),
                     "DestinationInlineMismatch".to_owned(),
                 ),
             ];
@@ -67,7 +73,7 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
             assert!(name(primary).starts_with("legacy::t"), "{}", name(primary));
             assert_ne!(name(special), name(primary));
             assert_eq!(
-                refusal(ast, &rebind),
+                refusal(&rebind, special),
                 format!(
                     "DestinationCollision SpecializationMayRebind: `{}` and `acme::g(int)`, \
                      primary `{}`",
@@ -75,6 +81,64 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
                     name(primary)
                 )
             );
+            for (error, word) in [
+                (Error::StayInUnnamedNamespace(incoming), "StayInUnnamedNamespace"),
+                (Error::InvalidStay(incoming), "InvalidStay"),
+                (Error::Unkeyable(incoming), "Unkeyable"),
+            ] {
+                let said = (format!("{word}: `legacy::g(int)`"), vec![incoming]);
+                assert_eq!(super::refusal(ast, &error), said);
+            }
+            let none = ("InvalidNamespacePath".to_owned(), vec![]);
+            assert_eq!(super::refusal(ast, &Error::InvalidNamespacePath), none);
+        })
+        .unwrap();
+    told.unwrap();
+}
+
+/// `spec/landed/migrate/WP-1047.md` §1: a declaration that a refusal names is a row with
+/// its kind. What is no function, variable, class or enumeration is `declared`.
+#[test]
+fn wp1057_a_named_declaration_has_the_kind_of_its_row() {
+    let scratch = Scratch::in_test_root_or_temp("wp1057-kinds").unwrap();
+    let main = b"namespace legacy {
+int f(int);
+template <class T> int ft(T);
+extern int v;
+template <class T> constexpr int vt = 1;
+struct C;
+template <class T> struct CT;
+enum class E { One };
+using A = int;
+}\n";
+    let tree = Tree::new(&scratch, "case", &[("m.cpp", &main[..])]).unwrap();
+    let observer = tree.observer("m.cpp", "c++17", &[]);
+    let (_, told) = tree
+        .parse(&observer, &ParseOptions::default(), |unit| {
+            let ast = unit.ast();
+            let of = |kind| {
+                let mut ids = ast.decls.ids();
+                let own = |d| {
+                    let name = slip_digest::display_name(ast, d);
+                    ast.decls.get(d).kind() == kind && name.starts_with("legacy::")
+                };
+                let d = ids.find(|&d| own(d)).unwrap_or_else(|| panic!("no {kind:?}"));
+                let error = DeclIdentityMoveError::Unkeyable(d);
+                let [row] = &no_move(unit, &error).declarations[..] else { panic!("{kind:?}") };
+                row.kind
+            };
+            for (kind, row) in [
+                (DeclKind::Function, RowKind::Function),
+                (DeclKind::FunctionTemplate, RowKind::Function),
+                (DeclKind::Var, RowKind::Variable),
+                (DeclKind::VarTemplate, RowKind::Variable),
+                (DeclKind::CXXRecord, RowKind::Class),
+                (DeclKind::ClassTemplate, RowKind::Class),
+                (DeclKind::Enum, RowKind::Enumeration),
+                (DeclKind::TypeAlias, RowKind::Declared),
+            ] {
+                assert_eq!(of(kind), row, "{kind:?}");
+            }
         })
         .unwrap();
     told.unwrap();
@@ -96,7 +160,7 @@ fn asked(tag: &str, macros: &str, main: &str) -> Result<[Vec<String>; 3], String
     options.decl_extents_only = true;
     options.pp_record = true;
     options.resolve_skipped_includes = true;
-    let of = |unit: &slip_kiln::Unit<'_>| {
+    let of = |unit: &Unit<'_>| {
         let (ast, sm) = (unit.ast(), unit.sm());
         let path = |f: FileId| sm.file_name(f).as_bytes().to_vec();
         let input = Input { ast, sm, subject_path: &path, inclusions: unit.inclusions() };
@@ -198,4 +262,35 @@ fn wp1037_an_asm_that_makes_names_keeps_the_question() {
     let main = "#include \"m.h\"\nnamespace legacy { int g(); }\n";
     let [namespaces, stays, retained] = told("asm-read-only", &inside(made), main);
     assert_eq!((namespaces, stays.len(), retained), (moved, 2, vec![]), "{stays:?}");
+}
+
+/// WP-1047. A namespace that nothing moves in is one stay, the outermost one. One that a
+/// part of moves is none, and an unnamed one is none.
+#[test]
+fn wp1047_a_namespace_that_stays_whole_is_one_stay() {
+    let header = "namespace legacy {
+namespace whole { namespace in { int a(); } namespace { int b; } }
+namespace part { int c(); namespace in { int d(); } }
+namespace { int e; namespace in { int f; } }
+}\n";
+    let main = "#include \"m.h\"
+namespace legacy { namespace part { int g(); } }
+int legacy::whole::in::a() { return 0; }\n";
+    let moved = vec!["Namespace legacy".to_owned()];
+    let stays = [
+        "Namespace legacy::whole",
+        "Function legacy::part::c()",
+        "Namespace legacy::part::in",
+        "Var legacy::(anonymous namespace)::e",
+        "Var legacy::(anonymous namespace)::in::f",
+    ];
+    assert_eq!(told("whole", header, main), [moved, stays.map(str::to_owned).to_vec(), vec![]]);
+
+    // An owned `using enum` is on no list and goes with its namespace.
+    let main = "#include \"m.h\"
+namespace legacy { namespace whole { using enum E; } }\n";
+    let header = "namespace legacy { enum class E { a }; namespace whole { int w(); } }\n";
+    let stays = ["Enum legacy::E", "Function legacy::whole::w()"];
+    let [_, told, _] = told("divided", header, main);
+    assert_eq!(told, stays);
 }
