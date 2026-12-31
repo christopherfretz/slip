@@ -186,3 +186,45 @@ fn wp1066_a_directive_that_asks_for_the_new_name_still_refuses() {
     assert_eq!(end.condition("records"), want, "{:?}", end.out);
     assert_eq!((end.keys(), beside(&end)), (1, 1));
 }
+
+/// §3: section 72 counts alike for each rename of a batch.
+#[test]
+fn wp1066_two_renames_in_one_run_beside_a_pending_default() {
+    let class = CLASS.replace("class Widget {};", "class Widget {}; class Gadget {};");
+    let text = format!("{class}{PENDING}{CONCEPT}static_assert(!HasElement<legacy::Gadget>);\n");
+    let t = super::Tree::new("1066-batch");
+    t.write("src/a.cpp", &text);
+    t.write(
+        "renames.txt",
+        "rename legacy::Widget Widget_legacy class\nrename legacy::Gadget Gadget_legacy class\n",
+    );
+    t.db(&["src/a.cpp"]);
+    t.write("cdb.json", &t.read("cdb.json").replace("c++17", "gnu++23"));
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--renames",
+        "renames.txt",
+        "--free-in",
+        "acme",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--report",
+        "report.json",
+        "--write",
+    ]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let decided = "decided by records: 1, of which fresh_name: 1 readers, 2 keys";
+    assert!(out.has_line(decided), "{out:?}");
+    let report = super::wp957::report(&t);
+    let rows = report.get("fresh_name").and_then(Value::as_array).unwrap();
+    let count = |row: &Value, word: &str| row.get(word).and_then(Value::as_u64);
+    let counts: Vec<_> = rows.iter().map(|r| (count(r, "keys"), count(r, "beside"))).collect();
+    assert_eq!(counts, [(Some(2), Some(1)); 2]);
+    let want = text.replace("Widget", "Widget_legacy").replace("Gadget", "Gadget_legacy");
+    assert_eq!(t.read("src/a.cpp"), want);
+}
