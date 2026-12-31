@@ -3090,3 +3090,45 @@ int P::print(Out &o) const { return o.n; }
 }
 
 use common::case_scratch;
+
+#[test]
+fn probe_round0_fixture_collides_once_nothing_refuses() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+             namespace legacy { static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return legacy::S{1}.s + legacy::k(); }\n";
+    let files: &[(&str, &str)] = &[("x.h", x), ("m.cpp", m)];
+    let fx = SurveyFixture::build("probe-round0-collision", files, &[("m.cpp", &[])], false);
+    let mut opts =
+        FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
+    opts.policy = Policy::parse("stay legacy::S\n").unwrap();
+    let err = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).map(|_| ()).unwrap_err();
+    let at = |n| x.match_indices("static_assert(").nth(n).unwrap().0 as u64;
+    match err {
+        slip_reduce::fold::FoldError::ContentKeySplit { staying, moving, .. } => {
+            assert_eq!((staying.1, moving.1), (at(0), at(1)));
+        }
+        other => panic!("{other}"),
+    }
+}
+
+/// The nearest assertion on the rows for the list the report printed: each of the three
+/// enumerations is an associated entity of an `operator<` row, the mover `E2` included.
+#[test]
+fn probe_kind_17_known_rows_name_all_three_enums() {
+    let ops_h = "#pragma once\nnamespace legacy { struct Any { template<class E> Any(E) {} }; template<class E> bool operator<(E, Any) { return false; } }\n";
+    let a_cpp = "#include \"dep/ops.h\"\nnamespace legacy { enum class E1 { a }; enum class E2 { b }; enum class E3 { c }; }\nusing legacy::E1; using legacy::E2; using legacy::E3;\ntemplate<class... T> bool all(T... a) { return ((E1::a < a) && ...); }\nbool one2(E2 a) { return E1::a < a; }\nbool one3(E3 a) { return E1::a < a; }\nint use() { return one2(E2::b) + one3(E3::c); }\n";
+    let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", a_cpp)];
+    let fx = SurveyFixture::build("probe-kind17-enums", files, &[("a.cpp", &[])], false);
+    let uses = fx.adl_uses(0, "a.cpp").uses;
+    let named: BTreeSet<Digest> = uses
+        .iter()
+        .filter(|u| u.op_spelling == "operator<")
+        .flat_map(|u| u.assoc_entities.iter().copied())
+        .collect();
+    for name in ["legacy::E1", "legacy::E2", "legacy::E3"] {
+        let key = key_of_entity(&fx, 0, "a.cpp", name);
+        assert!(named.contains(&key), "{name} is named by no operator< row: {uses:#?}");
+    }
+}
