@@ -105,8 +105,8 @@ const MAX_TREE_NODES: usize = 1_000_000;
 /// loop is iterative, but a few constructs build a sub-tree with a nested
 /// loop (a `try`'s handlers, a condition variable's initialiser, an
 /// initialiser list's filler, a block-scope function's parameters), so a
-/// nesting of those takes one `run_tasks` frame each: about 22 KB in the
-/// test profile (`try` nested 300 deep fits 8 MiB, 450 does not; 2,500 fits
+/// nesting of those takes one `run_tasks` frame each: about 22 KB at
+/// opt-level 0 (`try` nested 300 deep fits 8 MiB, 450 does not; 2,500 fits
 /// `STACK_SIZE`, 3,500 does not). Past this bound the tree is indeterminate
 /// (`tree/nesting-limit`); 512 frames take about 11 MB, under a quarter of
 /// [`crate::STACK_SIZE`].

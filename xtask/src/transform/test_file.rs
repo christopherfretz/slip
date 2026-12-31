@@ -20,13 +20,11 @@ pub enum Expected {
     Usage,
     /// The run ends with an input error (status 3).
     Input,
-    /// `slip migrate survey` completes cleanly (status 0, prints the survey report).
-    Survey,
 }
 
 impl Expected {
     /// Every value, by its name in `test.txt`.
-    pub const ALL: [(&'static str, Expected); 9] = [
+    pub const ALL: [(&'static str, Expected); 8] = [
         ("verified", Expected::Verified),
         ("verified_with_residue", Expected::VerifiedWithResidue),
         ("verified_by_outcome", Expected::VerifiedByOutcome),
@@ -35,7 +33,6 @@ impl Expected {
         ("refused", Expected::Refused),
         ("usage", Expected::Usage),
         ("input", Expected::Input),
-        ("survey", Expected::Survey),
     ];
 
     /// Its name, as in `test.txt` and in the `state` line of a run.
@@ -47,7 +44,7 @@ impl Expected {
     /// without a reason; one with a reason ends 1.
     pub fn default_exit(self) -> i32 {
         match self {
-            Expected::Verified | Expected::VerifiedByOutcome | Expected::Survey => 0,
+            Expected::Verified | Expected::VerifiedByOutcome => 0,
             Expected::Usage => 2,
             Expected::Input => 3,
             Expected::Incomplete => 4,
@@ -57,7 +54,7 @@ impl Expected {
 
     /// A `State` of a result: the run prints a `result` and a `state` line.
     pub fn is_state(self) -> bool {
-        !matches!(self, Expected::Usage | Expected::Input | Expected::Survey)
+        !matches!(self, Expected::Usage | Expected::Input)
     }
 
     /// A state that may permit `--write` (`spec/edits.md` §8.5); see
@@ -198,11 +195,6 @@ impl Test {
     /// `<area>/<name>`.
     pub fn id(&self) -> String {
         format!("{}/{}", self.area, self.name)
-    }
-
-    /// Whether `run` invokes `slip migrate survey` (round-0 survey report, no `--write`).
-    pub fn is_migrate_survey(&self) -> bool {
-        self.run.len() >= 2 && self.run[0] == "migrate" && self.run[1] == "survey"
     }
 
     /// Whether `oracle` runs (not turned off by `oracle: no-<name>`).
@@ -357,15 +349,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
     };
     check_post(&parsed, &pre)?;
     if parsed.area == "migrate" && parsed.expect {
-        if parsed.is_migrate_survey() {
-            let bytes =
-                std::fs::read(dir.join("expect.txt")).map_err(|e| format!("expect.txt: {e}"))?;
-            if String::from_utf8(bytes).is_err() {
-                return Err("expect.txt: not UTF-8".to_owned());
-            }
-        } else {
-            check_migrate_expect(&dir.join("expect.txt"), parsed.state)?;
-        }
+        check_migrate_expect(&dir.join("expect.txt"), parsed.state)?;
     }
     Ok(parsed)
 }
@@ -639,7 +623,7 @@ impl Directives {
                 let Some((_, s)) = Expected::ALL.iter().find(|(n, _)| *n == value) else {
                     return Err(format!(
                         "state: `{value}` is not a state (verified, verified_with_residue, \
-                         verified_by_outcome, not_verified, incomplete, refused) nor `usage`, `input` or `survey`"
+                         verified_by_outcome, not_verified, incomplete, refused) nor `usage` or `input`"
                     ));
                 };
                 once(&mut self.state, "state", *s)?;

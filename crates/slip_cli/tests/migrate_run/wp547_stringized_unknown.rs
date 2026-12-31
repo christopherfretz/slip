@@ -24,8 +24,9 @@ fn assert_unknown_receiver_not_accepted(tag: &str, prelude: &str) {
         "{MOVE}{prelude}#define EXPECT(expr) EXPECT_IMPL(expr, #expr)\n\
          int main() {{ return EXPECT(detail::f(S{{}})) - 1 + marker_8; }}\n{unrelated}",
     );
+    let files = [("m.cpp", source.as_str()), ("dep/lookup.h", LOOKUP)];
     let (patch, report, summary) =
-        wp343_run_edited(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"], false);
+        wp343_run_image(tag, &files, &["m.cpp"], false, &[ORDINARY], &|_, _| ());
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(
         !patch.lines().any(|line| line.starts_with('+') && line.contains("EXPECT(")),

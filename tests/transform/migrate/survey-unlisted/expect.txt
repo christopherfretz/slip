@@ -1,4 +1,0 @@
-## 6. unlisted files
-unlisted files declaring under legacy: 2
-  gen/frag.inc
-  gen/opens.inc

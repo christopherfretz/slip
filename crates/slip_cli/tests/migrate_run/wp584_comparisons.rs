@@ -10,7 +10,7 @@
 //! WP-611 no unit said which function a defaulted comparison calls, and
 //! `slip verify` called each image verified.
 use super::built::{gcc, with_linker};
-use super::wp438_judge::{run_that_stops, run_with_standard};
+use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
 use super::*;
@@ -38,17 +38,11 @@ fn migrate(
     standard: &str,
     (dep, main, policy): (&str, &str, &str),
     options: &[&str],
-    stops: bool,
 ) -> (Value, String, Vec<i32>) {
     let root = test_root(at);
     let main = format!("#include \"dep/dep.h\"\n{main}{USE}");
     let files = [("dep/dep.h", dep)];
-    let summary = if stops {
-        run_that_stops(&root, &main, policy, &files, options, standard)
-    } else {
-        let limit = if options.is_empty() { "" } else { "40" };
-        run_with_standard(&root, limit, &main, policy, &files, options, standard)
-    };
+    let summary = run_with_standard(&root, "40", &main, policy, &files, options, standard);
     let main = root.join("src/m.cpp");
     let mut codes = vec![code_at(standard, &root, oracle::oracle().link(), &main).unwrap()];
     codes.extend(
@@ -143,22 +137,13 @@ fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_publishe
     let twin = with(&[E, THIRD, MOVER, using]);
     for standard in ["c++20", "c++23"] {
         for (tag, dep, main, policy) in &programs {
-            for (mode, options) in [
-                ("engine", &["--judged-control"][..]),
-                ("ladders", &["--site-ladders"]),
-                ("ordinary", &[]),
-            ] {
+            for (mode, options) in
+                [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"])]
+            {
                 let at = format!("wp584-comparisons-{tag}-{standard}-{mode}");
-                // The gate rejects the unit, and the next round does not find
-                // the read-only header's using-declaration.
-                let stops = (*tag, mode) == ("using-dep", "ordinary");
-                let (summary, patch, codes) =
-                    migrate(&at, standard, (dep, main, policy), options, stops);
+                let (summary, patch, codes) = migrate(&at, standard, (dep, main, policy), options);
                 assert!(codes.iter().all(|&code| code == 7), "{at}: {codes:?}");
                 assert_eq!(patch, "", "{at}");
-                if stops {
-                    assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{at}");
-                }
                 if mode == "engine" {
                     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
                     let control = report(&summary).get("judged_control").unwrap();

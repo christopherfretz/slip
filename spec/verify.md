@@ -2935,7 +2935,6 @@ The programs are in `slip_cli`'s `tests/common/failed_lookup.rs`, and a module
 (`known_wrong_gcc_looks_a_name_up_where_clang_does_not*`,
 `a_trial_with_a_side_effect_is_not_published`,
 `a_check_that_flips_with_every_compiler_is_not_published`,
-`known_wrong_the_ordinary_mode_publishes_a_check_that_verify_cannot_decide`,
 `a_constant_that_asks_for_a_later_definition_has_two_values`,
 and for `second_opened`
 `a_function_in_the_destination_of_a_second_line_is_refused_only_beside_the_first`).
@@ -5788,9 +5787,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
     member's type of a local class no finding says so, and the wrong image is
     published, as before WP-602. So is one for a closure that a type only
     measures, where no value depends on the declaration.
-    (`a_moved_closure_with_a_changed_row_is_refused`,
-    `known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode`,
-    `known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode`.)
+    (`a_moved_closure_with_a_changed_row_is_refused`. That the other two modes
+    withhold the last two is `a_moved_closure_of_a_local_class_is_withheld` and
+    `a_moved_closure_a_type_measures_is_withheld`.)
     When instead the namespace that the directive names moves, the ordinary
     mode leaves the tests' programs as they are.
   - *Site ladders* publish none of these wrong images. For a using-directive,
@@ -5828,7 +5827,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   publishes the right image; site ladders withhold it, because verify does not
   accept the reader (WP-571).
   (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
-  `lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone`.)
+  `lost_move_a_lambda_in_a_dependent_qualifier_is_not_published`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every

@@ -134,8 +134,8 @@ fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
 }
 
 /// The same site, but `b.cpp` also reads a header that has a better match in
-/// the new namespace. The image would build and return 19. No mode publishes
-/// it, and the engine rejects that reader.
+/// the new namespace. The image would build and return 19. Neither mode
+/// publishes it, and the engine rejects that reader.
 #[test]
 fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() {
     let _back_out = back_out::back_out();
@@ -143,7 +143,7 @@ fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() 
     let other = "#include \"dep/d.h\"\n#include \"h.h\"\nint g() { return CALL(1.0f); }\n";
     let extra = [("h.h", TWO_OVERLOADS), ("dep/d.h", dep), ("b.cpp", other)];
     for standard in ["c++20", "c++23"] {
-        for mode in [&[][..], LADDERS, JUDGED] {
+        for mode in [LADDERS, JUDGED] {
             let tag = format!("wp584-other-overload-{standard}{}", mode.concat());
             if mode != JUDGED {
                 let run = migrate_at(standard, &tag, CALLS_INT, &extra, "", mode, None);

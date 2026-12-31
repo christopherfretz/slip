@@ -467,7 +467,7 @@ Order: R1 (alone in `slip_cli`/`slip_model`), then R2, R3, R4 (all touch
 write; `survey_key::valid`; `KeyedShards`; the meta, `SurveyMeta`, `FACT_EXTRACTOR_EPOCH`
 and the three FR2 meta tests deleted. Handback: the table of §1.5 re-checked line by line.
 
-- Tests (`crates/slip_cli/tests/migrate_survey.rs` unless said):
+- Tests (`crates/slip_cli/tests/round0_key.rs` since WP-1022, unless said):
   - `survey_store_partial_remap_does_not_reuse_other_binary_shards` (the reviewer's
     repro: seed, re-stamp the shards as another binary, map `--only a.cpp`, full run;
     (S1, S1g) = (0, 2)).
