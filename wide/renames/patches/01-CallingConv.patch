@@ -1,0 +1,1346 @@
+From 85bd30692d011f8529461e8b1e5fdb1150a729e5 Mon Sep 17 00:00:00 2001
+From: slip-implementer-300
+ <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 10:52:57 -0500
+Subject: [PATCH] Hand edit: the enumeration clang::CallingConv is called
+ CallingConv_clang (Slip gap: rename of an enumeration)
+
+---
+ .../include/clang/AST/AbstractBasicReader.inc |  8 +++----
+ .../include/clang/AST/AbstractBasicWriter.inc |  4 ++--
+ .../include/clang/AST/AbstractTypeReader.inc  |  4 ++--
+ .../include/clang/AST/AbstractTypeWriter.inc  |  4 ++--
+ src/clang/include/clang/AST/ASTContext.h      |  2 +-
+ src/clang/include/clang/AST/DeclCXX.h         |  2 +-
+ src/clang/include/clang/AST/PropertiesBase.td |  2 +-
+ src/clang/include/clang/AST/Type.h            | 16 ++++++-------
+ src/clang/include/clang/Basic/Specifiers.h    |  4 ++--
+ src/clang/include/clang/Basic/TargetInfo.h    |  4 ++--
+ .../include/clang/CodeGen/CGFunctionInfo.h    |  6 ++---
+ src/clang/include/clang/Sema/Sema.h           |  4 ++--
+ src/clang/lib/AST/ASTContext.cpp              |  2 +-
+ src/clang/lib/AST/CXXABI.h                    |  2 +-
+ src/clang/lib/AST/DeclCXX.cpp                 |  4 ++--
+ src/clang/lib/AST/ItaniumCXXABI.cpp           |  2 +-
+ src/clang/lib/AST/ItaniumMangle.cpp           |  4 ++--
+ src/clang/lib/AST/Mangle.cpp                  |  2 +-
+ src/clang/lib/AST/MicrosoftCXXABI.cpp         |  2 +-
+ src/clang/lib/AST/MicrosoftMangle.cpp         |  6 ++---
+ src/clang/lib/AST/Type.cpp                    |  2 +-
+ src/clang/lib/Basic/Targets/AArch64.cpp       |  4 ++--
+ src/clang/lib/Basic/Targets/AArch64.h         |  4 ++--
+ src/clang/lib/Basic/Targets/AMDGPU.h          |  2 +-
+ src/clang/lib/Basic/Targets/ARM.cpp           |  4 ++--
+ src/clang/lib/Basic/Targets/ARM.h             |  4 ++--
+ src/clang/lib/Basic/Targets/BPF.h             |  2 +-
+ src/clang/lib/Basic/Targets/M68k.cpp          |  2 +-
+ src/clang/lib/Basic/Targets/M68k.h            |  2 +-
+ src/clang/lib/Basic/Targets/NVPTX.h           |  2 +-
+ src/clang/lib/Basic/Targets/OSTargets.h       |  2 +-
+ src/clang/lib/Basic/Targets/PPC.h             |  2 +-
+ src/clang/lib/Basic/Targets/RISCV.cpp         |  2 +-
+ src/clang/lib/Basic/Targets/RISCV.h           |  2 +-
+ src/clang/lib/Basic/Targets/SPIR.h            |  4 ++--
+ src/clang/lib/Basic/Targets/SystemZ.h         |  2 +-
+ src/clang/lib/Basic/Targets/VE.h              |  2 +-
+ src/clang/lib/Basic/Targets/WebAssembly.h     |  2 +-
+ src/clang/lib/Basic/Targets/X86.h             | 12 +++++-----
+ src/clang/lib/CodeGen/CGCall.cpp              | 10 ++++----
+ src/clang/lib/CodeGen/CGDebugInfo.cpp         |  8 +++----
+ src/clang/lib/CodeGen/CGStmt.cpp              |  4 ++--
+ src/clang/lib/CodeGen/CodeGenTypes.h          |  2 +-
+ src/clang/lib/CodeGen/MicrosoftCXXABI.cpp     |  4 ++--
+ src/clang/lib/CodeGen/TargetInfo.cpp          |  2 +-
+ src/clang/lib/CodeGen/Targets/X86.cpp         |  2 +-
+ src/clang/lib/Sema/SemaCast.cpp               |  6 ++---
+ src/clang/lib/Sema/SemaChecking.cpp           |  2 +-
+ src/clang/lib/Sema/SemaDecl.cpp               |  2 +-
+ src/clang/lib/Sema/SemaDeclAttr.cpp           |  6 ++---
+ src/clang/lib/Sema/SemaDeclCXX.cpp            |  4 ++--
+ src/clang/lib/Sema/SemaExpr.cpp               |  4 ++--
+ src/clang/lib/Sema/SemaLambda.cpp             | 24 +++++++++----------
+ src/clang/lib/Sema/SemaOverload.cpp           | 18 +++++++-------
+ src/clang/lib/Sema/SemaTemplateDeduction.cpp  |  4 ++--
+ src/clang/lib/Sema/SemaType.cpp               | 18 +++++++-------
+ 56 files changed, 131 insertions(+), 131 deletions(-)
+
+diff --git a/build/tools/clang/include/clang/AST/AbstractBasicReader.inc b/build/tools/clang/include/clang/AST/AbstractBasicReader.inc
+index a8f9d6e8..4c9d7d41 100644
+--- a/build/tools/clang/include/clang/AST/AbstractBasicReader.inc
++++ b/build/tools/clang/include/clang/AST/AbstractBasicReader.inc
+@@ -87,9 +87,9 @@ struct ReadDispatcher<CXXRecordDecl*> {
+   }
+ };
+ template <>
+-struct ReadDispatcher<CallingConv> {
++struct ReadDispatcher<CallingConv_clang> {
+   template <class BasicReader, class... Args>
+-  static CallingConv read(BasicReader &R, Args &&... args) {
++  static CallingConv_clang read(BasicReader &R, Args &&... args) {
+     return R.readCallingConv(std::forward<Args>(args)...);
+   }
+ };
+@@ -795,8 +795,8 @@ public:
+   CXXRecordDecl* readCXXRecordDeclRef() {
+     return cast_or_null<CXXRecordDecl>(asImpl().readDeclRef());
+   }
+-  CallingConv readCallingConv() {
+-    return asImpl().template readEnum<CallingConv>();
++  CallingConv_clang readCallingConv() {
++    return asImpl().template readEnum<CallingConv_clang>();
+   }
+   ConceptDecl* readConceptDeclRef() {
+     return cast_or_null<ConceptDecl>(asImpl().readDeclRef());
+diff --git a/build/tools/clang/include/clang/AST/AbstractBasicWriter.inc b/build/tools/clang/include/clang/AST/AbstractBasicWriter.inc
+index 0156cd83..ccb26af7 100644
+--- a/build/tools/clang/include/clang/AST/AbstractBasicWriter.inc
++++ b/build/tools/clang/include/clang/AST/AbstractBasicWriter.inc
+@@ -94,7 +94,7 @@ struct WriteDispatcher<const CXXRecordDecl*> {
+   }
+ };
+ template <>
+-struct WriteDispatcher<CallingConv> {
++struct WriteDispatcher<CallingConv_clang> {
+   template <class BasicWriter, class... Args>
+   static void write(BasicWriter &W, Args &&... args) {
+     return W.writeCallingConv(std::forward<Args>(args)...);
+@@ -1037,7 +1037,7 @@ public:
+   void writeCXXRecordDeclRef(const CXXRecordDecl* value) {
+     asImpl().writeDeclRef(value);
+   }
+-  void writeCallingConv(CallingConv value) {
++  void writeCallingConv(CallingConv_clang value) {
+     asImpl().writeEnum(value);
+   }
+   void writeConceptDeclRef(const ConceptDecl* value) {
+diff --git a/build/tools/clang/include/clang/AST/AbstractTypeReader.inc b/build/tools/clang/include/clang/AST/AbstractTypeReader.inc
+index 02bdfaf7..b22f0bbe 100644
+--- a/build/tools/clang/include/clang/AST/AbstractTypeReader.inc
++++ b/build/tools/clang/include/clang/AST/AbstractTypeReader.inc
+@@ -442,7 +442,7 @@ public:
+     bool noReturn = R.find("noReturn").readBool();
+     bool hasRegParm = R.find("hasRegParm").readBool();
+     uint32_t regParm = R.find("regParm").readUInt32();
+-    CallingConv callingConvention = R.find("callingConvention").readCallingConv();
++    CallingConv_clang callingConvention = R.find("callingConvention").readCallingConv();
+     bool producesResult = R.find("producesResult").readBool();
+     bool noCallerSavedRegs = R.find("noCallerSavedRegs").readBool();
+     bool noCfCheck = R.find("noCfCheck").readBool();
+@@ -477,7 +477,7 @@ public:
+     bool noReturn = R.find("noReturn").readBool();
+     bool hasRegParm = R.find("hasRegParm").readBool();
+     uint32_t regParm = R.find("regParm").readUInt32();
+-    CallingConv callingConvention = R.find("callingConvention").readCallingConv();
++    CallingConv_clang callingConvention = R.find("callingConvention").readCallingConv();
+     bool producesResult = R.find("producesResult").readBool();
+     bool noCallerSavedRegs = R.find("noCallerSavedRegs").readBool();
+     bool noCfCheck = R.find("noCfCheck").readBool();
+diff --git a/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc b/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc
+index 8f1dae3f..69ac443f 100644
+--- a/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc
++++ b/build/tools/clang/include/clang/AST/AbstractTypeWriter.inc
+@@ -383,7 +383,7 @@ public:
+     W.find("hasRegParm").writeBool(hasRegParm);
+     uint32_t regParm = ( node->getExtInfo().getRegParm() );
+     W.find("regParm").writeUInt32(regParm);
+-    CallingConv callingConvention = ( node->getExtInfo().getCC() );
++    CallingConv_clang callingConvention = ( node->getExtInfo().getCC() );
+     W.find("callingConvention").writeCallingConv(callingConvention);
+     bool producesResult = ( node->getExtInfo().getProducesResult() );
+     W.find("producesResult").writeBool(producesResult);
+@@ -426,7 +426,7 @@ public:
+     W.find("hasRegParm").writeBool(hasRegParm);
+     uint32_t regParm = ( node->getExtInfo().getRegParm() );
+     W.find("regParm").writeUInt32(regParm);
+-    CallingConv callingConvention = ( node->getExtInfo().getCC() );
++    CallingConv_clang callingConvention = ( node->getExtInfo().getCC() );
+     W.find("callingConvention").writeCallingConv(callingConvention);
+     bool producesResult = ( node->getExtInfo().getProducesResult() );
+     W.find("producesResult").writeBool(producesResult);
+diff --git a/src/clang/include/clang/AST/ASTContext.h b/src/clang/include/clang/AST/ASTContext.h
+index 16a19645..360b6698 100644
+--- a/src/clang/include/clang/AST/ASTContext.h
++++ b/src/clang/include/clang/AST/ASTContext.h
+@@ -2742,7 +2742,7 @@ public:
+   getCanonicalNestedNameSpecifier(NestedNameSpecifier *NNS) const;
+ 
+   /// Retrieves the default calling convention for the current target.
+-  CallingConv getDefaultCallingConvention(bool IsVariadic,
++  CallingConv_clang getDefaultCallingConvention(bool IsVariadic,
+                                           bool IsCXXMethod,
+                                           bool IsBuiltin = false) const;
+ 
+diff --git a/src/clang/include/clang/AST/DeclCXX.h b/src/clang/include/clang/AST/DeclCXX.h
+index 0923736a..fcc42fa5 100644
+--- a/src/clang/include/clang/AST/DeclCXX.h
++++ b/src/clang/include/clang/AST/DeclCXX.h
+@@ -1050,7 +1050,7 @@ public:
+   /// attribute. Otherwise, it will return the calling convention specified for
+   /// the lambda.
+   CXXMethodDecl *getLambdaStaticInvoker() const;
+-  CXXMethodDecl *getLambdaStaticInvoker(CallingConv CC) const;
++  CXXMethodDecl *getLambdaStaticInvoker(CallingConv_clang CC) const;
+ 
+   /// Retrieve the generic lambda's template parameter list.
+   /// Returns null if the class does not represent a lambda or a generic
+diff --git a/src/clang/include/clang/AST/PropertiesBase.td b/src/clang/include/clang/AST/PropertiesBase.td
+index 5f7d6195..f9dc797f 100644
+--- a/src/clang/include/clang/AST/PropertiesBase.td
++++ b/src/clang/include/clang/AST/PropertiesBase.td
+@@ -80,7 +80,7 @@ def AutoTypeKeyword : EnumPropertyType;
+ def Bool : PropertyType<"bool">;
+ def BuiltinTypeKind : EnumPropertyType<"BuiltinType::Kind">;
+ def BTFTypeTagAttr : PropertyType<"const BTFTypeTagAttr *">;
+-def CallingConv : EnumPropertyType;
++def CallingConv : EnumPropertyType<"CallingConv_clang">;
+ def DeclarationName : PropertyType;
+ def DeclarationNameKind : EnumPropertyType<"DeclarationName::NameKind">;
+ def DeclRef : RefPropertyType<"Decl"> { let ConstWhenWriting = 1; }
+diff --git a/src/clang/include/clang/AST/Type.h b/src/clang/include/clang/AST/Type.h
+index 9a711030..60532074 100644
+--- a/src/clang/include/clang/AST/Type.h
++++ b/src/clang/include/clang/AST/Type.h
+@@ -1941,7 +1941,7 @@ protected:
+ 
+     /// Extra information which affects how the function is called, like
+     /// regparm and the calling convention.
+-    LLVM_PREFERRED_TYPE(CallingConv)
++    LLVM_PREFERRED_TYPE(CallingConv_clang)
+     unsigned ExtInfo : 13;
+ 
+     /// The ref-qualifier associated with a \c FunctionProtoType.
+@@ -4414,7 +4414,7 @@ public:
+   public:
+     // Constructor with no defaults. Use this when you know that you
+     // have all the elements (when reading an AST file for example).
+-    ExtInfo(bool noReturn, bool hasRegParm, unsigned regParm, CallingConv cc,
++    ExtInfo(bool noReturn, bool hasRegParm, unsigned regParm, CallingConv_clang cc,
+             bool producesResult, bool noCallerSavedRegs, bool NoCfCheck,
+             bool cmseNSCall) {
+       assert((!hasRegParm || regParm < 7) && "Invalid regparm value");
+@@ -4432,7 +4432,7 @@ public:
+ 
+     // Constructor with just the calling convention, which is an important part
+     // of the canonical type.
+-    ExtInfo(CallingConv CC) : Bits(CC) {}
++    ExtInfo(CallingConv_clang CC) : Bits(CC) {}
+ 
+     bool getNoReturn() const { return Bits & NoReturnMask; }
+     bool getProducesResult() const { return Bits & ProducesResultMask; }
+@@ -4448,7 +4448,7 @@ public:
+       return RegParm;
+     }
+ 
+-    CallingConv getCC() const { return CallingConv(Bits & CallConvMask); }
++    CallingConv_clang getCC() const { return CallingConv_clang(Bits & CallConvMask); }
+ 
+     bool operator==(ExtInfo Other) const {
+       return Bits == Other.Bits;
+@@ -4501,7 +4501,7 @@ public:
+                      ((RegParm + 1) << RegParmOffset));
+     }
+ 
+-    ExtInfo withCallingConv(CallingConv cc) const {
++    ExtInfo withCallingConv(CallingConv_clang cc) const {
+       return ExtInfo((Bits & ~CallConvMask) | (unsigned) cc);
+     }
+ 
+@@ -4608,7 +4608,7 @@ public:
+   bool getNoReturnAttr() const { return getExtInfo().getNoReturn(); }
+ 
+   bool getCmseNSCallAttr() const { return getExtInfo().getCmseNSCall(); }
+-  CallingConv getCallConv() const { return getExtInfo().getCC(); }
++  CallingConv_clang getCallConv() const { return getExtInfo().getCC(); }
+   ExtInfo getExtInfo() const { return ExtInfo(FunctionTypeBits.ExtInfo); }
+ 
+   static_assert((~Qualifiers::FastMask & Qualifiers::CVRMask) == 0,
+@@ -4625,7 +4625,7 @@ public:
+     return getReturnType().getNonLValueExprType(Context);
+   }
+ 
+-  static StringRef getNameForCallConv(CallingConv CC);
++  static StringRef getNameForCallConv(CallingConv_clang CC);
+ 
+   static bool classof(const Type *T) {
+     return T->getTypeClass() == FunctionNoProto ||
+@@ -5071,7 +5071,7 @@ public:
+         : Variadic(false), HasTrailingReturn(false),
+           AArch64SMEAttributes(SME_NormalFunction) {}
+ 
+-    ExtProtoInfo(CallingConv CC)
++    ExtProtoInfo(CallingConv_clang CC)
+         : ExtInfo(CC), Variadic(false), HasTrailingReturn(false),
+           AArch64SMEAttributes(SME_NormalFunction) {}
+ 
+diff --git a/src/clang/include/clang/Basic/Specifiers.h b/src/clang/include/clang/Basic/Specifiers.h
+index fb11e821..08a96774 100644
+--- a/src/clang/include/clang/Basic/Specifiers.h
++++ b/src/clang/include/clang/Basic/Specifiers.h
+@@ -272,7 +272,7 @@ namespace clang {
+   };
+ 
+   /// CallingConv - Specifies the calling convention that a function uses.
+-  enum CallingConv {
++  enum CallingConv_clang {
+     CC_C,                 // __attribute__((cdecl))
+     CC_X86StdCall,        // __attribute__((stdcall))
+     CC_X86FastCall,       // __attribute__((fastcall))
+@@ -301,7 +301,7 @@ namespace clang {
+ 
+   /// Checks whether the given calling convention supports variadic
+   /// calls. Unprototyped calls also use the variadic call rules.
+-  inline bool supportsVariadicCall(CallingConv CC) {
++  inline bool supportsVariadicCall(CallingConv_clang CC) {
+     switch (CC) {
+     case CC_X86StdCall:
+     case CC_X86FastCall:
+diff --git a/src/clang/include/clang/Basic/TargetInfo.h b/src/clang/include/clang/Basic/TargetInfo.h
+index a58fb5f9..09195302 100644
+--- a/src/clang/include/clang/Basic/TargetInfo.h
++++ b/src/clang/include/clang/Basic/TargetInfo.h
+@@ -1673,7 +1673,7 @@ public:
+ 
+   /// Gets the default calling convention for the given target and
+   /// declaration context.
+-  virtual CallingConv getDefaultCallingConv() const {
++  virtual CallingConv_clang getDefaultCallingConv() const {
+     // Not all targets will specify an explicit calling convention that we can
+     // express.  This will always do the right thing, even though it's not
+     // an explicit calling convention.
+@@ -1691,7 +1691,7 @@ public:
+   /// target. A calling convention can either be accepted, produce a warning
+   /// and be substituted with the default calling convention, or (someday)
+   /// produce an error (such as using thiscall on a non-instance function).
+-  virtual CallingConvCheckResult checkCallingConvention(CallingConv CC) const {
++  virtual CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const {
+     switch (CC) {
+       default:
+         return CCCR_Warning;
+diff --git a/src/clang/include/clang/CodeGen/CGFunctionInfo.h b/src/clang/include/clang/CodeGen/CGFunctionInfo.h
+index 811f3340..5921f753 100644
+--- a/src/clang/include/clang/CodeGen/CGFunctionInfo.h
++++ b/src/clang/include/clang/CodeGen/CGFunctionInfo.h
+@@ -564,7 +564,7 @@ class CGFunctionInfo final
+   unsigned EffectiveCallingConvention : 8;
+ 
+   /// The clang::CallingConv that this was originally created with.
+-  LLVM_PREFERRED_TYPE(CallingConv)
++  LLVM_PREFERRED_TYPE(CallingConv_clang)
+   unsigned ASTCallingConvention : 6;
+ 
+   /// Whether this is an instance method.
+@@ -698,8 +698,8 @@ public:
+ 
+   /// getASTCallingConvention() - Return the AST-specified calling
+   /// convention.
+-  CallingConv getASTCallingConvention() const {
+-    return CallingConv(ASTCallingConvention);
++  CallingConv_clang getASTCallingConvention() const {
++    return CallingConv_clang(ASTCallingConvention);
+   }
+ 
+   /// getCallingConvention - Return the user specified calling
+diff --git a/src/clang/include/clang/Sema/Sema.h b/src/clang/include/clang/Sema/Sema.h
+index 7bfdaaae..4fff0693 100644
+--- a/src/clang/include/clang/Sema/Sema.h
++++ b/src/clang/include/clang/Sema/Sema.h
+@@ -4585,7 +4585,7 @@ public:
+   /// is not null pointer, use \p FD to determine the CUDA/HIP host/device
+   /// target. Otherwise, it is specified by \p CFT.
+   bool CheckCallingConvAttr(
+-      const ParsedAttr &attr, CallingConv &CC, const FunctionDecl *FD = nullptr,
++      const ParsedAttr &attr, CallingConv_clang &CC, const FunctionDecl *FD = nullptr,
+       CUDAFunctionTarget CFT = CUDAFunctionTarget::InvalidTarget);
+ 
+   /// Checks a regparm attribute, returning true if it is ill-formed and
+@@ -8867,7 +8867,7 @@ public:
+   /// function pointer type, given the type of the call operator.
+   QualType
+   getLambdaConversionFunctionResultType(const FunctionProtoType *CallOpType,
+-                                        CallingConv CC);
++                                        CallingConv_clang CC);
+ 
+   ExprResult BuildBlockForLambdaConversion(SourceLocation CurrentLocation,
+                                            SourceLocation ConvLocation,
+diff --git a/src/clang/lib/AST/ASTContext.cpp b/src/clang/lib/AST/ASTContext.cpp
+index 1064507f..92661c07 100644
+--- a/src/clang/lib/AST/ASTContext.cpp
++++ b/src/clang/lib/AST/ASTContext.cpp
+@@ -12445,7 +12445,7 @@ void ASTContext::forEachMultiversionedFunctionVersion(
+   }
+ }
+ 
+-CallingConv ASTContext::getDefaultCallingConvention(bool IsVariadic,
++CallingConv_clang ASTContext::getDefaultCallingConvention(bool IsVariadic,
+                                                     bool IsCXXMethod,
+                                                     bool IsBuiltin) const {
+   // Pass through to the C++ ABI object
+diff --git a/src/clang/lib/AST/CXXABI.h b/src/clang/lib/AST/CXXABI.h
+index 9258a53f..0b7dc521 100644
+--- a/src/clang/lib/AST/CXXABI.h
++++ b/src/clang/lib/AST/CXXABI.h
+@@ -42,7 +42,7 @@ public:
+   getMemberPointerInfo(const MemberPointerType *MPT) const = 0;
+ 
+   /// Returns the default calling convention for C++ methods.
+-  virtual CallingConv getDefaultMethodCallConv(bool isVariadic) const = 0;
++  virtual CallingConv_clang getDefaultMethodCallConv(bool isVariadic) const = 0;
+ 
+   /// Returns whether the given class is nearly empty, with just virtual
+   /// pointers and no data except possibly virtual bases.
+diff --git a/src/clang/lib/AST/DeclCXX.cpp b/src/clang/lib/AST/DeclCXX.cpp
+index 9a3ede42..1ee5bd54 100644
+--- a/src/clang/lib/AST/DeclCXX.cpp
++++ b/src/clang/lib/AST/DeclCXX.cpp
+@@ -1644,7 +1644,7 @@ CXXMethodDecl *CXXRecordDecl::getLambdaCallOperator() const {
+ 
+ CXXMethodDecl* CXXRecordDecl::getLambdaStaticInvoker() const {
+   CXXMethodDecl *CallOp = getLambdaCallOperator();
+-  CallingConv CC = CallOp->getType()->castAs<FunctionType>()->getCallConv();
++  CallingConv_clang CC = CallOp->getType()->castAs<FunctionType>()->getCallConv();
+   return getLambdaStaticInvoker(CC);
+ }
+ 
+@@ -1662,7 +1662,7 @@ static CXXMethodDecl *getInvokerAsMethod(NamedDecl *ND) {
+   return cast<CXXMethodDecl>(ND);
+ }
+ 
+-CXXMethodDecl *CXXRecordDecl::getLambdaStaticInvoker(CallingConv CC) const {
++CXXMethodDecl *CXXRecordDecl::getLambdaStaticInvoker(CallingConv_clang CC) const {
+   if (!isLambda())
+     return nullptr;
+   DeclContext::lookup_result Invoker = getLambdaStaticInvokers(*this);
+diff --git a/src/clang/lib/AST/ItaniumCXXABI.cpp b/src/clang/lib/AST/ItaniumCXXABI.cpp
+index c9aadce7..d5ffc738 100644
+--- a/src/clang/lib/AST/ItaniumCXXABI.cpp
++++ b/src/clang/lib/AST/ItaniumCXXABI.cpp
+@@ -235,7 +235,7 @@ public:
+     return MPI;
+   }
+ 
+-  CallingConv getDefaultMethodCallConv(bool isVariadic) const override {
++  CallingConv_clang getDefaultMethodCallConv(bool isVariadic) const override {
+     const llvm::Triple &T = Context.getTargetInfo().getTriple();
+     if (!isVariadic && T.isWindowsGNUEnvironment() &&
+         T.getArch() == llvm::Triple::x86)
+diff --git a/src/clang/lib/AST/ItaniumMangle.cpp b/src/clang/lib/AST/ItaniumMangle.cpp
+index d46d621d..da3ac4f4 100644
+--- a/src/clang/lib/AST/ItaniumMangle.cpp
++++ b/src/clang/lib/AST/ItaniumMangle.cpp
+@@ -572,7 +572,7 @@ private:
+ 
+   void mangleType(const TagType*);
+   void mangleType(TemplateName);
+-  static StringRef getCallingConvQualifierName(CallingConv CC);
++  static StringRef getCallingConvQualifierName(CallingConv_clang CC);
+   void mangleExtParameterInfo(FunctionProtoType::ExtParameterInfo info);
+   void mangleExtFunctionInfo(const FunctionType *T);
+   void mangleBareFunctionType(const FunctionProtoType *T, bool MangleReturnType,
+@@ -3431,7 +3431,7 @@ void CXXNameMangler::mangleType(const BuiltinType *T) {
+   }
+ }
+ 
+-StringRef CXXNameMangler::getCallingConvQualifierName(CallingConv CC) {
++StringRef CXXNameMangler::getCallingConvQualifierName(CallingConv_clang CC) {
+   switch (CC) {
+   case CC_C:
+     return "";
+diff --git a/src/clang/lib/AST/Mangle.cpp b/src/clang/lib/AST/Mangle.cpp
+index 75f6e216..cc7dfb9f 100644
+--- a/src/clang/lib/AST/Mangle.cpp
++++ b/src/clang/lib/AST/Mangle.cpp
+@@ -89,7 +89,7 @@ static CCMangling getCallingConvMangling(const ASTContext &Context,
+ 
+   const FunctionType *FT = T->castAs<FunctionType>();
+ 
+-  CallingConv CC = FT->getCallConv();
++  CallingConv_clang CC = FT->getCallConv();
+   switch (CC) {
+   default:
+     return CCM_Other;
+diff --git a/src/clang/lib/AST/MicrosoftCXXABI.cpp b/src/clang/lib/AST/MicrosoftCXXABI.cpp
+index 1c020c3a..35d63b1b 100644
+--- a/src/clang/lib/AST/MicrosoftCXXABI.cpp
++++ b/src/clang/lib/AST/MicrosoftCXXABI.cpp
+@@ -135,7 +135,7 @@ public:
+   MemberPointerInfo
+   getMemberPointerInfo(const MemberPointerType *MPT) const override;
+ 
+-  CallingConv getDefaultMethodCallConv(bool isVariadic) const override {
++  CallingConv_clang getDefaultMethodCallConv(bool isVariadic) const override {
+     if (!isVariadic &&
+         Context.getTargetInfo().getTriple().getArch() == llvm::Triple::x86)
+       return CC_X86ThisCall;
+diff --git a/src/clang/lib/AST/MicrosoftMangle.cpp b/src/clang/lib/AST/MicrosoftMangle.cpp
+index 4016043d..a8bf15b8 100644
+--- a/src/clang/lib/AST/MicrosoftMangle.cpp
++++ b/src/clang/lib/AST/MicrosoftMangle.cpp
+@@ -453,7 +453,7 @@ private:
+   void mangleDecayedArrayType(const ArrayType *T);
+   void mangleArrayType(const ArrayType *T);
+   void mangleFunctionClass(const FunctionDecl *FD);
+-  void mangleCallingConvention(CallingConv CC, SourceRange Range);
++  void mangleCallingConvention(CallingConv_clang CC, SourceRange Range);
+   void mangleCallingConvention(const FunctionType *T, SourceRange Range);
+   void mangleIntegerLiteral(const llvm::APSInt &Number,
+                             const NonTypeTemplateParmDecl *PD = nullptr,
+@@ -2783,7 +2783,7 @@ void MicrosoftCXXNameMangler::mangleFunctionType(const FunctionType *T,
+ 
+   bool IsInLambda = false;
+   bool IsStructor = false, HasThisQuals = ForceThisQuals, IsCtorClosure = false;
+-  CallingConv CC = T->getCallConv();
++  CallingConv_clang CC = T->getCallConv();
+   if (const CXXMethodDecl *MD = dyn_cast_or_null<CXXMethodDecl>(D)) {
+     if (MD->getParent()->isLambda())
+       IsInLambda = true;
+@@ -2992,7 +2992,7 @@ void MicrosoftCXXNameMangler::mangleFunctionClass(const FunctionDecl *FD) {
+     Out << 'Y';
+   }
+ }
+-void MicrosoftCXXNameMangler::mangleCallingConvention(CallingConv CC,
++void MicrosoftCXXNameMangler::mangleCallingConvention(CallingConv_clang CC,
+                                                       SourceRange Range) {
+   // <calling-convention> ::= A # __cdecl
+   //                      ::= B # __export __cdecl
+diff --git a/src/clang/lib/AST/Type.cpp b/src/clang/lib/AST/Type.cpp
+index fdaab8e4..dd45babf 100644
+--- a/src/clang/lib/AST/Type.cpp
++++ b/src/clang/lib/AST/Type.cpp
+@@ -3482,7 +3482,7 @@ QualType QualType::getNonLValueExprType(const ASTContext &Context) const {
+   return *this;
+ }
+ 
+-StringRef FunctionType::getNameForCallConv(CallingConv CC) {
++StringRef FunctionType::getNameForCallConv(CallingConv_clang CC) {
+   switch (CC) {
+   case CC_C: return "cdecl";
+   case CC_X86StdCall: return "stdcall";
+diff --git a/src/clang/lib/Basic/Targets/AArch64.cpp b/src/clang/lib/Basic/Targets/AArch64.cpp
+index 63fc15f9..26e95c16 100644
+--- a/src/clang/lib/Basic/Targets/AArch64.cpp
++++ b/src/clang/lib/Basic/Targets/AArch64.cpp
+@@ -1230,7 +1230,7 @@ bool AArch64TargetInfo::hasBFloat16Type() const {
+ }
+ 
+ TargetInfo::CallingConvCheckResult
+-AArch64TargetInfo::checkCallingConvention(CallingConv CC) const {
++AArch64TargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+   switch (CC) {
+   case CC_C:
+   case CC_Swift:
+@@ -1577,7 +1577,7 @@ WindowsARM64TargetInfo::getBuiltinVaListKind() const {
+ }
+ 
+ TargetInfo::CallingConvCheckResult
+-WindowsARM64TargetInfo::checkCallingConvention(CallingConv CC) const {
++WindowsARM64TargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+   switch (CC) {
+   case CC_X86VectorCall:
+     if (getTriple().isWindowsArm64EC())
+diff --git a/src/clang/lib/Basic/Targets/AArch64.h b/src/clang/lib/Basic/Targets/AArch64.h
+index 526f7f30..42728f44 100644
+--- a/src/clang/lib/Basic/Targets/AArch64.h
++++ b/src/clang/lib/Basic/Targets/AArch64.h
+@@ -169,7 +169,7 @@ public:
+ 
+   bool hasBFloat16Type() const override;
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override;
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override;
+ 
+   bool isCLZForZeroUndef() const override;
+ 
+@@ -229,7 +229,7 @@ public:
+ 
+   BuiltinVaListKind getBuiltinVaListKind() const override;
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override;
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override;
+ };
+ 
+ // Windows ARM, MS (C++) ABI
+diff --git a/src/clang/lib/Basic/Targets/AMDGPU.h b/src/clang/lib/Basic/Targets/AMDGPU.h
+index 94d9ba93..1d6fadfc 100644
+--- a/src/clang/lib/Basic/Targets/AMDGPU.h
++++ b/src/clang/lib/Basic/Targets/AMDGPU.h
+@@ -398,7 +398,7 @@ public:
+     }
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     default:
+       return CCCR_Warning;
+diff --git a/src/clang/lib/Basic/Targets/ARM.cpp b/src/clang/lib/Basic/Targets/ARM.cpp
+index e55feedb..f0e3b8a4 100644
+--- a/src/clang/lib/Basic/Targets/ARM.cpp
++++ b/src/clang/lib/Basic/Targets/ARM.cpp
+@@ -1323,7 +1323,7 @@ std::string_view ARMTargetInfo::getClobbers() const {
+ }
+ 
+ TargetInfo::CallingConvCheckResult
+-ARMTargetInfo::checkCallingConvention(CallingConv CC) const {
++ARMTargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+   switch (CC) {
+   case CC_AAPCS:
+   case CC_AAPCS_VFP:
+@@ -1396,7 +1396,7 @@ WindowsARMTargetInfo::getBuiltinVaListKind() const {
+ }
+ 
+ TargetInfo::CallingConvCheckResult
+-WindowsARMTargetInfo::checkCallingConvention(CallingConv CC) const {
++WindowsARMTargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+   switch (CC) {
+   case CC_X86StdCall:
+   case CC_X86ThisCall:
+diff --git a/src/clang/lib/Basic/Targets/ARM.h b/src/clang/lib/Basic/Targets/ARM.h
+index df9855a5..8e24f55a 100644
+--- a/src/clang/lib/Basic/Targets/ARM.h
++++ b/src/clang/lib/Basic/Targets/ARM.h
+@@ -216,7 +216,7 @@ public:
+     return Expression;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override;
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override;
+ 
+   int getEHDataRegisterNumber(unsigned RegNo) const override;
+ 
+@@ -257,7 +257,7 @@ public:
+ 
+   BuiltinVaListKind getBuiltinVaListKind() const override;
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override;
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override;
+ };
+ 
+ // Windows ARM + Itanium C++ ABI Target
+diff --git a/src/clang/lib/Basic/Targets/BPF.h b/src/clang/lib/Basic/Targets/BPF.h
+index d19b37dd..3173bfcf 100644
+--- a/src/clang/lib/Basic/Targets/BPF.h
++++ b/src/clang/lib/Basic/Targets/BPF.h
+@@ -91,7 +91,7 @@ public:
+ 
+   bool allowDebugInfoForExternalRef() const override { return true; }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     default:
+       return CCCR_Warning;
+diff --git a/src/clang/lib/Basic/Targets/M68k.cpp b/src/clang/lib/Basic/Targets/M68k.cpp
+index 8b8bf97d..06884b9c 100644
+--- a/src/clang/lib/Basic/Targets/M68k.cpp
++++ b/src/clang/lib/Basic/Targets/M68k.cpp
+@@ -244,7 +244,7 @@ TargetInfo::BuiltinVaListKind M68kTargetInfo::getBuiltinVaListKind() const {
+ }
+ 
+ TargetInfo::CallingConvCheckResult
+-M68kTargetInfo::checkCallingConvention(CallingConv CC) const {
++M68kTargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+   switch (CC) {
+   case CC_C:
+   case CC_M68kRTD:
+diff --git a/src/clang/lib/Basic/Targets/M68k.h b/src/clang/lib/Basic/Targets/M68k.h
+index b732add7..23f9c7aa 100644
+--- a/src/clang/lib/Basic/Targets/M68k.h
++++ b/src/clang/lib/Basic/Targets/M68k.h
+@@ -55,7 +55,7 @@ public:
+   std::string_view getClobbers() const override;
+   BuiltinVaListKind getBuiltinVaListKind() const override;
+   bool setCPU(const std::string &Name) override;
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override;
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override;
+ 
+   std::pair<unsigned, unsigned> hardwareInterferenceSizes() const override {
+     return std::make_pair(32, 32);
+diff --git a/src/clang/lib/Basic/Targets/NVPTX.h b/src/clang/lib/Basic/Targets/NVPTX.h
+index 25dc979d..cca144e5 100644
+--- a/src/clang/lib/Basic/Targets/NVPTX.h
++++ b/src/clang/lib/Basic/Targets/NVPTX.h
+@@ -172,7 +172,7 @@ public:
+     return NVPTXDWARFAddrSpaceMap[AddressSpace];
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     // CUDA compilations support all of the host's calling conventions.
+     //
+     // TODO: We should warn if you apply a non-default CC to anything other than
+diff --git a/src/clang/lib/Basic/Targets/OSTargets.h b/src/clang/lib/Basic/Targets/OSTargets.h
+index 357c1965..7e95adb7 100644
+--- a/src/clang/lib/Basic/Targets/OSTargets.h
++++ b/src/clang/lib/Basic/Targets/OSTargets.h
+@@ -511,7 +511,7 @@ public:
+   }
+ 
+   TargetInfo::CallingConvCheckResult
+-  checkCallingConvention(CallingConv CC) const override {
++  checkCallingConvention(CallingConv_clang CC) const override {
+     return (CC == CC_C) ? TargetInfo::CCCR_OK : TargetInfo::CCCR_Error;
+   }
+ 
+diff --git a/src/clang/lib/Basic/Targets/PPC.h b/src/clang/lib/Basic/Targets/PPC.h
+index 6d5d8dd5..76f640d1 100644
+--- a/src/clang/lib/Basic/Targets/PPC.h
++++ b/src/clang/lib/Basic/Targets/PPC.h
+@@ -515,7 +515,7 @@ public:
+     return false;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     case CC_Swift:
+       return CCCR_OK;
+diff --git a/src/clang/lib/Basic/Targets/RISCV.cpp b/src/clang/lib/Basic/Targets/RISCV.cpp
+index 9159162f..d8d6e775 100644
+--- a/src/clang/lib/Basic/Targets/RISCV.cpp
++++ b/src/clang/lib/Basic/Targets/RISCV.cpp
+@@ -470,7 +470,7 @@ ParsedTargetAttr RISCVTargetInfo::parseTargetAttr(StringRef Features) const {
+ }
+ 
+ TargetInfo::CallingConvCheckResult
+-RISCVTargetInfo::checkCallingConvention(CallingConv CC) const {
++RISCVTargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+   switch (CC) {
+   default:
+     return CCCR_Warning;
+diff --git a/src/clang/lib/Basic/Targets/RISCV.h b/src/clang/lib/Basic/Targets/RISCV.h
+index d5df6344..0aeb25b6 100644
+--- a/src/clang/lib/Basic/Targets/RISCV.h
++++ b/src/clang/lib/Basic/Targets/RISCV.h
+@@ -110,7 +110,7 @@ public:
+ 
+   bool hasBFloat16Type() const override { return true; }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override;
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override;
+ 
+   bool useFP16ConversionIntrinsics() const override {
+     return false;
+diff --git a/src/clang/lib/Basic/Targets/SPIR.h b/src/clang/lib/Basic/Targets/SPIR.h
+index 37cf9d79..2f1d93fc 100644
+--- a/src/clang/lib/Basic/Targets/SPIR.h
++++ b/src/clang/lib/Basic/Targets/SPIR.h
+@@ -187,12 +187,12 @@ public:
+     return AddressSpace;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     return (CC == CC_SpirFunction || CC == CC_OpenCLKernel) ? CCCR_OK
+                                                             : CCCR_Warning;
+   }
+ 
+-  CallingConv getDefaultCallingConv() const override {
++  CallingConv_clang getDefaultCallingConv() const override {
+     return CC_SpirFunction;
+   }
+ 
+diff --git a/src/clang/lib/Basic/Targets/SystemZ.h b/src/clang/lib/Basic/Targets/SystemZ.h
+index 3bc6f2c1..34914d0d 100644
+--- a/src/clang/lib/Basic/Targets/SystemZ.h
++++ b/src/clang/lib/Basic/Targets/SystemZ.h
+@@ -194,7 +194,7 @@ public:
+ 
+   bool hasFeature(StringRef Feature) const override;
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     case CC_C:
+     case CC_Swift:
+diff --git a/src/clang/lib/Basic/Targets/VE.h b/src/clang/lib/Basic/Targets/VE.h
+index 7e8fdf60..b6f6c8cd 100644
+--- a/src/clang/lib/Basic/Targets/VE.h
++++ b/src/clang/lib/Basic/Targets/VE.h
+@@ -61,7 +61,7 @@ public:
+     return TargetInfo::VoidPtrBuiltinVaList;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     default:
+       return CCCR_Warning;
+diff --git a/src/clang/lib/Basic/Targets/WebAssembly.h b/src/clang/lib/Basic/Targets/WebAssembly.h
+index e4a449d1..3c8f30fd 100644
+--- a/src/clang/lib/Basic/Targets/WebAssembly.h
++++ b/src/clang/lib/Basic/Targets/WebAssembly.h
+@@ -155,7 +155,7 @@ private:
+                : TargetInfo::getLeastIntTypeByWidth(BitWidth, IsSigned);
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     case CC_C:
+     case CC_Swift:
+diff --git a/src/clang/lib/Basic/Targets/X86.h b/src/clang/lib/Basic/Targets/X86.h
+index ba34ab2c..1653ba82 100644
+--- a/src/clang/lib/Basic/Targets/X86.h
++++ b/src/clang/lib/Basic/Targets/X86.h
+@@ -384,7 +384,7 @@ public:
+     return getTriple().getArch() != llvm::Triple::x86;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     // Most of the non-ARM calling conventions are i386 conventions.
+     switch (CC) {
+     case CC_X86ThisCall:
+@@ -408,7 +408,7 @@ public:
+ 
+   bool checkArithmeticFenceSupported() const override { return true; }
+ 
+-  CallingConv getDefaultCallingConv() const override {
++  CallingConv_clang getDefaultCallingConv() const override {
+     return CC_C;
+   }
+ 
+@@ -666,7 +666,7 @@ public:
+     WIntType = UnsignedInt;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     // On MCU we support only C calling convention.
+     return CC == CC_C ? CCCR_OK : CCCR_Warning;
+   }
+@@ -754,7 +754,7 @@ public:
+     return -1;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     case CC_C:
+     case CC_Swift:
+@@ -773,7 +773,7 @@ public:
+     }
+   }
+ 
+-  CallingConv getDefaultCallingConv() const override {
++  CallingConv_clang getDefaultCallingConv() const override {
+     return CC_C;
+   }
+ 
+@@ -831,7 +831,7 @@ public:
+     return TargetInfo::CharPtrBuiltinVaList;
+   }
+ 
+-  CallingConvCheckResult checkCallingConvention(CallingConv CC) const override {
++  CallingConvCheckResult checkCallingConvention(CallingConv_clang CC) const override {
+     switch (CC) {
+     case CC_X86StdCall:
+     case CC_X86ThisCall:
+diff --git a/src/clang/lib/CodeGen/CGCall.cpp b/src/clang/lib/CodeGen/CGCall.cpp
+index 0416fa03..77064f52 100644
+--- a/src/clang/lib/CodeGen/CGCall.cpp
++++ b/src/clang/lib/CodeGen/CGCall.cpp
+@@ -47,7 +47,7 @@ using namespace CodeGen;
+ 
+ /***/
+ 
+-unsigned CodeGenTypes::ClangCallConvToLLVMCallConv(CallingConv CC) {
++unsigned CodeGenTypes::ClangCallConvToLLVMCallConv(CallingConv_clang CC) {
+   switch (CC) {
+   default: return llvm::CallingConv::C;
+   case CC_X86StdCall: return llvm::CallingConv::X86_StdCall;
+@@ -209,7 +209,7 @@ CodeGenTypes::arrangeFreeFunctionType(CanQual<FunctionProtoType> FTP) {
+                                    FTP);
+ }
+ 
+-static CallingConv getCallingConventionForDecl(const ObjCMethodDecl *D,
++static CallingConv_clang getCallingConventionForDecl(const ObjCMethodDecl *D,
+                                                bool IsWindows) {
+   // Set the appropriate calling convention for the Function.
+   if (D->hasAttr<StdCallAttr>())
+@@ -577,7 +577,7 @@ CodeGenTypes::arrangeMSCtorClosure(const CXXConstructorDecl *CD,
+     ArgTys.push_back(*FTP->param_type_begin());
+   if (RD->getNumVBases() > 0)
+     ArgTys.push_back(Context.IntTy);
+-  CallingConv CC = Context.getDefaultCallingConvention(
++  CallingConv_clang CC = Context.getDefaultCallingConvention(
+       /*IsVariadic=*/false, /*IsCXXMethod=*/true);
+   return arrangeLLVMFunctionInfo(Context.VoidTy, FnInfoOpts::IsInstanceMethod,
+                                  ArgTys, FunctionType::ExtInfo(CC), {},
+@@ -4414,7 +4414,7 @@ void CodeGenFunction::EmitNonNullArgCheck(Address Addr, QualType ArgType,
+ // Check if the call is going to use the inalloca convention. This needs to
+ // agree with CGFunctionInfo::usesInAlloca. The CGFunctionInfo is arranged
+ // later, so we can't check it directly.
+-static bool hasInAllocaArgs(CodeGenModule &CGM, CallingConv ExplicitCC,
++static bool hasInAllocaArgs(CodeGenModule &CGM, CallingConv_clang ExplicitCC,
+                             ArrayRef<QualType> ArgTypes) {
+   // The Swift calling conventions don't go through the target-specific
+   // argument classification, they never use inalloca.
+@@ -4461,7 +4461,7 @@ void CodeGenFunction::EmitCallArgs(
+   // thiscall, aapcs, stdcall via -mrtd, etc. Computing that correctly would
+   // require knowing if this is a C++ instance method or being able to see
+   // unprototyped FunctionTypes.
+-  CallingConv ExplicitCC = CC_C;
++  CallingConv_clang ExplicitCC = CC_C;
+ 
+   // First, if a prototype was provided, use those argument types.
+   bool IsVariadic = false;
+diff --git a/src/clang/lib/CodeGen/CGDebugInfo.cpp b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+index 3d8a715b..b5bb04b8 100644
+--- a/src/clang/lib/CodeGen/CGDebugInfo.cpp
++++ b/src/clang/lib/CodeGen/CGDebugInfo.cpp
+@@ -1505,7 +1505,7 @@ llvm::DIType *CGDebugInfo::CreateType(const TypedefType *Ty,
+                                 Flags, Annotations);
+ }
+ 
+-static unsigned getDwarfCC(CallingConv CC) {
++static unsigned getDwarfCC(CallingConv_clang CC) {
+   switch (CC) {
+   case CC_C:
+     // Avoid emitting DW_AT_calling_convention if the C convention was used.
+@@ -4105,7 +4105,7 @@ llvm::DISubprogram *CGDebugInfo::getFunctionFwdDeclOrStub(GlobalDecl GD,
+   for (const ParmVarDecl *Parm : FD->parameters())
+     ArgTypes.push_back(Parm->getType());
+ 
+-  CallingConv CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++  CallingConv_clang CC = FD->getType()->castAs<FunctionType>()->getCallConv();
+   QualType FnType = CGM.getContext().getFunctionType(
+       FD->getReturnType(), ArgTypes, FunctionProtoType::ExtProtoInfo(CC));
+   if (!FD->isExternallyVisible())
+@@ -4291,7 +4291,7 @@ llvm::DISubroutineType *CGDebugInfo::getOrCreateFunctionType(const Decl *D,
+     return getOrCreateMethodType(Method, F);
+ 
+   const auto *FTy = FnType->getAs<FunctionType>();
+-  CallingConv CC = FTy ? FTy->getCallConv() : CallingConv::CC_C;
++  CallingConv_clang CC = FTy ? FTy->getCallConv() : CallingConv_clang::CC_C;
+ 
+   if (const auto *OMethod = dyn_cast<ObjCMethodDecl>(D)) {
+     // Add "self" and "_cmd"
+@@ -4352,7 +4352,7 @@ llvm::DISubroutineType *CGDebugInfo::getOrCreateFunctionType(const Decl *D,
+ QualType
+ CGDebugInfo::getFunctionType(const FunctionDecl *FD, QualType RetTy,
+                              const SmallVectorImpl<const VarDecl *> &Args) {
+-  CallingConv CC = CallingConv::CC_C;
++  CallingConv_clang CC = CallingConv_clang::CC_C;
+   if (FD)
+     if (const auto *SrcFnTy = FD->getType()->getAs<FunctionType>())
+       CC = SrcFnTy->getCallConv();
+diff --git a/src/clang/lib/CodeGen/CGStmt.cpp b/src/clang/lib/CodeGen/CGStmt.cpp
+index 2f466602..cfe452de 100644
+--- a/src/clang/lib/CodeGen/CGStmt.cpp
++++ b/src/clang/lib/CodeGen/CGStmt.cpp
+@@ -1458,7 +1458,7 @@ static bool isSwiftAsyncCallee(const CallExpr *CE) {
+   } else {
+     return false;
+   }
+-  return calleeType->getCallConv() == CallingConv::CC_SwiftAsync;
++  return calleeType->getCallConv() == CallingConv_clang::CC_SwiftAsync;
+ }
+ 
+ /// EmitReturnStmt - Note that due to GCC extensions, this can have an operand
+@@ -1503,7 +1503,7 @@ void CodeGenFunction::EmitReturnStmt(const ReturnStmt &S) {
+   // call to a swiftasynccall function, mark the call as the musttail call.
+   std::optional<llvm::SaveAndRestore<const CallExpr *>> SaveMustTail;
+   if (RV && CurFnInfo &&
+-      CurFnInfo->getASTCallingConvention() == CallingConv::CC_SwiftAsync) {
++      CurFnInfo->getASTCallingConvention() == CallingConv_clang::CC_SwiftAsync) {
+     if (auto CE = dyn_cast<CallExpr>(RV)) {
+       if (isSwiftAsyncCallee(CE)) {
+         SaveMustTail.emplace(MustTailCall, CE);
+diff --git a/src/clang/lib/CodeGen/CodeGenTypes.h b/src/clang/lib/CodeGen/CodeGenTypes.h
+index 5aebf9a2..3cee31c0 100644
+--- a/src/clang/lib/CodeGen/CodeGenTypes.h
++++ b/src/clang/lib/CodeGen/CodeGenTypes.h
+@@ -107,7 +107,7 @@ public:
+   const CodeGenOptions &getCodeGenOpts() const;
+ 
+   /// Convert clang calling convention to LLVM callilng convention.
+-  unsigned ClangCallConvToLLVMCallConv(CallingConv CC);
++  unsigned ClangCallConvToLLVMCallConv(CallingConv_clang CC);
+ 
+   /// Derives the 'this' type for codegen purposes, i.e. ignoring method CVR
+   /// qualification.
+diff --git a/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp b/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp
+index 76d0191a..65bfe65a 100644
+--- a/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp
++++ b/src/clang/lib/CodeGen/MicrosoftCXXABI.cpp
+@@ -1291,9 +1291,9 @@ void MicrosoftCXXABI::initializeHiddenVirtualInheritanceMembers(
+ 
+ static bool hasDefaultCXXMethodCC(ASTContext &Context,
+                                   const CXXMethodDecl *MD) {
+-  CallingConv ExpectedCallingConv = Context.getDefaultCallingConvention(
++  CallingConv_clang ExpectedCallingConv = Context.getDefaultCallingConvention(
+       /*IsVariadic=*/false, /*IsCXXMethod=*/true);
+-  CallingConv ActualCallingConv =
++  CallingConv_clang ActualCallingConv =
+       MD->getType()->castAs<FunctionProtoType>()->getCallConv();
+   return ExpectedCallingConv == ActualCallingConv;
+ }
+diff --git a/src/clang/lib/CodeGen/TargetInfo.cpp b/src/clang/lib/CodeGen/TargetInfo.cpp
+index 64a9a555..c53267a0 100644
+--- a/src/clang/lib/CodeGen/TargetInfo.cpp
++++ b/src/clang/lib/CodeGen/TargetInfo.cpp
+@@ -185,7 +185,7 @@ llvm::Value *TargetCodeGenInfo::createEnqueuedBlockKernel(
+   auto *F = llvm::Function::Create(FT, llvm::GlobalValue::ExternalLinkage, Name,
+                                    &CGF.CGM.getModule());
+   llvm::CallingConv::ID KernelCC =
+-      CGF.getTypes().ClangCallConvToLLVMCallConv(CallingConv::CC_OpenCLKernel);
++      CGF.getTypes().ClangCallConvToLLVMCallConv(CallingConv_clang::CC_OpenCLKernel);
+   F->setCallingConv(KernelCC);
+ 
+   llvm::AttrBuilder KernelAttrs(C);
+diff --git a/src/clang/lib/CodeGen/Targets/X86.cpp b/src/clang/lib/CodeGen/Targets/X86.cpp
+index 1dc3172a..81a50cf6 100644
+--- a/src/clang/lib/CodeGen/Targets/X86.cpp
++++ b/src/clang/lib/CodeGen/Targets/X86.cpp
+@@ -96,7 +96,7 @@ struct CCState {
+ 	Required(FI.getRequiredArgs()), IsDelegateCall(FI.isDelegateCall()) {}
+ 
+   llvm::SmallBitVector IsPreassigned;
+-  unsigned CC = CallingConv::CC_C;
++  unsigned CC = CallingConv_clang::CC_C;
+   unsigned FreeRegs = 0;
+   unsigned FreeSSERegs = 0;
+   RequiredArgs Required;
+diff --git a/src/clang/lib/Sema/SemaCast.cpp b/src/clang/lib/Sema/SemaCast.cpp
+index eca8363e..b3fa54bc 100644
+--- a/src/clang/lib/Sema/SemaCast.cpp
++++ b/src/clang/lib/Sema/SemaCast.cpp
+@@ -2121,8 +2121,8 @@ static void DiagnoseCallingConvCast(Sema &Self, const ExprResult &SrcExpr,
+       SrcType->castAs<PointerType>()->getPointeeType()->castAs<FunctionType>();
+   const auto *DstFTy =
+       DstType->castAs<PointerType>()->getPointeeType()->castAs<FunctionType>();
+-  CallingConv SrcCC = SrcFTy->getCallConv();
+-  CallingConv DstCC = DstFTy->getCallConv();
++  CallingConv_clang SrcCC = SrcFTy->getCallConv();
++  CallingConv_clang DstCC = DstFTy->getCallConv();
+   if (SrcCC == DstCC)
+     return;
+ 
+@@ -2143,7 +2143,7 @@ static void DiagnoseCallingConvCast(Sema &Self, const ExprResult &SrcExpr,
+   // convention. This can happen when the programmer forgot to apply the calling
+   // convention to the function declaration and then inserted this cast to
+   // satisfy the type system.
+-  CallingConv DefaultCC = Self.getASTContext().getDefaultCallingConvention(
++  CallingConv_clang DefaultCC = Self.getASTContext().getDefaultCallingConvention(
+       FD->isVariadic(), FD->isCXXInstanceMember());
+   if (DstCC == DefaultCC || SrcCC != DefaultCC)
+     return;
+diff --git a/src/clang/lib/Sema/SemaChecking.cpp b/src/clang/lib/Sema/SemaChecking.cpp
+index 9088b5e2..01410d65 100644
+--- a/src/clang/lib/Sema/SemaChecking.cpp
++++ b/src/clang/lib/Sema/SemaChecking.cpp
+@@ -4593,7 +4593,7 @@ static bool checkVAStartABI(Sema &S, unsigned BuiltinID, Expr *Fn) {
+   bool IsWindows = TT.isOSWindows();
+   bool IsMSVAStart = BuiltinID == Builtin::BI__builtin_ms_va_start;
+   if (IsX64 || IsAArch64) {
+-    CallingConv CC = CC_C;
++    CallingConv_clang CC = CC_C;
+     if (const FunctionDecl *FD = S.getCurFunctionDecl())
+       CC = FD->getType()->castAs<FunctionType>()->getCallConv();
+     if (IsMSVAStart) {
+diff --git a/src/clang/lib/Sema/SemaDecl.cpp b/src/clang/lib/Sema/SemaDecl.cpp
+index 717ddb83..6708bf11 100644
+--- a/src/clang/lib/Sema/SemaDecl.cpp
++++ b/src/clang/lib/Sema/SemaDecl.cpp
+@@ -10329,7 +10329,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
+     // possibly prototyped redeclarations.
+     const FunctionType *FT = NewFD->getType()->castAs<FunctionType>();
+     if (isa<FunctionNoProtoType>(FT) && !D.isFunctionDefinition()) {
+-      CallingConv CC = FT->getExtInfo().getCC();
++      CallingConv_clang CC = FT->getExtInfo().getCC();
+       if (!supportsVariadicCall(CC)) {
+         // Windows system headers sometimes accidentally use stdcall without
+         // (void) parameters, so we relax this to a warning.
+diff --git a/src/clang/lib/Sema/SemaDeclAttr.cpp b/src/clang/lib/Sema/SemaDeclAttr.cpp
+index e2eada24..1edaafa7 100644
+--- a/src/clang/lib/Sema/SemaDeclAttr.cpp
++++ b/src/clang/lib/Sema/SemaDeclAttr.cpp
+@@ -4662,7 +4662,7 @@ static void handleCallConvAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+ 
+   // Diagnostic is emitted elsewhere: here we store the (valid) AL
+   // in the Decl node for syntactic reasoning, e.g., pretty-printing.
+-  CallingConv CC;
++  CallingConv_clang CC;
+   if (S.CheckCallingConvAttr(
+           AL, CC, /*FD*/ nullptr,
+           S.CUDA().IdentifyTarget(dyn_cast<FunctionDecl>(D))))
+@@ -4859,14 +4859,14 @@ static void handleNoRandomizeLayoutAttr(Sema &S, Decl *D,
+     D->addAttr(::new (S.Context) NoRandomizeLayoutAttr(S.Context, AL));
+ }
+ 
+-bool Sema::CheckCallingConvAttr(const ParsedAttr &Attrs, CallingConv &CC,
++bool Sema::CheckCallingConvAttr(const ParsedAttr &Attrs, CallingConv_clang &CC,
+                                 const FunctionDecl *FD,
+                                 CUDAFunctionTarget CFT) {
+   if (Attrs.isInvalid())
+     return true;
+ 
+   if (Attrs.hasProcessingCache()) {
+-    CC = (CallingConv) Attrs.getProcessingCache();
++    CC = (CallingConv_clang) Attrs.getProcessingCache();
+     return false;
+   }
+ 
+diff --git a/src/clang/lib/Sema/SemaDeclCXX.cpp b/src/clang/lib/Sema/SemaDeclCXX.cpp
+index 18262993..3c84c3ea 100644
+--- a/src/clang/lib/Sema/SemaDeclCXX.cpp
++++ b/src/clang/lib/Sema/SemaDeclCXX.cpp
+@@ -15782,7 +15782,7 @@ void Sema::DefineImplicitLambdaToFunctionPointerConversion(
+   assert(!Conv->getReturnType()->isUndeducedType());
+ 
+   QualType ConvRT = Conv->getType()->castAs<FunctionType>()->getReturnType();
+-  CallingConv CC =
++  CallingConv_clang CC =
+       ConvRT->getPointeeType()->castAs<FunctionType>()->getCallConv();
+ 
+   CXXRecordDecl *Lambda = Conv->getParent();
+@@ -18168,7 +18168,7 @@ bool Sema::CheckOverridingFunctionAttributes(CXXMethodDecl *New,
+     }
+   }
+ 
+-  CallingConv NewCC = NewFT->getCallConv(), OldCC = OldFT->getCallConv();
++  CallingConv_clang NewCC = NewFT->getCallConv(), OldCC = OldFT->getCallConv();
+ 
+   // If the calling conventions match, everything is fine
+   if (NewCC == OldCC)
+diff --git a/src/clang/lib/Sema/SemaExpr.cpp b/src/clang/lib/Sema/SemaExpr.cpp
+index 687b1be9..0a199242 100644
+--- a/src/clang/lib/Sema/SemaExpr.cpp
++++ b/src/clang/lib/Sema/SemaExpr.cpp
+@@ -17732,7 +17732,7 @@ static bool funcHasParameterSizeMangling(Sema &S, FunctionDecl *FD) {
+     return false;
+ 
+   // Stdcall, fastcall, and vectorcall need this special treatment.
+-  CallingConv CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++  CallingConv_clang CC = FD->getType()->castAs<FunctionType>()->getCallConv();
+   switch (CC) {
+   case CC_X86StdCall:
+   case CC_X86FastCall:
+@@ -17763,7 +17763,7 @@ static void CheckCompleteParameterTypesForMangler(Sema &S, FunctionDecl *FD,
+         : FD(FD), Param(Param) {}
+ 
+     void diagnose(Sema &S, SourceLocation Loc, QualType T) override {
+-      CallingConv CC = FD->getType()->castAs<FunctionType>()->getCallConv();
++      CallingConv_clang CC = FD->getType()->castAs<FunctionType>()->getCallConv();
+       StringRef CCName;
+       switch (CC) {
+       case CC_X86StdCall:
+diff --git a/src/clang/lib/Sema/SemaLambda.cpp b/src/clang/lib/Sema/SemaLambda.cpp
+index 809b94bb..cfc5b16e 100644
+--- a/src/clang/lib/Sema/SemaLambda.cpp
++++ b/src/clang/lib/Sema/SemaLambda.cpp
+@@ -1577,11 +1577,11 @@ void Sema::ActOnLambdaError(SourceLocation StartLoc, Scope *CurScope,
+ template <typename Func>
+ static void repeatForLambdaConversionFunctionCallingConvs(
+     Sema &S, const FunctionProtoType &CallOpProto, Func F) {
+-  CallingConv DefaultFree = S.Context.getDefaultCallingConvention(
++  CallingConv_clang DefaultFree = S.Context.getDefaultCallingConvention(
+       CallOpProto.isVariadic(), /*IsCXXMethod=*/false);
+-  CallingConv DefaultMember = S.Context.getDefaultCallingConvention(
++  CallingConv_clang DefaultMember = S.Context.getDefaultCallingConvention(
+       CallOpProto.isVariadic(), /*IsCXXMethod=*/true);
+-  CallingConv CallOpCC = CallOpProto.getCallConv();
++  CallingConv_clang CallOpCC = CallOpProto.getCallConv();
+ 
+   /// Implement emitting a version of the operator for many of the calling
+   /// conventions for MSVC, as described here:
+@@ -1596,15 +1596,15 @@ static void repeatForLambdaConversionFunctionCallingConvs(
+   /// operator will still get that overload, since we don't have the a way of
+   /// detecting the attribute by the time we get here.
+   if (S.getLangOpts().MSVCCompat) {
+-    CallingConv Convs[] = {
++    CallingConv_clang Convs[] = {
+         CC_C,        CC_X86StdCall, CC_X86FastCall, CC_X86VectorCall,
+         DefaultFree, DefaultMember, CallOpCC};
+     llvm::sort(Convs);
+-    llvm::iterator_range<CallingConv *> Range(
++    llvm::iterator_range<CallingConv_clang *> Range(
+         std::begin(Convs), std::unique(std::begin(Convs), std::end(Convs)));
+     const TargetInfo &TI = S.getASTContext().getTargetInfo();
+ 
+-    for (CallingConv C : Range) {
++    for (CallingConv_clang C : Range) {
+       if (TI.checkCallingConvention(C) == TargetInfo::CCCR_OK)
+         F(C);
+     }
+@@ -1622,14 +1622,14 @@ static void repeatForLambdaConversionFunctionCallingConvs(
+ // Returns the 'standard' calling convention to be used for the lambda
+ // conversion function, that is, the 'free' function calling convention unless
+ // it is overridden by a non-default calling convention attribute.
+-static CallingConv
++static CallingConv_clang
+ getLambdaConversionFunctionCallConv(Sema &S,
+                                     const FunctionProtoType *CallOpProto) {
+-  CallingConv DefaultFree = S.Context.getDefaultCallingConvention(
++  CallingConv_clang DefaultFree = S.Context.getDefaultCallingConvention(
+       CallOpProto->isVariadic(), /*IsCXXMethod=*/false);
+-  CallingConv DefaultMember = S.Context.getDefaultCallingConvention(
++  CallingConv_clang DefaultMember = S.Context.getDefaultCallingConvention(
+       CallOpProto->isVariadic(), /*IsCXXMethod=*/true);
+-  CallingConv CallOpCC = CallOpProto->getCallConv();
++  CallingConv_clang CallOpCC = CallOpProto->getCallConv();
+ 
+   // If the call-operator hasn't been changed, return both the 'free' and
+   // 'member' function calling convention.
+@@ -1639,7 +1639,7 @@ getLambdaConversionFunctionCallConv(Sema &S,
+ }
+ 
+ QualType Sema::getLambdaConversionFunctionResultType(
+-    const FunctionProtoType *CallOpProto, CallingConv CC) {
++    const FunctionProtoType *CallOpProto, CallingConv_clang CC) {
+   const FunctionProtoType::ExtProtoInfo CallOpExtInfo =
+       CallOpProto->getExtProtoInfo();
+   FunctionProtoType::ExtProtoInfo InvokerExtInfo = CallOpExtInfo;
+@@ -1835,7 +1835,7 @@ static void addFunctionPointerConversions(Sema &S, SourceRange IntroducerRange,
+       CallOperator->getType()->castAs<FunctionProtoType>();
+ 
+   repeatForLambdaConversionFunctionCallingConvs(
+-      S, *CallOpProto, [&](CallingConv CC) {
++      S, *CallOpProto, [&](CallingConv_clang CC) {
+         QualType InvokerFunctionTy =
+             S.getLambdaConversionFunctionResultType(CallOpProto, CC);
+         addFunctionPointerConversion(S, IntroducerRange, Class, CallOperator,
+diff --git a/src/clang/lib/Sema/SemaOverload.cpp b/src/clang/lib/Sema/SemaOverload.cpp
+index 28fd3b06..ebf50bda 100644
+--- a/src/clang/lib/Sema/SemaOverload.cpp
++++ b/src/clang/lib/Sema/SemaOverload.cpp
+@@ -4014,21 +4014,21 @@ compareConversionFunctions(Sema &S, FunctionDecl *Function1,
+ 
+   if (Conv1FuncRet && Conv2FuncRet &&
+       Conv1FuncRet->getCallConv() != Conv2FuncRet->getCallConv()) {
+-    CallingConv Conv1CC = Conv1FuncRet->getCallConv();
+-    CallingConv Conv2CC = Conv2FuncRet->getCallConv();
++    CallingConv_clang Conv1CC = Conv1FuncRet->getCallConv();
++    CallingConv_clang Conv2CC = Conv2FuncRet->getCallConv();
+ 
+     CXXMethodDecl *CallOp = Conv2->getParent()->getLambdaCallOperator();
+     const auto *CallOpProto = CallOp->getType()->castAs<FunctionProtoType>();
+ 
+-    CallingConv CallOpCC =
++    CallingConv_clang CallOpCC =
+         CallOp->getType()->castAs<FunctionType>()->getCallConv();
+-    CallingConv DefaultFree = S.Context.getDefaultCallingConvention(
++    CallingConv_clang DefaultFree = S.Context.getDefaultCallingConvention(
+         CallOpProto->isVariadic(), /*IsCXXMethod=*/false);
+-    CallingConv DefaultMember = S.Context.getDefaultCallingConvention(
++    CallingConv_clang DefaultMember = S.Context.getDefaultCallingConvention(
+         CallOpProto->isVariadic(), /*IsCXXMethod=*/true);
+ 
+-    CallingConv PrefOrder[] = {DefaultFree, DefaultMember, CallOpCC};
+-    for (CallingConv CC : PrefOrder) {
++    CallingConv_clang PrefOrder[] = {DefaultFree, DefaultMember, CallOpCC};
++    for (CallingConv_clang CC : PrefOrder) {
+       if (Conv1CC == CC)
+         return ImplicitConversionSequence::Better;
+       if (Conv2CC == CC)
+@@ -10987,10 +10987,10 @@ static bool shouldSkipNotingLambdaConversionDecl(const FunctionDecl *Fn) {
+     return false;
+ 
+   CXXMethodDecl *CallOp = RD->getLambdaCallOperator();
+-  CallingConv CallOpCC =
++  CallingConv_clang CallOpCC =
+       CallOp->getType()->castAs<FunctionType>()->getCallConv();
+   QualType ConvRTy = ConvD->getType()->castAs<FunctionType>()->getReturnType();
+-  CallingConv ConvToCC =
++  CallingConv_clang ConvToCC =
+       ConvRTy->getPointeeType()->castAs<FunctionType>()->getCallConv();
+ 
+   return ConvToCC != CallOpCC;
+diff --git a/src/clang/lib/Sema/SemaTemplateDeduction.cpp b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+index b7b857eb..d0017f8e 100644
+--- a/src/clang/lib/Sema/SemaTemplateDeduction.cpp
++++ b/src/clang/lib/Sema/SemaTemplateDeduction.cpp
+@@ -4595,7 +4595,7 @@ QualType Sema::adjustCCAndNoReturn(QualType ArgFunctionType,
+   FunctionProtoType::ExtProtoInfo EPI = ArgFunctionTypeP->getExtProtoInfo();
+   bool Rebuild = false;
+ 
+-  CallingConv CC = FunctionTypeP->getCallConv();
++  CallingConv_clang CC = FunctionTypeP->getCallConv();
+   if (EPI.ExtInfo.getCC() != CC) {
+     EPI.ExtInfo = EPI.ExtInfo.withCallingConv(CC);
+     Rebuild = true;
+@@ -5318,7 +5318,7 @@ bool Sema::DeduceReturnType(FunctionDecl *FD, SourceLocation Loc,
+            "failed to deduce lambda return type");
+ 
+     // Build the new return type from scratch.
+-    CallingConv RetTyCC = FD->getReturnType()
++    CallingConv_clang RetTyCC = FD->getReturnType()
+                               ->getPointeeType()
+                               ->castAs<FunctionType>()
+                               ->getCallConv();
+diff --git a/src/clang/lib/Sema/SemaType.cpp b/src/clang/lib/Sema/SemaType.cpp
+index 6fa39cdc..c268e1de 100644
+--- a/src/clang/lib/Sema/SemaType.cpp
++++ b/src/clang/lib/Sema/SemaType.cpp
+@@ -3632,7 +3632,7 @@ static void warnAboutRedundantParens(Sema &S, Declarator &D, QualType T) {
+ /// this is the outermost chunk, then we can determine the CC from the
+ /// declarator context.  If not, then this could be either a member function
+ /// type or normal function type.
+-static CallingConv getCCForDeclaratorChunk(
++static CallingConv_clang getCCForDeclaratorChunk(
+     Sema &S, Declarator &D, const ParsedAttributesView &AttrList,
+     const DeclaratorChunk::FunctionTypeInfo &FTI, unsigned ChunkIndex) {
+   assert(D.getTypeObject(ChunkIndex).Kind == DeclaratorChunk::Function);
+@@ -3644,7 +3644,7 @@ static CallingConv getCCForDeclaratorChunk(
+       // Ignore attributes that don't validate or can't apply to the
+       // function type.  We'll diagnose the failure to apply them in
+       // handleFunctionTypeAttr.
+-      CallingConv CC;
++      CallingConv_clang CC;
+       if (!S.CheckCallingConvAttr(AL, CC, /*FunctionDecl=*/nullptr,
+                                   S.CUDA().IdentifyTarget(D.getAttributes())) &&
+           (!FTI.isVariadic || supportsVariadicCall(CC))) {
+@@ -3695,7 +3695,7 @@ static CallingConv getCCForDeclaratorChunk(
+     }
+   }
+ 
+-  CallingConv CC = S.Context.getDefaultCallingConvention(FTI.isVariadic,
++  CallingConv_clang CC = S.Context.getDefaultCallingConvention(FTI.isVariadic,
+                                                          IsCXXInstanceMethod);
+ 
+   // Attribute AT_OpenCLKernel affects the calling convention for SPIR
+@@ -7769,7 +7769,7 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+ 
+     // Diagnose regparm with fastcall.
+     const FunctionType *fn = unwrapped.get();
+-    CallingConv CC = fn->getCallConv();
++    CallingConv_clang CC = fn->getCallConv();
+     if (CC == CC_X86FastCall) {
+       S.Diag(attr.getLoc(), diag::err_attributes_are_not_compatible)
+           << FunctionType::getNameForCallConv(CC) << "regparm"
+@@ -7912,12 +7912,12 @@ static bool handleFunctionTypeAttr(TypeProcessingState &state, ParsedAttr &attr,
+   if (!unwrapped.isFunctionType()) return false;
+ 
+   // Otherwise, a calling convention.
+-  CallingConv CC;
++  CallingConv_clang CC;
+   if (S.CheckCallingConvAttr(attr, CC, /*FunctionDecl=*/nullptr, CFT))
+     return true;
+ 
+   const FunctionType *fn = unwrapped.get();
+-  CallingConv CCOld = fn->getCallConv();
++  CallingConv_clang CCOld = fn->getCallConv();
+   Attr *CCAttr = getCCTypeAttr(S.Context, attr);
+ 
+   if (CCOld != CC) {
+@@ -8000,8 +8000,8 @@ void Sema::adjustMemberFunctionCC(QualType &T, bool HasThisPointer,
+   const FunctionType *FT = Unwrapped.get();
+   bool IsVariadic = (isa<FunctionProtoType>(FT) &&
+                      cast<FunctionProtoType>(FT)->isVariadic());
+-  CallingConv CurCC = FT->getCallConv();
+-  CallingConv ToCC =
++  CallingConv_clang CurCC = FT->getCallConv();
++  CallingConv_clang ToCC =
+       Context.getDefaultCallingConvention(IsVariadic, HasThisPointer);
+ 
+   if (CurCC == ToCC)
+@@ -8021,7 +8021,7 @@ void Sema::adjustMemberFunctionCC(QualType &T, bool HasThisPointer,
+     // Only adjust types with the default convention.  For example, on Windows
+     // we should adjust a __cdecl type to __thiscall for instance methods, and a
+     // __thiscall type to __cdecl for static methods.
+-    CallingConv DefaultCC =
++    CallingConv_clang DefaultCC =
+         Context.getDefaultCallingConvention(IsVariadic, !HasThisPointer);
+ 
+     if (CurCC != DefaultCC)

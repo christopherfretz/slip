@@ -1,0 +1,247 @@
+From 4f96a70f289f2c8f97d818913c52cc5ee6f149e2 Mon Sep 17 00:00:00 2001
+From: slip-implementer-300
+ <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 10:53:02 -0500
+Subject: [PATCH] Hand edit: the enumeration clang::SyncScope is called
+ SyncScope_clang (Slip gap: rename of an enumeration)
+
+---
+ src/clang/include/clang/Basic/SyncScope.h | 68 +++++++++++------------
+ src/clang/lib/CodeGen/TargetInfo.cpp      |  2 +-
+ src/clang/lib/CodeGen/TargetInfo.h        |  2 +-
+ src/clang/lib/CodeGen/Targets/AMDGPU.cpp  | 32 +++++------
+ 4 files changed, 52 insertions(+), 52 deletions(-)
+
+diff --git a/src/clang/include/clang/Basic/SyncScope.h b/src/clang/include/clang/Basic/SyncScope.h
+index 45beff41..3642b347 100644
+--- a/src/clang/include/clang/Basic/SyncScope.h
++++ b/src/clang/include/clang/Basic/SyncScope.h
+@@ -39,7 +39,7 @@ namespace clang {
+ ///   Update enum value Last if necessary.
+ ///   Update getAsString.
+ ///
+-enum class SyncScope {
++enum class SyncScope_clang {
+   SystemScope,
+   DeviceScope,
+   WorkgroupScope,
+@@ -57,35 +57,35 @@ enum class SyncScope {
+   Last = OpenCLSubGroup
+ };
+ 
+-inline llvm::StringRef getAsString(SyncScope S) {
++inline llvm::StringRef getAsString(SyncScope_clang S) {
+   switch (S) {
+-  case SyncScope::SystemScope:
++  case SyncScope_clang::SystemScope:
+     return "system_scope";
+-  case SyncScope::DeviceScope:
++  case SyncScope_clang::DeviceScope:
+     return "device_scope";
+-  case SyncScope::WorkgroupScope:
++  case SyncScope_clang::WorkgroupScope:
+     return "workgroup_scope";
+-  case SyncScope::WavefrontScope:
++  case SyncScope_clang::WavefrontScope:
+     return "wavefront_scope";
+-  case SyncScope::SingleScope:
++  case SyncScope_clang::SingleScope:
+     return "single_scope";
+-  case SyncScope::HIPSingleThread:
++  case SyncScope_clang::HIPSingleThread:
+     return "hip_singlethread";
+-  case SyncScope::HIPWavefront:
++  case SyncScope_clang::HIPWavefront:
+     return "hip_wavefront";
+-  case SyncScope::HIPWorkgroup:
++  case SyncScope_clang::HIPWorkgroup:
+     return "hip_workgroup";
+-  case SyncScope::HIPAgent:
++  case SyncScope_clang::HIPAgent:
+     return "hip_agent";
+-  case SyncScope::HIPSystem:
++  case SyncScope_clang::HIPSystem:
+     return "hip_system";
+-  case SyncScope::OpenCLWorkGroup:
++  case SyncScope_clang::OpenCLWorkGroup:
+     return "opencl_workgroup";
+-  case SyncScope::OpenCLDevice:
++  case SyncScope_clang::OpenCLDevice:
+     return "opencl_device";
+-  case SyncScope::OpenCLAllSVMDevices:
++  case SyncScope_clang::OpenCLAllSVMDevices:
+     return "opencl_allsvmdevices";
+-  case SyncScope::OpenCLSubGroup:
++  case SyncScope_clang::OpenCLSubGroup:
+     return "opencl_subgroup";
+   }
+   llvm_unreachable("Invalid synch scope");
+@@ -100,7 +100,7 @@ public:
+   virtual ~AtomicScopeModel() {}
+   /// Maps language specific synch scope values to internal
+   /// SyncScope enum.
+-  virtual SyncScope map(unsigned S) const = 0;
++  virtual SyncScope_clang map(unsigned S) const = 0;
+ 
+   /// Check if the compile-time constant synch scope value
+   /// is valid.
+@@ -136,16 +136,16 @@ public:
+ 
+   AtomicScopeOpenCLModel() {}
+ 
+-  SyncScope map(unsigned S) const override {
++  SyncScope_clang map(unsigned S) const override {
+     switch (static_cast<ID>(S)) {
+     case WorkGroup:
+-      return SyncScope::OpenCLWorkGroup;
++      return SyncScope_clang::OpenCLWorkGroup;
+     case Device:
+-      return SyncScope::OpenCLDevice;
++      return SyncScope_clang::OpenCLDevice;
+     case AllSVMDevices:
+-      return SyncScope::OpenCLAllSVMDevices;
++      return SyncScope_clang::OpenCLAllSVMDevices;
+     case SubGroup:
+-      return SyncScope::OpenCLSubGroup;
++      return SyncScope_clang::OpenCLSubGroup;
+     }
+     llvm_unreachable("Invalid language synch scope value");
+   }
+@@ -185,18 +185,18 @@ public:
+ 
+   AtomicScopeHIPModel() {}
+ 
+-  SyncScope map(unsigned S) const override {
++  SyncScope_clang map(unsigned S) const override {
+     switch (static_cast<ID>(S)) {
+     case SingleThread:
+-      return SyncScope::HIPSingleThread;
++      return SyncScope_clang::HIPSingleThread;
+     case Wavefront:
+-      return SyncScope::HIPWavefront;
++      return SyncScope_clang::HIPWavefront;
+     case Workgroup:
+-      return SyncScope::HIPWorkgroup;
++      return SyncScope_clang::HIPWorkgroup;
+     case Agent:
+-      return SyncScope::HIPAgent;
++      return SyncScope_clang::HIPAgent;
+     case System:
+-      return SyncScope::HIPSystem;
++      return SyncScope_clang::HIPSystem;
+     }
+     llvm_unreachable("Invalid language synch scope value");
+   }
+@@ -235,18 +235,18 @@ public:
+ 
+   AtomicScopeGenericModel() = default;
+ 
+-  SyncScope map(unsigned S) const override {
++  SyncScope_clang map(unsigned S) const override {
+     switch (static_cast<ID>(S)) {
+     case Device:
+-      return SyncScope::DeviceScope;
++      return SyncScope_clang::DeviceScope;
+     case System:
+-      return SyncScope::SystemScope;
++      return SyncScope_clang::SystemScope;
+     case Workgroup:
+-      return SyncScope::WorkgroupScope;
++      return SyncScope_clang::WorkgroupScope;
+     case Wavefront:
+-      return SyncScope::WavefrontScope;
++      return SyncScope_clang::WavefrontScope;
+     case Single:
+-      return SyncScope::SingleScope;
++      return SyncScope_clang::SingleScope;
+     }
+     llvm_unreachable("Invalid language sync scope value");
+   }
+diff --git a/src/clang/lib/CodeGen/TargetInfo.cpp b/src/clang/lib/CodeGen/TargetInfo.cpp
+index c53267a0..1e94ea57 100644
+--- a/src/clang/lib/CodeGen/TargetInfo.cpp
++++ b/src/clang/lib/CodeGen/TargetInfo.cpp
+@@ -153,7 +153,7 @@ TargetCodeGenInfo::performAddrSpaceCast(CodeGenModule &CGM, llvm::Constant *Src,
+ 
+ llvm::SyncScope::ID
+ TargetCodeGenInfo::getLLVMSyncScopeID(const LangOptions &LangOpts,
+-                                      SyncScope Scope,
++                                      SyncScope_clang Scope,
+                                       llvm::AtomicOrdering Ordering,
+                                       llvm::LLVMContext &Ctx) const {
+   return Ctx.getOrInsertSyncScopeID(""); /* default sync scope */
+diff --git a/src/clang/lib/CodeGen/TargetInfo.h b/src/clang/lib/CodeGen/TargetInfo.h
+index 156b4ff4..544d9e15 100644
+--- a/src/clang/lib/CodeGen/TargetInfo.h
++++ b/src/clang/lib/CodeGen/TargetInfo.h
+@@ -330,7 +330,7 @@ public:
+ 
+   /// Get the syncscope used in LLVM IR.
+   virtual llvm::SyncScope::ID getLLVMSyncScopeID(const LangOptions &LangOpts,
+-                                                 SyncScope Scope,
++                                                 SyncScope_clang Scope,
+                                                  llvm::AtomicOrdering Ordering,
+                                                  llvm::LLVMContext &Ctx) const;
+ 
+diff --git a/src/clang/lib/CodeGen/Targets/AMDGPU.cpp b/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
+index 4d3275e1..dd2b69c7 100644
+--- a/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
++++ b/src/clang/lib/CodeGen/Targets/AMDGPU.cpp
+@@ -308,7 +308,7 @@ public:
+   LangAS getGlobalVarAddressSpace(CodeGenModule &CGM,
+                                   const VarDecl *D) const override;
+   llvm::SyncScope::ID getLLVMSyncScopeID(const LangOptions &LangOpts,
+-                                         SyncScope Scope,
++                                         SyncScope_clang Scope,
+                                          llvm::AtomicOrdering Ordering,
+                                          llvm::LLVMContext &Ctx) const override;
+   llvm::Value *createEnqueuedBlockKernel(CodeGenFunction &CGF,
+@@ -505,33 +505,33 @@ AMDGPUTargetCodeGenInfo::getGlobalVarAddressSpace(CodeGenModule &CGM,
+ 
+ llvm::SyncScope::ID
+ AMDGPUTargetCodeGenInfo::getLLVMSyncScopeID(const LangOptions &LangOpts,
+-                                            SyncScope Scope,
++                                            SyncScope_clang Scope,
+                                             llvm::AtomicOrdering Ordering,
+                                             llvm::LLVMContext &Ctx) const {
+   std::string Name;
+   switch (Scope) {
+-  case SyncScope::HIPSingleThread:
+-  case SyncScope::SingleScope:
++  case SyncScope_clang::HIPSingleThread:
++  case SyncScope_clang::SingleScope:
+     Name = "singlethread";
+     break;
+-  case SyncScope::HIPWavefront:
+-  case SyncScope::OpenCLSubGroup:
+-  case SyncScope::WavefrontScope:
++  case SyncScope_clang::HIPWavefront:
++  case SyncScope_clang::OpenCLSubGroup:
++  case SyncScope_clang::WavefrontScope:
+     Name = "wavefront";
+     break;
+-  case SyncScope::HIPWorkgroup:
+-  case SyncScope::OpenCLWorkGroup:
+-  case SyncScope::WorkgroupScope:
++  case SyncScope_clang::HIPWorkgroup:
++  case SyncScope_clang::OpenCLWorkGroup:
++  case SyncScope_clang::WorkgroupScope:
+     Name = "workgroup";
+     break;
+-  case SyncScope::HIPAgent:
+-  case SyncScope::OpenCLDevice:
+-  case SyncScope::DeviceScope:
++  case SyncScope_clang::HIPAgent:
++  case SyncScope_clang::OpenCLDevice:
++  case SyncScope_clang::DeviceScope:
+     Name = "agent";
+     break;
+-  case SyncScope::SystemScope:
+-  case SyncScope::HIPSystem:
+-  case SyncScope::OpenCLAllSVMDevices:
++  case SyncScope_clang::SystemScope:
++  case SyncScope_clang::HIPSystem:
++  case SyncScope_clang::OpenCLAllSVMDevices:
+     Name = "";
+     break;
+   }
