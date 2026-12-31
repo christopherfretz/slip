@@ -146,6 +146,8 @@ struct RoundSummary {
     stayers: u64,
     /// Final fold counts when its image was withheld.
     attempted: Option<StayerCensus>,
+    /// The units with no entity key that have copies on both sides (WP-1074).
+    unnamed_splits: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
@@ -1516,6 +1518,7 @@ fn run_steps(
             basis_verified: true,
             movers: reported.mover_units.len() as u64,
             stayers: reported.stayer_units.len() as u64,
+            unnamed_splits: reported.unnamed_splits.len() as u64,
             pins_added: pin_count,
             pins_total: pin_count,
             frozen_added: frozen_count,
@@ -3202,7 +3205,6 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
         FoldError::ToParent { .. } => "to_parent",
         FoldError::MissingReading { .. } => "missing_reading",
         FoldError::UnlistedDeclaringFiles { .. } => "unlisted_declaring_file",
-        FoldError::ContentKeySplit { .. } => "content_key_split",
     }
 }
 
@@ -3405,6 +3407,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("s8_units", json_u64(rs.s8_units)),
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
+        ("unnamed_splits", json_u64(rs.unnamed_splits)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
         ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
         ("macro_edited_t2", json_u64(MACRO_EDITED_T2)),

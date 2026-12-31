@@ -65,9 +65,10 @@ fn cases() -> Vec<Case> {
     let using = "namespace legacy { using third::operator==; }\n";
     let kept = "namespace legacy { int stays(); }\n";
     let mut cases = vec![
+        // The directive that leads to the function moves with its opening (WP-1074).
+        case("directive", &[], &[E, THIRD, FB, MOVES, directive], "", MOVED),
         // What leads to the function stays in the old namespace, and the
         // directive in `g()` follows what moves.
-        case("directive", &[], &[E, THIRD, FB, MOVES, directive], "", WRONG),
         case("directive-dep", &[E, THIRD, FB, directive], &[MOVES], "", WRONG),
         case("using", &[], &[E, THIRD, FB, MOVES, using], "", MOVED),
         case("using-dep", &[E, THIRD, FB, using], &[MOVES], "", WRONG),
@@ -85,7 +86,7 @@ fn cases() -> Vec<Case> {
         case("empty-dep", &["namespace legacy { }\n"], &[E, FB, EXACT], "", MOVED),
         case("exact-dep", &[E, EXACT], &[FB, "namespace legacy { int moves(); }\n"], "", MOVED),
     ];
-    // Three of them with `<=>`; the run of `using` with site ladders is right.
+    // Three of them with `<=>`; `directive` and `using` are right.
     for name in ["directive", "using", "stayer"] {
         let Some(case) = cases.iter().find(|case| case.name == name) else { panic!("{name}") };
         let Case { name, dep, main, policy, ladders } = case;
