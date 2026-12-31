@@ -428,7 +428,8 @@ mod tests {
         let holder =
             slip_reduce::fold::Holder { lo: 44, key: None, unkeyed: (name.clone(), cause.clone()) };
         let holders = BTreeMap::from([(b"/x.h".to_vec(), BTreeMap::from([(0, [holder].into())]))]);
-        let table = Physical { holders, ..Default::default() };
+        let mut table = Physical::default();
+        table.holders = holders;
         let told = Holding { key: None, name, lo: 44, why: cause, through: None };
         assert_eq!(Holding::all(&table, (b"/x.h", 0), &[]), [told]);
     }

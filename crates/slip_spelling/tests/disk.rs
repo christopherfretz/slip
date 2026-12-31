@@ -177,7 +177,7 @@ fn folding_volume_gives_the_listed_spelling() {
 /// reached by another spelling: the names of the new one decide, not the old listing.
 #[test]
 fn s2_1_a_directory_remade_at_one_path_is_listed_again() {
-    // The hosted job links this directory to its volume that folds case.
+    // test-scratch: one case owner: the hosted job links this path to its volume that folds case.
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("folding");
     std::fs::create_dir_all(&root).unwrap();
     let t = Scratch::new(&root, "remade").unwrap();
