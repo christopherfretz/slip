@@ -2,7 +2,6 @@
 //! place is an item of the list. Every other reader is judged, and nothing is published.
 use super::conflict_list::{at, entities, id, items, readers, strings, what};
 use super::openings_not_written::TWO_OPENINGS;
-use super::stay_spreads::after_stay;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::*;
