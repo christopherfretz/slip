@@ -31,7 +31,6 @@ use slip_model::edits::{Reason, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule, StayReason};
 
 use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
-use super::super::chains::{Link, Step};
 use super::super::defined;
 use super::super::holder;
 use super::super::{FileCache, is_synthetic_or_invalid, namespace_scope_unit};
@@ -134,10 +133,6 @@ pub(super) fn check<L: BasisPartLoader>(
             None,
             files,
         )?;
-        if builder.census() {
-            let link = linkage_link(pre.is_ok(), search.whole.is_some());
-            builder.record_chain((file, lo, hi), display_name(ast, first), vec![link], files);
-        }
         *counters
             .entry(format!("m4.rq.refused.{}", Reason::LinkageIdentity.name()))
             .or_default() += 1;
@@ -165,18 +160,6 @@ fn prepare<'a>(
     #[cfg(test)]
     PREPARED.set(PREPARED.get() + 1);
     DeclIdentityMove::new(unit.ast(), unit.sm(), rename, movers, retained)
-}
-
-/// The refusal-chain census's link for a linkage refusal (`spec/harness.md`
-/// §6.6), from Kiln's declaration key before and after the move: unknown before
-/// it, no identity plan for the whole move, or a key that changes.
-fn linkage_link(key_known: bool, move_planned: bool) -> Link {
-    let cause = match (key_known, move_planned) {
-        (false, _) => "key_unknown",
-        (true, false) => "move_refused",
-        (true, true) => "key_changed",
-    };
-    Link::refused(Step::Linkage, format!("{}:{cause}", Reason::LinkageIdentity.name()))
 }
 
 /// External-linkage mangled staying functions and variables in this TU whose

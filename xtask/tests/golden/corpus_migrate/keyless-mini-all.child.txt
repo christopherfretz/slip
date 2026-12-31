@@ -1,5 +1,5 @@
 == slip
-migrate run --db <root>/corpora/mini/build/compile_commands.json --from legacy --to acme --store <work>/migrate-store --max-rounds 8 --patch <work>/final.patch --vfs <work>/vfs.json --declared <work>/declared.decl --rounds-dir <work>/rounds --summary <work>/summary.json --relative-to <root>/corpora/mini/src --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --readonly <root>/corpora/mini/build -j 1 --policy <root>/repo/bench/policies/keep.policy
+migrate run --db <root>/corpora/mini/build/compile_commands.json --from legacy --to acme --store <work>/migrate-store --patch <work>/final.patch --vfs <work>/vfs.json --declared <work>/declared.decl --rounds-dir <work>/rounds --summary <work>/summary.json --relative-to <root>/corpora/mini/src --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --readonly <root>/corpora/mini/build -j 1 --policy <root>/repo/bench/policies/keep.policy
 toolchain --json
 parse --store <work>/verify-store --db <root>/corpora/mini/build/compile_commands.json --owned <root>/corpora/mini/src --readonly <root>/corpora/mini/src/dep --readonly <root>/corpora/mini/build -j 1
 verify --plan <id> --store <work>/verify-store --declared <work>/declared.decl --overlay <id> --findings 100000 --locate 16 --report <work>/verify-report.json --harness-selection <work>/verify-observers -j 1 --round 1
@@ -70,7 +70,6 @@ make -k --output-sync=target T1
       "build"
     ],
     "only": [],
-    "max_rounds": 8,
     "closed_world": false,
     "policy": "bench/policies/keep.policy",
     "target_tests": [],
@@ -101,14 +100,7 @@ make -k --output-sync=target T1
       "sites_by_reason": {
         "macro_body": 2,
         "stay_not_honoured": 1
-      },
-      "pin_none_by_reason": {
-        "macro_body": 1
-      },
-      "pin_none_files": 1,
-      "pins_per_use": 1,
-      "pins_hf_only": 2,
-      "hf_roots": 1
+      }
     },
     {
       "round": 2,
@@ -120,12 +112,7 @@ make -k --output-sync=target T1
         "S2": 2,
         "S6": 3
       },
-      "sites_by_reason": {},
-      "pin_none_by_reason": {},
-      "pin_none_files": 0,
-      "pins_per_use": 0,
-      "pins_hf_only": 0,
-      "hf_roots": 0
+      "sites_by_reason": {}
     }
   ],
   "totals": {
@@ -384,8 +371,6 @@ make -k --output-sync=target T1
     "S6": 3
   },
   "pins_added": 3,
-  "pin_budget": 1,
-  "pins_over_budget": true,
   "movers_round1": 40,
   "movers_final": 95,
   "loss": 0,
@@ -396,28 +381,6 @@ make -k --output-sync=target T1
     "macro_body": 2,
     "stay_not_honoured": 1
   },
-  "floor": {},
-  "floor_sites": 0,
-  "floor_files": 0,
-  "pins_per_use": [
-    1,
-    0
-  ],
-  "pins_hf_only": [
-    2,
-    0
-  ],
-  "hf_roots": [
-    1,
-    0
-  ],
-  "macro_held": 2,
-  "macro_pin_none": 1,
-  "macro_pin_none_by_reason": {
-    "pasted": 1
-  },
-  "macro_edited_t1": 3,
-  "macro_edited_t2": 4,
   "kept_held": 0,
   "kept_via": 0,
   "kept_held_0": 0,
@@ -445,7 +408,6 @@ make -k --output-sync=target T1
       "build"
     ],
     "only": [],
-    "max_rounds": 8,
     "closed_world": false,
     "policy": "bench/policies/keep.policy",
     "target_tests": [],
@@ -468,4 +430,4 @@ make -k --output-sync=target T1
   "met": true
 }
 == end line
-target commit kiln_pin units verified vbo unchanged indet verify_rejected refused frozen broken wrong status stop_reason rounds movers moved moved_owned unobserved unread_headers pins wraps policy witnesses kept survey plan apply coord clang verify build link tests met wall rss_sum rss_max closed_world
+target commit kiln_pin units verified vbo unchanged indet verify_rejected refused frozen broken wrong status stop_reason rounds movers moved moved_owned unobserved unread_headers pins policy witnesses kept survey plan apply coord clang verify build link tests met wall rss_sum rss_max closed_world

@@ -2,7 +2,7 @@
 //! shards of a transform's round to the edit set and its declared
 //! changes, published. It parses nothing and starts no worker.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -12,7 +12,8 @@ use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan};
-use slip_reduce::{ClaimAlternative, Options, ReduceError, ResidueOptions};
+use slip_reduce::ladder::Ladders;
+use slip_reduce::{Options, ReduceError};
 
 use super::lines::{edit_set_details, edit_set_summary};
 use super::store::{
@@ -56,65 +57,12 @@ pub fn reduce_round(
     request: (Digest, &Transform),
     threads: usize,
 ) -> Result<Reduced, CommandError> {
-    reduce_round_with_residue(store, plan_id, plan, round, selected, request, threads, None, None)
-}
-
-/// As [`reduce_round`], optionally admitting residue on the final migration round.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn reduce_round_with_residue(
-    store: &Store,
-    plan_id: Digest,
-    plan: &Plan,
-    round: u64,
-    selected: &[usize],
-    request: (Digest, &Transform),
-    threads: usize,
-    residue: Option<&ResidueOptions<'_>>,
-    withheld: Option<&BTreeSet<Digest>>,
-) -> Result<Reduced, CommandError> {
-    reduce_round_with_claims(
-        store, plan_id, plan, round, selected, request, threads, residue, None, withheld,
-    )
-}
-
-/// D-1 alternatives are staged without publishing an edit set. A preview
-/// retains independent groups when the ordinary reduction is refused.
-pub(crate) struct JudgeClaims<'a> {
-    pub alternatives: &'a BTreeMap<Digest, Vec<ClaimAlternative>>,
-    pub preview: bool,
-    pub ladders: Option<&'a slip_reduce::ladder::Ladders>,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn reduce_round_with_claims(
-    store: &Store,
-    plan_id: Digest,
-    plan: &Plan,
-    round: u64,
-    selected: &[usize],
-    request: (Digest, &Transform),
-    threads: usize,
-    residue: Option<&ResidueOptions<'_>>,
-    claims: Option<&JudgeClaims<'_>>,
-    withheld: Option<&BTreeSet<Digest>>,
-) -> Result<Reduced, CommandError> {
     if !request.1.batch.is_empty() {
         let sets = line_sets(store, plan_id, plan, round, selected, request, threads)?;
         return publish_batch(store, &sets, request.1);
     }
-    let shards = StoreShards::new(store, plan_id, plan, round, selected)
-        .with_alternatives(
-            claims.map(|claims| claims.alternatives),
-            claims.is_some_and(|claims| claims.preview),
-            claims.and_then(|claims| claims.ladders),
-        )
-        .withholding(withheld);
-    let reduced = reduce_shards(store, (plan_id, plan), round, &shards, request, threads, residue)?;
-    if claims.is_some() {
-        let id = slip_model::formats::content_id(&reduced.edits.to_bytes())
-            .map_err(|e| CommandError::Input(e.to_string()))?;
-        return Ok((id, reduced.edits, None));
-    }
+    let shards = StoreShards::new(store, plan_id, plan, round, selected);
+    let reduced = reduce_shards(store, (plan_id, plan), round, &shards, request, threads)?;
     let set_id = store
         .publish_object(Object::EditSet, &reduced.edits.to_bytes())
         .map_err(|e| store_error(store, &e))?;
@@ -126,6 +74,29 @@ pub(crate) fn reduce_round_with_claims(
         None => None,
     };
     Ok((set_id, reduced.edits, declared))
+}
+
+/// The edit set of a migration round under the choices of `ladders`, with the
+/// shards of `withheld` read as unparsed. It is not published.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reduce_round_with_ladders(
+    store: &Store,
+    plan_id: Digest,
+    plan: &Plan,
+    round: u64,
+    selected: &[usize],
+    request: (Digest, &Transform),
+    threads: usize,
+    ladders: &Ladders,
+    withheld: &BTreeSet<Digest>,
+) -> Result<Reduced, CommandError> {
+    let shards = StoreShards::new(store, plan_id, plan, round, selected)
+        .with_ladders(ladders)
+        .withholding(withheld);
+    let reduced = reduce_shards(store, (plan_id, plan), round, &shards, request, threads)?;
+    let id = slip_model::formats::content_id(&reduced.edits.to_bytes())
+        .map_err(|e| CommandError::Input(e.to_string()))?;
+    Ok((id, reduced.edits, None))
 }
 
 /// The edit set of each rename of a batch (`spec/landed/edits/WP-1005.md`
@@ -143,7 +114,7 @@ pub(crate) fn line_sets(
     let of_line = |(line, r): (usize, &Transform)| {
         let shards = StoreShards::new(store, plan_id, plan, round, selected).of_line(line);
         let request = (request.0, r);
-        reduce_shards(store, (plan_id, plan), round, &shards, request, threads, None)
+        reduce_shards(store, (plan_id, plan), round, &shards, request, threads)
             .map(|reduced| reduced.edits)
     };
     request.1.lines().iter().enumerate().map(of_line).collect()
@@ -168,14 +139,13 @@ fn reduce_shards(
     shards: &StoreShards<'_>,
     request: (Digest, &Transform),
     threads: usize,
-    residue: Option<&ResidueOptions<'_>>,
 ) -> Result<slip_reduce::Reduced, CommandError> {
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
     // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
     // every set reduced from shards (`reduce`, `rename`) is made here.
     let g1 = super::guard::header_units(plan);
-    let reduced = slip_reduce::reduce_guarded_with_residue(
+    let reduced = slip_reduce::reduce_guarded(
         request.1,
         request.0,
         plan_id,
@@ -183,7 +153,6 @@ fn reduce_shards(
         shards,
         &options,
         g1.as_ref(),
-        residue,
     )
     .map_err(|e| match e {
         ReduceError::Input { observer, message } => {

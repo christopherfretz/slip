@@ -40,8 +40,6 @@
 #                 the run
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
-#   max_rounds    `--max-rounds` (default 8)
-#   residue_budget  `--residue-budget` (default 0)
 #   jobs          `-j` (a run's `-j` overrides it)
 #   policy        a policy file (spec/migrate.md §7), relative to the
 #                 repository, passed as `slip migrate run --policy`
@@ -213,8 +211,6 @@ generated = [
 generated_stages = [{ build = ["llvm-min-tblgen"] }]
 tier = "landing"
 state = "planned"
-# Deferred declarators add a round per refused-opening layer.
-max_rounds = 12
 
 [adt]                             # A1
 base = "support"
