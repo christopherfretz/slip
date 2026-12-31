@@ -24,7 +24,8 @@ pub struct Run<'a> {
     pub rename: (&'a str, &'a str),
     /// More arguments of `slip rename`.
     pub more: &'a [&'a str],
-    pub closed: bool,
+    /// The database has a command that the plan leaves out.
+    pub left_out: bool,
 }
 
 impl Default for Run<'_> {
@@ -36,7 +37,7 @@ impl Default for Run<'_> {
             flags: "",
             rename: ("", ""),
             more: &[],
-            closed: false,
+            left_out: false,
         }
     }
 }
@@ -62,11 +63,12 @@ impl Run<'_> {
         t.db(&["src/a.cpp"]);
         let db = t.read("cdb.json").replace("c++17", &format!("{}{}", self.std, self.flags));
         t.write("cdb.json", &db);
+        if self.left_out {
+            t.leave_out();
+        }
         let before = t.snapshot();
-        let mut plan = vec!["plan", "--db", "cdb.json", "--store", "store"];
-        plan.extend(self.closed.then_some("--closed-world"));
-        let plan = t.slip(&plan);
-        assert_eq!(plan.code(), Some(0), "{plan:?}");
+        let plan = t.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
+        assert_eq!(plan.code(), Some(i32::from(self.left_out)), "{plan:?}");
         let id = plan.id("plan");
         let (from, to) = self.rename;
         let mut args = vec!["rename", "--plan", &id, "--from", from, "--to", to];
@@ -259,12 +261,12 @@ fn wp957_free_in_refuses_before_the_rule() {
 fn wp957_a_place_that_no_build_compiles() {
     let text = called("#ifdef NEVER\nint n = f(1);\n#endif\n");
     let files = [("src/a.cpp", text.as_str())];
-    let run = Run { name: "closed", files: &files, rename: F, closed: true, ..Run::default() };
+    let run = Run { name: "whole", files: &files, rename: F, ..Run::default() };
     let end = run.released();
     assert!(end.out.has_line("renamed 2 places; 0 written unjudged; 1 left"), "{:?}", end.out);
     assert!(end.t.read("src/a.cpp").contains("int n = f(1);"));
 
-    let end = Run { name: "open", closed: false, ..run }.end();
+    let end = Run { name: "left-out", left_out: true, ..run }.end();
     assert_eq!(end.out.code(), Some(1), "{:?}", end.out);
     assert!(end.out.has_line("residue not_compiled: "), "{:?}", end.out);
     assert!(end.out.stderr.contains("(residue 1) does not permit `--write`"), "{:?}", end.out);

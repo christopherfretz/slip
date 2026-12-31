@@ -161,7 +161,7 @@ pub(crate) fn main(a: &CensusArgs, out: &mut dyn Write, err: &mut dyn Write) -> 
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
     same_build(&root)?;
 
-    let (plan, id, _) = commands::build_and_publish(&a.dbs, false, a.run.jobs, &store, out)?;
+    let (plan, id, _) = commands::build_and_publish(&a.dbs, a.run.jobs, &store, out)?;
     let selected = commands::select_for_phase(&plan, &a.run, err);
     let answer = |o: &Observer| {
         fs::read(units.join(o.id.to_string())).ok().and_then(|bytes| Answer::decode(&bytes))

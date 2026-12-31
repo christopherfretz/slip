@@ -934,17 +934,27 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
         match k.as_str() {
             // Ids, bounds, paths of the work directory, exemptions, the
             // not-verified messages (the `observers` line holds their
-            // states), informational pattern notes.
-            "report" | "plan" | "round" | "declared" | "rules" | "image" | "overlay" | "limit"
-            | "locate" | "exemptions" | "not_verified" | "run" | "wall" | "peak_rss"
-            | "patterns" => {}
-            // Relocation fixtures in this harness use open plans. A
-            // comparison under another premise cannot match their pins.
-            "closed_world" | "closed_world_effective" | "strict_patterns" => {
-                if v != &Value::Bool(false) {
-                    return Err(format!("the relocation fixture requires `{k}` to be false"));
-                }
-            }
+            // states), informational pattern notes. The plan of a fixture is whole:
+            // `closed_world_effective` is false where a reader is not compared, which
+            // the `observers` line says. `outcome_verdict` is said by `verdict` and the
+            // lines of `verified_by_outcome`.
+            "report"
+            | "plan"
+            | "round"
+            | "declared"
+            | "rules"
+            | "image"
+            | "overlay"
+            | "limit"
+            | "locate"
+            | "exemptions"
+            | "not_verified"
+            | "run"
+            | "wall"
+            | "peak_rss"
+            | "patterns"
+            | "closed_world_effective"
+            | "outcome_verdict" => {}
             "verdict" => {
                 let s = v.as_str().ok_or("the report: verdict")?;
                 if s != "verified" {
@@ -953,9 +963,10 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
             }
             "observers" => {
                 let o = v.as_object().ok_or("the report: observers")?;
+                // `strict_verified` counts observers of `verified` again.
                 let states: Vec<String> = o
                     .iter()
-                    .filter(|(s, _)| s != "plan" && s != "selected")
+                    .filter(|(s, _)| !["plan", "selected", "strict_verified"].contains(&&**s))
                     .filter_map(|(s, n)| Some((s, n.as_u64()?)))
                     .filter(|(_, n)| *n > 0)
                     .map(|(s, n)| format!("{s}={n}"))

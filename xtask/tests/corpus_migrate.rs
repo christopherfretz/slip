@@ -114,7 +114,7 @@ enum FixtureEdits {
     SharedMismatch,
     All { planted_wrong: bool },
     OnlyOk,
-    ClosedWorldRetry,
+    WholeSelection,
     None,
 }
 
@@ -196,14 +196,14 @@ impl MigrateFixture {
         unsupported_compiler: bool,
         c_name: Option<&str>,
     ) -> Self {
-        let closed_world = matches!(edits, FixtureEdits::ClosedWorldRetry);
+        let closed_world = matches!(edits, FixtureEdits::WholeSelection);
         let shared_mismatch = matches!(edits, FixtureEdits::SharedMismatch);
         let broken_map = matches!(edits, FixtureEdits::BrokenMapShared) || shared_mismatch;
         let all_edits = matches!(edits, FixtureEdits::All { .. });
         let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
         let edited_count = match edits {
             FixtureEdits::All { .. } => 4,
-            FixtureEdits::OnlyOk | FixtureEdits::ClosedWorldRetry => 1,
+            FixtureEdits::OnlyOk | FixtureEdits::WholeSelection => 1,
             FixtureEdits::BrokenMapShared | FixtureEdits::SharedMismatch => 2,
             FixtureEdits::None => 0,
         };
@@ -387,7 +387,6 @@ impl MigrateFixture {
         let db_path =
             fs::canonicalize(layout.database()).unwrap().into_os_string().into_encoded_bytes();
         let plan = Plan {
-            closed_world,
             tool_slip: "0.0.0".to_owned(),
             tool_kiln: "1.4.0".to_owned(),
             configurations: vec![Configuration {
@@ -700,6 +699,11 @@ impl MigrateFixture {
                 false,
                 not_verified,
             )
+        } else if closed_world {
+            let all: Vec<_> = plan.observers.iter().map(|obs| obs.id.to_string()).collect();
+            let count = i64::try_from(all.len()).unwrap();
+            let all: Vec<_> = all.iter().map(String::as_str).collect();
+            verify_report(&all, count, count, "verified", false, Vec::new())
         } else {
             verify_report(&[&ids[0]], 1, 1, "verified", false, Vec::new())
         };
@@ -713,52 +717,7 @@ impl MigrateFixture {
         *edit_field(&mut report_doc, "run") = Value::Str(FIXTURE_RUN_PATH.into());
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
-        let mut phases = vec![("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)];
-        if closed_world {
-            let selection: Vec<_> = plan.observers.iter().map(|obs| obs.id.to_string()).collect();
-            let ids: Vec<_> = selection.iter().map(String::as_str).collect();
-            let count = i64::try_from(ids.len()).unwrap();
-            let failures = ids
-                .iter()
-                .map(|id| {
-                    object(&[
-                        ("observer", Value::Str((*id).to_owned())),
-                        ("state", Value::Str("mismatch".into())),
-                        ("message", Value::Str("pattern evidence unavailable".into())),
-                        ("findings", Value::Int(1)),
-                        ("indeterminate", Value::Int(1)),
-                    ])
-                })
-                .collect();
-            let mut incomplete = verify_report(&ids, count, 0, "not_verified", true, failures);
-            copy_verify_report_identity(&report_doc, &mut incomplete);
-            *edit_field(&mut incomplete, "migration_verdicts") = Value::Array(
-                ids.iter()
-                    .map(|id| {
-                        object(&[
-                            ("observer", Value::Str((*id).to_owned())),
-                            ("verdict", Value::Str("unverified".into())),
-                            (
-                                "reasons",
-                                Value::Array(vec![Value::Str(
-                                    "open_world_evidence_missing".into(),
-                                )]),
-                            ),
-                            ("sites", Value::Array(vec![])),
-                        ])
-                    })
-                    .collect(),
-            );
-            write_json(&stage.join("verify-report.json"), &incomplete);
-
-            let mut strict = verify_report(&ids, count, count, "verified", false, vec![]);
-            copy_verify_report_identity(&report_doc, &mut strict);
-            *edit_field(&mut strict, "round") = Value::Int(2);
-            *edit_field(&mut strict, "strict_patterns") = Value::Bool(true);
-            write_json(&stage.join("verify-strict-report.json"), &strict);
-            phases.push(("verify-strict", Phase::Verify, 2));
-        }
-        for (name, phase, round) in phases {
+        for (name, phase, round) in [("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)] {
             let verify_observers = &ids[..edited_count];
             let jobs = plan
                 .observers
@@ -929,7 +888,6 @@ case "$cmd" in
     plan=""
     store=""
     round=""
-    strict=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --plan) plan="$2"; shift 2 ;;
@@ -937,34 +895,12 @@ case "$cmd" in
         --report) report="$2"; shift 2 ;;
         --harness-selection) selected="$2"; shift 2 ;;
         --round) round="$2"; shift 2 ;;
-        --strict-patterns) strict=1; shift ;;
         *) shift ;;
       esac
     done
     cp "$selected" "$STAGE/verify-selection"
     if [ -f "$STAGE/record-verify-plan" ]; then
       printf '%s\n' "$plan" > "$STAGE/verify-plan"
-    fi
-    if [ -f "$STAGE/verify-strict-report.json" ]; then
-      case "$round:$strict" in
-        1:)
-          cp "$selected" "$STAGE/verify-first-selection"
-          cp "$STAGE/verify-report.json" "$report"
-          emit_run_records
-          exit 1
-          ;;
-        2:1)
-          cmp "$selected" "$STAGE/verify-first-selection"
-          cp "$STAGE/verify-strict-report.json" "$report"
-          cmd=verify-strict
-          emit_run_records
-          exit 0
-          ;;
-        *)
-          echo "expected an independent strict round after the incomplete closed-world report" >&2
-          exit 2
-          ;;
-      esac
     fi
     if [ -f "$STAGE/verify-report.json" ]; then
       cp "$STAGE/verify-report.json" "$report"
@@ -1838,33 +1774,6 @@ fn run_fixture(fx: &MigrateFixture, env: &Env) -> Result<bool, Failure> {
     let result = migrate::run(&fx.repo, &fixture_args(fx, "1"), env, &mut out);
     eprintln!("{}", String::from_utf8_lossy(&out));
     result
-}
-
-#[test]
-fn an_incomplete_closed_world_judge_retries_the_same_image_strictly() {
-    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
-    fs::write(fx.stage.join("record-slip-args"), "").unwrap();
-    let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
-    opts.closed_world = true;
-    let mut out = Vec::new();
-    assert_eq!(
-        migrate::run_recorded(&fx.repo, &name, &opts, &fx.env(), &migrate::Record::Curve, &mut out)
-            .map(|run| run.passed),
-        Ok(true),
-        "{}",
-        String::from_utf8_lossy(&out),
-    );
-    let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
-    let verify: Vec<_> = calls.lines().filter(|line| line.starts_with("verify ")).collect();
-    let [initial, strict] = verify.as_slice() else { panic!("{calls}") };
-    assert_eq!(
-        initial.strip_suffix(" --round 1"),
-        strict.strip_suffix(" --round 2 --strict-patterns"),
-        "{calls}",
-    );
-    assert!(initial.ends_with(" --round 1"), "{calls}");
-    let result = fixture_result(&fx);
-    assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
 }
 
 fn fixture_args(fx: &MigrateFixture, jobs: &str) -> Vec<String> {
@@ -5018,7 +4927,6 @@ fn wp420_pattern_outcome_needs_coverage_and_residue() {
     let edited = [&a];
     let mut report = verify_report(&["a"], 1, 1, "not_verified", false, vec![]);
     *edit_field(&mut report, "closed_world_effective") = Value::Bool(true);
-    *edit_field(&mut report, "strict_patterns") = Value::Bool(false);
     *edit_field(&mut report, "patterns") = object(&[(
         "residue_observers",
         Value::Array(vec![object(&[
@@ -5043,11 +4951,9 @@ fn wp420_pattern_outcome_needs_coverage_and_residue() {
         waived.get("a"),
         Some(&VerifyVerdict::AcceptedByOutcome { cause: "pattern_unwitnessed".into() })
     );
-    for flag in ["closed_world_effective", "strict_patterns"] {
-        let mut invalid = report.clone();
-        *edit_field(&mut invalid, flag) = Value::Bool(flag == "strict_patterns");
-        assert!(parse_fixture_verdicts(&invalid, &edited).is_none(), "{flag}");
-    }
+    let mut invalid = report.clone();
+    *edit_field(&mut invalid, "closed_world_effective") = Value::Bool(false);
+    assert!(parse_fixture_verdicts(&invalid, &edited).is_none());
 
     // WP-492, harness §6.6. A pattern-only waiver has no finding keys
     // with which to account for even one cleared nomination pair.
@@ -5701,8 +5607,6 @@ fn wp420_llvm_test_target_reports_the_excluded_closure_member() {
     let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
     let selection = get_field(&doc, "selection").unwrap();
     assert_eq!(get_field(selection, "closed_world"), Some(&Value::Bool(false)));
-    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
-    assert!(!args.contains("--closed-world"), "{args}");
 }
 
 fn tests_doc(fx: &MigrateFixture) -> Value {
@@ -7105,7 +7009,7 @@ fn wp496_unpublished_attempted_mover_is_a_stayer_for_witnesses() {
 
 #[test]
 fn wp499_class_lines_mark_only_complete_records() {
-    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    let fx = MigrateFixture::with_options(FixtureEdits::WholeSelection, "corpora", false, None);
     let row = |path: &str, class: &str| {
         object(&[("path", Value::Str(path.into())), ("class", Value::Str(class.into()))])
     };
@@ -7150,7 +7054,7 @@ fn wp499_class_lines_mark_only_complete_records() {
 
 #[test]
 fn wp499_closed_world_slice_surveys_assembly_and_reports_its_class() {
-    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    let fx = MigrateFixture::with_options(FixtureEdits::WholeSelection, "corpora", false, None);
     // Append a `.S` assembly entry to the corpus's compile_commands.json.
     let asm_path = fx.layout.src.join("fast_asm.S");
     fs::write(&asm_path, ".text\n.globl f\nf:\n  ret\n").unwrap();
@@ -8174,18 +8078,18 @@ fn wp480_iteration_forces_met_false_on_passing_target_judge_and_slice() {
     }
 }
 
-/// WP-480 F1 & F4: a closed-world plan with nothing excluded and full selection
+/// WP-480 F1 & F4: a plan with nothing excluded and full selection
 /// (the hub slice shape) must not panic under `--iteration` or in
 /// `read_tool_judge_report`, and the rebuilt report matches the tool's own
-/// `strict_patterns = true`, `requested = false`, `limit = 64`, `locate = 16`.
+/// `limit = 64`, `locate = 16`.
 #[test]
-fn wp480_closed_world_iteration_and_report_variants() {
+fn wp480_whole_selection_iteration_and_report_variants() {
     use xtask::corpus::iteration::{TOOL_JUDGE_PRE_ROUND, read_tool_judge_report};
 
-    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    let fx = MigrateFixture::with_options(FixtureEdits::WholeSelection, "corpora", false, None);
     install_tool_judge_verify_artifacts(&fx, TOOL_JUDGE_PRE_ROUND + 1, false, false);
 
-    // 1. Direct `read_tool_judge_report` on the closed-world, nothing-excluded,
+    // 1. Direct `read_tool_judge_report` on the nothing-excluded,
     //    full-selection plan: must succeed with the tool's own premise & limits.
     let summary = read_json(&fx.stage.join("summary.json"));
     let plan_id = Digest::from_hex(get_field(&summary, "plan").unwrap().as_str().unwrap()).unwrap();
@@ -8195,7 +8099,7 @@ fn wp480_closed_world_iteration_and_report_variants() {
     let store = Store::open(&store_dir, Access::Shared).unwrap();
     let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
     drop(store);
-    assert!(plan.closed_world && plan.excluded.is_empty());
+    assert!(plan.excluded.is_empty());
     let sel: Vec<&Observer> = plan.observers.iter().collect();
     let report = read_tool_judge_report(
         &store_dir,
@@ -8206,19 +8110,19 @@ fn wp480_closed_world_iteration_and_report_variants() {
         TOOL_JUDGE_PRE_ROUND + 1,
         &sel,
     )
-    .expect("closed-world full-selection tool-judge report must not fail or panic");
+    .expect("full-selection tool-judge report must not fail or panic");
     assert_eq!(get_u64(&report, "limit"), Some(64), "limit must match DEFAULT_FINDINGS = 64");
     assert_eq!(get_u64(&report, "locate"), Some(16), "locate must match DEFAULT_LOCATE = 16");
     assert!(
         get_field(&report, "outcome_verdict").is_some(),
-        "closed-world plan must keep declared=true outcome_verdict: {report:?}"
+        "the report must keep declared=true outcome_verdict: {report:?}"
     );
 
     // 2. End-to-end `migrate::run_recorded` with `closed_world = true` and
     //    `iteration = true` (both publication-gate and judge-pass variants).
     for via_judge_pass in [false, true] {
         let fx_v =
-            MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+            MigrateFixture::with_options(FixtureEdits::WholeSelection, "corpora", false, None);
         install_tool_judge_verify_artifacts(&fx_v, TOOL_JUDGE_PRE_ROUND + 1, via_judge_pass, false);
         let (name, mut opts) = parse_args(&fixture_args(&fx_v, "1")).unwrap();
         opts.closed_world = true;
@@ -8239,7 +8143,7 @@ fn wp480_closed_world_iteration_and_report_variants() {
 
     // 3. Empty `judge_passes` with no `publication`: `--iteration` refuses cleanly.
     let fx_empty =
-        MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+        MigrateFixture::with_options(FixtureEdits::WholeSelection, "corpora", false, None);
     let mut sum_empty = read_json(&fx_empty.stage.join("summary.json"));
     if let Value::Array(rounds) = edit_field(&mut sum_empty, "rounds")
         && let Some(Value::Object(fields)) = rounds.last_mut()

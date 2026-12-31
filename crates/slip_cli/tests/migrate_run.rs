@@ -659,7 +659,7 @@ fn strs(v: &Value, key: &str) -> Vec<String> {
 
 /// The search and the comparison of the runs that a user makes
 /// (`spec/landed/migrate/WP-942.md`).
-const ONE_PASS: [&str; 4] = ["--judged-control", "--closed-world", "--outcome-digest", "only"];
+const ONE_PASS: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
 
 /// `options`, and [`ONE_PASS`] if they name no search.
 fn one_pass(options: &[&str]) -> Vec<OsString> {

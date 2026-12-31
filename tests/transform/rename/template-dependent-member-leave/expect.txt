@@ -22,5 +22,6 @@ spellings: passed 0, failed 0
 residue: dependent 1, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
-residue dependent: a.cpp:2:45
+renamed 1 places; 0 written unjudged; 1 left
+place a.cpp:2:45: dependent, left
 not_parsed at residue dependent: a.cpp:2:45 (1 command(s); --dependent offer)

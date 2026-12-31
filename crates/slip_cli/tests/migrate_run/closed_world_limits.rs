@@ -1,8 +1,8 @@
-//! Right images that no run publishes without `--closed-world`, as only
+//! Right images that no run publishes by the records alone (`--records-only`), as only
 //! undecided rows that are equal in both images speak against them (the
 //! `*_limit_*` tests of `wp569_limits.rs`, `wp584_control.rs`,
-//! `wp584_operators.rs` and `wp584_readers.rs`). Here the same programs run in the closed world
-//! (`spec/landed/migrate/WP-794.md`), each beside a program whose image is wrong.
+//! `wp584_operators.rs` and `wp584_readers.rs`). Here the same programs run with the comparison
+//! of the compiled code (`spec/landed/migrate/WP-794.md`), each beside a program whose image is wrong.
 
 use super::emitted_images::{Compiler, Ran, clang, gccs};
 use super::equal_undecided::{
@@ -29,8 +29,8 @@ fn compilers() -> Vec<Compiler> {
     all
 }
 
-fn closed(case: &Case, compiler: &Compiler, mode: &str) -> Ran {
-    case.run(compiler, STANDARD, &[mode, "--closed-world"])
+fn compared(case: &Case, compiler: &Compiler, mode: &str) -> Ran {
+    case.run(compiler, STANDARD, &[mode])
 }
 
 /// The comparison accepts `reader`, `count` names move, and the program
@@ -66,12 +66,12 @@ enum ByGcc {
 /// A database that names GCC refuses the image, and nothing moves. One that
 /// names Clang publishes it, 7 before and after. The database's compiler
 /// decides; a product built by another compiler than the database names is
-/// outside the closed world (`wp584_limit_two_compilers_that_disagree_*`).
+/// which is none of its builds (`wp584_limit_two_compilers_that_disagree_*`).
 fn wrong_with_gcc(case: &Case, reader: &str, by_gcc: &ByGcc) {
     let gccs = gccs("a wrong image in the closed world");
     for mode in MODES {
         for gcc in &gccs {
-            let ran = closed(case, gcc, mode);
+            let ran = compared(case, gcc, mode);
             let why = match by_gcc {
                 ByGcc::Returns(_) => OTHER,
                 ByGcc::Asserts => "error: static assertion failed",
@@ -82,7 +82,7 @@ fn wrong_with_gcc(case: &Case, reader: &str, by_gcc: &ByGcc) {
             assert_eq!(get_str(&ran.summary, "stop_reason"), Some(stop), "{}", ran.at);
             assert_eq!(value(gcc, STANDARD, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
         }
-        let ran = closed(case, &clang(), mode);
+        let ran = compared(case, &clang(), mode);
         let image = published(&ran, &clang(), reader, 2);
         for gcc in &gccs {
             if let ByGcc::Returns(code) = by_gcc {
@@ -102,7 +102,7 @@ fn wrong_with_gcc(case: &Case, reader: &str, by_gcc: &ByGcc) {
 /// and of `wp584_a_changed_answer_that_verify_cannot_decide_is_not_published`,
 /// which is wrong with every compiler.
 #[test]
-fn wp794_an_array_of_variable_bound_in_the_closed_world() {
+fn wp794_an_array_of_variable_bound_is_decided_by_the_comparison() {
     let _back_out = back_out::back_out();
     let case = |tag: &str, hidden: &str| {
         let (header, main) = bound_by_operator(hidden);
@@ -111,7 +111,7 @@ fn wp794_an_array_of_variable_bound_in_the_closed_world() {
     let [right, wrong] = [case("bound", ""), case("bound-hidden", "namespace msys { }")];
     for compiler in compilers() {
         for mode in MODES {
-            let options = [&[mode, "--closed-world"], &SYS[..]].concat();
+            let options = [&[mode], &SYS[..]].concat();
             let ran = right.run(&compiler, STANDARD, &options);
             published(&ran, &compiler, "/m.cpp", 2);
 
@@ -134,13 +134,13 @@ fn wp794_an_array_of_variable_bound_in_the_closed_world() {
 /// programs the same line asks for a constant that changes with GCC: the
 /// assertion fails after the move, and the enumeration gets another size.
 #[test]
-fn wp794_a_lambda_at_namespace_scope_in_the_closed_world() {
+fn wp794_a_lambda_at_namespace_scope_is_decided_by_the_comparison() {
     let _back_out = back_out::back_out();
     for (tag, line) in [("assert", LAMBDA_ASSERT), ("enum", LAMBDA_ENUM)] {
         let case = Case::new(tag, &[("b.cpp", &format!("{line}{USES}")), ("m.cpp", MOVES)]);
         for compiler in compilers() {
             for mode in MODES {
-                published(&closed(&case, &compiler, mode), &compiler, "/b.cpp", 1);
+                published(&compared(&case, &compiler, mode), &compiler, "/b.cpp", 1);
             }
         }
     }
@@ -159,7 +159,7 @@ fn wp794_a_lambda_at_namespace_scope_in_the_closed_world() {
 /// qualifier no record has.
 /// In the wrong program the same file has an array whose bound changes with GCC.
 #[test]
-fn wp794_a_read_pseudo_destructor_in_the_closed_world() {
+fn wp794_a_read_pseudo_destructor_is_decided_by_the_comparison() {
     let _back_out = back_out::back_out();
     let library =
         format!("#pragma once\nnamespace legacy {{ struct B {{ int d = 9; }}; }}\n{DESTROYS_INT}");
@@ -167,7 +167,7 @@ fn wp794_a_read_pseudo_destructor_in_the_closed_world() {
     let case = Case::new("destroys", &[("dep/dep.h", &library), ("m.cpp", &main)]);
     for compiler in compilers() {
         for mode in MODES {
-            published(&closed(&case, &compiler, mode), &compiler, "/m.cpp", 1);
+            published(&compared(&case, &compiler, mode), &compiler, "/m.cpp", 1);
         }
     }
     let main = APART
@@ -217,15 +217,15 @@ fn newer_gcc() -> Option<Compiler> {
 /// The right program is published. With GCC the image of [`prints_and_asks`]
 /// is wrong, and the comparison is what refuses it.
 #[test]
-fn wp794_a_substitution_in_the_standard_library_in_the_closed_world() {
+fn wp794_a_substitution_in_the_standard_library_is_decided_by_the_comparison() {
     let _back_out = back_out::back_out();
     let [right, wrong] = [prints(), prints_and_asks()];
     for mode in MODES {
         for compiler in [clang()].into_iter().chain(newer_gcc()) {
-            published(&closed(&right, &compiler, mode), &compiler, "/u00.cpp", 3);
+            published(&compared(&right, &compiler, mode), &compiler, "/u00.cpp", 3);
         }
         let Some(gcc) = newer_gcc() else { continue };
-        let ran = closed(&wrong, &gcc, mode);
+        let ran = compared(&wrong, &gcc, mode);
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(movers(&ran.summary), Some(0), "{}", ran.at);
         assert_eq!(value(&gcc, STANDARD, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
@@ -254,7 +254,7 @@ fn wp794_a_substitution_in_the_standard_library_in_the_closed_world() {
 fn known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_published() {
     let case = prints_and_asks();
     for mode in MODES {
-        let ran = closed(&case, &clang(), mode);
+        let ran = compared(&case, &clang(), mode);
         let image = published(&ran, &clang(), "/u00.cpp", 3);
         for gcc in gccs("a library trait in the closed world") {
             assert_eq!(value(&gcc, STANDARD, &ran.root.join("src"), "-O0"), 7, "{}", ran.at);
@@ -269,7 +269,7 @@ fn known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_publishe
 /// database publishes it, and there is no wrong program beside it: none was
 /// found that Clang itself changes.
 #[test]
-fn wp794_an_explicit_instantiation_in_the_closed_world() {
+fn wp794_an_explicit_instantiation_is_decided_by_the_comparison() {
     let _back_out = back_out::back_out();
     let main = "namespace legacy { int unrelated(); int elsewhere(); }
 int main() { return legacy::unrelated() + legacy::elsewhere() + 7; }
@@ -282,11 +282,11 @@ int main() { return legacy::unrelated() + legacy::elsewhere() + 7; }
     let refused = "definition provided for explicit instantiation";
     for mode in MODES {
         for (case, reader, count) in [(&kept, "/a.cpp", 2), (&free, "/b.cpp", 1)] {
-            let ran = case.run(&clang(), "c++20", &[mode, "--closed-world"]);
+            let ran = case.run(&clang(), "c++20", &[mode]);
             moved(&ran, &clang(), "c++20", [7, 7]);
             decided_in(&ran, reader);
             assert_eq!(movers(&ran.summary), Some(count), "{}", ran.at);
-            published(&closed(case, &clang(), mode), &clang(), reader, count);
+            published(&compared(case, &clang(), mode), &clang(), reader, count);
             for gcc in gccs("an explicit instantiation with a lambda") {
                 let mut build = (gcc.build)();
                 build.arg(format!("-std={STANDARD}")).arg("-fsyntax-only");
@@ -302,13 +302,13 @@ int main() { return legacy::unrelated() + legacy::elsewhere() + 7; }
 /// stays refused: no edit reaches the two files, so there is no comparison that
 /// could decide them.
 #[test]
-fn wp794_a_reader_that_no_edit_reaches_in_the_closed_world() {
+fn wp794_a_reader_that_no_edit_reaches_is_decided_by_the_comparison() {
     let mut files = vec![("dep/dep.h", DEP), ("m.cpp", "int main() { return 7; }\n")];
     let header = header_with(LAMBDA);
     files.extend(header.iter().map(|(path, text)| (*path, text.as_str())));
     let case = Case::new("no-edit", &files);
     for compiler in compilers() {
-        let ran = case.run(&compiler, "c++20", &[LADDERS, "--closed-world"]);
+        let ran = case.run(&compiler, "c++20", &[LADDERS]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(get_str(&ran.summary, "stop_reason"), Some("reader_not_accepted"), "{}", ran.at);
         assert_eq!(movers(&ran.summary), Some(0), "{}", ran.at);

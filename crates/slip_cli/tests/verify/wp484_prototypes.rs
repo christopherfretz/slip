@@ -33,7 +33,6 @@ fn wp484_nested_prototypes_move_and_reject_each_wrong_target() {
         "--declared",
         "d.decl",
         "--placement-assumptions",
-        "--closed-world",
         "-j",
         "1",
     ]);
@@ -94,7 +93,7 @@ fn wp484_nested_prototypes_move_and_reject_each_wrong_target() {
 }
 
 /// Every spelling moves. `left` are the movers which the report counts as stayers.
-fn check_closed_world_shapes(name: &str, source: &str, left: &[&str]) {
+fn check_shapes(name: &str, source: &str, left: &[&str]) {
     let f = Fixture::new(name);
     f.write("s/main.cpp", source);
     f.db(&["main.cpp"]);
@@ -121,7 +120,6 @@ fn check_closed_world_shapes(name: &str, source: &str, left: &[&str]) {
         "--declared",
         "d.decl",
         "--placement-assumptions",
-        "--closed-world",
         "-j",
         "1",
     ]);
@@ -202,7 +200,7 @@ template<class R> struct traits<R (*)(legacy::Tag)> {};
 ";
     // The one pass moves `tinner` and still reports that it stays.
     let left = ["tinner(void (*)(legacy::Tag, decltype(choose(T{}))))"];
-    check_closed_world_shapes("wp484-extra-shapes", combined, &left);
+    check_shapes("wp484-extra-shapes", combined, &left);
 
     let explicit_inst = "\
 namespace other { struct Tag {}; }
@@ -214,7 +212,7 @@ template<class T> struct Box { void put(void (*)(legacy::Tag)) {} };
 template void legacy::hi<void (*)(legacy::Tag)>(void (*)(void (*)(legacy::Tag)));
 template struct legacy::Box<void (*)(legacy::Tag)>;
 ";
-    check_closed_world_shapes("wp484-explicit-inst-outside", explicit_inst, &[]);
+    check_shapes("wp484-explicit-inst-outside", explicit_inst, &[]);
 }
 
 #[test]
@@ -256,7 +254,6 @@ struct MovesHolder { void m(void (*)(StayTag)) {} };
         "--declared",
         "d.decl",
         "--placement-assumptions",
-        "--closed-world",
         "-j",
         "1",
     ]);

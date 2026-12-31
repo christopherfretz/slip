@@ -541,7 +541,7 @@ fn in_an_argument(tag: &str, flags: &[&str], head: &str, body: &str) -> Run {
     let main = "#include \"opt.h\"\nint a();\n\
                 int main() { return a() + (legacy::Options().call(3) ? 0 : 1); }\n";
     let tag = format!("wp858-argument-{tag}-{}", flags[0].trim_start_matches("-std="));
-    let options = ["--judged-control", "--closed-world"];
+    let options = ["--judged-control"];
     let extra = [("opt.h", &*header), ("a.cpp", a)];
     let run = migrate_limited("40", flags, &tag, main, &extra, "stay legacy::Options\n", &options);
     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);

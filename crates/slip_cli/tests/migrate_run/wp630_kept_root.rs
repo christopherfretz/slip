@@ -12,7 +12,6 @@ use super::wp636_stays::lost;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const CLOSED: &[&str] = &["--judged-control", "--closed-world"];
 
 /// A run over all `.cpp` of `files`: patch, verify's report, summary, and the values of
 /// `a.cpp` before the edit and of its image, one for each compiler, Clang last.
@@ -117,11 +116,11 @@ template <class T> int show(const T &v) {
 /// after the move there is none. The image is right, 40 before and after, and `verify`
 /// said `verified` until Kiln WP-5745, as the attempt had an account of all that it looked
 /// up. It has none since then, so the three rows that differ reject the image: an attempt
-/// of the dependency's operator, of the trait, and of `std::enable_if_t`. No mode publishes
-/// anything, with or without `--judge-rounds`, but for the engine in a closed world: there
-/// the compiler emits the same for the reader, which decides about the rows (WP-799).
+/// of the dependency's operator, of the trait, and of `std::enable_if_t`. By the records no
+/// mode publishes anything, with or without `--judge-rounds`. The engine asks the compiler,
+/// which emits the same for the reader, and that decides about the rows (WP-799).
 #[test]
-fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() {
+fn wp802_a_trait_whose_failed_attempt_vanishes_is_published() {
     let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let (dependency, kit) = (format!("{STREAM}}}\n"), KIT.replace("CALL", "v"));
@@ -143,14 +142,15 @@ fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() 
             ("ladders-20", LADDERS_20),
         ] {
             let tag = format!("vanished-attempt-{mode}-{standard}");
-            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
+            let options = [options, &["--records-only"]].concat();
+            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, &options, &files);
             let why = ["finding: DerivedChanged"; 3];
             assert_eq!(lost(&tag, &summary, &patch), why, "{tag}");
             assert_eq!(values[0], vec![40; gcc.len() + 1], "{tag}");
         }
-        // In a closed world the compiled code decides about the three rows (WP-799).
-        for options in [CLOSED, &[ENGINE, &["--closed-world"]].concat()] {
-            let tag = format!("vanished-attempt-closed-{}-{standard}", options.len());
+        // The compiled code decides about the three rows (WP-799).
+        for options in [&["--judged-control"][..], ENGINE] {
+            let tag = format!("vanished-attempt-compared-{}-{standard}", options.len());
             let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
@@ -220,11 +220,12 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 }
 
 /// The printer calls a function with a deduced return type, so the attempt that vanishes
-/// does not account for all that it looked up. The engine publishes nothing for that
-/// open account in `kit.h`: every mover stays. With the ladders the end is
+/// does not account for all that it looked up. By the records the engine publishes nothing
+/// for that open account in `kit.h`: every mover stays. With the ladders the end is
 /// `base_verified` too, because the gate rejects the reader for a definite finding and
 /// freezes it, so the base stands. The directives and `sys::host` beside it are not the
-/// cause: without them it ends the same way.
+/// cause: without them it ends the same way. The compiled code is equal, so with the
+/// comparison both publish the move.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
     let _back_out = back_out::back_out();
@@ -292,8 +293,16 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         ("dep/kit.h", &kit),
     ];
     for standard in STANDARDS {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            let tag = format!("open-account-compared-{mode}-{standard}");
+            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert!(patch.contains("+int main() { return acme::sys::host().n"), "{tag}: {patch}");
+            assert_eq!(values, [row.clone(), row.clone()], "{tag}");
+        }
+        let [engine, ladders] = [ENGINE, LADDERS].map(|o| [o, &["--records-only"]].concat());
         let tag = format!("open-account-engine-{standard}");
-        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, ENGINE, &files);
+        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, &engine, &files);
         let reasons = rejected(&tag, &summary, &patch);
         assert!(reasons.iter().all(|row| *row == ("finding", "")), "{tag}: {reasons:?}");
         let control = wp463_ladders::report(&summary).get("judged_control").unwrap();
@@ -307,7 +316,7 @@ namespace detail { namespace x86 { enum class Vendor { U, I }; Vendor vendor(int
         assert!(open, "{tag}: {readers:?}");
         assert_eq!(values[0], row, "{tag}");
         let tag = format!("open-account-ladders-{standard}");
-        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, LADDERS, &files);
+        let (patch, _, summary, values) = migrated(&gcc, &tag, standard, &ladders, &files);
         let stop = get_str(&summary, "stop_reason");
         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
         assert_eq!(values[0], row, "{tag}");

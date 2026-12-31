@@ -6,7 +6,8 @@ the class stays because a member of it has no definition to move.
 The engine refuses the first image of these. The comparison names the function
 that moved, which then stays, and the rest is published (WP-799).
 The `include_vector_` programs only include a header of C++20 whose templates
-have a `using enum`: a guard against the loss of every file that does so.
+have a `using enum`: a guard against the loss of every file that does so. The records
+alone (the site ladders here) hold such a file; the comparison decides it.
 //== std_swap c++23 7 7/-+7
 //stay llvm::sys::std_swap::Arg
 #include <utility>
@@ -55,7 +56,7 @@ inline bool operator==(const Arg &a, const Arg &b) { return a.k == b.k && a.v ==
 bool right() { Arg a, b; a.v = 1; b.v = 2; return !(std::make_pair(a, 1) == std::make_pair(b, 1)); }
 }
 int main() { return llvm::sys::class_moves::right() ? 7 : 50; }
-//== include_vector_23 c++23 7 held
+//== include_vector_23 c++23 7 held/7
 #include <vector>
 namespace llvm::msys { namespace include_vector_23 { struct E { int v; }; } }
 namespace llvm::sys { namespace include_vector_23 { inline int seven(const std::vector<msys::include_vector_23::E>& e) { return e[0].v; } } }
