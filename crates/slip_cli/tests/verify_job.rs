@@ -4570,11 +4570,9 @@ fn s2_1_still_there_and_as_recorded_on_folding_volume() {
 // directory of its number listed `h.h`. Every round is checked, whichever
 // number it gets: another test may take the number first.
 #[test]
-fn s2_1_removed_directory_does_not_spell_a_new_one_on_folding_volume() {
+fn s2_1_new_directory_of_an_old_inode_on_folding() {
     // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
-    let Some(root) =
-        common::folding_volume("s2_1_removed_directory_does_not_spell_a_new_one_on_folding_volume")
-    else {
+    let Some(root) = common::folding_volume("s2_1_new_directory_of_an_old_inode_on_folding") else {
         return;
     };
     let scratch = case_scratch::Scratch::new(&root, "wp1059-inode").unwrap();
