@@ -13,14 +13,14 @@ use super::*;
 
 const OPTIONS: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
 
-const SLOT: &str = r#"#pragma once
+const SLOT: &str = r"#pragma once
 #define BIND_LABEL(TEXT)                                 \
 namespace {                                              \
 static const char* label_cell(int) { return TEXT; }      \
 enum { label_width = sizeof(TEXT) };                     \
 }
 #define LABEL() label_cell(0)
-"#;
+";
 const ENUM: &str = "enum { label_width = sizeof(TEXT) };                     \\\n";
 const DIAL: &str = r#"#include "dep/slot.h"
 namespace legacy { namespace panel {
