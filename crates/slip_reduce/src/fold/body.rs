@@ -109,21 +109,13 @@ impl Bodies {
                         body.owned_entities.extend(keys);
                     }
                 } else if body.reason.is_none() {
-                    body.reason = Some(
-                        if self.read_only.contains(&row.invocation) {
-                            "read_only_invocation"
-                        } else {
-                            "generated_invocation"
-                        }
-                        .to_string(),
-                    );
+                    body.reason = Some("read_only_invocation".to_string());
                     body.disagreement = Some(row.clone());
                 }
             }
             let why = match options.ownership.class(&site.path) {
                 _ if body.reason.as_deref() == Some("command_line") => None,
                 FileClass::ReadOnly => Some("read_only_definition"),
-                FileClass::Rebuilt => Some("generated_definition"),
                 FileClass::Owned if body.reason.is_some() => None,
                 FileClass::Owned if !opening => Some("unused"),
                 FileClass::Owned if begin => Some("separate_end"),
@@ -173,7 +165,7 @@ impl Bodies {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fold::{Derived, FoldOptions, Wraps, macro_openings};
+    use crate::fold::{FoldOptions, Wraps, macro_openings};
     use slip_model::{
         migrate::{MigrateRule, ReadInstance},
         transform::Ownership,
@@ -205,12 +197,9 @@ mod tests {
         let mut facts = macro_openings::Facts::default();
         let mut bodies = Bodies::default();
         let rule = MigrateRule { from: vec![b"legacy".to_vec()], to };
-        let ownership = Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: vec![b"/dep".to_vec()],
-            rebuilt: vec![b"/gen".to_vec()],
-        };
-        let options = FoldOptions::new(rule, ownership, Wraps::Wired, Derived::Unwired);
+        let ownership =
+            Ownership { owned: vec![b"/src".to_vec()], readonly: vec![b"/dep".to_vec()] };
+        let options = FoldOptions::new(rule, ownership, Wraps::Wired);
         let mut groups = vec![];
         for (i, instance) in readings.iter().enumerate() {
             facts.reading(file, i as u32, i);
@@ -298,11 +287,8 @@ mod tests {
         let b = use_at(22, b"/dep/b", Delivery::Opening(BTreeSet::from([Digest([2; 32])])));
         let c = use_at(88, b"/src/c", Delivery::Opening(BTreeSet::from([Digest([3; 32])])));
         let reads = [ReadInstance::default()];
-        for (file, why) in [
-            ("/src/h", "read_only_invocation"),
-            ("/dep/h", "read_only_definition"),
-            ("/gen/h", "generated_definition"),
-        ] {
+        for (file, why) in [("/src/h", "read_only_invocation"), ("/dep/h", "read_only_definition")]
+        {
             let bodies = join(file.as_bytes(), &[vec![a.clone(), b.clone(), c.clone()]], &reads);
             assert_eq!(bodies.sites.len(), 2);
             let body = bodies.sites.values().next().unwrap();
@@ -315,11 +301,10 @@ mod tests {
     }
 
     #[test]
-    fn wp468_separate_end_generated_invocation_and_multi_component_destination() {
+    fn wp468_separate_end_and_multi_component_destination() {
         let opening = Delivery::Opening(BTreeSet::from([Digest([1; 32])]));
         let owned = use_at(22, b"/src/a", opening.clone());
         let separate = use_at(22, b"/src/b", Delivery::Begin);
-        let generated = use_at(22, b"/gen/b", opening);
         let file = b"/src/defs.h";
         let reads = [ReadInstance::default(), ReadInstance::default()];
         let multi = join_to(
@@ -329,11 +314,7 @@ mod tests {
             vec![b"acme".to_vec(), b"v2".to_vec()],
         );
         let pair = |other| join(file, &[vec![owned.clone()], vec![other]], &reads);
-        for (result, why) in [
-            (pair(separate), "separate_end"),
-            (pair(generated), "generated_invocation"),
-            (multi, "multi_component_rule"),
-        ] {
+        for (result, why) in [(pair(separate), "separate_end"), (multi, "multi_component_rule")] {
             let body = result.sites.values().next().unwrap();
             assert_eq!(body.reason.as_deref(), Some(why));
             assert!(result.openings.is_empty());

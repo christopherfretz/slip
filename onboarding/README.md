@@ -43,6 +43,38 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.15, 2026-12-30 (night).** Update as above (**the front end's revision changed**: do not skip the
+`git submodule update` line), rebuild, and use a new output directory with a new `--store`. Run
+[up-front.md](up-front.md); the command of the pass is the same. For a run over a whole code base two numbers
+change: `--memory` and `--judge-rounds 3` (below).
+
+- **The run's own process holds less.** Four of its tables held the same content once for each unit or each
+  judgment, and now hold it once: what the search keeps of a judgment, the waived findings and the answers
+  of the placement check, and what the judge is offered for each place. Measured on parts of a large
+  open-source code base: 1.77 -> 0.22 GiB after the qualified survey (96 units), 2.06 -> 1.23 GiB at the
+  start of the second map (48 units). No result changes. **Do differently:** nothing. The size of the top
+  process in `counts.py --run-times` is the figure to send.
+- **The plan steps are faster.** A checked plan reads the placement findings from a table the front end
+  makes once for a unit. Measured on 16 large units: CPU seconds of a plan step for a unit 50 -> 28 on
+  average, 282 -> 54 for the worst. No result changes.
+- **A long name in a note of the verify step no longer fails its reader.** Before, a reader whose note named
+  an entity with a name over 4,096 bytes ended with `invalid shard: sections.names.notes[..].name: longer
+  than 4096 bytes` in both attempts and had no verdict. The name is now cut where it is stored.
+- **`--memory` on a large machine, and `--judge-rounds 3`.** The budget of `--memory` is for the workers
+  together and does not count the run's own process; a number that is too small makes a verify step fall
+  to one worker for long stretches. **Do differently:** read the two new paragraphs under
+  ["A whole code base: measure first"](up-front.md#a-whole-code-base-measure-first) and set both numbers
+  for your machine before a long run.
+- **Removed, because nothing in this procedure used them:** the option `--rebuilt` (a path is owned or it is
+  read-only; files that the build generates and the component owns are given as `--owned`), the command
+  `slip migrate survey` (the survey step inside `migrate run` is as before), and the setting
+  `SLIP_TRIAL_REACH_HOLDS`, which the tool no longer reads. The commands of `first-look.md` no longer set
+  it.
+- **Known, and not yet in this revision.** A first verify step still estimates each worker from the size of
+  its file, so give `--memory` generously. A run can still plan three times before its first judgment.
+  Some list items of the class `gap` that come from a using-directive, a namespace alias or an unqualified
+  call in a template are being cured in the tool: report their counts, do not resolve them one by one.
+
 **v0.14, 2026-12-30 (evening).** Update as above (the front end's revision did not change), rebuild, and use a
 new output directory. Run [up-front.md](up-front.md); the command of the pass is the same.
 

@@ -243,7 +243,6 @@ int main() {{ return legacy::call({argument}) - legacy::unrelated(); }}
             &[("dep/none.h", ""), ("m.cpp", &source)],
             &["m.cpp"],
             true,
-            None,
             &["--site-ladders", "--judge-rounds", "10", "--policy", policy],
             &|src, vfs| {
                 let (main, program) = (src.join("m.cpp"), root.join("program"));

@@ -1,2 +1,0 @@
-# Equal, the unity main file relied on.
-relied main.cpp

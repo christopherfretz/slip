@@ -113,11 +113,8 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let o = Ownership {
-                owned: vec![b"/t".to_vec()],
-                readonly: vec![b"/t/dep/dep.h".to_vec()],
-                rebuilt: Vec::new(),
-            };
+            let o =
+                Ownership { owned: vec![b"/t".to_vec()], readonly: vec![b"/t/dep/dep.h".to_vec()] };
             let subject = |f| {
                 let s = path(f);
                 if s.is_empty() { s } else { [b"/t/".as_slice(), &s].concat() }

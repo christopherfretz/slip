@@ -147,7 +147,7 @@ fn draw(rng: &mut Rng) -> World {
 
 fn base() -> Run {
     let mut run = Run::new(vec![rule(KeyKind::Namespace, "n", "m")], None);
-    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![], rebuilt: vec![] };
+    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![] };
     run.declared = run.declared.clone().with_files(Some(files));
     run
 }
@@ -195,7 +195,6 @@ fn report(w: &World, order: &[usize]) -> Report {
     for &i in order {
         let s = common::with_named(&shard(&b, w, i));
         r.add_at(i as u64, &s.observer, main_of(i).as_bytes(), Some(&s), common::MAP_OK);
-        r.directory_at(i as u64, b"/b");
     }
     r
 }
@@ -322,7 +321,7 @@ fn expected_text(w: &World, f: &Facts) -> Vec<String> {
         let suffix =
             if details.is_empty() { String::new() } else { format!("; {}", details.join("; ")) };
         out.push(format!(
-            "{} made owned or rebuilt header(s) read-only in {}{} observer(s) (first {}{suffix})",
+            "{} made owned header(s) read-only in {}{} observer(s) (first {}{suffix})",
             p(c),
             if open { "at least " } else { "" },
             listers.len(),

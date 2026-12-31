@@ -1,8 +1,9 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
+use super::wp567_member_qualifier::refused_whole;
 use super::wp584_compilers::code_at;
-use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, refused, run, stale};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, run, stale};
 use super::wp636_stays::{lost, refused_an_image};
 use super::*;
 use std::io::Write as _;
@@ -21,8 +22,6 @@ use std::io::Write as _;
 /// judge may try it. The ladders published some with the old name and an alias, and
 /// nothing where `legacy` also has a namespace alias or a using-directive for `In`, or
 /// `In` is inline.
-///
-/// The ordinary mode has no judge. It publishes nothing for any of them.
 #[test]
 fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
     let nested = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n";
@@ -68,19 +67,10 @@ fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
         ] {
             let source = format!("{declared}{class}\nint main() {{ return {result}; }}\n");
             for standard in standards {
-                for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])]
-                {
+                for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                     let tag = format!("known-base-{carrier}-{name}-{mode}-{standard}");
                     let (patch, report, summary) = run(&tag, standard, options, &source, "");
                     let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
-                    if mode == "ordinary" {
-                        // Verify withdraws the file where the directive is.
-                        let end =
-                            if name == "directive" { "verify_rejected" } else { "base_verified" };
-                        assert_eq!((stop.as_str(), patch.as_str()), (end, ""), "{tag}");
-                        assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}");
-                        continue;
-                    }
                     if stop == "refusal_free" {
                         wp343_verified(&tag, &report, &patch);
                         for line in source.lines().filter(|line| line.contains("legacy")) {
@@ -100,10 +90,11 @@ fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
 
 /// What the front end records for such a name is what the template's definition finds
 /// (`spec/ast.md` §18.16.9 of Kiln). A specialization can find something else, so it is
-/// good for a proposal whose image is judged and proves no edit. Without a judge the
-/// name stays refused (`route_unseen`) and nothing is written.
+/// good for a proposal whose image is judged and proves no edit. The one pass publishes the
+/// image where the class of the object has the base in its text. For an object of the
+/// template parameter's type it has no edit, and the run ends `conflicts` at the name.
 #[test]
-fn wp630_the_definition_context_proves_no_edit() {
+fn wp630_the_definition_context_is_good_for_a_judged_proposal() {
     let base = "namespace legacy { struct Base { int m() { return 4; } }; }\n";
     for (carrier, class, result) in [
         (
@@ -129,10 +120,21 @@ fn wp630_the_definition_context_proves_no_edit() {
         let source = format!("{base}{class}\nint main() {{ return {result}; }}\n");
         for standard in ["c++20", "c++23"] {
             let tag = format!("definition-only-{carrier}-{standard}");
-            let (patch, _, summary) = run(&tag, standard, &[], &source, "");
-            assert_eq!(patch, "", "{tag}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
-            assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}: {summary:?}");
+            if carrier == "object" {
+                let files = [("a.cpp", source.as_str())];
+                let tag = format!("wp630-{tag}");
+                let causes = refused_whole(&tag, standard, &files, &[], Some(4));
+                assert_eq!(causes, ["sema_undeclared_var_use a.cpp:3"], "{tag}");
+                continue;
+            }
+            let (patch, report, summary) = run(&tag, standard, &[], &source, "");
+            let stop = get_str(&summary, "stop_reason");
+            assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
+            wp343_verified(&tag, &report, &patch);
+            let moved = source.replace("legacy", "acme");
+            for line in moved.lines().filter(|line| line.contains("acme")) {
+                assert!(patch.contains(&format!("+{line}")), "{tag}: `{line}`:\n{patch}");
+            }
         }
     }
 }
@@ -168,7 +170,6 @@ pub(super) fn migrated_with(
         &[("a.cpp", source), ("dep/dep.h", dependency)],
         &["a.cpp"],
         false,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
@@ -572,25 +573,20 @@ fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
     let _back_out = back_out::back_out();
     let source = REBOUND.replace("ARGUMENT", "int");
     for standard in ["c++20", "c++23"] {
-        for (mode, options, end) in [
-            ("engine", ENGINE, "base_verified"),
-            ("ladders", LADDERS, "base_verified"),
-            ("ordinary", &[], "refusal_free"),
-        ] {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
             let tag = format!("rebound-int-{standard}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&both_gcc(), &tag, standard, options, &source, REBINDS);
             let stop = get_str(&summary, "stop_reason");
-            assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+            assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
             unmoved(&tag, &values, 1, 2);
         }
     }
 }
 
 /// The right twin: `Q<char>`, whose `K` is not specialized. Every compiler returns 1
-/// before and after. The engine and the ordinary mode published it until Kiln WP-5792. In
-/// the engine's image `AL` has no declaration, and the ordinary mode refuses to spell the
-/// name (`dependent_member_qualifier`). The ladders keep `Q` in `legacy` and move nothing.
+/// before and after. The engine published it until Kiln WP-5792. In its image `AL` has no
+/// declaration. The ladders keep `Q` in `legacy` and move nothing.
 /// A closed world changes nothing: the engine's image does not compile, so there is no
 /// code to compare (WP-799).
 #[test]
@@ -610,11 +606,6 @@ fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
             let why = "diagnostic: use of undeclared identifier 'AL'";
             assert_eq!(lost(&tag, &summary, &patch), [why], "{tag}");
         }
-        let (tag, patch, summary) = migrated("ordinary", &[]);
-        let stop = get_str(&summary, "stop_reason");
-        assert_eq!((stop, patch.as_str()), (Some("refusal_free"), ""), "{tag}");
-        let refusal = "spell_rejected:dependent_member_qualifier";
-        assert_eq!(refused(&summary, refusal), Some(1), "{tag}");
         for (mode, options) in PUBLISHING_LADDERS {
             let (tag, patch, summary) = migrated(mode, options);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
@@ -647,7 +638,7 @@ fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
              int main() {{ D d; None n; return g(&d) + 4 * e(&d) + 16 * h(&n); }}\n"
         );
         for standard in ["c++17", "c++20", "c++23"] {
-            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("template-argument-{moves}-{mode}-{standard}");
                 let (patch, report, summary, values) =
                     migrated(&tag, standard, options, &source, "");
@@ -692,7 +683,7 @@ const ALIAS_BEFORE_A_MEMBER: &str = "namespace legacy {\nstruct B { int m() { re
 fn wp802_a_dependent_base_that_hides_an_alias_before_a_member_keeps_its_value() {
     let _back_out = back_out::back_out();
     let gcc = both_gcc();
-    for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
+    for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
         for (class, source) in hidden_alias("typedef OB AL; ") {
             for standard in ["c++17", "c++20", "c++23"] {
                 let tag = format!("hidden-alias-{mode}-{class}-{standard}");
@@ -723,7 +714,6 @@ fn wp802_a_dependent_base_without_the_alias_before_a_member_moves() {
         ("engine", ENGINE),
         ("ladders", LADDERS),
         ("ladders-20", &["--site-ladders", "--judge-rounds", "20"]),
-        ("ordinary", &[]),
     ] {
         for (class, source) in hidden_alias("") {
             for standard in ["c++17", "c++20", "c++23"] {

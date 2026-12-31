@@ -4,6 +4,7 @@
 //! (`fold: unit_unknown`).
 use std::collections::BTreeSet;
 
+use super::wp567_member_qualifier::refused_whole;
 use super::*;
 
 const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -21,8 +22,7 @@ const MOVER: &str = "namespace legacy { int unrelated() { return 0; } }";
 const MOVED: &str = "namespace acme { int unrelated() { return 0; } }";
 const JUDGED: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
 
-/// A body whose qualifier Kiln does not let Slip respell (WP-567), so its
-/// holder stays.
+/// A body whose qualifier Kiln does not let Slip respell (WP-567).
 const HELD: &str = "[](auto *p) { return p->B::k(); }";
 
 struct Ran {
@@ -39,39 +39,6 @@ impl Ran {
 
     fn verdict(&self) -> &str {
         get_str(&self.report, "verdict").unwrap()
-    }
-
-    /// The first round's sites refused for `reason`.
-    fn refused(&self, reason: &str) -> Option<u64> {
-        get_u64(get_field(&rounds_of(&self.summary)[0], "sites_by_reason").unwrap(), reason)
-    }
-
-    /// The run plans as WP-569 has it and publishes nothing, because the program
-    /// defines the friend `name` by an instantiation (WP-631, `spec/migrate.md`
-    /// §8.3). `sites` are the refused sites of round 1, and `planned` the edits of
-    /// round 2 and the units that move and stay in it.
-    fn refused_for_its_friend(
-        &self,
-        tag: &str,
-        name: &str,
-        sites: &[(&str, i128)],
-        planned: [u64; 3],
-    ) {
-        assert_eq!(self.stop(), "verify_rejected", "{tag}: {:?}", self.summary);
-        assert!(self.lines.is_empty(), "{tag}: {:?}", self.lines);
-        let [first, second, ..] = rounds_of(&self.summary) else { panic!("{:?}", self.summary) };
-        let Some(Value::Object(counts)) = get_field(first, "sites_by_reason") else {
-            panic!("{tag}: {first:?}");
-        };
-        let refused: Vec<_> = counts.iter().filter(|(_, n)| *n != Value::Int(0)).cloned().collect();
-        let sites: Vec<_> = sites.iter().map(|&(s, n)| (s.into(), Value::Int(n))).collect();
-        assert_eq!(refused, sites, "{tag}");
-        let count = |key| get_u64(second, key).unwrap();
-        assert_eq!(["edits", "movers", "stayers"].map(count), planned, "{tag}: {second:?}");
-        let rows = second.get("publication").and_then(|p| p.get("unplaced")?.as_array());
-        let [row] = rows.unwrap() else { panic!("{tag}: {second:?}") };
-        assert_eq!(get_str(row, "name"), Some(&*format!("{name}::<injected_friend>")), "{tag}");
-        assert_eq!(get_str(row, "cause"), Some("unaccounted effects/injected-friend"), "{tag}");
     }
 
     /// The string literals verify reports as changed.
@@ -98,20 +65,13 @@ fn ran(tag: &str, body: &str, more: &[(&str, &str)], result: i32, options: &[&st
     let mut files = vec![("a.cpp", source.as_str()), ("dep/dep.h", DEP)];
     files.extend(more);
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| *f != "dep/dep.h").collect();
-    let (patch, report, summary) = wp343_run_image(
-        &format!("wp569-{tag}"),
-        &files,
-        &tus,
-        false,
-        None,
-        options,
-        &|src, vfs| {
+    let (patch, report, summary) =
+        wp343_run_image(&format!("wp569-{tag}"), &files, &tus, false, options, &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
             assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
             let image = vfs.exists().then_some(vfs);
             assert_eq!(clang_runs_fixture(&main, &program, image), result, "{tag}: after");
-        },
-    );
+        });
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
@@ -119,6 +79,22 @@ fn ran(tag: &str, body: &str, more: &[(&str, &str)], result: i32, options: &[&st
         .collect();
     Ran { lines, report, summary }
 }
+
+/// The causes for which the one pass refuses the program of [`ran`] under `policy` and
+/// writes nothing.
+fn refused(tag: &str, body: &str, more: &[(&str, &str)], result: i32, policy: &str) -> Vec<String> {
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let mut files = vec![("a.cpp", source.as_str()), ("dep/dep.h", DEP)];
+    files.extend(more);
+    let policies = test_root(&format!("wp569-policy-{tag}"));
+    let kept = policies.join("policy");
+    fs::write(&kept, policy).unwrap();
+    let options = ["--policy", kept.to_str().unwrap()];
+    refused_whole(&format!("wp569-{tag}"), "c++20", &files, &options, Some(result))
+}
+
+/// The cause at the name in the body of [`DEP`]'s macro `DEPK`, which no edit can write.
+const NAME: &str = "sema_undeclared_var_use dep/dep.h:10";
 
 /// One declaration per `(declaration, its use in main, the use's value)`, each
 /// in an opening of its own, and a `main` that adds the uses up.
@@ -201,17 +177,21 @@ fn held_shapes() -> Vec<(String, &'static str, i32)> {
     ]
 }
 
-/// Each holder of a lambda stays, whole and unedited, for the refusals inside
-/// it, and only the unrelated function moves.
+/// Moved, no holder's lambda finds the name that no edit can write in it. The one pass
+/// ends `conflicts`, and nothing is written.
 #[test]
-fn wp569_a_held_name_in_a_lambda_keeps_the_declaration_that_holds_it() {
+fn wp569_a_name_no_edit_can_write_in_a_lambda_is_refused() {
     let (body, result) = program(&held_shapes());
-    let run = ran("holders", &body, &[], result, &[]);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED]);
-    assert_eq!(run.refused("spell_rejected:dependent_member_qualifier"), Some(11));
-    assert_eq!(run.refused("macro_body"), Some(4));
-    wp343_verified("holders", &run.report, &run.lines.join("\n"));
+    let causes = [
+        "sema_init_conversion_failed a.cpp:32",
+        "sema_invalid_operands a.cpp:47",
+        "sema_undeclared_var_use a.cpp:17",
+        "sema_undeclared_var_use dep/dep.h:10",
+        "sema_undeclared_var_use dep/dep.h:10",
+        "sema_undeclared_var_use dep/dep.h:10",
+        "sema_undeclared_var_use dep/dep.h:11",
+    ];
+    assert_eq!(refused("holders", &body, &[], result, ""), causes);
 }
 
 /// The judged mode. A name in a read-only macro's body cannot be written, so its
@@ -259,12 +239,11 @@ fn wp569_the_judged_mode_keeps_the_holder_too() {
     wp343_verified("judged-macro-body", &run.report, &run.lines.join("\n"));
 }
 
-/// Holders that stay as the others do, in units verify does not account for,
-/// moved or not: the lambda is a local of a template parameter's default, of a
-/// concept's constraint, or of an enumerator. The verdict says nothing about
-/// the pin. A verify that learns one of these must change this test.
+/// Holders in units verify does not account for: the lambda is a local of a template
+/// parameter's default, of a concept's constraint, or of an enumerator. The one pass
+/// ends `conflicts` at each of them.
 #[test]
-fn wp569_holders_verify_does_not_account_for_stay_too() {
+fn wp569_holders_verify_does_not_account_for_are_refused() {
     let null = "static_cast<S *>(nullptr)";
     let (body, result) = program(&[
         (
@@ -284,32 +263,26 @@ fn wp569_holders_verify_does_not_account_for_stay_too() {
         ),
         (format!("enum E {{ enumerator = {HELD}({null}) }};"), "legacy::enumerator", 4),
     ]);
-    let run = ran("unaccounted", &body, &[], result, &[]);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED]);
-    assert_eq!(run.refused("spell_rejected:dependent_member_qualifier"), Some(4));
-    assert_eq!(run.verdict(), "not_verified", "{:?}", run.report);
-    let observers = get_field(&run.report, "observers").unwrap();
-    assert_eq!(get_u64(observers, "indeterminate_only"), Some(1), "{:?}", run.report);
-    let causes = run.causes();
-    for cause in [
-        ("legacy::enumerator", "unsupported local/closure-owner"),
-        ("legacy::defaulted<4>()::<definition>::<operands>", "unsupported operands/unwalked-local"),
-        ("bindings in the satisfaction of legacy::Checked<legacy::S>", "undeclared_local"),
-        ("bindings in the satisfaction of legacy::Required<legacy::S>", "undeclared_local"),
-    ] {
-        assert!(causes.contains(&cause), "{cause:?}: {causes:?}");
-    }
+    assert_eq!(
+        refused("unaccounted", &body, &[], result, ""),
+        [
+            "Changed a.cpp:2",
+            "Changed a.cpp:5",
+            "Changed a.cpp:8",
+            "DerivedChanged dep/dep.h:2",
+            "DerivedIndeterminate a.cpp:11",
+            "DerivedIndeterminate a.cpp:5",
+            "DerivedIndeterminate a.cpp:8",
+        ]
+    );
 }
 
-/// A limit, not the wanted result. The enumeration, and the explicit
-/// instantiation, are units whose text holds the lambda, but Kiln's
-/// `closure_owner` names the namespace, so nothing is pinned
-/// (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The reader's
-/// image is then rejected and the run ends without one, with no error and
-/// nothing edited. [`owner_is_the_namespace`] has each form with its control.
+/// The enumeration, and the explicit instantiation, are units whose text holds the
+/// lambda, but Kiln's `closure_owner` names the namespace
+/// (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The one pass ends
+/// `conflicts`. [`refuses_the_name`] has each form with its control.
 #[test]
-fn wp569_a_lambda_kiln_gives_to_the_namespace_pins_nothing() {
+fn wp569_a_lambda_kiln_gives_to_the_namespace_is_refused() {
     let null = "static_cast<S *>(nullptr)";
     let (body, result) = program(&[
         (format!("enum E : decltype({HELD}({null})) {{ e = 4 }};"), "legacy::e", 4),
@@ -322,55 +295,30 @@ fn wp569_a_lambda_kiln_gives_to_the_namespace_pins_nothing() {
             4,
         ),
     ]);
-    let run = ran("namespace-owned", &body, &[], result, &[]);
-    assert_eq!(run.stop(), "verify_rejected", "{:?}", run.summary);
-    assert_eq!(run.lines, [] as [&str; 0]);
-    assert_eq!(run.refused("spell_rejected:dependent_member_qualifier"), Some(2));
-    assert_eq!(get_u64(&rounds_of(&run.summary)[0], "pins_added"), Some(0));
-}
-
-/// Migrates [`DEP`]'s held name `DEPK()` at `$` in `declaration`, beside an
-/// unrelated function here and one in another translation unit. The stop
-/// reason, the refusals of the first round that pinned nothing, and the lines.
-fn beside_unrelated(
-    tag: &str,
-    declaration: &str,
-    name: &str,
-) -> (String, Option<u64>, Vec<String>) {
-    let body = format!("{}\nint main() {{ return 0; }}", declaration.replace('$', name));
-    let other = "namespace legacy { int elsewhere() { return 0; } }\n";
-    let run = ran(tag, &body, &[("b.cpp", other)], 0, &[]);
-    assert_eq!(run.refused("macro_body"), Some(1), "{tag}: {:?}", run.summary);
-    let unpinned = get_u64(&rounds_of(&run.summary)[0], "macro_pin_none");
-    if !run.lines.is_empty() {
-        wp343_verified(tag, &run.report, &run.lines.join("\n"));
-    }
-    (run.stop().to_owned(), unpinned, run.lines)
-}
-
-/// What a held name gives that pins the declaration around it: both functions move.
-fn only_the_holder_stays() -> (String, Option<u64>, Vec<String>) {
-    let lines = [MOVED, "namespace acme { int elsewhere() { return 0; } }"];
-    ("refusal_free".to_owned(), Some(0), lines.map(str::to_owned).to_vec())
+    assert_eq!(
+        refused("namespace-owned", &body, &[], result, ""),
+        ["DerivedChanged dep/dep.h:2", "DerivedIndeterminate a.cpp:2", "digest_unknown"]
+    );
 }
 
 const LAMBDA: &str = "[] { return DEPK(); }()";
 
-/// A declaration that holds a lambda Kiln's `closure_owner` gives to the
-/// namespace (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The
-/// name alone at `$` pins the declaration and both functions move. In a lambda it
-/// pins nothing, and the run ends without an image, for the other translation
-/// unit too. The missing answer is the declaration, which Kiln does record as
-/// the written name's holder. Once `closure_owner` gives it, the lambda pins the
-/// declaration as the name does.
-fn owner_is_the_namespace(tag: &str, declaration: &str) {
-    let plain = beside_unrelated(&format!("{tag}-plain"), declaration, "DEPK()");
-    assert_eq!(plain, only_the_holder_stays(), "{tag}");
-    let lambda = beside_unrelated(&format!("{tag}-lambda"), declaration, LAMBDA);
-    assert_eq!(lambda, ("verify_rejected".to_owned(), Some(1), vec![]), "{tag}");
+/// `declaration` with the name `DEPK()` at `$`, alone and in a lambda, beside an
+/// unrelated function here and one in another translation unit. The one pass ends
+/// `conflicts` at the name, and for `more` of the two forms besides. Nothing moves, also
+/// not in the other unit.
+fn refuses_the_name(tag: &str, declaration: &str, more: [&[&str]; 2]) {
+    let other = [("b.cpp", "namespace legacy { int elsewhere() { return 0; } }\n")];
+    for ((form, name), more) in [("plain", "DEPK()"), ("lambda", LAMBDA)].into_iter().zip(more) {
+        let body = format!("{}\nint main() {{ return 0; }}", declaration.replace('$', name));
+        let tag = format!("{tag}-{form}");
+        assert_eq!(refused(&tag, &body, &other, 0, ""), [more, &[NAME]].concat(), "{tag}");
+    }
 }
 
-/// Missing answer: the enumeration.
+/// Kiln's `closure_owner` gives the lambda here to the namespace, and in the five tests
+/// below (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The declaration
+/// that holds it is the enumeration.
 #[test]
 fn wp569_namespace_owned_lambda_in_an_enumeration_base() {
     for (tag, declaration) in [
@@ -379,150 +327,166 @@ fn wp569_namespace_owned_lambda_in_an_enumeration_base() {
         ("base-opaque", "enum E : Int<$>::type;"),
     ] {
         let int = "template <int N> struct Int { using type = int; };";
-        owner_is_the_namespace(tag, &format!("{int}\nnamespace legacy {{ {declaration} }}"));
+        let declaration = format!("{int}\nnamespace legacy {{ {declaration} }}");
+        refuses_the_name(
+            tag,
+            &declaration,
+            [&[], &["sema_cce_not_implicitly_convertible a.cpp:3"]],
+        );
     }
 }
 
-/// Missing answer: the specialization the directive names.
+/// It is the specialization the directive names.
 #[test]
 fn wp569_namespace_owned_lambda_in_an_explicit_instantiation() {
-    for (tag, template, instantiation) in [
-        ("class", "template <int N> struct Q {};", "template struct Q<$>;"),
-        ("function", "template <int N> int q() { return N; }", "template int q<$>();"),
-        ("variable", "template <int N> inline int q = N;", "template int q<$>;"),
+    let converted = "sema_cce_not_implicitly_convertible a.cpp:5";
+    let unknown = "sema_explicit_inst_not_known a.cpp:5";
+    for (tag, template, instantiation, cause) in [
+        ("class", "template <int N> struct Q {};", "template struct Q<$>;", converted),
+        ("function", "template <int N> int q() { return N; }", "template int q<$>();", unknown),
+        ("variable", "template <int N> inline int q = N;", "template int q<$>;", converted),
     ] {
-        owner_is_the_namespace(
+        refuses_the_name(
             &format!("instantiation-{tag}"),
             &format!(
                 "namespace legacy {{ {template} }}\n// apart\n// apart\n\
                  namespace legacy {{ {instantiation} }}"
             ),
+            [&[], &[cause]],
         );
     }
 }
 
-/// Missing answer: the class.
+/// It is the class.
 #[test]
 fn wp569_namespace_owned_lambda_in_a_class_alignment() {
-    owner_is_the_namespace(
+    refuses_the_name(
         "alignas",
         "namespace legacy { struct alignas($) Aligned { int v = 4; }; }",
+        [&[], &["sema_expr_not_ice a.cpp:2"]],
     );
 }
 
-/// Missing answer: the class.
+/// It is the class.
 #[test]
 fn wp569_namespace_owned_lambda_in_a_class_attribute() {
-    owner_is_the_namespace(
+    refuses_the_name(
         "attribute",
         "namespace legacy { struct __attribute__((aligned($))) Aligned { int v = 4; }; }",
+        [&[], &["sema_expr_not_ice a.cpp:2"]],
     );
 }
 
-/// Missing answer: the explicit specialization.
+/// It is the explicit specialization.
 #[test]
 fn wp569_namespace_owned_lambda_in_a_specialization_argument() {
-    owner_is_the_namespace(
+    refuses_the_name(
         "specialization",
         "namespace legacy { template <int N> struct Q {}; }\n// apart\n// apart\n\
          namespace legacy { template <> struct Q<$> { int v = 1; }; }",
+        [
+            &["parse_expected_unqualified_id a.cpp:5"],
+            &["sema_cce_not_implicitly_convertible a.cpp:5"],
+        ],
     );
 }
 
-/// Missing answer: the member. It is defined outside its explicitly specialized
+/// It is the member, which is defined outside its explicitly specialized
 /// class and is no specialization itself (no `template <>`).
 #[test]
 fn wp569_namespace_owned_lambda_in_the_name_of_a_specialized_class_member() {
-    for (tag, member) in [
-        ("member-class", "struct Q<$>::I { int v; };"),
-        ("member-enumeration", "enum class Q<$>::E : int { e };"),
-        ("member-union", "union Q<$>::U { int v; };"),
+    let scope = "sema_invalid_declarator_global_scope a.cpp:6";
+    let class = &["parse_expected_lparen_after_type a.cpp:6", scope][..];
+    let enumeration =
+        &["parse_expected_semi_toplevel a.cpp:6", "sema_elaborated_enum_class a.cpp:6", scope];
+    for (tag, member, plain) in [
+        ("member-class", "struct Q<$>::I { int v; };", class),
+        ("member-enumeration", "enum class Q<$>::E : int { e };", enumeration),
+        ("member-union", "union Q<$>::U { int v; };", class),
     ] {
-        owner_is_the_namespace(
+        refuses_the_name(
             tag,
             &format!(
                 "namespace legacy {{ template <int N> struct Q {{}};\n\
                  template <> struct Q<4> {{ struct I; enum class E : int; union U; }}; }}\n\
                  // apart\n// apart\nnamespace legacy {{ {member} }}"
             ),
+            [plain, &["sema_cce_not_implicitly_convertible a.cpp:6"]],
         );
     }
 }
 
-/// Where Kiln names the namespace as the name's holder too, the name alone pins
-/// nothing either: its file stays as it is and the other one's code moves. In a
-/// lambda the run ends without an image, as in the tests above.
+/// Kiln names the namespace as the name's holder too, in a lambda or not.
 #[test]
-fn wp569_a_name_in_the_head_of_an_unnamed_declaration_pins_nothing() {
+fn wp569_a_name_in_the_head_of_an_unnamed_declaration_is_refused() {
     for (tag, declaration) in [
         ("unnamed-union", "static union alignas($) { int au; };"),
         ("unnamed-enumeration", "enum __attribute__((aligned($))) { ue };"),
     ] {
         let body = format!("namespace legacy {{ {declaration} }}");
-        let plain = beside_unrelated(&format!("{tag}-plain"), &body, "DEPK()");
-        let other = "namespace acme { int elsewhere() { return 0; } }".to_owned();
-        assert_eq!(plain, ("refusal_free".to_owned(), Some(1), vec![other]), "{tag}");
-        let lambda = beside_unrelated(&format!("{tag}-lambda"), &body, LAMBDA);
-        assert_eq!(lambda, ("verify_rejected".to_owned(), Some(1), vec![]), "{tag}");
+        refuses_the_name(tag, &body, [&[], &["sema_expr_not_ice a.cpp:2"]]);
     }
 }
 
 /// Two owners up: the innermost lambda is a default argument of a lambda that
-/// is itself a default argument of the variable's lambda. After the first owner
-/// the unit is still a closure, and pinning that one stops the run
-/// (`unit_unknown`).
+/// is itself a default argument of the variable's lambda.
 #[test]
-fn wp569_a_lambda_two_owners_deep_keeps_the_variable() {
+fn wp569_a_name_in_a_lambda_two_owners_deep_is_refused() {
     let declaration = "namespace legacy { inline auto deep = \
                        [](int v = [](int w = $) { return w; }()) { return v; }; }";
-    for (tag, name) in [("two-owners-plain", "DEPK()"), ("two-owners-lambda", LAMBDA)] {
-        assert_eq!(beside_unrelated(tag, declaration, name), only_the_holder_stays(), "{tag}");
+    for (tag, name, cause) in [
+        ("two-owners-plain", "DEPK()", "sema_ovl_no_viable_object_call a.cpp:2"),
+        ("two-owners-lambda", LAMBDA, "sema_init_conversion_failed a.cpp:2"),
+    ] {
+        let body = format!("{}\nint main() {{ return 0; }}", declaration.replace('$', name));
+        assert_eq!(refused(tag, &body, &[], 0, ""), [cause, NAME], "{tag}");
     }
 }
 
-/// A held name in a lambda in an `extern "C"` block. Verify finds nothing wrong
-/// in the unit and still withholds the run as a whole, as it does with no lambda
-/// there.
+/// A lambda in an `extern "C"` block moves with the block, the name on its dependent
+/// object as written (WP-567). `slip verify`, which does not have the judge's answer,
+/// reports the operands of that name, for the lookup is another one, and the variable.
 #[test]
-fn wp569_a_holder_in_a_linkage_block_stays_too() {
+fn wp569_a_lambda_in_a_linkage_block_moves_with_it() {
     let body = format!(
         "namespace legacy {{ extern \"C\" {{ inline auto linked = {HELD}; }} }}\n\
          int main() {{ legacy::S s; return legacy::linked(&s); }}"
     );
     let run = ran("linkage-block", &body, &[], 4, &[]);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED]);
-    assert_eq!(run.refused("spell_rejected:dependent_member_qualifier"), Some(1));
+    let block = format!("namespace acme {{ extern \"C\" {{ inline auto linked = {HELD}; }} }}");
+    let main = "int main() { legacy::S s; return acme::linked(&s); }";
+    assert_eq!(run.lines, [&block, main, MOVED]);
     assert_eq!(run.verdict(), "not_verified", "{:?}", run.report);
-    assert_eq!(run.causes(), BTreeSet::new());
-    assert_eq!(get_field(&run.report, "run_wide_failure"), Some(&Value::Bool(true)));
+    let operands = "acme::linked::local(0)::operator()<legacy::S>(legacy::S *) const::<operands>";
+    assert_eq!(run.causes(), BTreeSet::from([(operands, ""), ("legacy::linked", "")]));
 }
 
-/// What verify withholds beside a linkage block is the function or variable with
-/// C linkage, not the block: a class, an alias or a static function kept there
-/// verifies (`beside_unrelated` asserts it), with a lambda as with the name alone.
-/// The same holds for the members of a nested class, where only a lambda in its
-/// head is unaccounted.
+/// The name in a class, an alias or a static function of a linkage block, and in a
+/// member of a nested class.
 #[test]
-fn wp569_a_holder_without_c_linkage_in_a_linkage_block_verifies() {
-    for (tag, declaration) in [
-        ("linkage-class", "extern \"C\" { struct C { int v = $; }; }"),
-        ("linkage-alias", "extern \"C\" { using A = Int<$>::type; }"),
-        ("linkage-static", "extern \"C\" { static int sf() { return $; } }"),
-        ("nested-member", "struct O { struct N { int v = $; }; };"),
+fn wp569_a_name_in_a_linkage_block_or_a_nested_class_is_refused() {
+    let converted = "sema_init_conversion_failed a.cpp:3";
+    for (tag, declaration, cause) in [
+        ("linkage-class", "extern \"C\" { struct C { int v = $; }; }", converted),
+        (
+            "linkage-alias",
+            "extern \"C\" { using A = Int<$>::type; }",
+            "sema_cce_not_implicitly_convertible a.cpp:3",
+        ),
+        ("linkage-static", "extern \"C\" { static int sf() { return $; } }", converted),
+        ("nested-member", "struct O { struct N { int v = $; }; };", converted),
     ] {
         let int = "template <int N> struct Int { using type = int; };";
         let declaration = format!("{int}\nnamespace legacy {{ {declaration} }}");
-        for (form, name) in [("plain", "DEPK()"), ("lambda", LAMBDA)] {
-            let run = beside_unrelated(&format!("{tag}-{form}"), &declaration, name);
-            assert_eq!(run, only_the_holder_stays(), "{tag} {form}");
-        }
+        refuses_the_name(tag, &declaration, [&[], &[cause]]);
     }
 }
 
 /// A variable defined outside its namespace. The closure belongs to the
 /// namespace while its text is the definition's, so the names in it are looked
-/// up from there. Another translation unit moves beside it.
+/// up from there. All of it moves, and another translation unit beside it. `slip verify`
+/// reports the lookup of the name in both lambdas, as in the test before.
 #[test]
 fn wp569_a_lambda_in_a_definition_outside_its_namespace() {
     let body = format!(
@@ -534,8 +498,25 @@ fn wp569_a_lambda_in_a_definition_outside_its_namespace() {
     let other = "#include \"dep/dep.h\"\nnamespace legacy { int elsewhere() { return 0; } }\n";
     let run = ran("outside", &body, &[("b.cpp", other)], 8, &[]);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED, "namespace acme { int elsewhere() { return 0; } }"]);
-    wp343_verified("outside", &run.report, &run.lines.join("\n"));
+    let definition = format!("int acme::v = {HELD}(static_cast<legacy::S *>(nullptr));");
+    let variable = format!("namespace acme {{ inline auto w = {HELD}; }}");
+    assert_eq!(
+        run.lines,
+        [
+            "namespace acme { extern int v; }",
+            &definition,
+            &variable,
+            "int main() { legacy::S s; return acme::v + acme::w(&s); }",
+            MOVED,
+            "namespace acme { int elsewhere() { return 0; } }"
+        ]
+    );
+    assert_eq!(run.verdict(), "not_verified", "{:?}", run.report);
+    let operands = ["v", "w"].map(|variable| {
+        format!("acme::{variable}::local(0)::operator()<legacy::S>(legacy::S *) const::<operands>")
+    });
+    let named = [operands[0].as_str(), &operands[1], "legacy::v", "legacy::w"];
+    assert_eq!(run.causes(), BTreeSet::from(named.map(|name| (name, ""))));
 }
 
 /// Verify's only finding is `using namespace legacy;`, which names less once
@@ -547,10 +528,10 @@ fn split_directive(run: &Ran) {
 }
 
 /// A closure, or a class local to a lambda, brings its namespace to an
-/// argument-dependent lookup. The refused call pins its bringer, and that pin
-/// is the variable: the declaration that holds the closure.
+/// argument-dependent lookup. Moved, the calls in `g` would find the two `do_f` of the
+/// destination. The one pass ends `conflicts`.
 #[test]
-fn wp569_a_closure_that_brings_a_candidate_pins_its_variable() {
+fn wp569_a_closure_that_brings_a_candidate_is_refused() {
     let body = "namespace legacy { inline auto closure = [] { return 0; }; }\n\
         // apart\n// apart\n\
         namespace legacy { inline auto make = [] { struct Local {}; return Local(); }; }\n\
@@ -561,22 +542,17 @@ fn wp569_a_closure_that_brings_a_candidate_pins_its_variable() {
         #define CALL(p, x) p##_f(x, 0)\n\
         int g() { auto local = make(); return CALL(do, closure) + CALL(do, local); }\n\
         int main() { return g(); }";
-    let run = ran("bringers", body, &[], 2, &[]);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED]);
-    let crossing = get_field(&rounds_of(&run.summary)[1], "sites_by_reason").unwrap();
-    assert_eq!(get_u64(crossing, "crossing"), Some(2), "{:?}", run.summary);
-    split_directive(&run);
+    assert_eq!(
+        refused("bringers", body, &[], 2, ""),
+        ["Added a.cpp:10", "Changed a.cpp:12", "Removed a.cpp:10"]
+    );
 }
 
-/// WP-264's repair in a lambda. The first round keeps `f(r, 0)` past the
-/// bringer `R`, verify rejects the image and names the declaration that holds
-/// the call, and the next round spells it. The unit the survey offers and the
-/// unit the next round looks up are the same one, the variable or the function
-/// of the default argument: were either the closure, nothing would match, the
-/// reader would be frozen and nothing would move.
+/// WP-264's repair in a lambda. As written, `f(r, 0)` would find the destination's `f`
+/// through the class `R`, which moves, so the call is spelled. The declaration that holds
+/// it is the variable or the function of the default argument.
 #[test]
-fn wp569_a_call_kept_in_a_lambda_is_spelled_after_verify() {
+fn wp569_a_call_in_a_lambda_is_spelled_for_its_old_namespace() {
     let resident = "namespace legacy { struct R {}; }\n\
         namespace acme { int f(legacy::R &, int) { return 5; } }\n\
         using namespace legacy;";
@@ -587,7 +563,7 @@ fn wp569_a_call_kept_in_a_lambda_is_spelled_after_verify() {
         let run =
             ran(tag, &format!("{resident}\n{holder}\nint main() {{ return g(); }}"), &[], 1, &[]);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        let spelled = holder.replace("R r; return f(", "::acme::R r; return ::legacy::f(");
+        let spelled = holder.replace("R r; return f(", "::acme::R r; return legacy::f(");
         assert_eq!(
             run.lines,
             [
@@ -598,9 +574,6 @@ fn wp569_a_call_kept_in_a_lambda_is_spelled_after_verify() {
             ],
             "{tag}"
         );
-        let publication = get_field(&rounds_of(&run.summary)[0], "publication").unwrap();
-        assert_eq!(get_u64(publication, "holders_added"), Some(1), "{tag}");
-        assert_eq!(get_u64(publication, "frozen_added"), Some(0), "{tag}");
         split_directive(&run);
     }
 }
@@ -628,8 +601,7 @@ fn befriended(name: &str, holder: &str) -> String {
 /// WP-569 (`spec/migrate.md` §2.2, kind 3): a class local to a lambda is tied
 /// to its friend through the declaration that holds the lambda, and a friend
 /// that is a closure, or local to a lambda, through the one that holds it. The
-/// closure itself is in no members fact and stopped the run. Judged or not,
-/// everything moves.
+/// closure itself is in no members fact and stopped the run. Everything moves.
 #[test]
 fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
     let body = [
@@ -664,25 +636,20 @@ fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
     ]
     .concat();
     let all = format!("{templated}{body} + legacy::generic(0) + legacy::of<int>(); }}");
-    for (tag, options) in [("friends", &[][..]), ("friends-judged", &JUDGED)] {
-        let run = ran(tag, &all, &[], 10 * 7, options);
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        let mut moved: Vec<String> = all
-            .lines()
-            .filter(|l| l.contains("legacy"))
-            .map(|l| l.replace("legacy", "acme"))
-            .collect();
-        moved.push(MOVED.to_owned());
-        assert_eq!(run.lines, moved, "{tag}");
-        wp343_verified(tag, &run.report, &run.lines.join("\n"));
-    }
+    let run = ran("friends-judged", &all, &[], 10 * 7, &JUDGED);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    let mut moved: Vec<String> =
+        all.lines().filter(|l| l.contains("legacy")).map(|l| l.replace("legacy", "acme")).collect();
+    moved.push(MOVED.to_owned());
+    assert_eq!(run.lines, moved);
+    wp343_verified("friends-judged", &run.report, &run.lines.join("\n"));
 }
 
-/// Both ends of such a tie stay together, whichever of them the policy keeps.
-/// Apart, the first two programs do not link: the lambda's block would declare
-/// a function of the other namespace.
+/// The policy keeps one end of each such tie, and the other end has to stay with it. Apart,
+/// the first two programs do not link: the lambda's block would declare a function of the
+/// other namespace. The one pass ends `conflicts`.
 #[test]
-fn wp569_a_friend_and_the_lambda_that_befriends_it_stay_together() {
+fn wp569_a_friend_kept_from_the_lambda_that_befriends_it_is_refused() {
     let body = befriended("h1", "namespace legacy { inline auto friend_kept = [] { BODY }; }")
         + &befriended("h2", "namespace legacy { inline auto holder_kept = [] { BODY }; }")
         + "namespace legacy { inline auto closure_kept = [] { return 4; }; }\n// apart\n// apart\n\
@@ -695,25 +662,20 @@ fn wp569_a_friend_and_the_lambda_that_befriends_it_stay_together() {
            legacy::closure_kept() + legacy::C().v + legacy::make().v + legacy::Kept().v; }";
     let policy = "stay legacy::h1\nstay legacy::holder_kept\nstay legacy::closure_kept\n\
                   stay legacy::Kept\n";
-    let run = ran_with_policy("friends-stay", &body, 4 * 7, policy, &[]);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED]);
-    wp343_verified("friends-stay", &run.report, &run.lines.join("\n"));
+    assert_eq!(refused("friends-stay", &body, &[], 4 * 7, policy), ["digest_unknown a.cpp:5"]);
 }
 
 /// A refused name in the lambda keeps its variable, and the tie keeps the
-/// function the lambda befriends with it, judged or not.
+/// function the lambda befriends with it.
 #[test]
 fn wp569_a_held_lambda_keeps_the_function_it_befriends() {
     let body = befriended("h1", "namespace legacy { inline auto held = [] { BODY }; }")
         .replace("return L().v", "return DEPK() + L().v")
         + "int main() { return legacy::held(); }";
-    for (tag, options) in [("friend-held", &[][..]), ("friend-held-judged", &JUDGED)] {
-        let run = ran(tag, &body, &[], 11, options);
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        assert_eq!(run.lines, [MOVED], "{tag}");
-        wp343_verified(tag, &run.report, &run.lines.join("\n"));
-    }
+    let run = ran("friend-held-judged", &body, &[], 11, &JUDGED);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.lines, [MOVED]);
+    wp343_verified("friend-held-judged", &run.report, &run.lines.join("\n"));
 }
 
 /// Where Kiln names no unit for the lambda (none holds a `static_assert`; for an
@@ -750,7 +712,9 @@ fn wp569_a_friend_of_a_class_no_unit_holds_stays() {
     );
     let run = ran("friends-no-unit", &body, &[], 10, &[]);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.refused("unkeyed_unit"), Some(4), "{:?}", run.summary);
+    let unit = &get_field(&run.summary, "units").and_then(Value::as_array).unwrap()[0];
+    let reasons = get_field(unit, "refusal_reasons").and_then(Value::as_array).unwrap();
+    assert_eq!(reasons, [Value::Str("unkeyed_unit".into())], "{:?}", run.summary);
     let mut moved = holders("::legacy::R1", "::legacy::R2", "::legacy::R3", "::legacy::closure")
         .map(|h| format!("namespace acme {{ {h} }}"))
         .to_vec();
@@ -759,29 +723,28 @@ fn wp569_a_friend_of_a_class_no_unit_holds_stays() {
 }
 
 /// A class first named by a friend declaration in a local class belongs to the
-/// block (\[class.friend]/11), so in a lambda it too is tied as the variable. As
-/// a unit of its own the closure stopped the run once the variable stayed. The
-/// verdict is the one the same text in a function gets.
+/// block (\[class.friend]/11), in a lambda as in a function. With a name that no edit can
+/// write beside it, or with the holder kept by the policy, the one pass ends `conflicts`,
+/// for the same causes in both forms.
 #[test]
-fn wp569_a_class_first_named_by_a_friend_in_a_lambda_is_no_unit_of_its_own() {
+fn wp569_a_class_first_named_by_a_friend_in_a_lambda_is_refused_as_in_a_function() {
     let block = |result: &str| {
         format!("{{ struct L {{ friend struct Q; int v = 4; }}; return {result}; }}")
     };
     for (kind, head) in
         [("lambda", "inline auto holder = []"), ("function", "inline auto holder()")]
     {
-        for (tag, result, value, policy) in
-            [("held", "DEPK() + L().v", 8, ""), ("stays", "L().v", 4, "stay legacy::holder\n")]
-        {
+        for (tag, result, value, policy, causes) in [
+            ("held", "DEPK() + L().v", 8, "", &["sema_init_conversion_failed a.cpp:3", NAME][..]),
+            ("stays", "L().v", 4, "stay legacy::holder\n", &["digest_unknown a.cpp:2"]),
+        ] {
             let end = if kind == "lambda" { ";" } else { "" };
             let body = format!(
                 "namespace legacy {{ {head} {}{end} }}\nint main() {{ return legacy::holder(); }}",
                 block(result)
             );
-            let run = ran_with_policy(&format!("{tag}-{kind}"), &body, value, policy, &[]);
-            assert_eq!(run.stop(), "refusal_free", "{tag} {kind}: {:?}", run.summary);
-            assert_eq!(run.lines, [MOVED], "{tag} {kind}");
-            assert_eq!(run.verdict(), "not_verified", "{tag} {kind}");
+            let tag = format!("{tag}-{kind}");
+            assert_eq!(refused(&tag, &body, &[], value, policy), causes, "{tag}");
         }
     }
 }
@@ -805,31 +768,26 @@ const ENUMERATOR: &str = "[] { enum E { a = 4 }; return a; }";
 
 /// `spec/migrate.md` §2.2, the tie of a macro-written using-declaration: what it
 /// names is local to a lambda, so the tie ends at the declaration that holds
-/// the lambda, a variable or an alias, for a name refused beside the
-/// using-declaration and for a policy that keeps it. The closure in its place
-/// has no id and ended the run before its first round.
+/// the lambda, a variable or an alias. A name that no edit can write beside the
+/// using-declaration, or a policy that keeps it, holds both. The one pass ends
+/// `conflicts`.
 #[test]
-fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda() {
+fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda_is_refused() {
     let variable = format!("inline auto make = {ENUMERATOR}; using FE = decltype(make());");
     let alias = format!("using FE = decltype({ENUMERATOR}());");
-    let refused = "PASTE(inl, ine) int k() { return PASTE(DE, PK)(); }";
-    for (tag, source, more, policy) in [
-        ("using-refused", &variable, refused, ""),
-        ("using-kept", &variable, "", "stay legacy::a\n"),
-        ("using-of-alias", &alias, refused, ""),
+    let macro_name = "PASTE(inl, ine) int k() { return PASTE(DE, PK)(); }";
+    let kept = "opening_not_written a.cpp:7";
+    for (tag, source, more, policy, cause) in [
+        ("using-refused", &variable, macro_name, "", NAME),
+        ("using-kept", &variable, "", "stay legacy::a\n", kept),
+        ("using-of-alias", &alias, macro_name, "", NAME),
     ] {
-        let run = ran_with_policy(tag, &macro_using(source, more), 4, policy, &[]);
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        assert_eq!(run.lines, [MOVED], "{tag}");
-        wp343_verified(tag, &run.report, &run.lines.join("\n"));
+        assert_eq!(refused(tag, &macro_using(source, more), &[], 4, policy), [cause], "{tag}");
     }
     // The qualifying type is then the enumeration itself, not an alias of it.
     let body = macro_using(&format!("inline auto make = {ENUMERATOR};"), "")
         .replace("using FE::x", "using decltype(make())::x");
-    let run = ran_with_policy("using-decltype", &body, 4, "stay legacy::a\n", &[]);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert_eq!(run.lines, [MOVED]);
-    wp343_verified("using-decltype", &run.report, &run.lines.join("\n"));
+    assert_eq!(refused("using-decltype", &body, &[], 4, "stay legacy::a\n"), [kept]);
 }
 
 /// The runs, under the site ladders, of `body` with the text in the lambda `make`
@@ -970,27 +928,23 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
 
 /// The same tie where Kiln names no unit for the lambda (an explicit
 /// instantiation's argument, whose type a friend function carries out to the
-/// alias): the using-declaration stays, as one of any entity with no key does,
-/// and the run goes on.
-///
-/// WP-631, "Injected friend definitions", is why no image is asserted here: verify
-/// refuses each image in which an instantiation defines a friend that is declared
-/// elsewhere too, also this right one, and the friend is what carries the type
-/// out. Should that rule let this program through, the run ends `refusal_free`
-/// with `FE` the only unit of its line that stays.
+/// alias). The instantiation defines that friend, which is declared elsewhere too, and
+/// verify refuses each such image, also a right one (WP-631, "Injected friend
+/// definitions").
 #[test]
-fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
+fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds_is_refused() {
     let source = format!(
         "template <auto V> struct Q {{ friend auto get() {{ return V; }} }}; \
          template struct Q<{ENUMERATOR}()>; auto get(); using FE = decltype(get());"
     );
-    let run = ran("using-no-unit", &macro_using(&source, ""), &[], 4, &[]);
-    let sites = [("macro_body", 1), ("shadow_declined", 1), ("unkeyed_unit", 2)];
-    run.refused_for_its_friend("no-unit", "legacy::get()", &sites, [3, 4, 2]);
+    assert_eq!(
+        refused("using-no-unit", &macro_using(&source, ""), &[], 4, ""),
+        ["SideEffectUnplaced a.cpp:4", "opening_not_written a.cpp:7"]
+    );
 }
 
-/// What only the tie to a closure no unit holds decides (`spec/migrate.md`
-/// §2.2). A using-declaration that names an enumerator is also tied to the
+/// Three programs in which only the tie to a closure no unit holds decides
+/// (`spec/migrate.md` §2.2). A using-declaration that names an enumerator is also tied to the
 /// enumerator's own unit, so in the test above the tie is not the only cause.
 /// Here it is:
 /// - the qualifying type is an alias in a class local to the lambda, and the
@@ -1000,13 +954,10 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
 ///   declaration is tied to each unit before it there, one of which has no key,
 ///   and the extract stops the run (`unit_unknown`).
 ///
-/// The counts of the plan show the tie. No image is asserted because of WP-631, as
-/// in the test above: the friend `get` of each program ends the run. Should that
-/// rule let these programs through, their runs end `refusal_free`, `not_verified`
-/// (verify does not account for a lambda with no unit, `unsupported
-/// local/closure-owner`), and the images are to be asserted.
+/// The one pass ends `conflicts` for each. The friend `get` of these programs is refused
+/// besides (WP-631), as in the test above.
 #[test]
-fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
+fn wp569_a_using_declaration_tied_to_a_closure_no_unit_holds_is_refused() {
     let carried = |lambda: &str| {
         format!(
             "template <auto V> struct Q {{ friend auto get() {{ return V; }} }}; \
@@ -1015,10 +966,9 @@ fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
     };
     let user = "// apart\n// apart\nnamespace legacy { inline int g() { return USE; } }\n\
                 int main() { return legacy::g(); }";
-    for (tag, friend, body, written, sites, planned) in [
+    for (tag, body, written, cause) in [
         (
             "alias",
-            "legacy::get()",
             format!(
                 "#define UE using decltype(get())::T::a;\n\
                  namespace legacy {{ namespace in {{ enum E {{ a = 4 }}; }} }}\n\
@@ -1026,40 +976,34 @@ fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
                 carried("struct L { using T = in::E; }; return L();")
             ),
             "static_cast<int>(a)",
-            ("unkeyed_unit", 1),
-            [4, 2, 5],
+            "opening_not_written a.cpp:9",
         ),
         (
             "empty",
-            "legacy::get()",
             format!(
                 "#define UE using enum FE;\n\
                  namespace legacy {{ {} using FE = decltype(get()); }}\n",
                 carried("enum E {}; return E();")
             ),
             "static_cast<int>(get()) + 4",
-            ("macro_body", 1),
-            [5, 5, 1],
+            "sema_using_enum_unknown_typename a.cpp:2",
         ),
         (
             "nested",
-            "legacy::in::get()",
             format!(
                 "#define UE using in::a;\nnamespace legacy {{ namespace in {{ {} \
                  using FE = decltype(get()); using FE::a; }} }}\n",
                 carried("enum E { a = 4 }; return a;")
             ),
             "static_cast<int>(a)",
-            ("unkeyed_unit", 3),
-            [1, 1, 6],
+            "SideEffectUnplaced a.cpp:3",
         ),
     ] {
         let body = format!(
             "{body}// apart\n// apart\nnamespace legacy {{ UE }}\n{}",
             user.replace("USE", written)
         );
-        let run = ran(&format!("only-tie-{tag}"), &body, &[], 4, &[]);
-        run.refused_for_its_friend(tag, friend, &[sites], planned);
+        assert_eq!(refused(&format!("only-tie-{tag}"), &body, &[], 4, ""), [cause], "{tag}");
     }
 }
 
@@ -1091,13 +1035,10 @@ fn wp569_a_policy_entry_for_a_method_in_a_lambda_of_an_unlisted_header() {
         let unlisted = root.join("unlisted.h");
         fs::write(&unlisted, format!("#pragma once\n{header}\n")).unwrap();
         let body = format!("#include \"{}\"\n{user}\n{main}", unlisted.display());
-        for (mode, options) in [("", &[][..]), ("-judged", &JUDGED)] {
-            let tag = format!("{tag}{mode}");
-            let options = [&["--unlisted-readonly"], options].concat();
-            let run = ran_with_policy(&tag, &body, 4, policy, &options);
-            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-            assert_eq!(run.lines, moved, "{tag}");
-            wp343_verified(&tag, &run.report, &run.lines.join("\n"));
-        }
+        let options = [&["--unlisted-readonly"], &JUDGED[..]].concat();
+        let run = ran_with_policy(tag, &body, 4, policy, &options);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.lines, moved, "{tag}");
+        wp343_verified(tag, &run.report, &run.lines.join("\n"));
     }
 }

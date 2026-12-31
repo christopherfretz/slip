@@ -60,7 +60,6 @@ fn map_shard(observer: Digest) -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -242,7 +241,7 @@ fn assert_parts(error: &str, parts: &[&str]) {
 #[test]
 fn an_entry_with_a_control_character_is_refused() {
     for bad in ["build/a\nb.inc", "build/a\u{7f}.inc", "build/a\t.inc"] {
-        let problems = check_entries(&strings(&[bad]), &[], &[], &[], &[]);
+        let problems = check_entries(&strings(&[bad]), &[], &[], &[]);
         assert_eq!(problems.len(), 1, "{bad:?}: {problems:?}");
     }
 }
@@ -511,7 +510,6 @@ fn entry(n: u8) -> OwnershipEntry {
         key: Digest([n; 32]),
         kind: KeyKind::Function,
         dependency: false,
-        rebuilt_opening: false,
         is_unit: true,
         unit: None,
         name: format!("legacy::f{n}"),

@@ -170,9 +170,6 @@
         ],
         "readonly": [
           "/src/dep"
-        ],
-        "rebuilt": [
-          "/src/build"
         ]
       },
       "existing": [

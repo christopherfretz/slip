@@ -51,6 +51,14 @@ pub(super) fn given(args: &[OsString]) -> Vec<OsString> {
     args.iter().cloned().chain(quiet.then(|| "--quiet".into())).collect()
 }
 
+/// What `run` gives, with the lines of the steps on standard error.
+pub(super) fn aloud<T>(run: impl FnOnce() -> T) -> T {
+    SPEAKS.set(true);
+    let ran = run();
+    SPEAKS.set(false);
+    ran
+}
+
 /// A run, and the files that it leaves beside its result.
 struct Ran {
     code: i32,

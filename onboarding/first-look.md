@@ -244,13 +244,13 @@ ownership+=(--owned "$ROOT/tests" --unobserved "$ROOT/tests")
 ```
 
 * Set `SLIP_HARNESS=1` to enable the migration command.
-* Set `SLIP_TRIAL_REACH_HOLDS=1` to propose keeping free functions with declarations that still need them for lookup.
+* `SLIP_TRIAL_REACH_HOLDS` is no longer read (since v0.15): leave it unset. Slip does not look for stays by itself; what stays is declared in the steps file of `up-front.md`.
 * Leave `SLIP_REQUAL_CENSUS` unset. Setting it to `1` records extra spelling-refusal statistics without changing decisions.
 * Leave `SLIP_MUT_ADL` unset. This revision does not read the old `none` setting for argument-dependent lookup.
 
 ```bash
-export SLIP_HARNESS=1 SLIP_TRIAL_REACH_HOLDS=1
-unset SLIP_REQUAL_CENSUS SLIP_MUT_ADL
+export SLIP_HARNESS=1
+unset SLIP_REQUAL_CENSUS SLIP_MUT_ADL SLIP_TRIAL_REACH_HOLDS
 "$S" migrate run --db db-b.json --from "$OLD" --to "$NEW" \
   --closed-world --placement-assumptions --judged-control --judge-rounds 2 --max-rounds 12 \
   "${compilers[@]}" --relative-to "$ROOT" "${ownership[@]}" --unlisted-readonly \

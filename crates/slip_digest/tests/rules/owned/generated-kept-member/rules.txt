@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 R6.3: generated gen.h, not written again, declares legacy::K, whose key the user said stays (kept.txt): equal with gen.h read-only and with gen.h owned.

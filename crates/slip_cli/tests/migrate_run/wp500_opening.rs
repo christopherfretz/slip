@@ -33,7 +33,7 @@ CLOSE
 const READER: &str =
     "#include \"lib.h\"\nusing namespace legacy;\nusing namespace legacy::detail;\n";
 
-fn fixture(name: &str, lib: &str, flags: &[&str]) -> (Value, String) {
+fn fixture(name: &str, lib: &str) -> (Value, String) {
     let root = test_root(name);
     let result = run_with_options(
         &root,
@@ -41,7 +41,7 @@ fn fixture(name: &str, lib: &str, flags: &[&str]) -> (Value, String) {
         READER,
         "",
         &[("config.h", CONFIG), ("utility.h", UTILITY), ("lib.h", lib)],
-        flags,
+        &["--site-ladders"],
     );
     assert_eq!(result.get("closed_world"), Some(&Value::Bool(false)));
     let a5 = result.get("assumptions").unwrap().get("a5").unwrap();
@@ -53,7 +53,7 @@ fn fixture(name: &str, lib: &str, flags: &[&str]) -> (Value, String) {
 
 #[test]
 fn wp500_conditional_macro_before_a_second_cut_is_only_a_proposal() {
-    let (result, patch) = fixture("wp500-leading", LIB, &["--site-ladders"]);
+    let (result, patch) = fixture("wp500-leading", LIB);
     let sweep = report(&result);
     assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{result:?}");
     assert!(rows(&result, "frozen_observers").is_empty(), "{patch}");
@@ -83,17 +83,9 @@ fn wp500_conditional_macro_before_a_second_cut_is_only_a_proposal() {
 }
 
 #[test]
-fn wp500_ordinary_planner_does_not_assume_macro_neutrality() {
-    let (result, patch) = fixture("wp500-ordinary", LIB, &[]);
-    let first = &rows(&result, "rounds")[0];
-    assert_eq!(get_u64(first.get("block_refusals").unwrap(), "macro_body"), Some(1));
-    assert!(!patch.contains("namespace acme { namespace detail { template"), "{patch}");
-}
-
-#[test]
 fn wp500_conditional_scope_without_a_kiln_candidate_stays() {
     let lib = LIB.replace("OPEN\n", "#ifdef MAYBE\nnamespace alternate {\n#endif\nOPEN\n");
-    let (result, patch) = fixture("wp500-no-cut", &lib, &["--site-ladders"]);
+    let (result, patch) = fixture("wp500-no-cut", &lib);
     let site = rows(report(&result), "sites")
         .iter()
         .find(|s| {

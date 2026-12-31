@@ -1,4 +1,4 @@
-//! The round-0 reuse key of `slip migrate survey` (`spec/migrate.md` §10; design 254r2
+//! The round-0 reuse key of `slip migrate run` (`spec/migrate.md` §10; design 254r2
 //! §1.2 to §1.4, WP-254 fix round 3, class D).
 //!
 //! A shard carries its own key, written by its producer in the same atomic publish:
@@ -8,7 +8,7 @@
 //! file, epoch or override.
 //!
 //! - [`valid`] is the reuse rule R, the only reuse check.
-//! - [`KeyedShards`] is the read gate: the fold and the census open a shard only when the
+//! - [`KeyedShards`] is the read gate: the fold opens a shard only when the
 //!   content id of the bytes at its address is the one this run accepted.
 
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,7 @@ use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 
 use crate::commands::{Failure, Result as CommandResult};
+use crate::declare::cover_records::Covers;
 
 static IMAGE: OnceLock<Option<Digest>> = OnceLock::new();
 static IMAGE_HASH_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -388,7 +389,7 @@ pub(crate) enum MapGateError {
 /// observer's last `shard` in this run's `record`, if the bytes at its address are those
 /// bytes and they pass R's conditions 1 and 3 to 5. A shard that is not `ok` carries no
 /// facts (nothing of it is reused): it is accepted on its content id and condition 1, so
-/// the census still names its status.
+/// the fold still names its status.
 ///
 /// # Errors
 ///
@@ -443,6 +444,7 @@ pub(crate) struct KeyedShards<'a> {
     expected: Vec<Option<Digest>>,
     dir: Option<std::path::PathBuf>,
     round: u64,
+    covers: OnceLock<Covers>,
 }
 
 impl<'a> KeyedShards<'a> {
@@ -466,21 +468,47 @@ impl<'a> KeyedShards<'a> {
             .iter()
             .map(|&i| String::from_utf8_lossy(&plan.observers[i].main.path).into_owned())
             .collect();
-        KeyedShards { store, plan: plan_id, observers, files, expected, dir: None, round: 0 }
+        KeyedShards {
+            store,
+            plan: plan_id,
+            observers,
+            files,
+            expected,
+            dir: None,
+            round: 0,
+            covers: OnceLock::new(),
+        }
     }
 
     pub(crate) fn with_observations(mut self, dir: std::path::PathBuf) -> Self {
         self.dir = Some(dir);
+        self.covers = OnceLock::new();
         self
     }
     pub(crate) fn with_round(mut self, round: u64) -> Self {
         self.round = round;
+        self.covers = OnceLock::new();
         self
     }
 
     /// Whether the survey adopted bytes at this address.
     pub(crate) fn expects(&self, index: usize) -> bool {
         self.expected[index].is_some()
+    }
+
+    pub(crate) fn store(&self) -> &'a Store {
+        self.store
+    }
+
+    /// The covers of the units that these shards bind. They are read once for this set
+    /// (WP-1013): its shards are addressed by content id, so a second read could only give
+    /// the same. A read that fails keeps nothing.
+    pub(crate) fn covers(&self) -> CommandResult<&Covers> {
+        if let Some(covers) = self.covers.get() {
+            return Ok(covers);
+        }
+        let covers = Covers::read(self)?;
+        Ok(self.covers.get_or_init(|| covers))
     }
 }
 
@@ -525,7 +553,7 @@ impl fmt::Debug for KeyedShards<'_> {
 use crate::case_scratch;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     use slip_exec::store::Access;
     use slip_model::migrate::Facts;
@@ -533,13 +561,13 @@ mod tests {
 
     use super::*;
 
-    struct TestStore {
-        store: Store,
+    pub(crate) struct TestStore {
+        pub(crate) store: Store,
         _scratch: case_scratch::Scratch,
     }
 
     impl TestStore {
-        fn new(tag: &str) -> TestStore {
+        pub(crate) fn new(tag: &str) -> TestStore {
             let scratch =
                 case_scratch::Scratch::in_test_root_or_temp(&format!("wp254-survey-key-{tag}"))
                     .unwrap();
@@ -548,7 +576,7 @@ mod tests {
         }
     }
 
-    fn observer(n: u8) -> Observer {
+    pub(crate) fn observer(n: u8) -> Observer {
         Observer {
             id: Digest([n; 32]),
             command: Command { directory: b"/".to_vec(), argv: Vec::new(), env: Vec::new() },
@@ -579,7 +607,7 @@ mod tests {
     }
 
     /// A round-0 `ok` map shard with facts, stamped `made_by`.
-    fn map_shard(observer: Digest, made_by: Option<MadeBy>, blob: u8) -> Shard {
+    pub(crate) fn map_shard(observer: Digest, made_by: Option<MadeBy>, blob: u8) -> Shard {
         Shard {
             observer,
             phase: Phase::Map,
@@ -596,7 +624,6 @@ mod tests {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,
@@ -661,7 +688,7 @@ mod tests {
         RunRecord { run, jobs }
     }
 
-    fn plan_of(observers: Vec<Observer>) -> Plan {
+    pub(crate) fn plan_of(observers: Vec<Observer>) -> Plan {
         Plan {
             closed_world: false,
             tool_slip: String::new(),
@@ -739,7 +766,7 @@ mod tests {
     /// Design 254r2 §1.4: after a map, a shard of this run whose `made_by.tool` is not
     /// the coordinator's is an error for the whole run, not a stale observer. A shard of
     /// this run with no `made_by` (an unreadable image) is no shard; a `failed` shard is
-    /// accepted on its id (the census names it), and an observer whose last attempt
+    /// accepted on its id (the fold names it), and an observer whose last attempt
     /// wrote nothing is no shard.
     #[test]
     fn survey_map_with_other_worker_binary_is_an_error() {

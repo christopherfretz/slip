@@ -44,8 +44,8 @@ use slip_model::refused_unit;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
-    BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
-    FrozenMapFailure, PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
+    BasisCheckOutcome, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain, FrozenMapFailure,
+    PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
@@ -83,7 +83,6 @@ pub(crate) mod pending;
 pub(crate) mod placement;
 pub mod protocol;
 mod publication;
-mod reach;
 mod renames;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
@@ -307,13 +306,24 @@ struct UnitRound {
 }
 
 impl UnitTrack {
-    fn decode_plan_shard(&mut self, round: u64, shard: Option<Vec<u8>>) -> Result<Option<Shard>> {
+    /// The map shard of `round` and its content id, from one decode (WP-1013). A run that
+    /// is `judged` names a file without an id as such.
+    fn decode_plan_shard(
+        &mut self,
+        round: u64,
+        shard: Option<Vec<u8>>,
+        judged: bool,
+    ) -> Result<Option<(Shard, Digest)>> {
         let Some(bytes) = shard else {
             self.map_failed("map_missing", "missing map shard".to_owned());
             return Ok(None);
         };
-        Shard::from_bytes(&bytes).map(Some).map_err(|e| {
-            Failure::Input(format!("migrate run: shard {} round {round}: {e}", self.observer))
+        Shard::from_bytes_with_id(&bytes).map(Some).map_err(|e| {
+            let no_id = judged.then(|| slip_model::formats::content_id(&bytes).err()).flatten();
+            Failure::Input(match no_id {
+                Some(e) => format!("migrate run: map shard id: {e}"),
+                None => format!("migrate run: shard {} round {round}: {e}", self.observer),
+            })
         })
     }
 
@@ -420,7 +430,7 @@ fn run_steps(
         steps
     };
 
-    let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
+    let ownership = commands::ownership(&a.owned, &a.readonly)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
     let mut unobserved: Vec<Vec<u8>> = a
         .unobserved
@@ -672,8 +682,11 @@ fn run_steps(
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
-                    placement_report.write_plan_hazards(&sites, &selected, out)
+                    placement_report.write_plan_hazards(&sites, out)
                 })?;
+                if let Some(line) = placement_report.hazard_cost() {
+                    let _ = writeln!(err, "{line}");
+                }
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
@@ -820,8 +833,7 @@ fn run_steps(
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
         let options = |pins: &BTreeSet<Digest>, judged, driver: &judge::Driver| {
-            let mut fold_opts =
-                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+            let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
             fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
             fold_opts.list_plan_gaps = lists_plan_gaps;
@@ -944,44 +956,6 @@ fn run_steps(
             }
         };
 
-        // WP-819, a trial: the functions found only through what the first fold
-        // keeps stay in the first plan. Each further fold closes their ties.
-        if round == 1 && a.judged_control && reach::enabled() {
-            let (mut reached, mut folds) = (BTreeMap::new(), 1);
-            let mut next: Option<(FoldOptions, FoldOutput)> = None;
-            let refused = loop {
-                let last = next.as_ref().map_or(&fold_out, |(_, folded)| folded);
-                let table = last.physical.as_ref().expect("ladder fold");
-                let held = table
-                    .reach_group(&|key| last.stay_set.contains(key) || reached.contains_key(key));
-                if held.is_empty() {
-                    break None;
-                }
-                reached.extend(held);
-                let keys = reached.keys().copied().collect();
-                let mut opts = options(&keys, true, &judge_driver);
-                match fold(survey_shards, &file_source, &mut opts) {
-                    Ok(folded) => next = Some((opts, folded)),
-                    Err(e) => break Some(e.to_string()),
-                }
-                folds += 1;
-            };
-            let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
-            if refused.is_none()
-                && let Some(next) = next
-            {
-                fold_opts = next.0;
-                let first = std::mem::replace(&mut fold_out, next.1);
-                let table = first.physical.as_ref().expect("ladder fold");
-                let keys = reached.keys().copied().collect();
-                let ties = census::follows(&first, &fold_out, &keys);
-                let kept = sweep_trace.hold_reached(&reached, (&ties, table), &pins.adopted)?;
-                pins.replace(kept, sweep_trace.causes(), &mut pinned_by, &mut follows);
-            }
-            // Also if nothing is held: the report then says that the trial ran.
-            sweep_trace.stay_at_plan(rows, folds, refused);
-        }
-
         steps_unchecked |= !fold_out.unbound.is_empty();
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
@@ -1061,7 +1035,7 @@ fn run_steps(
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
-                    placement_report.write_plan_hazards(&sites_dir, &selected, out)
+                    placement_report.write_plan_hazards(&sites_dir, out)
                 })?;
             }
             Ok(summary)
@@ -1073,6 +1047,9 @@ fn run_steps(
                 return Err(e);
             }
         };
+        if let Some(line) = placement_report.hazard_cost() {
+            let _ = writeln!(err, "{line}");
+        }
 
         let round_peaks = WorkerPeaks::from_run(&map_summary.run);
         plan_peaks.max = plan_peaks.max.max(round_peaks.max);
@@ -1109,13 +1086,9 @@ fn run_steps(
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
-            let shard_id = judge_offers
-                .as_ref()
-                .and(shard_bytes.as_deref())
-                .map(slip_model::formats::content_id)
-                .transpose()
-                .map_err(|e| Failure::Input(format!("migrate run: map shard id: {e}")))?;
-            let Some(shard) = track.decode_plan_shard(round, shard_bytes)? else {
+            let judged = judge_offers.is_some();
+            let Some((shard, shard_id)) = track.decode_plan_shard(round, shard_bytes, judged)?
+            else {
                 unparsed += 1;
                 continue;
             };
@@ -1138,10 +1111,10 @@ fn run_steps(
                     .map_err(|e| Failure::Input(format!("{}: {e}", sites_file.display())))?;
                 let (sites, kept_past) =
                     crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
-                if let (Some(offers), Some(id)) = (&mut judge_offers, shard_id) {
+                if let Some(offers) = &mut judge_offers {
                     let path = sites_dir.join(format!("{}.judge", obs.id));
                     match fs::read(&path) {
-                        Ok(raw) => offers.add(&shard, id, &raw).map_err(Failure::Input)?,
+                        Ok(raw) => offers.add(&shard, shard_id, &raw).map_err(Failure::Input)?,
                         // This reader remains in the input set but offers no rung.
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                         Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
@@ -1267,6 +1240,9 @@ fn run_steps(
             progress::note(|| format!("{} offers", offers.offered_readings()));
         }
         let _ = fs::remove_dir_all(&sites_dir);
+        if let Some(offers) = judge_offers.as_ref().filter(|o| o.offered_readings() > 0) {
+            let _ = writeln!(err, "slip: {}", offers.held());
+        }
 
         // A unit that nothing in the plan writes stays, and the rest is planned
         // again. They are movers, so this ends.
@@ -1411,7 +1387,6 @@ fn run_steps(
                         &rule,
                         &ownership,
                         &fold_out,
-                        &store,
                         // Placement surveys supply fold facts, not cover records.
                         // Cover the input to this pass, original or banked.
                         surveys.as_ref().unwrap_or(&strict_surveys),
@@ -1505,7 +1480,6 @@ fn run_steps(
                                 &rule,
                                 &ownership,
                                 &cumulative,
-                                &store,
                                 &strict_surveys,
                                 &stays.difference(&units).map(|&k| first(k)).collect(),
                                 &creations.keys(),
@@ -1812,7 +1786,7 @@ fn run_steps(
                 &offers,
                 &observed,
                 &proposals.dropped,
-                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                || build_declared(&rule, &ownership, &fold_out, &strict_surveys),
                 &mut judge_driver,
                 err,
             )?;
@@ -2077,7 +2051,7 @@ fn run_steps(
                 edit_set_id,
                 &edit_set,
                 original,
-                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                || build_declared(&rule, &ownership, &fold_out, &strict_surveys),
                 &mut judge_driver,
                 err,
             )?;
@@ -2561,7 +2535,6 @@ fn run_steps(
                         &rule,
                         &ownership,
                         fold,
-                        &store,
                         &strict_surveys,
                         &sweep_pins,
                         &sweep_created,
@@ -4137,7 +4110,7 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
         StayReason::S5Collision => "S5",
         StayReason::S6Pin => "S6",
         StayReason::S7Primary => "S7",
-        StayReason::S1gGenerated => "S1g",
+        StayReason::S1gUnwritable => "S1g",
         StayReason::PhysicalFriend => "PhysicalFriend",
         StayReason::S8Frozen => "S8",
     }
@@ -4252,14 +4225,12 @@ fn build_declared(
     rule: &MigrateRule,
     ownership: &Ownership,
     fold_out: &FoldOutput,
-    store: &Store,
     survey: &KeyedShards<'_>,
 ) -> Result<Declared> {
     build_declared_with_repairs(
         rule,
         ownership,
         fold_out,
-        store,
         survey,
         &BTreeSet::new(),
         &BTreeSet::new(),
@@ -4270,7 +4241,6 @@ fn build_declared_with_repairs(
     rule: &MigrateRule,
     ownership: &Ownership,
     fold_out: &FoldOutput,
-    store: &Store,
     survey: &KeyedShards<'_>,
     repairs: &BTreeSet<Digest>,
     created: &BTreeSet<Digest>,
@@ -4310,7 +4280,7 @@ fn build_declared_with_repairs(
     let rules = RuleTable::new(vec![verify_rule.clone()])
         .map_err(|e| Failure::Input(format!("migrate run: declared rule: {e}")))?;
     let owners = &fold_out.member_owners;
-    let kept = crate::declare::cover_records::kept(store, survey, &stayers, owners, &rules)?;
+    let kept = crate::declare::cover_records::kept(survey, &stayers, owners, &rules)?;
     let decl =
         Declared::new(vec![verify_rule], Vec::new(), created.iter().copied().collect(), Vec::new())
             .and_then(|d| d.with_kept(kept))
@@ -5682,7 +5652,7 @@ mod tests {
     #[test]
     fn missing_plan_shard_records_a_final_map_failure() {
         let mut missing = track();
-        assert!(missing.decode_plan_shard(1, None).unwrap().is_none());
+        assert!(missing.decode_plan_shard(1, None, true).unwrap().is_none());
         let report = unit_summary_json(&missing, false, None);
         assert_eq!(report.get("final_map_failed"), Some(&Value::Bool(true)));
         let reasons = Value::Array(vec![Value::Str("map_missing".to_owned())]);
@@ -5694,7 +5664,20 @@ mod tests {
         assert_eq!(rounds[0].get("map_failure"), Some(&Value::Str("missing map shard".to_owned())));
 
         let mut malformed = track();
-        assert!(malformed.decode_plan_shard(1, Some(Vec::new())).is_err());
+        // A file without an id, and one of another kind that has one.
+        let other = Declared::new(vec![], vec![], vec![], vec![]).unwrap();
+        let at = format!("migrate run: shard {} round 1: ", malformed.observer);
+        for (bytes, judged, words) in [
+            (Vec::new(), true, "migrate run: map shard id: "),
+            (Vec::new(), false, at.as_str()),
+            (other.to_bytes(), true, at.as_str()),
+        ] {
+            let Err(Failure::Input(message)) = malformed.decode_plan_shard(1, Some(bytes), judged)
+            else {
+                panic!("{words}: not refused");
+            };
+            assert!(message.starts_with(words), "{message}");
+        }
         assert!(malformed.final_refusal_reasons().unwrap().is_empty());
     }
 

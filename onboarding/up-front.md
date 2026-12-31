@@ -5,7 +5,7 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.14, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.15, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the
@@ -78,11 +78,13 @@ echo "exit $?"
 The differences from Part B of the first look:
 
 - `--judge-rounds 2` is gone. The option still exists, with a default of 40. It limits how many alternative
-  spellings and further plans the pass may judge. A small number gives a list that is less complete.
+  spellings and further plans the pass may judge. A small number gives a list that is less complete. Every
+  judgment is a whole verify step: for a run over a whole code base give `--judge-rounds 3` (see "A whole
+  code base: measure first").
 - `--steps` is new. It names the file with your decisions. `--policy` is the same option, so give one of them.
   An empty file decides nothing.
-- `SLIP_TRIAL_REACH_HOLDS` is unset. It made Slip look for stays by itself. The one pass runs without it:
-  what stays is what you declare.
+- `SLIP_TRIAL_REACH_HOLDS` is unset. It made Slip look for stays by itself. Since v0.15 the tool no longer
+  reads it: what stays is what you declare.
 - `--outcome-digest only` is new in v0.11. **The front end's digest of the resolved program is the judge.** For
   each translation unit the front end parses the source and the result, and compares what every function that
   is defined or instantiated, every initializer and every class resolved to. An equal digest accepts the unit,
@@ -594,6 +596,23 @@ run is for:
   Since v0.14 `counts.py --run-times` prints the seconds of each step and the size of the top process
   ("While it runs" in Step 1): send its output.
   Give `-j` the cores you have and `--memory` what all workers together may use.
+- **`--memory` on a large machine** (new text in v0.15). `--memory 9G` in the commands of this file is for a
+  machine of 8 cores. The number is a budget for the **workers together**; the run's own process is not
+  counted in it, and it grows with the number of units (about 9 GiB at 1,200 units of a large open-source
+  code base, before v0.15's savings). So give: the machine's memory, less the run's own process, less
+  room for the file cache and whatever else runs there. A worker of a verify step took 2 to 4 GiB on
+  large units: if your number is under `-j` times 4 GiB, give a smaller `-j` too. Too small a number does
+  not fail the run, it makes it slow: workers that pass the budget together are stopped and started
+  again, and a unit that was stopped three times runs **alone** while all others wait (the step then
+  shows one worker for a long time). The first verify step of a run is the one at risk, because it has no
+  measured sizes of its own kind yet.
+- **`--judge-rounds 3` for such a run** (new text in v0.15). After its first judgment a run may judge again
+  (other spellings for refused places, a further plan), and each judgment is a whole verify step. In the
+  runs of the status line above every pass ended by itself after two judgments. Three leaves one in
+  reserve and bounds the time; do not give less than 3, because half of the number is kept for the
+  spellings that are tried late, and with 2 the first two judgments are not those of the default. If the
+  summary then says `judged_control.stop` `budget_exhausted`, the list is written and may be incomplete:
+  send its counts as they are.
 - **The plan**: entities proposed to move, and those that stay, by rule (the census in the log).
 - **The causes**: `conflicts root_label`, `conflicts root_class`, `conflicts kind`, `blocked_readers_distinct`,
   and who decided. Not the items themselves.

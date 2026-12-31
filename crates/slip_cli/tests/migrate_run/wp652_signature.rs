@@ -2,7 +2,7 @@
 //! first declares is that function's own, not one of the block around a local class; and the
 //! limits of the places where a class can be declared.
 use super::refused::{TEXTS, refused_for};
-use super::wp652_placed_class::{CXX, MODES, MOVES, Run, migrated, publishes};
+use super::wp652_placed_class::{CXX, MODES, MOVES, OLD_MODES, Run, migrated, publishes};
 use super::*;
 
 /// The member function whose noexcept-specifier declares the class `E`, by form. `pick` of it is
@@ -97,7 +97,7 @@ fn wp652_a_class_of_a_member_s_noexcept_specifier_does_not_become_the_destinatio
     let _back_out = back_out::back_out();
     for &(form, functions) in MEMBERS {
         let source = taken(functions);
-        for (mode, options) in MODES {
+        for (mode, options) in OLD_MODES {
             for standard in CXX {
                 if standard != "c++23" && form != "plain" {
                     continue;
@@ -158,7 +158,7 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
     ] {
         let source =
             taken(&format!("int f() {{ {class} struct E *p = nullptr; return pick(p); }}"));
-        for (mode, options) in MODES {
+        for (mode, options) in OLD_MODES {
             for standard in CXX {
                 let tag = format!("friend-{form}-{mode}-{standard}");
                 let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
@@ -190,7 +190,7 @@ fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
     let source = "#include \"dep/dep.h\"\nconstexpr int pick(long) { return 5; }\n\
                   namespace legacy { enum { A = [] { return pick(0); }() }; int f() { return A; } }\n\
                   int main() { return legacy::f(); }\n";
-    for (mode, options) in MODES {
+    for (mode, options) in OLD_MODES {
         for standard in ["c++20", "c++23"] {
             let tag = format!("enumerator-{mode}-{standard}");
             let files = [("a.cpp", source), ("dep/dep.h", dependency)];
@@ -230,7 +230,7 @@ fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
                      int main() {{ {class}return typeid(legacy::S).name()[3]; }}\n"
                 )
             };
-            for (mode, options) in MODES {
+            for (mode, options) in OLD_MODES {
                 for standard in CXX {
                     if standard != "c++20" && mode != "engine" {
                         continue;

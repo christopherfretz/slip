@@ -1,5 +1,10 @@
 # Design 254r2: bindings from Kiln's rows, one opening class, a key inside every shard
 
+> The class of rebuilt files was removed by WP-1021; what this design says of
+> rebuilt roots, B-qual and the opening classes is no longer in force. The key
+> inside every shard (`made_by`) stays. A file is now owned or read-only
+> (`spec/edits.md` §2.1).
+
 Second Fable revisit of WP-254 (OWN-G), triggers (a) and (b). Written 2026-12-03 11:38 EST.
 Unit head read and probed: `origin/wp/254-own-g` `3031b0aac`. Kiln read at Slip's pin
 `647e2d61f` and at `origin/main` `a810a7632`. This note supersedes design 254r
@@ -462,7 +467,7 @@ Order: R1 (alone in `slip_cli`/`slip_model`), then R2, R3, R4 (all touch
 write; `survey_key::valid`; `KeyedShards`; the meta, `SurveyMeta`, `FACT_EXTRACTOR_EPOCH`
 and the three FR2 meta tests deleted. Handback: the table of §1.5 re-checked line by line.
 
-- Tests (`crates/slip_cli/tests/migrate_survey.rs` unless said):
+- Tests (`crates/slip_cli/tests/round0_key.rs` since WP-1022, unless said):
   - `survey_store_partial_remap_does_not_reuse_other_binary_shards` (the reviewer's
     repro: seed, re-stamp the shards as another binary, map `--only a.cpp`, full run;
     (S1, S1g) = (0, 2)).

@@ -1,0 +1,2 @@
+rule function | c_linkage | id gen_init | disc-of pre gen_start() | c_linkage | id gen_start
+# WP-118 R2.2: an owned header with an extern "C" function, entered through generated gen.h. With gen.h read-only own.h is read-only by the include chain and the c_linkage rule matches nothing; with gen.h owned the function is renamable.

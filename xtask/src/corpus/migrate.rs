@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
-//!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+//!         [--owned <path>]… [--readonly <path>]…
 //!         [--only <substring>]… [--max-rounds <n>] [-j <n>]
 //!         [--slip <path>] [--verify-timeout <seconds>] [--keep]
 //! ```
@@ -47,7 +47,7 @@ use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
-               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+               [--owned <path>]… [--readonly <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>]
                [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--allow-not-asked <as written>]…
@@ -65,7 +65,7 @@ pub const DEFAULT_MAX_ROUNDS: u64 = 8;
 pub const LLVM_DEFAULT_ONLY: [&str; 2] = ["llvm/lib/Support/", "llvm/lib/Demangle/"];
 
 /// Default `--owned` list for `llvm` (`spec/harness.md` §6.6): the closed
-/// header and source set of `[lib-support-slice]` (with `build` as `--rebuilt`
+/// header and source set of `[lib-support-slice]` (with `build` as `--readonly`
 /// when present) so the run-level closure check sees no uncompiled owned sources.
 pub const LLVM_DEFAULT_OWNED: [&str; 6] = [
     "src/llvm/include/llvm/ADT",
@@ -106,7 +106,6 @@ pub struct Options {
     pub to: String,
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
     pub unobserved: Vec<PathBuf>,
     /// A registry target's own generated files (WP-586); no command line has it.
     pub generated: Vec<String>,
@@ -525,7 +524,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut to: Option<String> = None;
     let mut owned: Vec<PathBuf> = Vec::new();
     let mut readonly: Vec<PathBuf> = Vec::new();
-    let mut rebuilt: Vec<PathBuf> = Vec::new();
     let mut unobserved: Vec<PathBuf> = Vec::new();
     let mut only: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
@@ -555,7 +553,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--to" if to.is_none() => to = Some(value()?),
             "--owned" => owned.push(PathBuf::from(value()?)),
             "--readonly" => readonly.push(PathBuf::from(value()?)),
-            "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
             "--cross-check-compiled" => compilers.push(arg.clone()),
@@ -658,7 +655,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             to,
             owned,
             readonly,
-            rebuilt,
             unobserved,
             generated: Vec::new(),
             only,
@@ -720,13 +716,13 @@ pub(super) fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, Strin
         })
 }
 
-/// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
+/// Resolves owned and readonly paths for `corpus` under `layout`.
 ///
-/// Relative paths resolve under `<corpus>` (`layout.dir`), matching `corpus survey`.
+/// Relative paths resolve under `<corpus>` (`layout.dir`).
 /// For `llvm`, omitting `--owned` defaults to [`LLVM_DEFAULT_OWNED`] (and
-/// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]),
-/// and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
-/// Resolved `(owned, readonly, rebuilt)` directory lists.
+/// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]);
+/// `<corpus>/build` is read-only iff it exists and neither option names it.
+/// Resolved `(owned, readonly)` directory lists.
 pub use crate::corpus::ResolvedOwnership;
 
 pub fn resolve_ownership(
@@ -745,7 +741,6 @@ pub fn resolve_ownership(
         layout,
         &opts.owned,
         &opts.readonly,
-        &opts.rebuilt,
         default_owned,
         default_readonly,
     )
@@ -896,7 +891,7 @@ pub fn run_recorded(
         )));
     }
     rename::check_database(&layout.database()).map_err(e)?;
-    let (mut owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
+    let (mut owned, readonly) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
     let unobserved = resolve_unobserved(&c.name, &layout, opts);
     let generated = Owned::take(c, &layout, &opts.generated, &readonly).map_err(e)?;
     if let Some(g) = &generated {
@@ -961,8 +956,7 @@ pub fn run_recorded(
         }
     };
 
-    let mut selection =
-        selection_json(repo, &layout, opts, &owned, &readonly, &rebuilt, &unobserved);
+    let mut selection = selection_json(repo, &layout, opts, &owned, &readonly, &unobserved);
     let commit = git_head(repo);
     let kiln_pin = git_kiln_pin(repo);
     let (mut result, mut history, target) = match record {
@@ -993,7 +987,6 @@ pub fn run_recorded(
         opts,
         &owned,
         &readonly,
-        &rebuilt,
         &unobserved,
         generated.as_ref(),
         &slip,
@@ -1095,7 +1088,6 @@ fn selection_json(
     opts: &Options,
     owned: &[PathBuf],
     readonly: &[PathBuf],
-    rebuilt: &[PathBuf],
     unobserved: &[PathBuf],
 ) -> Value {
     let relative = |paths: &[PathBuf]| -> Value {
@@ -1109,7 +1101,6 @@ fn selection_json(
     let mut fields = vec![
         ("owned", relative(owned)),
         ("readonly", relative(readonly)),
-        ("rebuilt", relative(rebuilt)),
         ("only", Value::Array(opts.only.iter().cloned().map(Value::Str).collect())),
         ("max_rounds", u64_val(opts.max_rounds)),
         ("closed_world", Value::Bool(opts.closed_world)),
@@ -1226,7 +1217,6 @@ fn execute_run(
     opts: &Options,
     owned: &[PathBuf],
     readonly: &[PathBuf],
-    rebuilt: &[PathBuf],
     unobserved: &[PathBuf],
     generated: Option<&Owned>,
     slip: &Path,
@@ -1289,9 +1279,6 @@ fn execute_run(
     }
     for p in readonly {
         m_args.extend(["--readonly".into(), p.into()]);
-    }
-    for p in rebuilt {
-        m_args.extend(["--rebuilt".into(), p.into()]);
     }
     for p in unobserved {
         m_args.extend(["--unobserved".into(), p.into()]);
@@ -1765,9 +1752,6 @@ fn execute_run(
         }
         for p in readonly {
             parse_args.extend(["--readonly".into(), p.into()]);
-        }
-        for p in rebuilt {
-            parse_args.extend(["--rebuilt".into(), p.into()]);
         }
         for o in &opts.only {
             parse_args.extend(["--only".into(), o.into()]);
@@ -2695,11 +2679,11 @@ pub fn moved_text(movers: u64, stayers: u64) -> String {
 
 /// `<units>/<readers>` of the searches' `judged_control` reports: the units
 /// that a judged stay keeps back, and the readers whose rejections it answers.
-/// Each counts once. A stay without `unpublished` answers no judgment (WP-819).
+/// Each counts once.
 pub(super) fn stay_after_reject(searches: &[Value]) -> String {
     let (mut units, mut readers) = (BTreeSet::new(), BTreeSet::new());
     let stays = searches.iter().filter_map(|s| s.get("stays")).filter_map(members).flatten();
-    for stay in stays.filter(|stay| stay.get("unpublished").is_some()) {
+    for stay in stays {
         let named = |v: Option<&Value>, key| -> Vec<String> {
             let all = v.and_then(members).unwrap_or_default().iter();
             all.filter_map(|v| get_str(v, key)).map(str::to_owned).collect()
