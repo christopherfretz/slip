@@ -1,0 +1,17 @@
+subjects:
+  af74060e seed - rule=yes n::T
+links:
+claims:
+  main.cpp:2:12+1 replace "U" t0 votes=1 none [af74060e]
+  main.cpp:3:12+1 replace "U" t0 votes=1 none [af74060e]
+  main.cpp:4:6+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:4:19+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:5:12+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:7:24+1 keep t0 votes=1 none
+  main.cpp:8:4+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:9:17+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:10:12+1 replace "U" t0 votes=1 none [af74060e]
+  main.cpp:11:24+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:11:35+1 replace spell(af74060e, "U") t0 votes=1 none [af74060e]
+  main.cpp:11:40+1 keep t0 votes=1 none
+changed:

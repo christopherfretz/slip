@@ -191,7 +191,7 @@ fn wp1007_the_hand_edit_that_the_item_names_lifts_it() {
     let edited = UNSEARCHED.replace("return check(", "return ::check(");
     let case = Case::new("wp1007-edited", &[("m.cpp", &edited)]);
     for compiler in gccs("a lookup that needs no search").iter().chain(&[clang()]) {
-        let ran = case.run(compiler, STANDARD, &ENGINE[..3]);
+        let ran = case.run(compiler, STANDARD, ENGINE);
         moved(&ran, compiler, STANDARD, [7, 7]);
         assert!(get_field(&ran.summary, "plan_gaps").is_none(), "{}", ran.at);
     }

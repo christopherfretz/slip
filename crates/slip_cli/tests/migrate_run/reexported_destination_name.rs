@@ -12,8 +12,14 @@
 
 use std::collections::BTreeSet;
 
-use super::unplanned_reader::{MODES, STANDARDS, run_files, value_of, verified, verify};
+use super::one_pass::ONE_PASS;
+use super::unplanned_reader::{STANDARDS, run_files, value_of, verified, verify};
 use super::*;
+
+/// The engine as the one pass that the digest judges, and the site ladders.
+const ENGINE: [&str; 4] = ["--placement-assumptions", ONE_PASS[0], ONE_PASS[1], ONE_PASS[2]];
+const MODES: [(&str, &[&str]); 2] =
+    [("engine", &ENGINE), ("ladders", &["--placement-assumptions", "--site-ladders"])];
 
 struct Program {
     name: String,
@@ -243,7 +249,7 @@ fn wp793_an_unused_using_declaration_does_not_end_the_pass() {
 /// and nothing else, also when no reader can say what moves.
 #[test]
 fn wp793_a_real_collision_holds_one_declaration() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let members = "inline int same(int v) { return v + 50; }\n\
                    template <class T> int pick(const T &v) { return v + 50; }";
     let body = format!("inline int same(int v) {{ return v + 7; }}\n{}", go(" + same(1)"));
@@ -266,7 +272,7 @@ fn another_look() -> [Program; 2] {
 
 #[test]
 fn wp793_the_engine_holds_only_a_using_declaration_of_another_entity() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for program in another_look() {
         for std in STANDARDS {
             let stays = ["legacy::Late", "legacy::look"].map(str::to_owned);
@@ -371,7 +377,7 @@ fn compared(summary: &Value) -> Vec<(String, String)> {
 /// another one added.
 #[test]
 fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let [unused, used] = kind(("enumerator", "enum E { red = 2 };", "red", "red"));
     let engine = "S6:pin";
     let ladders = "S8:verify_rejected";
@@ -489,7 +495,7 @@ fn called_by_the_old_name() -> [Program; 3] {
 fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
     const PIN: &str = "S6:pin";
     const REJECTED: &str = "S8:verify_rejected";
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let [isa, both, own_stays] = called_by_the_old_name();
     let opt = ("legacy::Opt", "S3:policy");
     let go = ("legacy::go", PIN);
@@ -531,7 +537,7 @@ fn both_import(name: &str, target: &str, more: &str) -> Program {
 /// the function of the third namespace, as before.
 #[test]
 fn wp793_an_import_that_both_namespaces_hold_moves() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let swapped = " + [] { int a = 1, b = 5; swap(a, b); return a; }()";
     for (name, target, more) in [
         ("swap", "std::swap", ""),
@@ -548,7 +554,7 @@ fn wp793_an_import_that_both_namespaces_hold_moves() {
 /// parameter is an `int`.
 #[test]
 fn wp793_an_import_beside_another_import_and_an_overload_moves() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let members = "using third::look;\ninline int look(long v) { return int(v) + 40; }";
     let body = format!("using third::look;\n{}", go(" + look(1)"));
     all_but_late_moves(&stays_in_the_image("import-overload", members, &body));
@@ -558,7 +564,7 @@ fn wp793_an_import_beside_another_import_and_an_overload_moves() {
 /// with the rest.
 #[test]
 fn wp793_an_import_moves_where_another_reader_has_none() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let using = "using third::look;\n";
     let mut program = stays_in_the_image("import-shared", using, using);
     program.files.push(("go.h", format!("#pragma once\nnamespace legacy {{\n{}}}\n", go(""))));
@@ -582,7 +588,7 @@ fn wp793_a_member_of_an_inline_namespace_is_a_member_of_the_destination() {
 /// nothing to do with it, or with what stays, and its class is published.
 #[test]
 fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let mut program = both_import("swap-class", "std::swap", "");
     let four = program.files.iter_mut().find(|(path, _)| *path == "four.cpp").unwrap();
     four.1 = "namespace legacy { struct Far { int n; }; }\n\
@@ -614,7 +620,7 @@ fn imports(name: &str, using: &str, more: &str) -> Program {
 
 #[test]
 fn wp793_an_import_of_any_kind_moves() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for (name, using, more) in [
         ("class", "using third::Cls;\n", " + Cls{1}.n"),
         ("variable", "using third::var;\n", " + var"),
@@ -629,7 +635,7 @@ fn wp793_an_import_of_any_kind_moves() {
 /// named one after the other, and `go` and `zip` stayed with them.
 #[test]
 fn wp793_two_imports_that_both_namespaces_hold_move() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let using = "using third::look;\nusing third::other;\n";
     all_but_late_moves(&imports("two-imports", using, " + look(1) + other(1)"));
 }
@@ -638,7 +644,7 @@ fn wp793_two_imports_that_both_namespaces_hold_move() {
 /// reader is written.
 #[test]
 fn wp793_two_imports_in_a_shared_header_move() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let opt = format!(
         "#include \"dep/dep.h\"\nnamespace legacy {{\nusing std::swap;\nusing std::move;\n{}\
          struct Own {{ int n; }};\n}}\n\
@@ -669,7 +675,7 @@ fn wp793_two_imports_in_a_shared_header_move() {
 /// it is renamed.
 #[test]
 fn wp793_an_import_written_by_a_macro_in_both_namespaces_moves() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let members = "#define IMPORT(x) using third::x;\nIMPORT(look)";
     let body = format!("IMPORT(look)\n{}", go(" + look(1)"));
     all_but_late_moves(&stays_in_the_image("macro-import", members, &body));
@@ -685,7 +691,7 @@ fn wp793_an_import_written_by_a_macro_in_both_namespaces_moves() {
 /// [`wp793_known_limit_verify_refuses_what_the_ladders_publish_beside_another_look`].
 #[test]
 fn wp793_known_loss_a_call_by_the_old_name_through_an_import_of_both_namespaces() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let program = imports("both-old-name", "using third::tpl;\n", " + legacy::tpl(v)");
     let names = |names: &[&str]| -> BTreeSet<_> {
         names.iter().map(|name| format!("legacy::{name}")).collect()

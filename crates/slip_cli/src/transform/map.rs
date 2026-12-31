@@ -389,9 +389,10 @@ pub(crate) fn request_of_input(
             Some(RenameKind::Class) => Some(TargetKind::Class),
             Some(RenameKind::Function) => Some(TargetKind::Function),
             Some(RenameKind::Variable) => Some(TargetKind::Variable),
+            Some(RenameKind::Enumeration) => Some(TargetKind::Enumeration),
             Some(RenameKind::Namespace) => {
-                let why = "`rename` of a `namespace`: the kind is `class`, `function` or \
-                           `variable` here; rename a namespace with `--kind namespace`";
+                let why = "`rename` of a `namespace`: the kind is `class`, `function`, \
+                           `variable` or `enum` here; rename a namespace with `--kind namespace`";
                 return Err(usage(s.line, why));
             }
         };
