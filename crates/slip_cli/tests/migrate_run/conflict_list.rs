@@ -1019,3 +1019,41 @@ fn wp945_a_name_between_two_file_local_movers_is_a_gap() {
         assert!(!messages.chain([&*text]).any(has_key), "{text}");
     }
 }
+
+/// WP-1045: a place has only what the readers of its own file find there. `z.h` comes after
+/// `a.h` and is as long, so its name is as far from the start. `z.cpp` never reads `a.h`.
+#[test]
+fn wp1045_a_place_is_refused_by_the_readers_of_its_file_alone() {
+    let both = "#pragma once\nnamespace neu {\ninline int pick(char) { return 1; }\n\
+        inline int qick(char) { return 1; }\n}\n";
+    let header = |name: &str, of: &str| {
+        format!(
+            "#pragma once\n#include \"dep/neu.h\"\n\
+             namespace old {{ inline int {name}(unsigned char) {{ return 2; }} }}\n\
+             inline int {of}_use() {{ char c = 0; return old::{name}(c) - 2; }}\n"
+        )
+    };
+    let (a, z) = (header("pick", "a"), header("qick", "z"));
+    let files = [
+        ("dep/neu.h", both),
+        ("a.h", &*a),
+        ("z.h", &*z),
+        ("a.cpp", "#include \"a.h\"\nint a() { return a_use(); }\n"),
+        ("z.cpp", "#include \"z.h\"\nint z() { return z_use(); }\n"),
+    ];
+    let main = "int a();\nint z();\nint main() { return a() + z(); }\n";
+    let root = test_root("wp1045-own-file");
+    let (list, _) = judged(&root, main, &files, ("c++17", "1"));
+    for (header, reader) in [("a.h", "a.cpp"), ("z.h", "z.cpp")] {
+        let of: Vec<_> = items(&list).iter().filter(|item| at(item).0 == header).collect();
+        assert!(!of.is_empty(), "{header}: {list:?}");
+        let tried: Vec<_> = of.iter().flat_map(|item| rows(item, "tried")).collect();
+        assert!(!tried.is_empty(), "{header}: {of:?}");
+        for entry in tried {
+            let of = readers(entry);
+            assert_eq!(get_u64(of, "count"), Some(1), "{header}: {entry:?}");
+            let first = strings(of, "first")[0].rsplit('/').next();
+            assert_eq!(first, Some(reader), "{header}: {entry:?}");
+        }
+    }
+}

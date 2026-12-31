@@ -1014,8 +1014,9 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured, table: &Physical) {
             }
         }
         let (path, lo, hi, _) = coordinates(at);
-        for (_, offset, reader) in found.range((path, lo, Digest([0; 32]))..) {
-            if *offset > hi {
+        for (file, offset, reader) in found.range((path, lo, Digest([0; 32]))..) {
+            // The files after this one have places in the range too.
+            if *file != path || *offset > hi {
                 break;
             }
             if covers(at, path, *offset) {
