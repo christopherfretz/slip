@@ -1,6 +1,7 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
 use super::built::{gcc, with_linker};
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
@@ -12,8 +13,6 @@ use super::wp636_stays::{
     Then, answered, bounded, first_answer, first_answer_of, first_search, parts, same_value, stays,
 };
 use super::*;
-
-const JUDGED: &[&str] = &["--judged-control"];
 
 /// Each program gives the same result as C++20 and C++23, and runs as C++23.
 pub(super) fn migrate(
@@ -99,7 +98,7 @@ int g(){return legacy::k();}
 /// (WP-610).
 #[test]
 fn wp584_steps_reach_the_spelling_every_reader_accepts() {
-    let run = migrate("wp584-steps", USE, &[("b.cpp", "int main() {}\n")], "", JUDGED, None);
+    let run = migrate("wp584-steps", USE, &[("b.cpp", "int main() {}\n")], "", ONE_PASS, None);
     let c = control(&run.summary);
     assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
     assert_eq!(run.stop(), "refusal_free");
@@ -120,7 +119,15 @@ using namespace other;
 int q() { return sys::f(); }
 int main() { return q(); }
 ";
-    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    let options = [
+        "--judged-control",
+        "--outcome-digest",
+        "only",
+        "--from",
+        "legacy::sys",
+        "--to",
+        "legacy::msys",
+    ];
     for standard in ["c++17", "c++20", "c++23"] {
         let tag = format!("wp584-three-{standard}");
         let run = migrate_at(standard, &tag, source, &[], "", &options, None);
@@ -139,7 +146,7 @@ int main() { return q(); }
 /// goes on keeps the function which that reader's name says (WP-884).
 #[test]
 fn wp584_a_rejected_reader_stops_the_run_without_an_image() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let source = "namespace acme { int f(int x){return x;} }
 namespace legacy { int f(long x){return x;} }
 #define FUN ::legacy::f
@@ -148,7 +155,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let run = |rounds, mark: &str| {
         let tag = format!("wp584-conversion-{mark}");
-        migrate_within(rounds, &tag, source, &[("c.cpp", USE)], "", JUDGED, None)
+        migrate_within(rounds, &tag, source, &[("c.cpp", USE)], "", ONE_PASS, None)
     };
     let run = first_answer(
         "c++23",
@@ -165,7 +172,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 /// that search it stops, and with more what the name says stays (WP-884).
 #[test]
 fn wp584_no_rung_left_is_a_stop_and_not_a_pin() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let source = "namespace legacy { int f() { return 0; } }
 #define DISCARD_PASTE(...)
 #define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
@@ -173,7 +180,7 @@ int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let run = |rounds, mark: &str| {
-        migrate_within(rounds, &format!("wp584-pin-{mark}"), source, &[], "", JUDGED, None)
+        migrate_within(rounds, &format!("wp584-pin-{mark}"), source, &[], "", ONE_PASS, None)
     };
     let run = first_answer(
         "c++23",
@@ -191,7 +198,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 /// That parses, and the reader's next rejection is another one.
 #[test]
 fn wp584_the_original_spelling_is_a_step_without_a_moving_subject() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let source = "#include \"x.h\"
 using namespace legacy;
 using namespace sub;
@@ -208,7 +215,7 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
     let run = |rounds: u64, mark: &str| {
         let root = test_root(&format!("wp584-follower-{mark}"));
         let rounds = rounds.to_string();
-        let summary = run_with_standard(&root, &rounds, source, "", &extra, JUDGED, "c++23");
+        let summary = run_with_standard(&root, &rounds, source, "", &extra, ONE_PASS, "c++23");
         (root, summary)
     };
     let (root, all) = run(40, "stays");
@@ -229,9 +236,9 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
 /// search goes on, and `migrate` links whatever is published.
 #[test]
 fn wp584_a_split_entity_rejects_its_reader() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     programs(|name, main, extra, define, planned| {
-        let run: Run = migrate(&format!("wp584-{name}"), main, extra, "", JUDGED, define);
+        let run: Run = migrate(&format!("wp584-{name}"), main, extra, "", ONE_PASS, define);
         run.sides_agree();
         if planned {
             assert_eq!(run.stop(), "base_verified", "{name}");
@@ -244,7 +251,8 @@ fn wp584_a_split_entity_rejects_its_reader() {
         assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], "split", vec!["m.cpp"])]);
         let tag = format!("wp584-{name}-first");
-        let run = migrate_within(first_search(&run.summary), &tag, main, extra, "", JUDGED, define);
+        let run =
+            migrate_within(first_search(&run.summary), &tag, main, extra, "", ONE_PASS, define);
         let reader = held_back(&run.summary, &run.patch, "/m.cpp", SPENT);
         assert_eq!(reader, [("split", true)], "{name}");
         let c = control_at(&run.summary, "budget");
@@ -265,7 +273,7 @@ fn wp584_a_split_entity_rejects_its_reader() {
 /// `f` can stay neither before the judgment (WP-726) nor after it.
 #[test]
 fn wp584_a_split_between_two_readers_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
     let tied = "namespace ext { struct E {}; }\n\
                 namespace legacy { using namespace ::ext; struct F { friend void f(); E e; }; }\n\
@@ -273,7 +281,7 @@ fn wp584_a_split_between_two_readers_is_not_published() {
     let main = format!("{OPEN}{both}{tied}");
     for standard in ["c++17", "c++20", "c++23"] {
         let tag = format!("wp584-two-readers-{standard}");
-        let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", JUDGED, None);
+        let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", ONE_PASS, None);
         assert_eq!(run.stop(), "rejected", "{standard}: {:?}", run.summary);
         assert!(run.patch.is_empty(), "{}", run.patch);
         let [step] = rows(report(&run.summary), "unwritten_openings") else {
@@ -346,7 +354,7 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
             let tag = format!("wp726-{name}-{standard}");
             let extra = [("b.cpp", USER)];
             let (first, lines) =
-                listed_first(standard, &tag, &main, &extra, "", JUDGED, &["legacy::f()"]);
+                listed_first(standard, &tag, &main, &extra, "", ONE_PASS, &["legacy::f()"]);
             assert_eq!(stays(&first), [(vec!["legacy::f()"], "opening", vec![])]);
             wp636_stays::kept_by_the_ledger(&first, &[]);
             let census = rows(get_field(&first, "stayer_census").unwrap(), "rows");
@@ -359,7 +367,7 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
                 assert_eq!(get_str(friend, "follows"), get_str(f, "key"), "{tag}");
             }
             // With the line that the list proposes (WP-980).
-            let run = migrate_at(standard, &tag, &main, &extra, &lines, JUDGED, None);
+            let run = migrate_at(standard, &tag, &main, &extra, &lines, ONE_PASS, None);
             assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
             let written: Vec<_> =
                 run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
@@ -375,7 +383,7 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
 /// reader reads stays, and the rest is published.
 #[test]
 fn wp584_a_reader_without_a_plan_is_rejected_and_the_others_go_on() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let directives = "using namespace legacy;\nusing namespace sys;\n";
     let header = "namespace legacy { namespace sys { int f(); } }\n";
     let definition = "#include \"a.h\"
@@ -389,7 +397,15 @@ int q() { return sys::f(); }
 namespace legacy { namespace sys { int moved() { return 2; } } }
 ";
     let extra = [("a.h", header), ("d.cpp", definition), ("n.cpp", user)];
-    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    let options = [
+        "--judged-control",
+        "--outcome-digest",
+        "only",
+        "--from",
+        "legacy::sys",
+        "--to",
+        "legacy::msys",
+    ];
     let run = |rounds, tag: &str, main: &str| {
         let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
         let tag = format!("wp584-unplanned-{tag}");
@@ -494,9 +510,9 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
 /// the answer that verify cannot give no longer counts (WP-623).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let run = |rounds, mark: &str| {
-        bound(rounds, &format!("wrong-{mark}"), "namespace msys { }", JUDGED[0])
+        bound(rounds, &format!("wrong-{mark}"), "namespace msys { }", ONE_PASS[0])
     };
     let then = Then {
         stop: "base_verified",
@@ -518,8 +534,8 @@ fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
 /// (`closed_world_limits.rs`).
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
-    let _back_out = back_out::back_out();
-    let run = |rounds, mark: &str| bound(rounds, &format!("right-{mark}"), "", JUDGED[0]);
+    let _back_out = one_pass::back_out_by_compiler();
+    let run = |rounds, mark: &str| bound(rounds, &format!("right-{mark}"), "", ONE_PASS[0]);
     let stay = "unsupported TypeView/VariableArray: all that m.cpp reads: \
                 legacy::sys::f(); legacy::sys::operator+(U, U)";
     let then = Then { stop: "base_verified", stays: &[stay], value: 7 };
@@ -544,7 +560,7 @@ fn run_within(
     policy: &str,
 ) -> Run {
     let flags = [&*format!("-std={standard}")];
-    migrate_limited(&rounds.to_string(), &flags, tag, main, extra, policy, JUDGED)
+    migrate_limited(&rounds.to_string(), &flags, tag, main, extra, policy, ONE_PASS)
 }
 
 /// The values of the program and of the first image the run judged, with Clang
@@ -617,7 +633,7 @@ fn stopped_by_the_judge(run: &Run, name: &str) {
 /// the template, and the judge refuses it (WP-609).
 #[test]
 fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in ["c++20", "c++23"] {
         let run = c_linkage("wrong", standard, 3);
         stopped_by_the_judge(&run, "c linkage");
@@ -628,7 +644,7 @@ fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
 /// The same without C linkage: 4 for 9.
 #[test]
 fn wp584_a_changed_requires_answer_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in ["c++20", "c++23"] {
         let run = requires("wrong", standard, 4);
         stopped_by_the_judge(&run, "requires");
@@ -641,7 +657,7 @@ fn wp584_a_changed_requires_answer_is_not_published() {
 /// and does not see that nothing depends on it.
 #[test]
 fn wp584_limit_a_right_image_that_joins_a_c_function_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in ["c++20", "c++23"] {
         let run = c_linkage("right", standard, 4);
         stopped_by_the_judge(&run, "equal answers");
@@ -654,7 +670,7 @@ fn wp584_limit_a_right_image_that_joins_a_c_function_is_not_published() {
 /// and does not see that nothing depends on it.
 #[test]
 fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in ["c++20", "c++23"] {
         let run = requires("right", standard, 9);
         stopped_by_the_judge(&run, "equal answers");
@@ -666,7 +682,7 @@ fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
 /// move away from it. The gate that all modes share refuses this one.
 #[test]
 fn wp584_a_set_of_which_a_part_stays_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let dep = "namespace legacy { inline long h(long) { return 7; } }\n";
     let main = format!(
         "#include \"dep/dep.h\"
@@ -679,7 +695,7 @@ int main() {{ return call(legacy::h, 1L); }}
     );
     let run = |rounds, mark: &str| {
         let tag = format!("wp584-part-stays-{mark}");
-        migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], "", JUDGED, None)
+        migrate_within(rounds, &tag, &main, &[("dep/dep.h", dep)], "", ONE_PASS, None)
     };
     let run = first_answer(
         "c++23",
@@ -716,7 +732,7 @@ const LATER: &str = "namespace legacy { inline int f(A) { return 9; } }\n";
 const STAY: &str = "stay legacy::call\nstay legacy::A\n";
 
 fn lookup(rounds: u64, name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
-    lookup_with(rounds, name, parts, dep, policy, JUDGED)
+    lookup_with(rounds, name, parts, dep, policy, ONE_PASS)
 }
 
 fn lookup_with(
@@ -737,7 +753,7 @@ fn lookup_with(
 
 /// The first answer of such a run. In the end every mover of the file stays.
 fn lost_lookup(name: &str, text: &[&str], dep: &str, policy: &str, stays: &str) -> Run {
-    lost_lookup_with(name, text, dep, policy, stays, JUDGED)
+    lost_lookup_with(name, text, dep, policy, stays, ONE_PASS)
 }
 
 fn lost_lookup_with(
@@ -758,7 +774,7 @@ fn lost_lookup_with(
 /// With the overload moved it calls the generic one: 9 before, 4 after.
 #[test]
 fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     // The generic one is read-only, so the first image parses.
     let run =
         lost_lookup("read-only", &[CALL, LATER], GENERIC, STAY, "emitted: legacy::f(legacy::A)");
@@ -785,7 +801,7 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
 /// the records alone reject that too, and the compiled code is the same.
 #[test]
 fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let type_moves = [GENERIC, CALL, LATER];
     let run = lookup(5, "type-moves-compared", &type_moves, "", "stay legacy::call\n");
     assert_eq!(get_str(control(&run.summary), "stop"), Some("published"), "{}", run.patch);
@@ -797,7 +813,7 @@ fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
         "",
         "stay legacy::call\n",
         "finding: Changed: all of m.cpp: legacy::A; legacy::f; legacy::f(legacy::A)",
-        &[JUDGED, &["--records-only"]].concat(),
+        &[ONE_PASS[0], "--records-only"],
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
@@ -842,7 +858,7 @@ namespace depns { void consume(int); }
     let other = "#define Y_H 1\n#include \"dep/d.h\"\nint main(){return 0;}\n";
     let extra = [("b.cpp", other), ("dep/d.h", dep)];
     let main = "namespace legacy { int spare(){return 1;} }\n";
-    let run = migrate("wp584-ownership", main, &extra, "", JUDGED, None);
+    let run = migrate("wp584-ownership", main, &extra, "", ONE_PASS, None);
     let c = control(&run.summary);
     assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
     assert!(run.patch.contains("+namespace acme { int spare"), "{}", run.patch);
@@ -870,13 +886,17 @@ int main() {{ return P<int>().run(); }}
         )
     };
     for (callee, name) in [("hw<T>", "dependent"), ("hw<int>", "twin")] {
-        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
+        for (mode, options) in [("engine", ONE_PASS), ("ladders", LADDERS)] {
             let tag = format!("wp584-string-{name}-{mode}");
             let run = migrate(&tag, &main(callee), &[], "", options, None);
             assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
             assert_eq!(run.code, i32::from(b'1'), "{tag}");
             if mode == "engine" {
-                assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+                // The digest accepts the reader although the text of the argument is another.
+                let texts = run.summary.get("accepted_spelled_text").unwrap();
+                assert_eq!(["readers", "rows"].map(|key| get_u64(texts, key)), [Some(1); 2]);
+                let [text] = rows(texts, "items") else { panic!("{tag}: {texts:?}") };
+                assert_eq!(get_str(text, "name"), Some("P<int>::run()"), "{tag}");
             }
             let call = format!("{callee}(acme::S(\"123\"))");
             assert!(run.patch.contains(&call), "{tag}: {}", run.patch);
@@ -894,7 +914,7 @@ int main() {{ return P<int>().run(); }}
 /// WP-898: the refused place at the invocation.
 #[test]
 fn wp584_limit_a_directive_in_a_macro_that_opens_the_source_namespace() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let source =
         "#define B(N1) namespace legacy { namespace q2 { inline int dr() { return 5; } } } \
 namespace N1 { using namespace q2; inline int gr() { return dr(); } }
@@ -906,7 +926,7 @@ int main() { return legacy::gr() - legacy::w(); }
         let tag = format!("wp584-directive-{standard}");
         let run = |rounds: u64, mark: &str| {
             let (tag, flag) = (format!("{tag}-{mark}"), format!("-std={standard}"));
-            migrate_limited(&rounds.to_string(), &[&flag], &tag, source, &[], "", JUDGED)
+            migrate_limited(&rounds.to_string(), &[&flag], &tag, source, &[], "", ONE_PASS)
         };
         let then = Then {
             stop: "refusal_free",

@@ -3,10 +3,8 @@
 use super::conflict_list::{entities, id, items, readers, strings, what};
 use super::emitted_images::{clang, gccs};
 use super::equal_undecided::{Case, moved};
-use super::plan_gaps::{
-    COMPARED as ENGINE, FINE, REFUSED, Ran, TAKEN, count, file, run_compared as run,
-    run_compared_after as run_after,
-};
+use super::one_pass::ONE_PASS;
+use super::plan_gaps::{FINE, REFUSED, Ran, TAKEN, count, file, run, run_after};
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
 use super::*;
@@ -19,10 +17,9 @@ const BY_HAND: &str = "no step lifts a plan gap: fix the source by hand, or take
     compilation database, then run again; if the code's own compiler accepts the unit, report \
     the item's words";
 const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
-const DIGEST: &[&str] = &["--outcome-digest", "only"];
 
-fn wp1028(name: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
-    run(&format!("wp1028-{name}"), STANDARD, steps, files, more)
+fn wp1028(name: &str, steps: &str, files: &[(&str, &str)]) -> Ran {
+    run(&format!("wp1028-{name}"), STANDARD, steps, files, &[])
 }
 
 /// The list of a run with `n` units that did not parse and no other gap.
@@ -56,22 +53,20 @@ fn apart(list: &Value) -> (&Value, Vec<&Value>) {
 /// §1, §2: one item for the unit, and what the two others give without it.
 #[test]
 fn wp1028_a_unit_that_does_not_parse_is_one_item_and_the_others_are_judged() {
-    for (name, more) in [("rows", &[][..]), ("digest", DIGEST)] {
-        let files = [("m.cpp", BROKEN), ("b.cpp", FINE), ("c.cpp", TAKEN)];
-        let ran = wp1028(name, "", &files, more);
-        let list = unparsed(&ran, 1);
-        assert_eq!((count(&list, "total"), count(&list, "accepted")), (3, 1), "{list:?}");
-        let (gap, others) = apart(&list);
-        let said = format!("this unit did not parse: {SAID}");
-        assert_eq!(get_str(gap, "message"), Some(&*said));
-        assert!(get_field(gap, "steps_file").is_none(), "{gap:?}");
-        let [taken] = others[..] else { panic!("{list:?}") };
-        assert_eq!(what(taken)[..2], ["collision/declaration", "sema_redefinition"]);
-        assert_eq!((file(taken), entities(taken)[0]), ("c.cpp", ["legacy::T", "subject", "moves"]));
-        let text = fs::read_to_string(ran.root.join("rounds/conflicts.txt")).unwrap();
-        let item = text.split("\n\n").find(|item| item.starts_with(id(gap))).unwrap();
-        assert!(item.contains(&said) && item.contains(BY_HAND), "{text}");
-    }
+    let files = [("m.cpp", BROKEN), ("b.cpp", FINE), ("c.cpp", TAKEN)];
+    let ran = wp1028("others", "", &files);
+    let list = unparsed(&ran, 1);
+    assert_eq!((count(&list, "total"), count(&list, "accepted")), (3, 1), "{list:?}");
+    let (gap, others) = apart(&list);
+    let said = format!("this unit did not parse: {SAID}");
+    assert_eq!(get_str(gap, "message"), Some(&*said));
+    assert!(get_field(gap, "steps_file").is_none(), "{gap:?}");
+    let [taken] = others[..] else { panic!("{list:?}") };
+    assert_eq!(what(taken)[..2], ["collision/declaration", "sema_redefinition"]);
+    assert_eq!((file(taken), entities(taken)[0]), ("c.cpp", ["legacy::T", "subject", "moves"]));
+    let text = fs::read_to_string(ran.root.join("rounds/conflicts.txt")).unwrap();
+    let item = text.split("\n\n").find(|item| item.starts_with(id(gap))).unwrap();
+    assert!(item.contains(&said) && item.contains(BY_HAND), "{text}");
 }
 
 /// §1: a command line that the front end refuses is an item of the same kind.
@@ -96,10 +91,11 @@ fn wp1028_a_command_that_the_front_end_refuses_is_the_same_item() {
 /// §3: with the unit repaired the run publishes, and the program has its value.
 #[test]
 fn wp1028_the_repaired_unit_publishes() {
+    let options = [&["--placement-assumptions"], ONE_PASS].concat();
     let edited = BROKEN.replace("nowhere", "7");
     let case = Case::new("wp1028-repaired", &[("m.cpp", &edited), ("b.cpp", FINE)]);
     for compiler in gccs("a unit that parses").iter().chain(&[clang()]) {
-        let ran = case.run(compiler, STANDARD, &ENGINE[..3]);
+        let ran = case.run(compiler, STANDARD, &options);
         moved(&ran, compiler, STANDARD, [7, 7]);
         for field in ["plan_gaps", "units_not_parsed"] {
             assert!(get_field(&ran.summary, field).is_none(), "{}", ran.at);
@@ -117,7 +113,7 @@ fn wp1028_an_owned_header_is_judged_by_the_reader_that_parses() {
     ] {
         let header = format!("#pragma once\n{header}");
         let files = [("m.cpp", &*main), ("b.cpp", "#include \"h.h\"\n"), ("h.h", &*header)];
-        let ran = wp1028(&format!("header-{name}"), "", &files, &[]);
+        let ran = wp1028(&format!("header-{name}"), "", &files);
         assert_eq!(fs::read_to_string(ran.root.join("src/h.h")).unwrap(), header);
         let list = unparsed(&ran, 1);
         assert_eq!((count(&list, "total"), count(&list, "accepted")), (2, accepted), "{list:?}");
@@ -136,12 +132,10 @@ fn wp1028_an_owned_header_is_judged_by_the_reader_that_parses() {
 fn wp1028_units_that_all_do_not_parse_are_listed() {
     let files = [("m.cpp", BROKEN), ("b.cpp", "int b = nowhere;\n"), ("c.cpp", "int c = ;\n")];
     for n in [1, 3] {
-        for (name, more) in [("rows", &[][..]), ("digest", DIGEST)] {
-            let ran = wp1028(&format!("all-{n}-{name}"), "", &files[..n], more);
-            let list = unparsed(&ran, n as u64);
-            assert_eq!((count(&list, "total"), count(&list, "accepted")), (n as u64, 0));
-            assert_eq!(items(&list).len(), n, "{list:?}");
-        }
+        let ran = wp1028(&format!("all-{n}"), "", &files[..n]);
+        let list = unparsed(&ran, n as u64);
+        assert_eq!((count(&list, "total"), count(&list, "accepted")), (n as u64, 0));
+        assert_eq!(items(&list).len(), n, "{list:?}");
     }
 }
 
@@ -151,7 +145,7 @@ fn wp1028_units_that_all_do_not_parse_are_listed() {
 fn wp1028_a_missing_include_does_not_end_the_run() {
     let main = "#include \"part.cc\"\n#include \"absent.h\"\nint main() { return part(); }\n";
     let files = [("m.cpp", main), ("part.cc", "int part() { return 0; }\n"), ("b.cpp", FINE)];
-    let ran = wp1028("include", "", &files, &[]);
+    let ran = wp1028("include", "", &files);
     assert!(ran.said.contains("closure_gap: 1 owned file(s) read by no unit"), "{}", ran.said);
     let list = unparsed(&ran, 1);
     assert_eq!((count(&list, "total"), count(&list, "accepted")), (2, 1), "{list:?}");
@@ -172,7 +166,7 @@ fn wp1028_a_line_about_what_only_that_unit_has_does_not_end_the_run() {
         ("waive", &*waive, true),
         ("bound", "stay legacy::one\n", false),
     ] {
-        let ran = wp1028(&format!("line-{name}"), steps, &files, &[]);
+        let ran = wp1028(&format!("line-{name}"), steps, &files);
         let list = unparsed(&ran, 1);
         assert_eq!(count(&list, "accepted"), 1, "{name}: {list:?}");
         let (gap, _) = apart(&list);
@@ -320,7 +314,7 @@ fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
     let header = format!("#include \"h.h\"\n{BROKEN}");
     let plain = [("b.cpp", FINE), ("c.cpp", TAKEN)];
     let seen = |name: &str, main: &str, steps: &str, good: &[(&str, &str)]| {
-        others(&wp1028(name, steps, &[&[("m.cpp", main)][..], good].concat(), DIGEST))
+        others(&wp1028(name, steps, &[&[("m.cpp", main)][..], good].concat()))
     };
     let fine = "int main() { return 0; }\n";
     for (tag, steps, good, bad) in [
@@ -348,7 +342,7 @@ fn wp1028_an_excluded_entry_keeps_the_placement_assumptions_too() {
     let seen = |name: &str, main: &str| {
         let files = [&[("m.cpp", main)][..], &good].concat();
         let name = format!("wp1028-assembly-{name}");
-        let ran = run_after(&name, STANDARD, STAY, &files, DIGEST, with_assembly);
+        let ran = run_after(&name, STANDARD, STAY, &files, &[], with_assembly);
         let assumed = get_field(&ran.summary, "assumptions").unwrap();
         assert_eq!(rows(assumed, "excluded").len(), 1, "{}", ran.said);
         others(&ran)
@@ -408,7 +402,7 @@ fn wp1028_a_refused_unit_does_not_count_toward_the_limit() {
         .collect();
     let mut files = vec![("m.cpp", BROKEN)];
     files.extend(texts.iter().map(|(file, text)| (&**file, &**text)));
-    let ran = wp1028("refused", "", &files, &[]);
+    let ran = wp1028("refused", "", &files);
     let list = ran.writes_nothing(11);
     assert_eq!(get_u64(&ran.summary, "units_not_parsed"), Some(6), "{}", ran.said);
     assert_eq!((count(&list, "total"), count(&list, "accepted")), (11, 0), "{list:?}");
@@ -425,7 +419,7 @@ fn wp1028_the_placements_of_the_survey_are_checked_without_the_unit() {
     let (first, second) = (user("first"), user("second"));
     let files = [("m.cpp", BROKEN), ("a.cpp", &first), ("b.cpp", &second), ("h.h", &header)];
     let steps = format!("{STAY}stay legacy::guarded()\nstay legacy::later_hold()\n");
-    let ran = wp1028("survey", &steps, &files, &[]);
+    let ran = wp1028("survey", &steps, &files);
     assert!(!ran.said.contains("placement evidence changed"), "{}", ran.said);
     unparsed(&ran, 1);
     // The survey was made again, for this is written after its check. With the listed unit among

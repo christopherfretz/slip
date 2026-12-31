@@ -11,8 +11,9 @@
 
 use std::collections::BTreeSet;
 
+use super::one_pass_lists::{list_of, one_pass_in};
 use super::unplanned_reader::{run_files, verified};
-use super::wp438_judge::run_fixture;
+use super::wp438_judge::{run_fixture, run_text};
 use super::*;
 
 const MODES: [(&str, &[&str]); 2] = [
@@ -30,8 +31,19 @@ enum End {
     In(&'static [(&'static str, &'static str)]),
     /// Nothing is published, with this reason.
     Nothing(&'static str),
+    /// The one pass publishes nothing, and these are all causes of its list.
+    Lists(&'static [&'static str]),
 }
-use End::{In, Nothing};
+use End::{In, Lists, Nothing};
+
+/// The causes that the one pass lists before anything is declared, and the `stay`
+/// lines of that list with which it runs again. Without a cause it runs once.
+type Declared = (&'static [&'static str], &'static str);
+/// Everything can move.
+const WHOLE: Declared = (&[], "");
+/// `Opt` of `c.cpp` cannot, and nothing else is wrong.
+const OPT_STAYS: Declared =
+    (&["sema_no_member c.cpp:3", "sema_redefinition c.cpp:2"], "stay legacy::Opt\n");
 
 struct Program {
     name: &'static str,
@@ -82,44 +94,103 @@ impl Program {
     /// Runs the program in both modes. What is published keeps the value.
     fn ends(&self, standards: &[&str], ends: [End; 2]) {
         for std in standards {
-            for ((mode, options), end) in MODES.into_iter().zip(ends) {
-                let tag = format!("{} {mode} {std}", self.name);
-                let root = test_root(&format!("kept-callee-{}-{mode}-{}", self.name, &std[3..]));
-                let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
-                let files: Vec<_> = self
-                    .files
-                    .iter()
-                    .filter(|(path, _)| *path != "m.cpp")
-                    .map(|(path, text)| (*path, text.as_str()))
-                    .collect();
-                let summary = run_fixture(&root, "20", main, "", &files, (options, std), |_| {});
-                let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-                let stop = get_str(&summary, "stop_reason");
-                assert_eq!(self.exit(&root, "src", std), Some(self.value), "{tag}");
-                match end {
-                    Nothing(reason) => {
-                        assert_eq!(stop, Some(reason), "{tag}\n{patch}");
-                        assert!(patch.is_empty(), "{tag}\n{patch}");
-                    }
-                    In(places) => {
-                        assert_eq!(stop, Some("refusal_free"), "{tag}\n{patch}");
-                        apply(&root);
-                        assert_eq!(
-                            self.exit(&root, "src", std),
-                            Some(self.value),
-                            "{tag}\n{patch}"
-                        );
-                        for (text, namespace) in places {
-                            assert_eq!(
-                                &self.holder(&root, text),
-                                namespace,
-                                "{tag} {text}\n{patch}"
-                            );
-                        }
-                    }
-                }
+            for (mode, end) in MODES.into_iter().zip(ends) {
+                self.ends_in(mode, std, end);
             }
         }
+    }
+
+    fn ends_in(&self, (mode, options): (&str, &[&str]), std: &str, end: End) {
+        let tag = format!("{} {mode} {std}", self.name);
+        let root = test_root(&format!("kept-callee-{}-{mode}-{}", self.name, &std[3..]));
+        let (main, files) = self.sources();
+        let summary = run_fixture(&root, "20", main, "", &files, (options, std), |_| {});
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let stop = get_str(&summary, "stop_reason");
+        assert_eq!(self.exit(&root, "src", std), Some(self.value), "{tag}");
+        match end {
+            Nothing(reason) => {
+                assert_eq!(stop, Some(reason), "{tag}\n{patch}");
+                assert!(patch.is_empty(), "{tag}\n{patch}");
+            }
+            In(places) => {
+                assert_eq!(stop, Some("refusal_free"), "{tag}\n{patch}");
+                self.holds(&root, std, places, &format!("{tag}\n{patch}"));
+            }
+            Lists(_) => unreachable!("{tag}: only the one pass has a list"),
+        }
+    }
+
+    /// The published program keeps the value, and each declaration is where it
+    /// belongs.
+    fn holds(&self, root: &Path, std: &str, places: &[(&str, &str)], tag: &str) {
+        apply(root);
+        assert_eq!(self.exit(root, "src", std), Some(self.value), "{tag}");
+        for (text, namespace) in places {
+            assert_eq!(&self.holder(root, text), namespace, "{text}: {tag}");
+        }
+    }
+
+    /// `m.cpp`, and the other files.
+    fn sources(&self) -> (&str, Vec<(&str, &str)>) {
+        let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
+        let others = self.files.iter().filter(|(path, _)| *path != "m.cpp");
+        (main, others.map(|(path, text)| (*path, text.as_str())).collect())
+    }
+
+    /// Runs the program in one pass, declared as `declared` says, and with the
+    /// site ladders, which nothing is declared for. What is published keeps the
+    /// value.
+    fn passes(&self, standards: &[&str], (causes, stays): Declared, [one_pass, ladders]: [End; 2]) {
+        for std in standards {
+            self.one_pass(std, causes, stays, one_pass);
+            self.ends_in(MODES[1], std, ladders);
+        }
+    }
+
+    /// The one pass publishes nothing for `causes`, before `Opt` is declared to stay
+    /// and after it. So the collision of `Opt` does not hide that the rest is wrong.
+    fn refused(&self, standards: &[&str], causes: &'static [&'static str], ladders: End) {
+        let mut all = [causes, OPT_STAYS.0].concat();
+        all.sort_unstable();
+        for std in standards {
+            self.one_pass(std, &all, OPT_STAYS.1, Lists(causes));
+            self.ends_in(MODES[1], std, ladders);
+        }
+    }
+
+    fn one_pass(&self, std: &str, causes: &[&str], stays: &str, end: End) -> case_scratch::Scratch {
+        let tag = format!("{} one pass {std}", self.name);
+        let run = |declared: &str, stays: &str| {
+            let name = format!("kept-callee-{}-one-pass{declared}-{}", self.name, &std[3..]);
+            let root = test_root(&name);
+            let options = one_pass_in(&root, &["--placement-assumptions"]);
+            let options: Vec<_> = options.iter().map(String::as_str).collect();
+            let (main, files) = self.sources();
+            let ended = run_text(&root, "20", main, stays, &files, (&options, std), |_| {});
+            (root, ended)
+        };
+        if !causes.is_empty() {
+            let (root, ended) = run("-undeclared", "");
+            let list = list_of(&root, &ended);
+            assert_eq!(list.causes, causes, "{tag}");
+            list.proposes(stays, &tag);
+        }
+        let (root, ended) = run("", stays);
+        assert_eq!(self.exit(&root, "src", std), Some(self.value), "{tag}");
+        match end {
+            Lists(causes) => assert_eq!(list_of(&root, &ended).causes, causes, "{tag}, declared"),
+            In(places) => {
+                let summary = fs::read(root.join("summary.json")).expect(&ended.1);
+                let summary = json::parse(&summary).unwrap();
+                let stop = get_str(&summary, "stop_reason");
+                assert_eq!((ended.0, stop), (0, Some("refusal_free")), "{tag}: {}", ended.1);
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+                self.holds(&root, std, places, &format!("{tag}\n{patch}"));
+            }
+            Nothing(reason) => unreachable!("{tag}: {reason} is no end of the one pass"),
+        }
+        root
     }
 
     /// The value of the program with the whole old root renamed by hand. `None`
@@ -197,14 +268,12 @@ const ALL_MOVE: End = In(&[("struct Token", "acme"), ("int go(", "acme"), ("int 
 /// nothing.
 #[test]
 fn wp801_a_call_of_the_destination_does_not_keep_a_partial_move_back() {
-    let _back_out = back_out::back_out();
-    Program::new("plain", TAKE, TOKEN, GO).ends(ALL, [MOVED; 2]);
+    Program::new("plain", TAKE, TOKEN, GO).passes(ALL, OPT_STAYS, [MOVED; 2]);
 }
 
 /// The other forms of such a call and of the set it finds.
 #[test]
 fn wp801_every_form_of_the_callee_moves_with_its_caller() {
-    let _back_out = back_out::back_out();
     let nested = format!("namespace d {{ {TAKE} }}\n");
     let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
     let pointer = "template <class T> int take(const T *v) { return v->kind; }\n";
@@ -228,7 +297,7 @@ fn wp801_every_form_of_the_callee_moves_with_its_caller() {
             .with("m.cpp", "#include \"a.h\"\nint two();\nint three(int);\n\
                   int main() { legacy::Token t{3}; return three(t.kind) + two(); }\n"),
     ] {
-        program.ends(ALL, [MOVED; 2]);
+        program.passes(ALL, OPT_STAYS, [MOVED; 2]);
     }
 }
 
@@ -238,7 +307,6 @@ fn wp801_every_form_of_the_callee_moves_with_its_caller() {
 /// defined, without the part that changes.
 #[test]
 fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
-    let _back_out = back_out::back_out();
     let twice = "namespace acme { template <class T> int twice(const T &v) \
                  { return acme::take<T>(v) + 1; } }\n";
     let main = "#include \"a.h\"\nint two();\nint four();\n\
@@ -258,7 +326,11 @@ fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
         )
         .with("t.h", "#pragma once\n#define OWN\n#include \"k.h\"\n");
     for program in [apart, conditional] {
-        program.with("m.cpp", main).with("e.cpp", reader).value(68).ends(ALL, [MOVED; 2]);
+        program
+            .with("m.cpp", main)
+            .with("e.cpp", reader)
+            .value(68)
+            .passes(ALL, OPT_STAYS, [MOVED; 2]);
     }
 }
 
@@ -266,7 +338,6 @@ fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
 /// and stays, and nothing collides.
 #[test]
 fn wp801_the_same_where_every_reader_has_a_selective_move() {
-    let _back_out = back_out::back_out();
     let with_old = |name, own: &str, go: &str| {
         let mut program = Program::new(name, TAKE, own, go);
         for (path, text) in &mut program.files {
@@ -278,14 +349,17 @@ fn wp801_the_same_where_every_reader_has_a_selective_move() {
         }
         program
     };
-    with_old("old", TOKEN, GO).ends(ALL, [MOVED; 2]);
+    with_old("old", TOKEN, GO).passes(ALL, WHOLE, [MOVED; 2]);
     let long = "template <class T> int take(const T &v, long = 0) { return v.kind + 9; }\n";
     let ambiguous = with_old("old-ambiguous", &format!("{TOKEN}{long}"), GO);
     ambiguous.by_hand(ALL, None);
-    ambiguous.ends(ALL, [TOKEN_ONLY; 2]);
+    ambiguous.ambiguous(WHOLE);
     let better = with_old("old-better", TOKEN, &format!("{BETTER}{GO}"));
     better.by_hand(CONCEPTS, Some(17));
-    better.ends(CONCEPTS, [REFUSED; 2]);
+    for std in CONCEPTS {
+        better.one_pass(std, &[], "", Lists(FINDS_ANOTHER_AT_5));
+        better.ends_in(MODES[1], std, REFUSED);
+    }
 }
 
 const BETTER: &str =
@@ -294,6 +368,11 @@ const ONE_TYPE: &str =
     "template <class T> requires (T::K == 3) int take(const T &v) { return v.kind + 9; }\n";
 const PLAIN: &str = "inline int take(const Token &v) { return v.kind + 9; }\n";
 const REFUSED: End = Nothing("base_verified");
+/// The call of the template finds another function, and so does each instance.
+const FINDS_ANOTHER_AT_4: &[&str] = &["Changed a.h:4", "DerivedChanged a.h:4"];
+const FINDS_ANOTHER_AT_5: &[&str] = &["Changed a.h:5", "DerivedChanged a.h:5"];
+const FINDS_ANOTHER_AT_7: &[&str] = &["Changed a.h:7", "DerivedChanged a.h:7"];
+const FINDS_ANOTHER_AT_8: &[&str] = &["Changed a.h:8", "DerivedChanged a.h:8"];
 
 impl Program {
     /// Nobody makes an instance of `go`.
@@ -324,11 +403,6 @@ impl Program {
         )
     }
 
-    /// The report of the engine.
-    fn engine(&self, std: &str) -> Value {
-        self.report(MODES[0], std)
-    }
-
     fn report(&self, (mode, options): (&str, &[&str]), std: &str) -> Value {
         let root = test_root(&format!("kept-callee-{}-{mode}-only-{}", self.name, &std[3..]));
         let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
@@ -344,7 +418,7 @@ impl Program {
     /// The nodes that the refused images of the engine differ in.
     fn rows(&self, std: &str) -> BTreeSet<String> {
         let mut nodes = BTreeSet::new();
-        collect(&self.engine(std), &mut nodes);
+        collect(&self.report(MODES[0], std), &mut nodes);
         nodes
     }
 }
@@ -369,7 +443,6 @@ fn collect(value: &Value, nodes: &mut BTreeSet<String>) {
 /// in the template and by the function the instance calls.
 #[test]
 fn wp801_a_better_function_before_the_call_is_not_published() {
-    let _back_out = back_out::back_out();
     let deduced = GO.replace("take<T>", "take");
     for (name, own, go, standards) in [
         ("better", BETTER, GO, CONCEPTS),
@@ -379,20 +452,19 @@ fn wp801_a_better_function_before_the_call_is_not_published() {
         let go = format!("{own}{go}");
         let program = Program::new(name, TAKE, TOKEN, &go);
         program.by_hand(standards, Some(17));
-        program.ends(standards, [REFUSED; 2]);
-        assert_eq!(
-            program.rows("c++23"),
-            ["Changed UnresolvedLookupExpr", "DerivedChanged DeclRefExpr"].map(String::from).into()
-        );
+        program.refused(standards, FINDS_ANOTHER_AT_5, REFUSED);
     }
     let go = format!("{BETTER}{GO}");
     let program = Program::new("better-elsewhere", TAKE, TOKEN, &go).elsewhere();
     program.by_hand(CONCEPTS, Some(17));
-    program.ends(CONCEPTS, [REFUSED; 2]);
+    program.refused(CONCEPTS, FINDS_ANOTHER_AT_5, REFUSED);
 }
 
 /// Nobody makes an instance, so no value can change. The lookup in the
 /// template is another one all the same, and its row alone refuses.
+///
+/// one pass publishes: see WP-1070. With `Opt` declared to stay it publishes this
+/// image. The digest is equal, as no code comes from the template.
 #[test]
 fn wp801_a_better_function_is_refused_by_the_lookup_alone_where_nothing_calls_it() {
     let _back_out = back_out::back_out();
@@ -406,7 +478,6 @@ fn wp801_a_better_function_is_refused_by_the_lookup_alone_where_nothing_calls_it
 /// A function that is declared after a qualified call is not found by it.
 #[test]
 fn wp801_a_better_function_after_the_call_is_published() {
-    let _back_out = back_out::back_out();
     let deduced = GO.replace("take<T>", "take");
     for (name, own, go, standards) in [
         ("after", BETTER, GO, CONCEPTS),
@@ -415,7 +486,7 @@ fn wp801_a_better_function_after_the_call_is_published() {
     ] {
         let program = Program::new(name, TAKE, TOKEN, &format!("{go}{own}"));
         program.by_hand(standards, Some(8));
-        program.ends(standards, [ALL_MOVE; 2]);
+        program.passes(standards, OPT_STAYS, [ALL_MOVE; 2]);
     }
 }
 
@@ -424,13 +495,22 @@ fn wp801_a_better_function_after_the_call_is_published() {
 /// kept name and take everything back.
 #[test]
 fn wp801_a_function_for_one_type_stays_with_the_caller() {
-    let _back_out = back_out::back_out();
     for (name, go) in
         [("one-type", GO.to_owned()), ("one-type-deduced", GO.replace("take<T>", "take"))]
     {
         let program = Program::new(name, TAKE, TOKEN, &format!("{ONE_TYPE}{go}"));
         program.by_hand(CONCEPTS, Some(17));
-        program.ends(CONCEPTS, [TOKEN_ONLY, REFUSED]);
+        let stays: Declared = (
+            &[
+                "Changed a.h:5",
+                "DerivedChanged a.h:4",
+                "DerivedChanged a.h:5",
+                "sema_no_member c.cpp:3",
+                "sema_redefinition c.cpp:2",
+            ],
+            "stay legacy::Opt\nstay legacy::go\nstay legacy::take\n",
+        );
+        program.passes(CONCEPTS, stays, [TOKEN_ONLY, REFUSED]);
     }
 }
 
@@ -439,11 +519,13 @@ fn wp801_a_function_for_one_type_stays_with_the_caller() {
 /// the image would compile and be right by chance.
 #[test]
 fn wp801_a_function_of_the_same_signature_stays() {
-    let _back_out = back_out::back_out();
     let same = format!("{TOKEN}template <class T> int take(const T &v) {{ return v.kind + 1; }}\n");
     let defined = Program::new("same", TAKE, &same, GO);
     defined.by_hand(ALL, None);
-    defined.ends(ALL, [TAKE_STAYS; 2]);
+    let stays = "stay legacy::Opt\nstay legacy::take\n";
+    let causes: &[_] =
+        &["sema_no_member c.cpp:3", "sema_redefinition c.cpp:2", "sema_redefinition t.h:5"];
+    defined.passes(ALL, (causes, stays), [TAKE_STAYS; 2]);
 
     let declared = "struct Raw { int kind; };\ntemplate <class T> int take(const T &v);\n\
         extern template int take<Raw>(const Raw &);\n";
@@ -455,13 +537,37 @@ fn wp801_a_function_of_the_same_signature_stays() {
         template <class T> int take(const T &v) { return v.kind + 10; }\n\
         template int take<Raw>(const Raw &);\n}\n";
     let program = Program::new("same-declared", declared, &same, go).with("dep/d.cpp", source);
-    program.value(18).ends(ALL, [TAKE_STAYS; 2]);
+    let causes: &[_] = &[
+        "Changed dep/d.h:5",
+        "Removed t.h:5",
+        "sema_no_member c.cpp:3",
+        "sema_redefinition c.cpp:2",
+    ];
+    program.value(18).passes(ALL, (causes, stays), [TAKE_STAYS; 2]);
+}
+
+impl Program {
+    /// `legacy::take` moves and makes the call ambiguous. The one pass lists the call
+    /// and proposes that the caller stays. That alone cures nothing: the call names
+    /// `acme` from there too. With `take` declared, which `--back-out` kept as well
+    /// and no list proposes, the run publishes. `rest` is what else is wrong.
+    fn ambiguous(&self, (rest, stays): Declared) {
+        const CALL: &[&str] = &["sema_ovl_ambiguous_call a.h:4"];
+        let mut causes = [CALL, rest].concat();
+        causes.sort_unstable();
+        let caller = format!("{stays}stay legacy::go\n");
+        let both = format!("{caller}stay legacy::take\n");
+        for std in ALL {
+            self.one_pass(std, &causes, &caller, Lists(CALL));
+            self.one_pass(std, &[], &both, TOKEN_ONLY);
+            self.ends_in(MODES[1], std, TOKEN_ONLY);
+        }
+    }
 }
 
 /// The function would make the call ambiguous. It stays, and so does the caller.
 #[test]
 fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
-    let _back_out = back_out::back_out();
     let long = "template <class T> int take(const T &v, long = 0) { return v.kind + 9; }\n";
     let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
     let ambiguous = format!("{TOKEN}{TAKE}");
@@ -471,7 +577,7 @@ fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
         Program::new("ambiguous-inline", &inline, &ambiguous, GO),
     ] {
         program.by_hand(ALL, None);
-        program.ends(ALL, [TOKEN_ONLY; 2]);
+        program.ambiguous(OPT_STAYS);
     }
 }
 
@@ -479,7 +585,6 @@ fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
 /// or in its inline namespace, and `legacy::take` would be a better match.
 #[test]
 fn wp801_a_better_function_beside_a_using_declaration_or_inline_namespace_is_not_published() {
-    let _back_out = back_out::back_out();
     let own = format!("{TOKEN}{BETTER}");
     let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
     let dep = format!(
@@ -490,21 +595,20 @@ fn wp801_a_better_function_beside_a_using_declaration_or_inline_namespace_is_not
         Program::new("better-inline", &inline, &own, GO),
     ] {
         program.by_hand(CONCEPTS, Some(17));
-        program.ends(CONCEPTS, [REFUSED; 2]);
+        program.refused(CONCEPTS, FINDS_ANOTHER_AT_4, REFUSED);
     }
 }
 
 /// A friend that only its argument finds changes nothing for a qualified call.
 #[test]
 fn wp801_a_hidden_friend_moves_with_its_class() {
-    let _back_out = back_out::back_out();
     let own = "struct Token { int kind; static constexpr int K = 3;\n  \
         friend int take(const Token &v) { return v.kind + 9; } };\n";
     for (name, go) in [("friend", GO.to_owned()), ("friend-deduced", GO.replace("take<T>", "take"))]
     {
         let program = Program::new(name, TAKE, own, &go);
         program.by_hand(ALL, Some(8));
-        program.ends(ALL, [MOVED; 2]);
+        program.passes(ALL, OPT_STAYS, [MOVED; 2]);
     }
 }
 
@@ -513,16 +617,22 @@ fn wp801_a_hidden_friend_moves_with_its_class() {
 /// other set than the others can, and the patch is kept back as before.
 #[test]
 fn wp801_a_reader_with_another_set_keeps_the_patch_back() {
-    let _back_out = back_out::back_out();
     let other = "#pragma once\n#include \"t.h\"\nnamespace legacy {\n\
         template <class T> int take(const T *v) { return v->kind + 9; }\n}\n\
         namespace acme { using legacy::take; }\n";
     let reader = "#include \"v.h\"\n#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
         int two() { legacy::Token t{1}; legacy::Opt o{4}; return o.x + t.kind; }\n";
-    Program::new("another-set", TAKE, TOKEN, GO)
-        .with("v.h", other)
-        .with("c.cpp", reader)
-        .ends(ALL, [REFUSED, Nothing("verify_rejected")]);
+    let program =
+        Program::new("another-set", TAKE, TOKEN, GO).with("v.h", other).with("c.cpp", reader);
+    let causes: &[_] = &[
+        "Added v.h:6",
+        "Changed a.h:4",
+        "Removed v.h:6",
+        "sema_no_member c.cpp:4",
+        "sema_redefinition c.cpp:3",
+    ];
+    let still = Lists(&["Added v.h:6", "Changed a.h:4", "Removed v.h:6"]);
+    program.passes(ALL, (causes, OPT_STAYS.1), [still, Nothing("verify_rejected")]);
 }
 
 /// A set with a function of the old root is not in the destination: what
@@ -531,33 +641,47 @@ fn wp801_a_reader_with_another_set_keeps_the_patch_back() {
 /// unobserved, where a set of `acme` alone counts for nothing.
 #[test]
 fn wp801_a_set_with_a_function_of_the_old_root_is_still_stated() {
-    let _back_out = back_out::back_out();
     let other = "template <class T> int take(const T *v) { return v->kind + 9; }\n";
     let own = format!("{TOKEN}{other}}}\nnamespace acme {{ using legacy::take;\n");
     let mixed = Program::new("mixed-set", TAKE, &own, GO);
-    mixed.ends(ALL, [REFUSED, Nothing("verify_rejected")]);
-    let unobserved =
-        |program: &Program| get_u64(&program.engine("c++23"), "m4.rq.judge.unobserved");
-    // The set `take` stays by itself, then `Token` (WP-884): two images with the place.
-    assert_eq!(unobserved(&mixed), Some(2));
-    assert_eq!(unobserved(&Program::new("own-set", TAKE, TOKEN, GO)), Some(0));
+    let another = &["Added t.h:7", "Changed a.h:4", "Removed t.h:7"];
+    mixed.refused(ALL, another, Nothing("verify_rejected"));
+    let unobserved = |program: &Program, end| {
+        let root = program.one_pass("c++23", &[], OPT_STAYS.1, end);
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        get_u64(&summary, "m4.rq.judge.unobserved")
+    };
+    assert_eq!(unobserved(&mixed, Lists(another)), Some(1));
+    assert_eq!(unobserved(&Program::new("own-set", TAKE, TOKEN, GO), MOVED), Some(0));
 }
 
 /// The kept text would find `acme::acme` once the caller is in `acme`. The
 /// caller stays, and no run had another spelling to write for it.
 #[test]
 fn wp801_a_text_that_would_find_another_namespace_keeps_its_caller() {
-    let _back_out = back_out::back_out();
     let inner = "template <class T> int take(const T &v) { return v.kind + 40; }";
     let wrong =
         Program::new("nested-root", &format!("{TAKE}namespace acme {{ {inner} }}\n"), TOKEN, GO);
     wrong.by_hand(ALL, Some(48));
     let stays = In(&[("struct Token", "acme"), ("int go(", "legacy")]);
-    wrong.ends(ALL, [stays; 2]);
+    let both = "stay legacy::Opt\nstay legacy::go\n";
+    let causes: &[_] = &[
+        "Changed a.h:4",
+        "DerivedChanged a.h:4",
+        "sema_no_member c.cpp:3",
+        "sema_redefinition c.cpp:2",
+    ];
+    wrong.passes(ALL, (causes, both), [stays; 2]);
     let empty = "namespace acme { struct none {}; }\n";
     let missing = Program::new("nested-root-empty", &format!("{TAKE}{empty}"), TOKEN, GO);
     missing.by_hand(ALL, None);
-    missing.ends(ALL, [stays, REFUSED]);
+    let causes: &[_] = &[
+        "sema_no_member a.h:4",
+        "sema_no_member c.cpp:3",
+        "sema_redefinition c.cpp:2",
+        "sema_unexpected_typedef_ident a.h:4",
+    ];
+    missing.passes(ALL, (causes, both), [stays, REFUSED]);
 }
 
 const ISA: &str = "template <class To, class From> bool isa(const From &f) { return f.kind == To::K; }\n\
@@ -568,11 +692,10 @@ const ISA: &str = "template <class To, class From> bool isa(const From &f) { ret
 /// that moves, one in `acme`'s own.
 #[test]
 fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
-    let _back_out = back_out::back_out();
     let using = "using acme::isa;\nusing acme::f;\n";
     let own = format!("{using}{TOKEN}");
     let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
-    Program::new("beside-using", ISA, &own, go).value(7).ends(ALL, [MOVED; 2]);
+    Program::new("beside-using", ISA, &own, go).value(7).passes(ALL, OPT_STAYS, [MOVED; 2]);
 
     let late =
         "#pragma once\nnamespace acme {\nstruct Q { int kind; static constexpr int K = 3; };\n}\n";
@@ -587,7 +710,7 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
         .with("a.h", header)
         .with("m.cpp", main)
         .value(19)
-        .ends(ALL, [MOVED; 2]);
+        .passes(ALL, OPT_STAYS, [MOVED; 2]);
 }
 
 /// The call finds `third::isa` only through a using-directive of `acme`, and
@@ -603,7 +726,6 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
 /// the same places, and the program keeps its value.
 #[test]
 fn wp801_a_call_that_a_using_directive_answers_moves_with_the_using_declaration() {
-    let _back_out = back_out::back_out();
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
          namespace acme {{ {OPT} }}\n"
@@ -614,9 +736,9 @@ fn wp801_a_call_that_a_using_directive_answers_moves_with_the_using_declaration(
     ] {
         let own = format!("{using}{TOKEN}");
         let partial = Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep.clone()).value(7);
-        partial.ends(ALL, [moved; 2]);
+        partial.passes(ALL, OPT_STAYS, [moved; 2]);
         let whole = Program::new(whole, "", &own, CALLS_ISA).with("dep/d.h", dep.clone()).value(7);
-        whole.with("c.cpp", "int two() { return 5; }\n").ends(ALL, [moved; 2]);
+        whole.with("c.cpp", "int two() { return 5; }\n").passes(ALL, WHOLE, [moved; 2]);
     }
 }
 
@@ -646,7 +768,6 @@ const USING_MID_MOVED: End = In(&[
 /// another one. `slip verify` accepts the image too.
 #[test]
 fn wp967_a_function_found_through_the_moved_using_declaration_is_the_same_choice() {
-    let _back_out = back_out::back_out();
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace mid {{ using third::isa; }}\n\
          namespace acme {{ using namespace third; }}\nnamespace acme {{ {OPT} }}\n"
@@ -660,10 +781,11 @@ fn wp967_a_function_found_through_the_moved_using_declaration_is_the_same_choice
             .called_by_c()
             .value(7);
         program.by_hand(ALL, Some(7));
-        program.ends(ALL, [moved; 2]);
-        for mode in MODES {
+        program.passes(ALL, OPT_STAYS, [moved; 2]);
+        let one_pass = [&["--placement-assumptions"][..], &ONE_PASS].concat();
+        for (mode, steps) in [(("one-pass", &*one_pass), OPT_STAYS.1), (MODES[1], "")] {
             let tag = format!("kept-callee-{name}-{}-verified", mode.0);
-            let (root, summary, _) = run_files(&tag, &program.files, "", mode, "c++17");
+            let (root, summary, _) = run_files(&tag, &program.files, steps, mode, "c++17");
             verified(&root, &summary, false, &tag);
         }
     }
@@ -677,7 +799,6 @@ fn wp967_a_function_found_through_the_moved_using_declaration_is_the_same_choice
 /// both, and that image is refused.
 #[test]
 fn wp967_a_moved_using_declaration_that_hides_an_overload_is_not_published() {
-    let _back_out = back_out::back_out();
     let dep = |first: &str, second: &str| {
         format!(
             "#pragma once\nnamespace third {{\n{first}}}\nnamespace fourth {{\n{second}}}\n\
@@ -697,9 +818,7 @@ fn wp967_a_moved_using_declaration_that_hides_an_overload_is_not_published() {
         let program =
             Program::new(name, "", &own, CALLS_ISA).with("dep/d.h", dep).called_by_c().value(value);
         program.by_hand(ALL, Some(7));
-        program.ends(ALL, [REFUSED; 2]);
-        let rows = program.rows("c++23");
-        assert!(rows.contains("Changed UnresolvedLookupExpr"), "{name}: {rows:?}");
+        program.refused(ALL, &["denotes_other a.h:4"], REFUSED);
     }
 }
 
@@ -746,22 +865,39 @@ pub(super) fn directive_reader_files() -> Vec<(&'static str, String)> {
 /// published, as before.
 #[test]
 fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
-    let _back_out = back_out::back_out();
+    const BY_THE_LOOKUP: &[&str] = &["denotes_other a.h:4"];
+    // `d::isa` names another function too.
+    const BY_BOTH: &[&str] = &["Added t.h:5", "Removed t.h:5", "denotes_other a.h:4"];
     let better = directive("directive-better", &format!("using acme::isa;\n{TOKEN}{CLOSER}"));
     let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
     let hides = directive("directive-hides", &nested);
-    for (program, wrong) in [(better.value(7), 6), (hides.value(7), 6), (directive_reader(), 7)] {
-        program.by_hand(ALL, Some(wrong));
-        program.ends(ALL, [REFUSED; 2]);
+    better.value(7).refused_by(6, BY_THE_LOOKUP);
+    hides.value(7).refused_by(6, BY_BOTH);
+    let reader = directive_reader();
+    // `Opt` is one line further down there.
+    let causes = &["denotes_other a.h:4", "sema_no_member c.cpp:4", "sema_redefinition c.cpp:3"];
+    reader.by_hand(ALL, Some(7));
+    reader.passes(ALL, (causes, OPT_STAYS.1), [Lists(BY_THE_LOOKUP), REFUSED]);
+    reader.ladders_say_why();
+}
+
+impl Program {
+    /// With all of the old root renamed by hand the program gives `wrong`. No mode
+    /// publishes it, and the one pass names `causes`.
+    fn refused_by(&self, wrong: i32, causes: &'static [&'static str]) {
+        self.by_hand(ALL, Some(wrong));
+        self.refused(ALL, causes, REFUSED);
+        self.ladders_say_why();
+    }
+
+    /// The rows of the ladders: the lookup in the template, and the function that
+    /// the instance calls.
+    fn ladders_say_why(&self) {
         for std in ALL {
-            for mode in MODES {
-                let mut rows = BTreeSet::new();
-                collect(&program.report(mode, std), &mut rows);
-                // The lookup in the template, and the function that the
-                // instance calls.
-                for row in ["Changed UnresolvedLookupExpr", "DerivedChanged DeclRefExpr"] {
-                    assert!(rows.contains(row), "{} {} {std}: {rows:?}", program.name, mode.0);
-                }
+            let mut rows = BTreeSet::new();
+            collect(&self.report(MODES[1], std), &mut rows);
+            for row in ["Changed UnresolvedLookupExpr", "DerivedChanged DeclRefExpr"] {
+                assert!(rows.contains(row), "{} {std}: {rows:?}", self.name);
             }
         }
     }
@@ -777,19 +913,21 @@ const OPERATOR_CALLS: &str = "template <class T> int go(const T &v) {\n  \
 /// Operators called by name, and one that would be the better match.
 #[test]
 fn wp801_a_call_of_an_operator_by_its_name() {
-    let _back_out = back_out::back_out();
     let using = "template <class T> int go(const T &v) {\n  using acme::operator==;\n  \
         T w = v;\n  return v.kind * (operator==(v, w) ? 1 : 20);\n}\n";
-    Program::new("operator", OPERATORS, TOKEN, OPERATOR_CALLS).ends(ALL, [MOVED; 2]);
-    Program::new("operator-using", OPERATORS, TOKEN, using).ends(ALL, [MOVED; 2]);
+    Program::new("operator", OPERATORS, TOKEN, OPERATOR_CALLS).passes(ALL, OPT_STAYS, [MOVED; 2]);
+    Program::new("operator-using", OPERATORS, TOKEN, using).passes(ALL, OPT_STAYS, [MOVED; 2]);
     let equal =
         "inline bool operator==(const Token &a, const Token &b) { return a.kind != b.kind; }\n";
     let shift = "inline acme::Out &operator<<(acme::Out &s, const Token &b) \
         { s.n += b.kind + 9; return s; }\n";
-    for (name, own, wrong) in [("operator-equal", equal, 65), ("operator-shift", shift, 17)] {
+    for (name, own, wrong, causes) in [
+        ("operator-equal", equal, 65, FINDS_ANOTHER_AT_8),
+        ("operator-shift", shift, 17, FINDS_ANOTHER_AT_7),
+    ] {
         let program = Program::new(name, OPERATORS, &format!("{TOKEN}{own}"), OPERATOR_CALLS);
         program.by_hand(ALL, Some(wrong));
-        program.ends(ALL, [REFUSED; 2]);
+        program.refused(ALL, causes, REFUSED);
     }
 }
 
@@ -797,10 +935,9 @@ fn wp801_a_call_of_an_operator_by_its_name() {
 /// definition is empty. No reader has a key for an empty set, before or now.
 #[test]
 fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
-    let _back_out = back_out::back_out();
     let go = "template <class T> int go(const T &v) { return pick(v); }\n";
     let own = format!("{TOKEN}inline int pick(const Token &v) {{ return v.kind; }}\n");
-    Program::new("empty-set", "", &own, go).ends(ALL, [MOVED; 2]);
+    Program::new("empty-set", "", &own, go).passes(ALL, OPT_STAYS, [MOVED; 2]);
 
     let better = "template <class T> requires (sizeof(T) > 1) int pick(const T &v) { return v.kind + 40; }\n";
     let own = format!("{TOKEN}template <class T> int pick(const T &v) {{ return v.kind; }}\n");
@@ -808,29 +945,29 @@ fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
     program.by_hand(CONCEPTS, Some(48));
     // The ladders write a changed `c.cpp`, where `Opt` stays, and nothing else.
     let stays = In(&[("struct Token", "legacy"), ("int go(", "legacy")]);
-    program.ends(CONCEPTS, [REFUSED, stays]);
+    program.refused(CONCEPTS, FINDS_ANOTHER_AT_4, stays);
 }
 
 /// A known limit: the call finds the function of `acme` through a
 /// using-declaration of the old root. Such a set is still stated, so the
 /// readers of the engine do not agree, as in the first program before this
-/// rule. All that they read stays (WP-884). The ladders publish.
+/// rule. The one pass lists the call and publishes nothing. The ladders publish.
 #[test]
 fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
-    let _back_out = back_out::back_out();
     let own = format!("{TOKEN}namespace ut {{ using acme::take; }}\n");
     let through = Program::new("through-old-root", TAKE, &own, &GO.replace("acme::", "ut::"));
-    through.ends(ALL, [REFUSED, MOVED]);
+    through.refused(ALL, &["slot a.h:4"], MOVED);
 }
 
 /// A known limit: the plan edits the call. Its qualifier is an alias of the old
 /// root, and the function it finds is in `acme` already. The rule is for a call
 /// that keeps its text, so the readers with a selective move state this set,
-/// and `c.cpp`, whose own move collides, does not. The engine keeps `Token`
-/// and the alias. The ladders publish and keep the text.
+/// and `c.cpp`, whose own move collides, does not. The one pass lists the call,
+/// and with the alias declared to stay it publishes what the ladders publish.
+/// `--back-out` kept `Token` too, which nothing asks for: the call keeps its text
+/// in both images.
 #[test]
 fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
-    let _back_out = back_out::back_out();
     let take = TAKE.replace("v.kind;", "v.kind + 1;");
     let own = format!("{TOKEN}namespace al = ::acme;\n");
     let go = format!("}}\nnamespace user {{\n{}", GO.replace("acme::", "legacy::al::"));
@@ -841,15 +978,21 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
         ("struct Token", "acme"),
         ("int go(const T &v) { return legacy::al::take<T>(v); }", "user"),
     ]);
-    // The rest is an empty block of the old root (WP-884).
     let kept = In(&[
         ("struct Token", "legacy"),
         ("int go(const T &v) { return legacy::al::take<T>(v); }", "user"),
     ]);
-    edited.ends(ALL, [kept, published]);
+    let causes: &[_] = &[
+        "sema_no_member c.cpp:3",
+        "sema_redefinition c.cpp:2",
+        "sema_undeclared_var_use a.h:6",
+        "slot a.h:6",
+    ];
+    let stays = "stay legacy::Opt\nstay legacy::al\n";
+    edited.passes(ALL, (causes, stays), [published; 2]);
+    // What `--back-out` kept.
     for std in ALL {
-        let unobserved = get_u64(&edited.engine(std), "m4.rq.judge.unobserved");
-        assert_eq!(unobserved, Some(1), "{std}");
+        edited.one_pass(std, &[], &format!("{stays}stay legacy::Token\n"), kept);
     }
 }
 
@@ -865,6 +1008,9 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
 /// after. The front end took no move of the using-declaration of `same-using` before
 /// WP-978, and that of the other three before WP-967. So the ladders kept it back and
 /// moved the rest.
+///
+/// one pass publishes: see WP-1070. It publishes `same-using` and `same-directive`,
+/// where the value stays, and refuses the other two.
 #[test]
 fn wp801_a_call_by_the_old_name_beside_two_using_declarations_publishes_nothing() {
     const OTHER: &str = "#pragma once\nnamespace other {";

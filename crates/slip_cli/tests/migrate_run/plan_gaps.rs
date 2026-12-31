@@ -17,8 +17,7 @@ pub(super) const ENGINE: &[&str] = &[
     "--unlisted-readonly",
 ];
 /// The same with the comparison of the compiled code as the judge.
-pub(super) const COMPARED: &[&str] =
-    &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
+const COMPARED: &[&str] = &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
 /// Only the friend line declares the function. It has C linkage and is used, so its class
 /// stays, and the fold is given the class without its file. A class of an unnamed namespace
@@ -80,26 +79,14 @@ pub(super) fn run_after(
 }
 
 /// [`run`] with [`COMPARED`].
-pub(super) fn run_compared(
+fn run_compared(
     name: &str,
     standard: &str,
     policy: &str,
     files: &[(&str, &str)],
     more: &[&str],
 ) -> Ran {
-    run_compared_after(name, standard, policy, files, more, |_| ())
-}
-
-/// [`run_after`] with [`COMPARED`].
-pub(super) fn run_compared_after(
-    name: &str,
-    standard: &str,
-    policy: &str,
-    files: &[(&str, &str)],
-    more: &[&str],
-    configure: impl FnOnce(&Path),
-) -> Ran {
-    run_by(COMPARED, name, standard, policy, files, more, configure)
+    run_by(COMPARED, name, standard, policy, files, more, |_| ())
 }
 
 fn run_by(
