@@ -2150,6 +2150,20 @@ const WP343_DEP: &str = "#pragma once\nnamespace legacy {\n\
 const WP343_OWN: &str =
     "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n}\n";
 
+/// The run publishes, the front end reads the image, and the patch has each of `written`.
+/// The digest of a reader can have decided over its records, so those are not read here.
+fn wp343_published(tag: &str, files: &[(&str, &str)], tus: &[&str], written: &[&str]) {
+    let root = test_root(&format!("wp343-{tag}"));
+    let (code, said) = wp343_migrate(&root, "c++20", files, tus, &ONE_PASS);
+    let summary = json::parse(&fs::read(root.join("summary.json")).expect(&said)).unwrap();
+    assert_eq!((code, get_str(&summary, "stop_reason")), (0, Some("refusal_free")), "{said}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    for text in written {
+        assert!(patch.contains(text), "{tag}: {text}: {patch}");
+    }
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), tus, &patch);
+}
+
 /// The report verified every selected observer.
 fn wp343_verified(tag: &str, report: &Value, patch: &str) {
     let observers = get_field(report, "observers").unwrap();

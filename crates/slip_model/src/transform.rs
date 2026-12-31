@@ -137,6 +137,9 @@ pub enum TargetKind {
     /// A named namespace (WP-998). Asked for by its own word alone: no other
     /// value takes in a namespace.
     Namespace = 5,
+    /// An enumeration, scoped or not (WP-1065). Asked for by its own word
+    /// alone, as a namespace is.
+    Enumeration = 6,
 }
 
 /// What a rename does with dependent names (`spec/edits.md` §3, §9.4).

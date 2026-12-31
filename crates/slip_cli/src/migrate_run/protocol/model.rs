@@ -241,7 +241,13 @@ impl Driver for Model {
                 (0..3_u8).filter(|_| !some || self.tape.pick(2) == 0).map(|f| vec![f]).collect();
             let rows: Readers = (row != 0).then(|| d(row)).into_iter().collect();
             let untargeted = rows.clone();
-            let reader = Reader { accepted: row == 0, rows, untargeted, inputs: Rc::new(inputs) };
+            let reader = Reader {
+                accepted: row == 0,
+                rows,
+                untargeted,
+                inputs: Rc::new(inputs),
+                overruled: false,
+            };
             readers.insert(d(n), reader);
         }
         let declared = if self.tape.pick(3) == 2 { d(0) } else { image.id.declared };

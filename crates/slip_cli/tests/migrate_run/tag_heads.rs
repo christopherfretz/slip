@@ -1,13 +1,13 @@
 //! The name in the head of a class or enum definition gets no leading `::`.
 //! GCC rejects such a head and Clang accepts it, so each image is built and
 //! run with both.
+use super::one_pass::ONE_PASS;
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp636_stays::causes;
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-const ENGINE: &[&str] = &["--judged-control"];
-const MODES: [&[&str]; 2] = [ENGINE, LADDERS];
+const MODES: [&[&str]; 2] = [ONE_PASS, LADDERS];
 
 /// A read-only header which brings the names of `legacy` to file scope, and
 /// one with other names for `legacy` and its inner namespaces.
@@ -234,7 +234,7 @@ int main() { return one.value & two.value & d::V<int>{}.value; }
 /// class stays, and with site ladders the head stays as written.
 #[test]
 fn a_head_that_another_name_captures_is_not_published() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let twin = "namespace d { struct X { struct A; }; }";
     let nested = [
         ("namespace", format!("namespace legacy {{ namespace acme {{ {twin} }} }}")),
@@ -273,7 +273,7 @@ namespace legacy { using z::acme; }"
     ));
     for (tag, dep, main, head) in &programs {
         for standard in if *tag == "namespace" { &STANDARDS[..] } else { &["c++23"] } {
-            let run = migrate(standard, tag, dep, main, ENGINE, Gcc::Both);
+            let run = migrate(standard, tag, dep, main, ONE_PASS, Gcc::Both);
             match *tag {
                 // The class of the head stays, and the other one moves.
                 "namespace" | "class" => {
@@ -334,7 +334,7 @@ int main() { return legacy::X::A{}.value & legacy::X::B{}.value; }
 /// rule for every head is worth more than a form that one compiler takes.
 #[test]
 fn a_written_leading_global_qualifier_does_not_save_a_captured_head() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "\
 namespace legacy { struct X { struct A; }; }
 struct ::legacy::X::A { int value = 7; };
@@ -343,7 +343,7 @@ int main() { return legacy::X::A{}.value; }
     for standard in STANDARDS {
         let run =
             |options| migrate(standard, "written-captured", OTHER, main, options, Gcc::Neither);
-        assert_stays(&run(ENGINE), standard, AMBIGUOUS);
+        assert_stays(&run(ONE_PASS), standard, AMBIGUOUS);
         assert_keeps(&run(LADDERS), standard, "\nstruct ::legacy::X::A { int value = 7; };");
     }
 }
@@ -359,7 +359,7 @@ DEF
 int main() { return legacy::X::Inner{}.value; }
 ";
     for standard in STANDARDS {
-        for options in [ENGINE, LADDERS] {
+        for options in [ONE_PASS, LADDERS] {
             let run = migrate(standard, "macro-body", "", main, options, Gcc::Neither);
             let line = "#define DEF struct ::acme::X::Inner { int value = 7; };";
             assert_writes(&run, standard, &[line]);

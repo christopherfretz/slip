@@ -550,6 +550,9 @@ impl Program<'_> {
         let ran = shell.args(["-c", command]).env("PATH", path.unwrap()).output().unwrap();
         assert!(ran.status.success(), "{command}: {}", String::from_utf8_lossy(&ran.stderr));
         self.main = fs::read_to_string(&source).unwrap();
+        for (path, text) in &mut self.files {
+            *text = fs::read_to_string(self.root.join("src").join(path)).unwrap();
+        }
         command.to_owned()
     }
 
@@ -667,7 +670,6 @@ fn wp952_every_kind_of_owned_declaration_with_the_old_name_is_still_there() {
     for (tag, main, line, why) in [
         ("enumerator", "namespace old { enum E { x }; }\n", "x y", needs("enumerator")),
         ("scoped", "namespace old { enum class E { x, y }; }\n", "E::x y", needs("enumerator")),
-        ("enum", "namespace old { enum x { A }; }\n", "x y", needs("enumeration")),
         ("alias", "namespace old { using x = int; }\n", "x y", needs("alias")),
         (
             "template",
@@ -823,5 +825,7 @@ fn wp952_a_line_that_cannot_be_read_or_used_ends_the_run() {
     }
 }
 
+#[path = "steps_file/enumeration.rs"]
+mod enumeration;
 #[path = "steps_file/name_text.rs"]
 mod name_text;

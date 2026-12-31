@@ -138,6 +138,28 @@ fn with_engine<R>(
 pub(super) fn with_engine_over<R>(
     basis: &Basis<'_>,
     movers: &[Digest],
+    p: Projection,
+    declare: &Declare<'_>,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    with_engine_and(&Physical::default(), basis, movers, p, declare, test)
+}
+
+/// [`with_engine`] over files with the declarations `table`.
+pub(super) fn with_table<R>(
+    table: &Physical,
+    p: Projection,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    with_basis("wp1045-engine", |basis| {
+        with_engine_and(table, basis, &[], p, &|_, _| panic!("no image is built"), test)
+    })
+}
+
+fn with_engine_and<R>(
+    table: &Physical,
+    basis: &Basis<'_>,
+    movers: &[Digest],
     mut p: Projection,
     declare: &Declare<'_>,
     test: impl FnOnce(&mut Engine<'_, '_>) -> R,
@@ -146,10 +168,7 @@ pub(super) fn with_engine_over<R>(
         p: &mut p,
         basis,
         offers: &Offers::default(),
-        context: Context {
-            table: &Physical::default(),
-            rule: &MigrateRule::parse("legacy", "acme").unwrap(),
-        },
+        context: Context { table, rule: &MigrateRule::parse("legacy", "acme").unwrap() },
         declare,
         driver: &mut Driver::default(),
         err: &mut Vec::new(),
@@ -166,6 +185,8 @@ pub(super) fn with_engine_over<R>(
         late: late::Late::default(),
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
+        turned: BTreeMap::new(),
+        alone: BTreeMap::new(),
     })
 }
 
@@ -1491,17 +1512,88 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     let target = BTreeSet::from([(16, 22, ENTITY, false)]);
     table.directives.insert(path.clone(), BTreeMap::from([((0, 23), target)]));
     let slot = |at, (side, rank)| {
-        proposals::directive(
-            &table,
-            &Site::Insert(Insertion { path: path.clone(), at, side, rank }),
-        )
+        directive(&table, &Site::Insert(Insertion { path: path.clone(), at, side, rank }))
     };
-    assert!(proposals::directive(&table, &at(16)));
-    assert!(!proposals::directive(&table, &at(23)));
+    assert!(directive(&table, &at(16)));
+    assert!(!directive(&table, &at(23)));
     assert!(slot(23, PAIR_ORDER));
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
+}
+
+/// A file whose directive at 0 has its name at 16.
+pub(super) fn one_directive() -> Physical {
+    let name = BTreeSet::from([(16, 22, ENTITY, false)]);
+    let directives = BTreeMap::from([((0, 23), name)]);
+    let mut table = Physical::default();
+    table.directives.insert(b"/src/n.cpp".to_vec(), directives);
+    table
+}
+
+/// Where a pair writes the new name of [`one_directive`].
+pub(super) fn second_name() -> Site {
+    let (side, rank) = PAIR_ORDER;
+    Site::Insert(Insertion { path: b"/src/n.cpp".to_vec(), at: 23, side, rank })
+}
+
+/// The pair of a plan for [`one_directive`], and what is left for its old name.
+fn pair() -> Projection {
+    let mut pass = Sweep::default();
+    let old = vec![(0, write(b"legacy::a")), (1, write(b"a"))];
+    let new = vec![(0, write(b"using namespace ::acme::a;"))];
+    for (site, rungs) in [(at(16), old), (second_name(), new)] {
+        pass.proposals.add(Proposal { site, rungs, subjects: vec![ENTITY], unit: vec![] });
+    }
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    let names = BTreeSet::from([vec![b"legacy".to_vec(), b"a".to_vec()]]);
+    p.survey.directives.insert((b"/src/n.cpp".to_vec(), 0), names);
+    p
+}
+
+/// WP-1045: the new name of a pair is written alone only where no reader refutes it too.
+/// Else what comes next is what each of the two names has left.
+#[test]
+fn wp1045_the_new_name_of_a_pair_is_alone_only_where_none_refutes_it() {
+    let ledger = protocol::Ledger::default();
+    let next = |refuted: &[Site]| {
+        let m = measured(&pair(), &[], refuted);
+        with_table(&one_directive(), pair(), |engine| {
+            let alone = engine.new_alone(&m, &ledger).into_iter();
+            let alone: Vec<Vec<_>> = alone
+                .map(|steps| steps.into_iter().map(|(_, at, rung)| (at, rung)).collect())
+                .collect();
+            (alone, offered(engine, &m, &ledger))
+        })
+    };
+    let left = || vec![write(b"a"), Rung::Base];
+    let alone = vec![(at(16), write(b"::acme::a")), (second_name(), Rung::Base)];
+    assert_eq!(next(&[at(16)]), (vec![alone], vec![left()]));
+    assert_eq!(next(&[at(16), second_name()]), (vec![], vec![left(), vec![Rung::Base]]));
+    assert_eq!(next(&[second_name()]), (vec![], vec![vec![Rung::Base]]));
+}
+
+/// WP-1045: where the reader that asked for the new name alone is still refused, both names
+/// come from the root. One that is refused for rows of the directive alone does not ask for
+/// that: the end of the search can accept it as it is.
+#[test]
+fn wp1045_an_overruled_reader_asks_for_no_pair_from_the_root() {
+    let ledger = protocol::Ledger::default();
+    let refused = measured(&pair(), &[], &[at(16)]);
+    with_table(&one_directive(), pair(), |engine| {
+        let steps = engine.new_alone(&refused, &ledger).remove(0);
+        assert!(engine.apply(&refused.frame, steps.iter().map(|(delta, ..)| delta)));
+        // It says so at another name now.
+        let mut m = measured(engine.p, &[], &[at(40)]);
+        let texts = |engine: &mut Engine<'_, '_>, m: &Measured| -> Vec<Vec<Rung>> {
+            let units = engine.whole(m, &ledger).into_iter();
+            units.map(|u| u.deltas.iter().map(|d| engine.steps[d].1.clone()).collect()).collect()
+        };
+        let both = write(b"::legacy::a; using namespace ::acme::a");
+        assert_eq!(texts(engine, &m), [[both]]);
+        m.overruled.insert(READER.0);
+        assert!(texts(engine, &m).is_empty());
+    });
 }
 
 /// The readers are in the summary by their ids. In the text they are by path:

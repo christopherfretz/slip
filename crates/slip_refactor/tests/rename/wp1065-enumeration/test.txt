@@ -1,0 +1,5 @@
+spec: edits.md §9.3 (WP-1065: a declaration of the enumeration is a literal piece, a reference to it a spelled one, that of `using enum` too; an enumerator and another enumeration of the name are kept)
+from: n::T
+to: U
+kind: enum
+args: -std=c++20
