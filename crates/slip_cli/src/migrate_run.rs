@@ -1185,7 +1185,7 @@ fn run_steps(
                 let (table, mut swept) = (&mut fold_out.physical, Ok(()));
                 let mut sweep = || -> Result<()> {
                     let Some(pass) = &mut sweep else { return Ok(()) };
-                    pass.observe(shard, sites)?;
+                    pass.observe(shard, sites);
                     let path = beside(obs.id, "written");
                     let raw = fs::read(&path).map_err(|e| unread(&path, e))?;
                     if let Some(table) = table {
@@ -1314,9 +1314,10 @@ fn run_steps(
             Ok(())
         };
         commands::with_readers(&a.run, |threads| {
-            ordered::in_order(threads, selected.len(), decode, |at, plan| {
-                join(at, plan, threads > 3)
-            })
+            // The four tables have a thread each, while this one waits.
+            let apart = threads > 5;
+            let readers = if apart { threads - 3 } else { threads };
+            ordered::in_order(readers, selected.len(), decode, |at, plan| join(at, plan, apart))
         })?;
         if let Some(offers) = &judge_offers {
             progress::note(|| format!("{} offers", offers.offered_readings()));
@@ -1818,20 +1819,21 @@ fn run_steps(
             }
             break;
         }
-        let (mut edit_set_id, mut edit_set, _) = commands::with_reduce_threads(&a.run, |threads| {
-            reduce_round_with_residue(
-                &store,
-                plan_id,
-                &plan,
-                round,
-                &sel_indices,
-                (transform_id, &transform),
-                threads,
-                None,
-                Some(&withheld),
-            )
-        })
-        .map_err(crate::transform::failure)?;
+        let (mut edit_set_id, mut edit_set, _) =
+            commands::with_reduce_threads(&a.run, sel_indices.len(), |threads| {
+                reduce_round_with_residue(
+                    &store,
+                    plan_id,
+                    &plan,
+                    round,
+                    &sel_indices,
+                    (transform_id, &transform),
+                    threads,
+                    None,
+                    Some(&withheld),
+                )
+            })
+            .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
         let mut carried_gate = None;
@@ -2025,20 +2027,21 @@ fn run_steps(
                     expected: &proposals.expected,
                     dropped: &proposals.dropped,
                 };
-                let (id, candidate, _) = commands::with_reduce_threads(&a.run, |threads| {
-                    reduce_round_with_residue(
-                        &store,
-                        plan_id,
-                        &plan,
-                        round,
-                        &sel_indices,
-                        (transform_id, &transform),
-                        threads,
-                        Some(&residue),
-                        Some(&withheld),
-                    )
-                })
-                .map_err(crate::transform::failure)?;
+                let (id, candidate, _) =
+                    commands::with_reduce_threads(&a.run, sel_indices.len(), |threads| {
+                        reduce_round_with_residue(
+                            &store,
+                            plan_id,
+                            &plan,
+                            round,
+                            &sel_indices,
+                            (transform_id, &transform),
+                            threads,
+                            Some(&residue),
+                            Some(&withheld),
+                        )
+                    })
+                    .map_err(crate::transform::failure)?;
                 if candidate.residue.is_empty() {
                     "pin_none".to_owned()
                 } else {

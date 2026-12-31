@@ -2927,6 +2927,8 @@ mod block_scope_names;
 mod found_through_a_class;
 #[path = "migrate_run/judged_runs.rs"]
 mod judged_runs;
+#[path = "migrate_run/reader_threads.rs"]
+mod reader_threads;
 #[path = "migrate_run/refused_opening_reports.rs"]
 mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]

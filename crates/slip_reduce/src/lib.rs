@@ -58,6 +58,9 @@ use crate::records::{Key, Sample, Val};
 use crate::runs::{BasisEntry, BasisReader, Cleanup, RunReader, Scratch};
 use crate::set::{Builder, Context, Parts};
 
+/// The most shards of one run of the first pass, unless [`Options`] say otherwise.
+pub const FAN_IN: usize = 64;
+
 /// How reduce runs. Nothing here changes the edit set (§5.3).
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -75,7 +78,7 @@ pub struct Options {
 impl Options {
     /// §5.6's `fan_in` of 64, one thread, temporary files under `scratch`.
     pub fn new(scratch: PathBuf) -> Options {
-        Options { fan_in: 64, threads: 1, scratch }
+        Options { fan_in: FAN_IN, threads: 1, scratch }
     }
 }
 

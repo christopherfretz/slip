@@ -109,7 +109,7 @@ impl Sweep {
         self.survey.add_refused_names(raw)
     }
 
-    pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
+    pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
         }
@@ -150,7 +150,6 @@ impl Sweep {
             self.declarations.observe(s);
             self.observe_name(s);
         }
-        Ok(())
     }
 
     fn observe_name(&mut self, s: &SiteProposal) {
@@ -350,7 +349,7 @@ pub(super) fn project(
 ) -> Result<Reduced> {
     let claims =
         JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
-    commands::with_reduce_threads(run, |threads| {
+    commands::with_reduce_threads(run, selection.len(), |threads| {
         reduce_round_with_claims(
             store,
             plan_id,

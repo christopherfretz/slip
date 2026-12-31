@@ -2488,7 +2488,7 @@ pub(super) mod tests {
             let mut sweep = Sweep::default();
             let mut offers = Offers::default();
             for i in maps {
-                sweep.observe(&readers[i].0, &[]).unwrap();
+                sweep.observe(&readers[i].0, &[]);
             }
             for i in proposals {
                 let (shard, raw) = readers[i];

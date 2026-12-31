@@ -47,8 +47,12 @@ impl<T> Drop for Leave<'_, T> {
 }
 
 /// `each(i, make(i))` for each `i` below `count`, in that order and on the caller's thread,
-/// up to the first error. `make` runs on up to `threads` threads of their own, at most
-/// `2 * threads` items ahead; with one it runs on the caller's, just before the item's use.
+/// up to the first error. The order of use is that of `i`, whichever thread ends first.
+///
+/// At most `threads` threads run, the caller's among them: `make` has the others. With one
+/// it runs on the caller's, just before the item's use. An item is begun only when fewer
+/// than `threads` begun before it are unused, so that is how many there are at once, and
+/// as many again that were used and that no thread has dropped yet.
 ///
 /// # Errors
 ///
@@ -59,7 +63,7 @@ pub fn in_order<T: Send, E>(
     make: impl Fn(usize) -> T + Sync,
     mut each: impl FnMut(usize, &mut T) -> Result<(), E>,
 ) -> Result<(), E> {
-    let threads = threads.min(count);
+    let threads = threads.min(count + 1);
     if threads <= 1 {
         return (0..count).try_for_each(|i| each(i, &mut make(i)));
     }
@@ -72,7 +76,7 @@ pub fn in_order<T: Send, E>(
         while !held.stop {
             let spent = std::mem::take(&mut held.spent);
             let i = held.started;
-            let free = i < count && i < held.used + 2 * threads;
+            let free = i < count && i < held.used + threads;
             if !free && spent.is_empty() {
                 held = desk.wait(held);
                 continue;
@@ -90,7 +94,7 @@ pub fn in_order<T: Send, E>(
     };
     std::thread::scope(|scope| {
         let _leave = Leave { desk: &desk, maker: false };
-        for _ in 0..threads {
+        for _ in 1..threads {
             super::spawn(scope, work);
         }
         for i in 0..count {
@@ -116,7 +120,8 @@ pub fn in_order<T: Send, E>(
     })
 }
 
-/// Runs `jobs`, each on a thread of its own when `apart`, else one after the other.
+/// Runs `jobs`, each on a thread of its own when `apart`, while the caller's waits, else
+/// one after the other.
 pub fn all<const N: usize>(apart: bool, jobs: [Box<dyn FnOnce() + Send + '_>; N]) {
     if !apart {
         return jobs.into_iter().for_each(|job| job());
@@ -138,7 +143,7 @@ mod tests {
                 let mut seen = Vec::new();
                 let make = |i| {
                     let ahead = begun.fetch_add(1, Ordering::SeqCst) - used.load(Ordering::SeqCst);
-                    assert!(ahead <= 2 * threads.max(1), "{ahead} of {threads}");
+                    assert!(ahead < threads.max(1), "{ahead} of {threads}");
                     i * i
                 };
                 let done = in_order(threads, count, make, |i, item| {
@@ -150,6 +155,26 @@ mod tests {
                 assert_eq!(seen, (0..count).map(|i| (i, i * i)).collect::<Vec<_>>());
             }
         }
+    }
+
+    /// The first item is ready only after the second: the order of use is the same.
+    #[test]
+    fn a_later_item_that_is_ready_first_waits() {
+        let (tell, second) = std::sync::mpsc::sync_channel(1);
+        let second = std::sync::Mutex::new(second);
+        let make = |i| {
+            match i {
+                0 => second.lock().unwrap().recv().unwrap(),
+                _ => tell.send(()).unwrap(),
+            }
+            i
+        };
+        let mut seen = Vec::new();
+        let done = in_order(3, 2, make, |i, item| {
+            seen.push((i, *item));
+            Ok::<_, ()>(())
+        });
+        assert_eq!((done, seen), (Ok(()), vec![(0, 0), (1, 1)]));
     }
 
     #[test]
