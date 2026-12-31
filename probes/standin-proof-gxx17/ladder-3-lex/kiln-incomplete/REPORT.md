@@ -674,3 +674,56 @@ at the end matched a queued ID in the same unit.
 | `std::default_delete<clang::CXDiagnosticImpl>::operator()` | 0 | 8 | 0 | `clang/tools/libclang/CIndex.cpp` |
 | `std::default_delete<clang::ParentMapContext::ParentMap>::operator()` | 0 | 1 | 0 | `clang/lib/AST/ParentMapContext.cpp` |
 | `std::default_delete<llvm::orc::LLJITBuilder>::operator()` | 0 | 7 | 0 | `clang/lib/Interpreter/CodeCompletion.cpp` |
+
+## Part 2 (WP-6973)
+
+Kiln `b3980bdbe67620c022c4f7344a12a959d49c2394` was compared with
+`60cbf58e9be4cb9ad4a82b07219b06ce325ab222` using Slip `97592faf4dd4770f1376b76501fbe1a0dba4e119`
+and fresh stores for snapshot format 419. The original Slip build
+stopped on two compile-time schema checks. For this probe only, the
+expected hashes for `TemplateTables` and `Ast` came from this Kiln
+build. All checks stayed enabled. No digest logic or dependency pin
+was committed.
+
+The saved base survey contains 168 successful units. The 16 original
+refusals are separate from all 168 and stayed outside the survey.
+
+**Survey.** All 168 outcomes matched the base byte for byte after
+excluding only the build-specific configuration digest. This includes
+`order.sequence` and all 3,480,606 entity rows, including the three
+non-live constructors in `HTMLRewrite.cpp`. The configuration digest
+changed in all 168 headers.
+
+**Single-unit parses.** 16/16 previously refused units parsed.
+All three controls passed. All 19 commands produced empty standard error.
+The assertion build reproduced each result.
+
+**Interpreter build check.** GCC 13 compiled `CodeCompletion.cpp`,
+`IncrementalParser.cpp`, `Value.cpp` and `IncrementalCompilerBuilderTest.cpp`
+with their GNU C++23 database flags. The four objects linked together
+against the stand-in's GoogleTest archives and the installed Clang and
+LLVM 19.1.7 shared libraries. The two `IncrementalCompilerBuilder` tests
+passed. This was a separate GCC check. The stand-in lacked the full
+static Interpreter target. GCC warned about array bounds in the
+`IncrementalParser.cpp` build. The link used the system `libstdc++.so.6`
+because the GCC 13 linker default lacked the C++ ABI version required
+by the system Z3 library.
+
+**Held bodies.** With debug assertions and `KILN_TRACE_HELD_CONSTEXPR=1`,
+the 168 survey captures matched the release captures including headers.
+The table counts queued bodies by qualified name across those units,
+the 16 separate cases and the three controls. Each queued ID matched
+one terminal event in the same unit.
+
+| Qualified name | Survey | Separate cases | Controls | Defined at end | Unused default | Example unit |
+|---|---:|---:|---:|---:|---:|---|
+| `std::default_delete<clang::CXDiagnosticImpl>::operator()` | 0 | 8 | 0 | 8 | 0 | `clang/tools/libclang/CIndex.cpp` |
+| `std::default_delete<clang::ParentMapContext::ParentMap>::operator()` | 0 | 1 | 0 | 1 | 0 | `clang/lib/AST/ParentMapContext.cpp` |
+| `std::default_delete<llvm::orc::LLJITBuilder>::operator()` | 0 | 7 | 0 | 3 | 4 | `clang/lib/Interpreter/CodeCompletion.cpp` |
+
+The trace marked these defaults unused.
+
+- `clang/lib/Interpreter/CodeCompletion.cpp`
+- `clang/lib/Interpreter/IncrementalParser.cpp`
+- `clang/lib/Interpreter/Value.cpp`
+- `clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp`
