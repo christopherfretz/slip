@@ -204,7 +204,7 @@ impl Driver for Lab {
         &mut self,
         c: &TestControl,
         units: &[Unit],
-        each: &mut dyn FnMut(&Self, usize, Option<Image>),
+        each: Each<'_, Self, Image>,
     ) -> Result<(), Infallible> {
         self.batches.push(units.len());
         if self.at_once {

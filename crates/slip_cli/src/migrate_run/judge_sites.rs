@@ -929,12 +929,14 @@ pub(super) struct Wanted<'a> {
     places: Vec<BTreeSet<Site>>,
 }
 
+#[cfg(test)]
 impl<'a> Wanted<'a> {
-    #[cfg(test)]
     pub fn of(asked: Vec<Asked<'a>>) -> Self {
         Self { affected: asked.len(), places: vec![BTreeSet::new(); asked.len()], asked }
     }
+}
 
+impl Wanted<'_> {
     pub fn sites(&self) -> usize {
         self.places.iter().map(BTreeSet::len).sum()
     }

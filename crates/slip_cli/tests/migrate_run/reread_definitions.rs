@@ -75,8 +75,11 @@ fn run_files(
     for (name, text) in files {
         fs::write(src.join(name), text).unwrap();
     }
-    let units: Vec<_> =
-        files.iter().map(|(name, _)| &**name).filter(|name| name.ends_with(".cpp")).collect();
+    let units: Vec<_> = files
+        .iter()
+        .map(|(name, _)| &**name)
+        .filter(|name| Path::new(name).extension().is_some_and(|e| e == "cpp"))
+        .collect();
     let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, "c++20");
     let policy = root.join("policy");
     fs::write(&policy, steps).unwrap();
@@ -197,8 +200,9 @@ fn repairs(good: usize) -> Vec<(String, String)> {
         );
         (format!("{name}.cpp"), text)
     };
-    let functions: String =
+    let functions: Vec<_> =
         (0..good).map(|n| format!("inline int k{n}() {{ return {n}; }}\n")).collect();
+    let functions = functions.concat();
     let moving = "struct C { int x; };\nnamespace legacy {\nstruct S { int v; };\n";
     let mut files = vec![
         ("common.h".to_owned(), format!("{HEADER}{VALUE}{moving}{functions}}}\n")),

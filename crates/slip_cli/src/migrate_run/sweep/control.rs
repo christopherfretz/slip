@@ -143,7 +143,7 @@ impl protocol::Driver for Engine<'_, '_> {
         &mut self,
         c: &Control,
         units: &[Unit],
-        each: &mut dyn FnMut(&Self, usize, Option<Prepared>),
+        each: protocol::Each<'_, Self, Prepared>,
     ) -> Result<()> {
         self.prepare_each(&c.judgment.evidence.frame, units, each)
     }

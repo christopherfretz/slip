@@ -115,6 +115,10 @@ pub enum Retry<E> {
     Reconciled { reader: Reader, evidence: E },
 }
 
+/// What gets the images of [`Driver::project_each`]: the driver, the number of the
+/// unit, and its image if it has one.
+pub type Each<'a, D, Image> = &'a mut dyn FnMut(&D, usize, Option<Image>);
+
 /// The caller supplies the real image builder and judge. Project must not
 /// change the control, even on failure. All forward images use the same
 /// plan and base files, without file creation, pins or key-adding repairs.
@@ -188,7 +192,7 @@ pub trait Driver {
         &mut self,
         control: &Control<Self::Image, Self::Evidence>,
         units: &[Unit],
-        each: &mut dyn FnMut(&Self, usize, Option<Self::Image>),
+        each: Each<'_, Self, Self::Image>,
     ) -> Result<(), Self::Error> {
         for (n, unit) in units.iter().enumerate() {
             let image = self.project(control, std::slice::from_ref(unit))?;

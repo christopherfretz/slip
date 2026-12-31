@@ -95,7 +95,7 @@ impl<'b> Engine<'_, 'b> {
         &mut self,
         control: &Frame,
         units: &[Unit],
-        each: &mut dyn FnMut(&Self, usize, Option<Prepared>),
+        each: protocol::Each<'_, Self, Prepared>,
     ) -> Result<()> {
         let mut waiting = Vec::new();
         // It ends the run after the units before it.

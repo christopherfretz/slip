@@ -4,10 +4,20 @@
 //! An answer depends on the reader, the bytes that it reads, the movement and the
 //! sites, and on nothing else of an image: a reader reads the files as they were
 //! before the edits. So these four are the key.
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::rc::Rc;
 
+use slip_model::hash::tagged_digest;
+use slip_model::migrate::MigrateRule;
+use slip_model::wire::Encoder;
+use slip_model::{Digest, Observer, Phase, Shard};
+use slip_refactor::relocate::requalify::recheck::DefinitionSite;
+
+use super::super::judge::Basis;
 use super::super::judge_sites::Wanted;
-use super::*;
+use super::{Answer, Part, Read, decode_read, encode_keys, encode_sites, inputs_id, run};
+use crate::commands::{Failure, Result};
 
 /// How many movements are held beside those of the largest call.
 const MOVEMENTS: usize = 8;
@@ -38,11 +48,15 @@ impl Answered {
     }
 }
 
+/// What the map of each reader read ([`inputs_id`]), if it said.
+type MapInputs = BTreeMap<Digest, Option<Digest>>;
+
 /// The answers of the movements that were asked for last.
 #[derive(Default)]
 pub(in super::super) struct Held {
-    /// The plan and the round, and the inputs of its readers.
-    map: (Option<(Digest, u64)>, BTreeMap<Digest, Option<Digest>>),
+    /// The plan and the round of `inputs`.
+    map: Option<(Digest, u64)>,
+    inputs: MapInputs,
     answers: BTreeMap<Key, Rc<[u8]>>,
     /// Each different answer once.
     bodies: BTreeSet<Rc<[u8]>>,
@@ -62,7 +76,7 @@ fn keys_id(keys: &BTreeSet<Digest>) -> Digest {
 
 impl Held {
     /// The parts of `question` in the order of its readers. `inputs` has each reader's.
-    fn keys(inputs: &BTreeMap<Digest, Option<Digest>>, question: &Question<'_>) -> Vec<Key> {
+    fn keys(inputs: &MapInputs, question: &Question<'_>) -> Vec<Key> {
         let movement = keys_id(&question.live);
         let key = |(observer, sites): &(&Observer, BTreeSet<DefinitionSite>)| Key {
             reader: observer.id,
@@ -76,11 +90,12 @@ impl Held {
     /// Looks up what the map read for each reader of `questions`.
     fn know(&mut self, basis: &Basis<'_>, questions: &[Question<'_>]) {
         let map = (basis.plan_id, basis.round);
-        if self.map.0 != Some(map) {
-            self.map = (Some(map), BTreeMap::new());
+        if self.map != Some(map) {
+            self.map = Some(map);
+            self.inputs.clear();
         }
         for (observer, _) in questions.iter().flat_map(|q| &q.wanted.asked) {
-            self.map.1.entry(observer.id).or_insert_with(|| {
+            self.inputs.entry(observer.id).or_insert_with(|| {
                 // A shard that cannot be read is for the reader to say.
                 let bytes = basis.store.read_shard(&map.0, Phase::Map, map.1, &observer.id);
                 let shard = Shard::from_bytes(&bytes.ok()??).ok()?;
@@ -92,7 +107,7 @@ impl Held {
     /// Whether `question` needs no reader.
     pub fn has(&mut self, basis: &Basis<'_>, question: &Question<'_>) -> bool {
         self.know(basis, std::slice::from_ref(question));
-        Self::keys(&self.map.1, question).iter().all(|key| self.answers.contains_key(key))
+        Self::keys(&self.inputs, question).iter().all(|key| self.answers.contains_key(key))
     }
 
     /// The answers to each question. `read` gets the movements and every reader with
@@ -101,7 +116,7 @@ impl Held {
     fn ask<'o>(
         &mut self,
         selected: &'o [Observer],
-        inputs: &BTreeMap<Digest, Option<Digest>>,
+        inputs: &MapInputs,
         questions: &[Question<'_>],
         read: impl FnOnce(Vec<BTreeSet<Digest>>, &[(&'o Observer, Vec<Part>)]) -> Result<Reads>,
     ) -> Result<Vec<Answered>> {
@@ -211,13 +226,13 @@ pub(in super::super) fn ask(
         begin(0);
     }
     held.know(basis, questions);
-    let inputs = std::mem::take(&mut held.map.1);
+    let inputs = std::mem::take(&mut held.inputs);
     let answered = held.ask(basis.selected, &inputs, questions, |movements, asked| {
         begin(asked.len());
         let answers = run(basis, rule, movements, asked, err)?;
         Ok(asked.iter().map(|(observer, parts)| answers.of(observer, parts, err)).collect())
     });
-    held.map.1 = inputs;
+    held.inputs = inputs;
     answered
 }
 

@@ -1,6 +1,7 @@
 //! `spec/landed/migrate/WP-1048.md`, what is held and what is asked again.
+use super::super::encode_read;
 use super::*;
-use slip_model::{Command, Language};
+use slip_model::{Command, FileRef, Language};
 
 fn observer(n: u8) -> Observer {
     Observer {
@@ -19,6 +20,9 @@ fn site(lo: u32) -> DefinitionSite {
 
 /// A call of the reading: the movements, and what each reader is asked in them.
 type Call = (Vec<Vec<u8>>, Vec<(u8, Vec<(usize, usize)>)>);
+
+/// The first bytes of what moves in an image, and each reader with its sites.
+type Image<'a> = (&'a [u8], &'a [(u8, &'a [u32])]);
 
 struct Table {
     held: Held,
@@ -39,9 +43,9 @@ impl Table {
 
     /// Asks for the images of these movements, each with the readers and their sites.
     /// The answer to a site names the movement, as a real one does.
-    fn ask(&mut self, images: &[(&[u8], &[(u8, &[u32])])]) -> Vec<Vec<Read>> {
+    fn ask(&mut self, images: &[Image<'_>]) -> Vec<Vec<Read>> {
         let Self { held, readers, inputs, now, calls } = self;
-        let question = |(live, asked): &(&[u8], &[(u8, &[u32])])| {
+        let question = |(live, asked): &Image<'_>| {
             let asked = asked.iter().map(|(reader, sites)| {
                 (&readers[usize::from(*reader)], sites.iter().copied().map(site).collect())
             });
@@ -130,7 +134,7 @@ fn wp1048_only_an_equal_question_is_held() {
 /// does one without a map.
 #[test]
 fn wp1048_an_answer_for_other_bytes_is_not_held() {
-    let image: &[(&[u8], &[(u8, &[u32])])] = &[(&[1], &[(0, &[1])])];
+    let image: &[Image<'_>] = &[(&[1], &[(0, &[1])])];
     let mut table = Table::new();
     table.now = Some(Digest([7; 32]));
     table.ask(image);
