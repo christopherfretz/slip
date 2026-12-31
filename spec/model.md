@@ -1989,6 +1989,11 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   is first declared: in the source, or in the image for an `added` row. `file` is
   empty for an entity that no file declares. `key` is absent for one that the front
   end cannot key. `rows` has first the pairs with a known difference (`different`, `added`, `removed`), and in both parts the front end's order.
+- **A refused move.** If the front end refuses the move of the source, no row was
+  compared, and the unit is `unknown`. `rows` then has the declarations that the refusal
+  names, the incoming one first, each `unknown` for the reason of the unit
+  (`spec/landed/migrate/WP-1047.md`). `kind` is `declared` for one that is no function,
+  variable, class or enumeration, and `key` is absent.
 - **The side of an unknown.** The front end's reason has `source: ` or `image: ` in front
   (`spec/landed/migrate/WP-978.md` §1).
 - **The class of the target.** On some targets each unit has the front end's own

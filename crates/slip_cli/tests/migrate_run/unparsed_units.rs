@@ -288,7 +288,10 @@ fn others(ran: &Ran) -> (Vec<String>, u64, String) {
     let others = items(&list).iter().filter(|i| get_str(i, "class") != Some("plan"));
     let others = others.map(|item| {
         let said = json::write_pretty(item).unwrap().replace(root.to_str().unwrap(), "ROOT");
-        said.replace(id(item), "ID").replace(get_str(item, "evidence").unwrap(), "EVIDENCE")
+        // With rows of the outcome digest the evidence is an object that has its id.
+        let evidence = get_field(item, "evidence").unwrap();
+        let evidence = evidence.as_str().or_else(|| get_str(evidence, "id")).unwrap();
+        said.replace(id(item), "ID").replace(evidence, "EVIDENCE")
     });
     let line = ran.said.lines().find(|line| line.starts_with("migrate run: ")).unwrap();
     let assumed = line.split("assumptions=").nth(1).unwrap().to_owned();

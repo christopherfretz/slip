@@ -108,7 +108,10 @@ impl Judged<'_> {
         let met = |rows: &[&Declared]| {
             let met = rows.iter().filter(|row| ruled(row).is_some()).map(|row| {
                 let read_only = !self.basis.request.1.ownership.is_owned(&row.expanded.0);
-                (row.key, Met { name: row.name.clone(), kind: Some(row.kind), read_only })
+                (
+                    row.key,
+                    Met { name: row.name.clone(), kind: Some(row.kind), read_only, keyless: false },
+                )
             });
             met.collect()
         };

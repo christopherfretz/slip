@@ -147,7 +147,7 @@ fn wp1037_limit_a_using_enum_that_stays_collides_in_the_target() {
     fs::write(root.join("a.cpp"), image).unwrap();
     let returned = clang_runs_standard("c++20", &root.join("a.cpp"), &root.join("program"), None);
     assert_eq!(returned, 4, "the image that is refused");
-    assert_eq!(refuses("collides", "stay legacy::f\n", source, ""), ["digest_unknown"]);
+    assert_eq!(refuses("collides", "stay legacy::f\n", source, ""), ["digest_unknown a.cpp:5"]);
 }
 
 /// §1. An `asm` in the namespace names the symbol of a function that moves. The image does
@@ -191,9 +191,9 @@ fn wp1037_an_asm_in_the_namespace_that_makes_a_name_is_refused() {
     }
 }
 
-/// `legacy::f` moves in `source` and is published, and the image does not link: the `asm`
-/// still makes the old symbol. The program returned 4.
-fn publishes_what_does_not_link(tag: &str, source: &str) {
+/// `legacy::f` moves in `source` and is published. The program returned 4. Gives what
+/// the image returns, or what the linker says if it does not link.
+fn publishes_unseen(tag: &str, source: &str) -> Result<Option<i32>, String> {
     let root = test_root(&format!("stay-list-unseen-{tag}"));
     let (code, said) = wp343_migrate(&root, "c++20", &[("a.cpp", source)], &["a.cpp"], &[]);
     assert_eq!(code, 0, "{tag}: {said}");
@@ -204,22 +204,48 @@ fn publishes_what_does_not_link(tag: &str, source: &str) {
     let mut link = oracle::oracle().link();
     link.arg("-std=c++20").arg("-ivfsoverlay").arg(root.join("vfs.json"));
     let linked = link.arg(&main).arg("-o").arg(&program).output().unwrap();
-    let message = String::from_utf8_lossy(&linked.stderr);
-    assert!(!linked.status.success() && message.contains("legacy::f()"), "{tag}: {message}");
+    if !linked.status.success() {
+        return Err(String::from_utf8_lossy(&linked.stderr).into_owned());
+    }
+    Ok(proc::program(&program).status().unwrap().code())
 }
 
-/// A name that the assembler composes is not seen by the text check at global scope. The
-/// failure is loud, at link: decided a stated limit (§1).
+/// [`publishes_unseen`], and the image does not link: the `asm` still makes the old symbol,
+/// and the reference to it is strong.
+fn publishes_what_does_not_link(tag: &str, source: &str) {
+    let said = publishes_unseen(tag, source).unwrap_err();
+    assert!(said.contains("legacy::f()"), "{tag}: {said}");
+}
+
+/// [`publishes_unseen`], and the image links and returns 9 where the program returned 4: the
+/// reference to the old symbol is weak, so `al` is null.
+fn publishes_what_returns_another_value(tag: &str, source: &str) {
+    assert_eq!(publishes_unseen(tag, source), Ok(Some(9)), "{tag}");
+}
+
+/// Returns 9 where `al` is null.
+const CALLS_WEAK_AL: &str = "extern \"C\" int al() __attribute__((weak));\n\
+                             int main() { return al ? al() : 9; }\n";
+
+/// A name that the assembler composes is not seen by the text check at global scope:
+/// decided a stated limit (§1). A strong reference to the old name then fails to link. A
+/// weak one, as through `.weakref`, links and reads null, and the image returns another
+/// value.
 #[test]
 fn known_limit_asm_composed_name_at_global_scope() {
     for (tag, text) in MAKES_THE_SYMBOL {
         let source = format!("namespace legacy {{ int f() {{ return 4; }} }}\n{text}\n{CALLS_AL}");
         publishes_what_does_not_link(tag, &source);
     }
+    let weak = r#"asm(".irp p,legacy\n.weakref al, _ZN6\\p\\()1fEv\n.endr");"#;
+    let source = format!("namespace legacy {{ int f() {{ return 4; }} }}\n{weak}\n{CALLS_WEAK_AL}");
+    publishes_what_returns_another_value("irp-weak", &source);
 }
 
 /// The `asm` in the namespace only uses a macro that one at global scope defines, so its own
-/// text makes no name. The failure is loud, at link: decided a stated limit (§1).
+/// text makes no name: decided a stated limit (§1), with the same two ends. A strong
+/// reference to the old name fails to link. With a weak one the program returns 4 and its
+/// image 9.
 #[test]
 fn known_limit_asm_in_the_namespace_uses_a_macro_of_global_scope() {
     let defines = r#"asm(".macro bind ns, len\n.globl al\n.set al, _ZN\\len\\ns\\()1fEv\n.endm");"#;
@@ -227,6 +253,12 @@ fn known_limit_asm_in_the_namespace_uses_a_macro_of_global_scope() {
         "{defines}\nnamespace legacy {{ int f() {{ return 4; }} asm(\"bind legacy, 6\"); }}\n{CALLS_AL}"
     );
     publishes_what_does_not_link("macro-of-global", &source);
+
+    let defines = r#"asm(".macro bind ns, len\n.weakref al, _ZN\\len\\ns\\()1fEv\n.endm");"#;
+    let source = format!(
+        "{defines}\nnamespace legacy {{ int f() {{ return 4; }} asm(\"bind legacy, 6\"); }}\n{CALLS_WEAK_AL}"
+    );
+    publishes_what_returns_another_value("macro-of-global-weak", &source);
 }
 
 /// `app::f` tells whether `legacy::cf` can be called with one argument.

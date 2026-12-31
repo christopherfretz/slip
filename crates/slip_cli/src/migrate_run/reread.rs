@@ -22,7 +22,7 @@ use slip_exec::store::{Access, Store};
 use slip_model::hash::tagged_digest;
 use slip_model::migrate::MigrateRule;
 use slip_model::wire::{self, Decoder, Encoder};
-use slip_model::{Digest, FileRef, Observer, Phase, RunRecord, Shard, Status};
+use slip_model::{Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_refactor::relocate::requalify::recheck::{
     self, DefinitionSite, Failure as RecheckFailure,
 };
@@ -460,6 +460,20 @@ fn io_failure(path: &Path, e: &std::io::Error) -> Failure {
     Failure::Input(format!("{}: {e}", path.display()))
 }
 
+/// Gives `to` the map records of `plan` that the pool takes the peaks of a map from
+/// (`spec/exec.md` §6.1 "Estimate"). They are what the budget admits these parses by,
+/// so a reader that the newest record lacks has the peak of an older one.
+fn carry_peaks(from: &Store, to: &Store, plan: &Digest) -> Result<()> {
+    let failed = |store: &Store, e| commands::store_failure(store.root(), &e);
+    for record in pool::peak_records(from, plan, Phase::Map).map_err(|e| failed(from, e))? {
+        let record = record.map_err(|e| failed(from, e))?;
+        let run = &record.run;
+        to.publish_run(&run.plan, run.phase, run.round, run.started_unix_ns, &record.to_bytes())
+            .map_err(|e| failed(to, e))?;
+    }
+    Ok(())
+}
+
 /// Reads every reader of `asked` once, as many at once as the run's `-j`, its job
 /// slots and its memory budget allow. The parts name `movements` by their number.
 fn run<'a>(
@@ -505,15 +519,7 @@ fn run<'a>(
     }
 
     let store = commands::open_store(&dir.join(STORE), Access::Shared)?;
-    // The peaks of the map are what the budget admits these parses by.
-    let peaks = basis.store.latest_run(&basis.plan_id, Phase::Map);
-    if let Some(bytes) = peaks.map_err(|e| failed(basis.store, e))?
-        && let Ok(RunRecord { run, .. }) = RunRecord::from_bytes(&bytes)
-    {
-        store
-            .publish_run(&run.plan, run.phase, run.round, run.started_unix_ns, &bytes)
-            .map_err(|e| failed(&store, e))?;
-    }
+    carry_peaks(basis.store, &store, &basis.plan_id)?;
     let args = &basis.args.run;
     let tokens = commands::token_pool(args.jobs);
     let mut options = commands::pool_options(args, tokens.jobs(), err);
@@ -682,6 +688,96 @@ mod tests {
         let ends = Err("m.cpp: why".to_owned());
         assert_eq!(decode_answer(&encode_answer(&ends), &asked).unwrap(), ends);
         assert!(decode_answer(&[9, 0], &asked).is_err());
+    }
+
+    /// `spec/landed/migrate/WP-1008.md` §2. The newest map record lacks a unit that the
+    /// one before has. The pool of the step then admits it by the older peak, not by the
+    /// size of its file. The worker is a program that answers nothing: what is reserved
+    /// for a job is in the run's record however the job ends.
+    #[test]
+    fn wp1052_the_step_takes_a_peak_that_the_newest_record_lacks() {
+        use slip_exec::admission::Config;
+        use slip_exec::jobserver::Pool;
+        use slip_model::{Command, End, Job, Language, Origin, Run, RunRecord};
+
+        const MIB: u64 = 1 << 20;
+        let plan = Digest([1; 32]);
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp1052-peaks").unwrap();
+        let [from, to] =
+            ["from", "to"].map(|name| Store::open(&scratch.join(name), Access::Shared).unwrap());
+        let reader = |name: &str| {
+            let argv = vec![b"c++".to_vec(), name.as_bytes().to_vec()];
+            let command = Command { directory: b"/".to_vec(), argv, env: vec![] };
+            Observer {
+                id: command.observer_id(),
+                command,
+                language: Language::Cxx,
+                main: FileRef {
+                    path: format!("/{name}").into_bytes(),
+                    size: 100,
+                    content: Digest([7; 32]),
+                },
+                cost_hint: 100,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            }
+        };
+        let readers = ["a.cpp", "b.cpp", "c.cpp"].map(reader);
+        for (ns, peaks) in [(1, &[40, 40][..]), (2, &[20])] {
+            let job = |(reader, peak): (&Observer, &u64)| Job {
+                observer: reader.id,
+                attempt: 1,
+                end: End::Completed,
+                shard: Some(Digest([9; 32])),
+                queued_ns: 0,
+                wall_ns: 1,
+                cpu_ns: 1,
+                peak_rss: peak * MIB,
+                estimate: 1,
+                verify: None,
+            };
+            let run = Run {
+                tool_slip: String::new(),
+                tool_kiln: String::new(),
+                plan,
+                phase: Phase::Map,
+                round: 0,
+                started_unix_ns: ns,
+                wall_ns: 1,
+                cores: 1,
+                workers_max: 1,
+                memory_budget: 0,
+                peak_rss_sum: 0,
+            };
+            let record = RunRecord { run, jobs: readers.iter().zip(peaks).map(job).collect() };
+            from.publish_run(&plan, Phase::Map, 0, ns, &record.to_bytes()).unwrap();
+        }
+        assert!(carry_peaks(&from, &to, &plan).is_ok());
+
+        let admission =
+            Config { estimate_base: MIB, estimate_per_byte: 0, ..Config::with_budget(0) };
+        let worker = pool::WorkerCommand {
+            program: "/bin/false".into(),
+            args: Vec::new(),
+            env_remove: Vec::new(),
+        };
+        let options = pool::Options::new(1, admission);
+        let extra = JobExtra::default();
+        let run = pool::run_with(
+            &to,
+            &plan,
+            &readers,
+            Phase::Map,
+            0,
+            &extra,
+            &worker,
+            &options,
+            &Pool::none(),
+            &ProcSampler,
+        );
+        let jobs = run.unwrap().run.jobs;
+        let estimate =
+            |reader: &Observer| jobs.iter().find(|job| job.observer == reader.id).unwrap().estimate;
+        assert_eq!(readers.each_ref().map(estimate), [25 * MIB, 50 * MIB, MIB]);
     }
 
     const TEXT: &[u8] = b"namespace legacy { template<class T> int pick(T t) { return int(t); } }

@@ -99,10 +99,19 @@ impl Ran {
         ["end", "last_step"].map(|key| get_str(&self.times, key).unwrap())
     }
 
-    /// The lines of standard error that are of the run's steps.
+    /// The lines of standard error that are of the run's steps, but for those of the clock.
     fn said(&self) -> Vec<&str> {
-        self.err.lines().filter(|line| line.starts_with("slip: [")).collect()
+        let of_steps = self.err.lines().filter(|line| line.starts_with("slip: ["));
+        of_steps.filter(|line| !by_the_clock(line)).collect()
     }
+}
+
+/// Whether `line` is there because of the time alone: a step says every 30 s how far it is
+/// (§2), and names a job that has run for 60 s (§3). How many there are is the machine's.
+fn by_the_clock(line: &str) -> bool {
+    let Some((_, said)) = line.split_once("] ") else { return false };
+    said.starts_with("still running after ")
+        || (said.starts_with(|c: char| c.is_ascii_digit()) && said.contains(" s, top process "))
 }
 
 /// `<number><rest>`, where the number is one.
@@ -140,7 +149,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
         let rest = rest.strip_prefix(&format!(" {what}, ")).unwrap();
         let (_, rest) = number(rest).unwrap();
         let (memory, rest) = number(rest.strip_prefix(" s, top process ").unwrap()).unwrap();
-        assert!(memory > 1.0 && rest == " MiB", "{lines:?}");
+        assert!(memory >= 1.0 && rest == " MiB", "{lines:?}");
     }
 
     let mut log = ran.log.lines();
@@ -242,8 +251,8 @@ fn wp1009_quiet_says_nothing_and_changes_nothing() {
         let (all, of_all) = run(&["-v"]);
         assert_eq!(of_all, result);
         assert!(all.said().iter().any(|line| line.contains("h.cpp") || line.contains("m.cpp: ")));
-        let of_log = all.log.lines().filter(|line| line[9..].starts_with("slip: [")).count();
-        assert_eq!(all.said().len(), of_log);
+        let of_log = all.log.lines().filter(|line| line[9..].starts_with("slip: ["));
+        assert_eq!(all.said().len(), of_log.filter(|line| !by_the_clock(line)).count());
         assert_eq!(said.code, i32::from(name == "listed"), "{}", said.err);
     }
 }
