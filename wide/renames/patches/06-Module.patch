@@ -1,6 +1,4 @@
 From c6a2b9c06f8e8a53d651050c9126a1a14c313e4a Mon Sep 17 00:00:00 2001
-From: slip-implementer-300
- <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 13:29:11 -0500
 Subject: [PATCH] slip rename: clang::Module is called Module_clang
 

@@ -1,6 +1,4 @@
 From 5cda57aa8674dd74798ad35fcd6d8de7e8383af2 Mon Sep 17 00:00:00 2001
-From: slip-implementer-300
- <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 10:52:39 -0500
 Subject: [PATCH] Hand edit: handle_cxx.h includes <cstdint>, its units use
  uint8_t

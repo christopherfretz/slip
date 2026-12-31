@@ -1,6 +1,4 @@
 From c7081e53853f4f23f94220e499d320f89982814a Mon Sep 17 00:00:00 2001
-From: slip-implementer-300
- <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 12:15:35 -0500
 Subject: [PATCH] slip rename: clang::TargetOptions is called
  TargetOptions_clang
