@@ -2292,7 +2292,10 @@ included inside another namespace) is not a block of the migration and has no
   mapper publishes cuts only after Kiln certifies the projected segments
   and accounts for their members. Without the kind-42 record, the fold
   records `macro_body` on the root, pins its subtree movers and suppresses
-  partial wraps along the ancestor chain (`09` §5.3).
+  partial wraps along the ancestor chain (`09` §5.3). A root `AllMovers`
+  block whose every view is `in_included_root` records nothing (WP-1077,
+  `spec/landed/migrate/WP-1077.md`): its text has no name to edit and moves
+  whole with the opening of the includer.
 - **Nesting split** (one text read two ways through the nesting of openings,
   WP-175 fix round 5): a nested or inline opening that exists in one reading
   and not in another (`#ifdef`, `#if`, or a macro written as `namespace v2 {`
