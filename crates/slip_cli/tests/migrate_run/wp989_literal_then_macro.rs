@@ -5,7 +5,7 @@ use super::equal_undecided::Case;
 use super::kept_callee::apply;
 use super::*;
 
-const OPTIONS: [&str; 2] = ["--closed-world", "--judged-control"];
+const OPTIONS: [&str; 1] = ["--judged-control"];
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
 /// Stands for `-c`: the header is found as the program writes it, and no option is there
 /// for the literal.

@@ -240,7 +240,7 @@ fn wp1028_as_many_units_as_the_cap_are_listed() {
 #[test]
 fn wp1028_a_run_without_a_list_ends_as_before() {
     let root = test_root("wp1028-not-judged");
-    let given = ["--closed-world", "--placement-assumptions", "--unlisted-readonly"];
+    let given = ["--placement-assumptions", "--unlisted-readonly"];
     for (tag, more) in [
         ("ladders", &["--site-ladders"][..]),
         ("back-out", &["--judged-control", "--back-out"]),
@@ -369,8 +369,7 @@ fn wp1028_an_excluded_entry_keeps_the_placement_assumptions_too() {
 #[test]
 fn wp1028_an_excluded_entry_of_a_run_without_a_list_is_as_before() {
     let root = test_root("wp1028-assembly-not-judged");
-    let options = ["--closed-world", "--placement-assumptions", "--site-ladders"];
-    let options = [&options[..], &["--unlisted-readonly"]].concat();
+    let options = ["--placement-assumptions", "--site-ladders", "--unlisted-readonly"];
     let files = [("b.cpp", FINE)];
     let (code, said) =
         run_text(&root, "40", BROKEN, "", &files, (&options, STANDARD), with_assembly);

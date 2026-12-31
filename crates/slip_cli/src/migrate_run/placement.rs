@@ -1037,7 +1037,6 @@ pub(crate) struct PopulationCheck {
     pub(crate) excluded_count: usize,
     pub(crate) unselected_count: usize,
     pub(crate) failed_count: usize,
-    pub(crate) not_closed_world: bool,
     pub(crate) no_observers: bool,
     pub(crate) disabled_by: Vec<DisabledCause>,
     entries: Vec<(String, ExcludedEvidence)>,
@@ -1056,14 +1055,6 @@ pub(crate) fn evaluate_population(
     evidence_for: impl Fn(&slip_model::Excluded) -> ExcludedEvidence,
 ) -> PopulationCheck {
     let mut check = PopulationCheck::default();
-    if !plan.closed_world {
-        check.not_closed_world = true;
-        check.disabled_by.push(DisabledCause {
-            kind: "not_closed_world",
-            path: String::new(),
-            reason: "plan is not closed-world".to_owned(),
-        });
-    }
     if plan.observers.is_empty() {
         check.no_observers = true;
         check.disabled_by.push(DisabledCause {
@@ -1196,9 +1187,6 @@ impl Report {
             self.population.unselected_count,
             self.population.failed_count,
         );
-        if self.population.not_closed_world {
-            detail.push_str(", not_closed_world");
-        }
         if self.population.no_observers {
             detail.push_str(", no_observers");
         }
@@ -3073,20 +3061,18 @@ mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "exercises all six population-predicate clauses and mutants"
+        reason = "exercises all five population-predicate clauses and mutants"
     )]
     fn wp481_population_predicate_clauses_disabled_list_and_diagnostic_mutants() {
         use slip_model::{Excluded, Plan, Reason, Status};
 
-        let make_plan =
-            |closed_world: bool, observers: Vec<Observer>, excluded: Vec<Excluded>| Plan {
-                closed_world,
-                tool_slip: "0.0.0".to_owned(),
-                tool_kiln: "1.4.0".to_owned(),
-                configurations: Vec::new(),
-                observers,
-                excluded,
-            };
+        let make_plan = |observers: Vec<Observer>, excluded: Vec<Excluded>| Plan {
+            tool_slip: "0.0.0".to_owned(),
+            tool_kiln: "1.4.0".to_owned(),
+            configurations: Vec::new(),
+            observers,
+            excluded,
+        };
         let obs1 = dummy_observer(1);
         let obs2 = dummy_observer(2);
         let ok_statuses =
@@ -3094,7 +3080,7 @@ mod tests {
 
         // Complete population: enabled, empty disabled_by, `assumptions=on`, silent stderr.
         let complete = evaluate_population(
-            &make_plan(true, vec![obs1.clone(), obs2.clone()], Vec::new()),
+            &make_plan(vec![obs1.clone(), obs2.clone()], Vec::new()),
             2,
             &ok_statuses,
             |_| ExcludedEvidence::None,
@@ -3126,7 +3112,7 @@ mod tests {
         };
         assert!(excluded_entry_makes_population_incomplete(&excl, &ExcludedEvidence::None));
         let pop_excl = evaluate_population(
-            &make_plan(true, vec![obs1.clone(), obs2.clone()], vec![excl]),
+            &make_plan(vec![obs1.clone(), obs2.clone()], vec![excl]),
             2,
             &ok_statuses,
             |_| ExcludedEvidence::None,
@@ -3166,7 +3152,7 @@ mod tests {
 
         // 2) Unselected observer clause.
         let pop_unsel = evaluate_population(
-            &make_plan(true, vec![obs1.clone(), obs2.clone()], Vec::new()),
+            &make_plan(vec![obs1.clone(), obs2.clone()], Vec::new()),
             1,
             &[(obs1.main.path.as_slice(), Status::Ok)],
             |_| ExcludedEvidence::None,
@@ -3181,7 +3167,7 @@ mod tests {
 
         // 3) Round-0 failure clause.
         let pop_fail = evaluate_population(
-            &make_plan(true, vec![obs1.clone(), obs2.clone()], Vec::new()),
+            &make_plan(vec![obs1.clone(), obs2.clone()], Vec::new()),
             2,
             &[
                 (obs1.main.path.as_slice(), Status::Ok),
@@ -3197,27 +3183,15 @@ mod tests {
             Some("assumptions=off(0 excluded, 0 unselected, 1 failed)")
         );
 
-        // 4) Not closed-world clause.
-        let pop_open = evaluate_population(
-            &make_plan(false, vec![obs1.clone()], Vec::new()),
-            1,
-            &[(obs1.main.path.as_slice(), Status::Ok)],
-            |_| ExcludedEvidence::None,
-        );
-        assert!(!pop_open.complete);
-        assert!(pop_open.not_closed_world);
-        assert!(!pop_open.disabled_by.is_empty());
-
-        // 5) Empty observers clause.
-        let pop_empty =
-            evaluate_population(&make_plan(true, Vec::new(), Vec::new()), 0, &[], |_| {
-                ExcludedEvidence::None
-            });
+        // 4) Empty observers clause.
+        let pop_empty = evaluate_population(&make_plan(Vec::new(), Vec::new()), 0, &[], |_| {
+            ExcludedEvidence::None
+        });
         assert!(!pop_empty.complete);
         assert!(pop_empty.no_observers);
         assert!(!pop_empty.disabled_by.is_empty());
 
-        // 6) Not requested: silent stderr, no status tag, empty disabled_by.
+        // 5) Not requested: silent stderr, no status tag, empty disabled_by.
         let rep_unreq = Report::new(false, pop_empty);
         assert!(!rep_unreq.enabled());
         assert_eq!(rep_unreq.status_tag(), None);

@@ -1,0 +1,8 @@
+# list.inc and open.inc read-only: a difference. The class is not mapped, nor is the outer namespace.
+removed legacy
+removed legacy::in::Gen
+removed use(legacy::in::Gen *)
+added acme
+added acme::in (the dependency's part of acme::in)
+added acme::in::Gen
+added use(acme::in::Gen *)

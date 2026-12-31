@@ -6,7 +6,7 @@ use slip_verify::run::migration::{JudgedRow, RowClass};
 
 use super::super::settle_by_digest;
 use super::super::tests::{observer as made_observer, over_of};
-use super::super::{NOT_CLOSED, OpenRows, Over, Overruled, Reader, Refusing, Said, Verdict};
+use super::super::{OpenRows, Opened, Over, Overruled, Refusing, Said, Verdict};
 use super::*;
 
 fn observer(main: &str) -> Observer {
@@ -76,11 +76,7 @@ struct Asked {
 
 /// `marked`: verify cannot decide the reader. `changes`: it reads a file that
 /// the image changes.
-fn ask(
-    said: &OutcomeDigest,
-    how: (DigestUse, bool, bool),
-    (marked, changes): (bool, bool),
-) -> Asked {
+fn ask(said: &OutcomeDigest, how: (DigestUse, bool), (marked, changes): (bool, bool)) -> Asked {
     let rows = OpenRows { equal: 1, differing: Vec::new() };
     ask_of(said, how, marked.then_some(rows), changes)
 }
@@ -88,7 +84,7 @@ fn ask(
 /// `open`: the rows that verify cannot decide, if there are any.
 fn ask_of(
     said: &OutcomeDigest,
-    (uses, closed_world, hold): (DigestUse, bool, bool),
+    (uses, hold): (DigestUse, bool),
     open: Option<OpenRows>,
     changes: bool,
 ) -> Asked {
@@ -100,10 +96,10 @@ fn ask_of(
         verdict.undecided.insert(id, rows);
         verdict.unaccepted.insert(id);
     }
-    let edits = BTreeMap::from([("/s/a.h".into(), Vec::new())]);
-    let file = if changes { "/s/a.h" } else { "/s/b.h" };
-    let readers = [Reader { observer: &observer, inputs: Some([file.into()].into()) }];
-    let how = (uses, closed_world, hold);
+    let edits = BTreeSet::from(["/s/a.h".into()]);
+    let inputs = BTreeSet::from([if changes { b"/s/a.h" } else { b"/s/b.h" }.to_vec()]);
+    let readers = [Opened { observer: &observer, inputs: Some(&inputs) }];
+    let how = (uses, hold);
     let settled = settle_by_digest(how, &mut digests, (&readers, &edits), &mut verdict);
     assert_eq!(settled.unread.contains(&id), !changes);
     let end = if settled.accepted.contains(&id) {
@@ -145,7 +141,7 @@ fn wp953_only_an_equal_digest_accepts() {
     for (n, (said, refused)) in cases.into_iter().enumerate() {
         for uses in ALL {
             for marked in [false, true] {
-                let asked = ask(&said, (uses, true, false), (marked, true));
+                let asked = ask(&said, (uses, false), (marked, true));
                 let end = match refused {
                     None => End::Accepted,
                     Some(_) if uses == DigestUse::First => End::Compiled,
@@ -177,22 +173,6 @@ fn wp953_the_cross_check_asks_about_every_reader() {
     }
 }
 
-/// A reader that verify cannot decide needs the closed world here too. The reason
-/// is that, and not what an equal digest does not say.
-#[test]
-fn wp953_an_undecided_reader_needs_the_closed_world() {
-    let end = |uses, marked| ask(&equal(), (uses, false, false), (marked, true)).end;
-    assert_eq!(end(DigestUse::First, true), End::Compiled);
-    assert_eq!(end(DigestUse::Only, true), End::Barred(NOT_CLOSED.to_owned()));
-    for uses in ALL {
-        assert_eq!(end(uses, false), End::Accepted);
-    }
-    // One that is not equal is refused for that.
-    let different = made(UnitVerdict::Different, &[RowVerdict::Different]);
-    let end = ask(&different, (DigestUse::Only, false, false), (true, true)).end;
-    assert_eq!(end, End::Refused(Kind::Different));
-}
-
 /// `--hold-unseen-rows` holds a reader that the digest would accept, for a row that
 /// its own code may not show.
 #[test]
@@ -211,7 +191,7 @@ fn wp953_an_unseen_row_holds_an_equal_digest() {
     for uses in ALL {
         let end = |class, hold| {
             let rows = OpenRows { equal: 0, differing: vec![row(class)] };
-            ask_of(&equal(), (uses, true, hold), Some(rows), true)
+            ask_of(&equal(), (uses, hold), Some(rows), true)
         };
         for (class, hold) in [(RowClass::Class, false), (RowClass::Compiled, true)] {
             assert_eq!(end(class, hold).end, End::Accepted, "{uses:?} {class:?}");
@@ -270,7 +250,7 @@ fn wp953_a_reader_without_a_changed_file_is_not_asked_about() {
     for said in [equal(), OutcomeDigest::unknown(OPEN)] {
         for uses in ALL {
             for marked in [false, true] {
-                let asked = ask(&said, (uses, true, false), (marked, false));
+                let asked = ask(&said, (uses, false), (marked, false));
                 assert_eq!((asked.end, asked.unaccepted), (End::Compiled, marked), "{uses:?}");
             }
         }
@@ -434,7 +414,7 @@ fn wp978_an_added_row_counts_where_it_is_not_live_and_decides_where_it_is() {
             table.json().into_iter().find(|(k, _)| *k == "digest_rows_not_live_unequal").unwrap();
         let of = |key| count.get(key).and_then(Value::as_u64);
         assert_eq!((of("readers"), of(verdict_name(verdict))), (Some(1), Some(1)), "{count:?}");
-        let end = |said| ask(said, (DigestUse::First, true, false), (true, true)).end;
+        let end = |said| ask(said, (DigestUse::First, false), (true, true)).end;
         assert_eq!((end(&without), end(&with)), (End::Accepted, End::Compiled));
     }
 }
@@ -545,9 +525,8 @@ fn wp963_the_compiled_comparison_has_to_agree() {
         *strings = to;
         answer
     };
-    let accepts = |uses, answer: Option<&Answer>| {
-        !by_texts(&digest, (uses, true, false), None, answer).is_empty()
-    };
+    let accepts =
+        |uses, answer: Option<&Answer>| !by_texts(&digest, (uses, false), None, answer).is_empty();
     for (what, answer, first, only) in [
         ("only strings differ", Some(strings(true)), true, true),
         ("the code differs", Some(strings(false)), false, false),
@@ -562,20 +541,17 @@ fn wp963_the_compiled_comparison_has_to_agree() {
     let open = OpenRows { equal: 1, differing: Vec::new() };
     let answer = strings(true);
     for uses in ALL {
-        for (closed_world, hold, accepted) in [(true, false, true), (false, false, false)] {
-            let how = (uses, closed_world, hold);
-            let rows = by_texts(&digest, how, Some(Left::Rows(&open)), Some(&answer));
-            assert_eq!(!rows.is_empty(), accepted, "{uses:?}, closed world: {closed_world}");
-            // One that verify accepts has no rows to hold, and needs the closed world too.
-            let accepted = by_texts(&digest, how, None, Some(&answer)).len();
-            assert_eq!(accepted, usize::from(closed_world), "{uses:?}, {closed_world}");
-        }
+        let how = (uses, false);
+        let rows = by_texts(&digest, how, Some(Left::Rows(&open)), Some(&answer));
+        assert!(!rows.is_empty(), "{uses:?}");
+        // One that verify accepts has no rows to hold.
+        assert_eq!(by_texts(&digest, how, None, Some(&answer)).len(), 1, "{uses:?}");
     }
     // Of a spelled text equal code says enough, if the command's own compiler says it.
     let spelled = Digested::of(&core(&[SPELLED]), true);
     let mixed = Digested::of(&core(&[SPELLED, NAME]), true);
     let accepts = |digest: &Digested, uses, answer: Option<&Answer>| {
-        !by_texts(digest, (uses, true, false), Some(Left::Refused), answer).is_empty()
+        !by_texts(digest, (uses, false), Some(Left::Refused), answer).is_empty()
     };
     let another = |change: fn(&mut Same)| {
         let Answer::Same(mut same) = same(1) else { panic!() };
@@ -596,16 +572,13 @@ fn wp963_the_compiled_comparison_has_to_agree() {
         assert_eq!(accepts(&spelled, DigestUse::Only, answer), only, "only: {what}");
         assert_eq!(accepts(&mixed, DigestUse::First, answer), line, "beside a name: {what}");
     }
-    for how in [(DigestUse::Only, false, false), (DigestUse::Only, true, true)] {
-        // An open world, and `--hold-unseen-rows`.
-        for rows in [Left::Refused, Left::Rows(&open)] {
-            let held = !matches!(rows, Left::Rows(_)) || !how.1;
-            let rows = by_texts(&spelled, how, Some(rows), None);
-            assert_eq!(rows.is_empty(), held, "{how:?}");
-        }
+    // `--hold-unseen-rows` holds a reader that verify refuses.
+    for (rows, held) in [(Left::Refused, true), (Left::Rows(&open), false)] {
+        let texts = by_texts(&spelled, (DigestUse::Only, true), Some(rows), None);
+        assert_eq!(texts.is_empty(), held, "{rows:?}");
     }
     let equal = Digested::of(&equal(), true);
-    assert!(by_texts(&equal, (DigestUse::Only, true, false), None, None).is_empty());
+    assert!(by_texts(&equal, (DigestUse::Only, false), None, None).is_empty());
 }
 
 /// WP-979: a reader that verify refuses is asked with what is asked of one that it
@@ -625,27 +598,26 @@ fn wp979_only_an_equal_digest_speaks_over_the_records() {
         OutcomeDigest::unknown(OPEN),
     ];
     for uses in ALL {
-        let ask = |said: &OutcomeDigest, how: (bool, bool), changes| {
-            over_of(reader, said, (uses, how.0, how.1), changes)
+        let ask = |said: &OutcomeDigest, hold: bool, changes| {
+            over_of(reader, said, (uses, hold), changes)
         };
-        let over = ask(&equal(), (true, false), true).unwrap();
+        let over = ask(&equal(), false, true).unwrap();
         assert!(matches!(over.speaks(), Some(Ok(_))));
         for (n, said) in not_equal.iter().enumerate() {
-            let over = ask(said, (true, false), true).unwrap();
+            let over = ask(said, false, true).unwrap();
             assert!(over.speaks().is_none(), "{uses:?} {n}");
         }
-        assert!(ask(&order(), (true, false), true).unwrap().digest.texts.is_empty());
+        assert!(ask(&order(), false, true).unwrap().digest.texts.is_empty());
         let why = |over: Option<Over>| match over.unwrap().speaks() {
             Some(Err(why)) => why,
             other => panic!("{uses:?}: {other:?}"),
         };
-        let held = why(ask(&equal(), (true, true), true));
+        let held = why(ask(&equal(), true, true));
         assert!(held.contains("`--hold-unseen-rows`"), "{held}");
-        let unread = why(ask(&equal(), (true, false), false));
+        let unread = why(ask(&equal(), false, false));
         assert!(unread.contains("reads no file that the image changes"), "{unread}");
-        assert!(ask(&equal(), (false, false), true).is_none(), "an open world");
     }
-    assert!(over_of(reader, &equal(), (DigestUse::Off, true, false), true).is_none());
+    assert!(over_of(reader, &equal(), (DigestUse::Off, false), true).is_none());
 }
 
 /// Each reader is in one part, also one that the digest accepts over the records, and
@@ -699,7 +671,7 @@ fn wp981_a_row_of_no_known_place_bars_the_line() {
             further: false,
         };
         let rows = OpenRows { equal: 0, differing: vec![row] };
-        let how = (DigestUse::Only, true, false);
+        let how = (DigestUse::Only, false);
         let accepted = by_texts(&digest, how, Some(Left::Rows(&rows)), None);
         assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
     }
@@ -732,15 +704,13 @@ fn wp984_the_digest_judges_where_it_speaks() {
     for (what, said, refused) in cases {
         for marked in [false, true] {
             let at = format!("{what}, undecided: {marked}");
-            let ask = |uses, closed, hold| ask(&said, (uses, closed, hold), (marked, true));
-            let only = ask(DigestUse::Only, true, false);
+            let ask = |uses, hold| ask(&said, (uses, hold), (marked, true));
+            let only = ask(DigestUse::Only, false);
             assert_eq!(only.end, refused.map_or(End::Accepted, End::Refused), "{at}");
             let told = [different, unknown].map(|kind| !marked && refused == kind);
             assert_eq!(only.told, told, "{at}");
-            // The other ways tell nothing of it, and `first` asks the compiler.
-            let open = ask(DigestUse::Only, false, false);
-            assert_eq!(open.told, [false; 2], "{at}");
-            let first = ask(DigestUse::First, true, false);
+            // `first` tells nothing of it, and asks the compiler.
+            let first = ask(DigestUse::First, false);
             let end = if refused.is_none() { End::Accepted } else { End::Compiled };
             assert_eq!((first.end, first.told), (end, [false; 2]), "{at}");
         }

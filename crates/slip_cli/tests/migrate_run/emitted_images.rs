@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 
 use super::built::{gcc, gcc_13, with_linker};
-use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
@@ -437,9 +436,9 @@ int main() { f(); return sum; }
 /// both images. GCC takes the explicit constructor that `acme::k` brings for a
 /// second candidate, and the value changes from 7 to 50. Clang does not take
 /// it, and its value stays 7. So equal is no answer: no run that compares
-/// accepts the reader, with either compiler, whatever it is told about its
+/// accepts the reader with GCC, or without a compiler, whatever it is told about its
 /// compiler, its reader or its store, and neither does `slip verify`. Only what
-/// a compiler emits may ever accept such rows.
+/// a compiler emits accepts such rows: Clang's code is the same, and it is published.
 #[test]
 fn wp713_undecided_rows_that_are_equal_are_accepted_nowhere() {
     let _back_out = back_out::back_out();
@@ -467,23 +466,25 @@ int main() {
     compilers.push(clang());
     let source = format!("#include \"dep/dep.h\"\n{main}");
     for standard in STANDARDS {
+        let mut by_clang_alone = String::new();
         for compiler in &compilers {
             for mode in LADDERS {
                 let ran = program.run(compiler, standard, mode);
+                // Clang emits no name that moves, and the same for both images, which
+                // decides the reader (WP-907).
+                if compiler.name == "clang" {
+                    ran.published(compiler, standard, [7, 7]);
+                    by_clang_alone.clone_from(&ran.patch);
+                    continue;
+                }
                 let stop = if mode == LADDERS[1] { "base_verified" } else { "reader_not_accepted" };
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some(stop), "{}", ran.at);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 // Verify cannot decide it, and the compiler does not release
-                // it (WP-794). Clang emits no name that moves, and the same for
-                // both: that decides nothing outside a closed world (WP-907).
-                // Which instruction differs first is the machine's: a constant
-                // of the program, or the size of the frame.
-                let (reason, end) = if compiler.name == "clang" {
-                    (NOT_CLOSED, "undecided")
-                } else {
-                    ("the compiler emits something else: ", "refused")
-                };
-                let end = if mode == LADDERS[1] { "unchanged" } else { end };
+                // it (WP-794). Which instruction differs first is the machine's: a
+                // constant of the program, or the size of the frame.
+                let reason = "the compiler emits something else: ";
+                let end = if mode == LADDERS[1] { "unchanged" } else { "refused" };
                 let [row] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 let said = ["verify", "now"].map(|name| get_str(row, name));
                 assert_eq!(said, [Some("unverified"), Some(end)], "{}", ran.at);
@@ -531,7 +532,9 @@ int main() {
                 let options = (&options[..], standard);
                 let (code, said) = run_text(&root, "20", &source, "", &extra, options, configure);
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                assert_eq!((code, &*patch), (0, ""), "{standard}{mode} {compiler}: {said}");
+                // Clang's image is the right one above.
+                let written = if compiler == clang { &by_clang_alone[..] } else { "" };
+                assert_eq!((code, &*patch), (0, written), "{standard}{mode} {compiler}: {said}");
                 assert!(!said.contains("NOT CONFIRMED"), "{standard}{mode} {compiler}: {said}");
             }
         }

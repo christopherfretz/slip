@@ -659,7 +659,7 @@ fn strs(v: &Value, key: &str) -> Vec<String> {
 
 /// The search and the comparison of the runs that a user makes
 /// (`spec/landed/migrate/WP-942.md`).
-const ONE_PASS: [&str; 4] = ["--judged-control", "--closed-world", "--outcome-digest", "only"];
+const ONE_PASS: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
 
 /// `options`, and [`ONE_PASS`] if they name no search.
 fn one_pass(options: &[&str]) -> Vec<OsString> {
@@ -3046,6 +3046,8 @@ mod long_note_name;
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
+#[path = "migrate_run/macro_last_name.rs"]
+mod macro_last_name;
 #[path = "migrate_run/macro_written_unit.rs"]
 mod macro_written_unit;
 #[path = "migrate_run/made_guide_unit.rs"]
@@ -3091,3 +3093,6 @@ mod unsearched_places;
 mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;
+
+#[path = "migrate_run/wp1054_opening_with_a_list.rs"]
+mod wp1054_opening_with_a_list;

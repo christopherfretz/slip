@@ -1,0 +1,3 @@
+# spec/verify.md §2.1, WP-1054, the counterpart: the rule is for classes. A function that the list
+# declares is a dependency entity as before.
+relocate legacy => :: acme

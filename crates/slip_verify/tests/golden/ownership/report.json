@@ -1,9 +1,7 @@
 {
   "report": "slip.verify.v1",
   "plan": "0101010101010101010101010101010101010101010101010101010101010101",
-  "closed_world": false,
   "closed_world_effective": false,
-  "strict_patterns": false,
   "round": 3,
   "declared": "0202020202020202020202020202020202020202020202020202020202020202",
   "rules": "d8f38ffe0e6a6ec78775691336139c88bac77a081d809f64cefebced634896e9",
@@ -31,6 +29,7 @@
   },
   "not_verified": [],
   "exemptions": [],
+  "outcome_verdict": "not_verified",
   "agreement": {
     "rules": 1,
     "stale": [],

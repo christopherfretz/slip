@@ -133,6 +133,9 @@ pub trait Driver {
 
     fn identity(&self, image: &Self::Image) -> ImageId;
     fn files<'a>(&self, image: &'a Self::Image) -> &'a Files;
+    /// The image was judged whole and is the control now. It is not judged again, nor is
+    /// one reader of it, so what only a judgment reads of it can go.
+    fn settled(&mut self, _image: &mut Self::Image) {}
     /// Judge the image whole: answer for every reader, not only for those the
     /// last change can reach. A listed reader without an answer is rejected,
     /// and so is a trial that an unlisted reader rejects.

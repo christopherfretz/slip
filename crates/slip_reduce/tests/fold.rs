@@ -22,7 +22,7 @@ use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, FailedMapSurveys, FileSource, FoldContext, FoldError,
-    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PinNames,
+    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, Holder, NoFiles, ObserverError, PinNames,
     PolicyBinding, PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold,
     observers_to_remap, verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
 };
@@ -4628,6 +4628,32 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
     )
     .unwrap();
     assert_eq!(out.unkeyed_blocks, 0);
+}
+
+/// WP-1054, `spec/landed/migrate/WP-1054.md` §1: what holds an opening. It is each unit that
+/// has no key, with its name and cause. With nothing that the refusal names it is each
+/// declaration that stays directly in the opening.
+#[test]
+fn wp1054_the_holders_are_the_keyless_units_or_else_what_stays() {
+    let [moves, stays] = [1, 2].map(d);
+    let holders = |unkeyed: Vec<UnkeyedUnit>, pins: Vec<Digest>| {
+        let members = [(20, 28, moves), (91, 103, stays)];
+        let opening = opening_at(&["legacy"], 0, 18, 110, &members, false);
+        let mut store = BTreeMap::new();
+        let blob = x_blob(&mut store, vec![NamespaceOpening { unkeyed, ..opening }]);
+        let items = vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))];
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
+        (opts.physical_only, opts.judged_pins, opts.pins) = (true, true, pins);
+        let out = fold(&VecShards { items }, &store, &blank_x(120), &mut opts).unwrap();
+        out.physical.unwrap().holders.remove(b"/src/x.h".as_slice())
+    };
+    let one = |holder| Some(BTreeMap::from([(0, BTreeSet::from([holder]))]));
+    let [name, cause] = ["legacy::rf", "indeterminate"].map(str::to_owned);
+    let unit = UnkeyedUnit { lo: 44, hi: 50, name: name.clone(), cause: cause.clone() };
+    let unkeyed = Holder { lo: 44, key: None, unkeyed: (name, cause) };
+    assert_eq!(holders(vec![unit], vec![]), one(unkeyed));
+    let beside = Holder { lo: 91, key: Some(stays), unkeyed: Default::default() };
+    assert_eq!(holders(vec![], vec![stays]), one(beside));
 }
 
 // ---------------------------------------------------------------------------

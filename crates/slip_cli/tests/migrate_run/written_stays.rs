@@ -32,12 +32,12 @@ struct Ran {
     patch: String,
 }
 
-/// Runs `m.cpp` with `files` in the closed world, with the option that
+/// Runs `m.cpp` with `files`, with the option that
 /// publishes `r.cpp` though its compiler does not take its command. A unit gets
 /// the `flags` listed for it. The program returns the same before and after,
 /// with every compiler and at every standard.
 fn run(tag: &str, standard: &str, files: Files, flags: Files, value: i32) -> Ran {
-    run_with(tag, standard, files, flags, &["--closed-world"], value)
+    run_with(tag, standard, files, flags, &[], value)
 }
 
 fn run_with(

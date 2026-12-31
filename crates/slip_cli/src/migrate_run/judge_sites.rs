@@ -17,7 +17,8 @@ use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
 };
 use slip_verify::run::migration::{
-    CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SiteAnswer, SlotUse,
+    CandidateReaders, CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, ReaderLists,
+    SiteAnswer, SlotUse,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,7 +145,12 @@ impl Readings {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (Digest, &Body)> {
-        self.readers.iter().enumerate().map(|(at, &reader)| (reader, &**self.body(at)))
+        self.offered().map(|(&reader, body)| (reader, body))
+    }
+
+    /// The same, with the readers as the list has them.
+    fn offered(&self) -> impl Iterator<Item = (&Digest, &Body)> {
+        self.readers.iter().enumerate().map(|(at, reader)| (reader, &**self.body(at)))
     }
 
     pub fn values(&self) -> impl Iterator<Item = &Body> {
@@ -582,10 +588,15 @@ pub(super) fn kept_spellings(
             && let Some(place) = place(set, site)
             && set.kept.binary_search(&place).is_ok()
         {
-            kept.extend(choice.joined.readings.values().filter_map(|candidate| {
-                matches!(candidate.expected.requirement, Requirement::Role(_))
-                    .then_some((place, candidate.expected.key))
-            }));
+            // Many readers keep the name of one entity.
+            let keys: BTreeSet<_> = choice
+                .joined
+                .readings
+                .values()
+                .filter(|c| matches!(c.expected.requirement, Requirement::Role(_)))
+                .map(|c| c.expected.key)
+                .collect();
+            kept.extend(keys.into_iter().map(|key| (place, key)));
         }
     }
 }
@@ -674,25 +685,26 @@ pub(super) fn bind(
         .collect();
     for (_, choice, range) in &work {
         if let Some((file, lo, hi)) = *range {
-            overlay.spellings.extend(choice.joined.readings.values().map(|c| Obligation {
-                file,
-                lo,
-                hi,
-                key: c.expected.key,
-            }));
+            // Many readers ask for one slot: a slot is noted once for each place.
+            let keys: BTreeSet<_> =
+                choice.joined.readings.values().map(|c| c.expected.key).collect();
+            overlay.spellings.extend(keys.into_iter().map(|key| Obligation { file, lo, hi, key }));
         }
     }
     overlay.spellings.sort_unstable();
     overlay.spellings.dedup();
-    // Many readers ask for one slot, so most of the room is not used.
     overlay.spellings.shrink_to_fit();
+    let roles = work.iter().filter(|(.., range)| range.is_some());
+    let roles = roles.map(|(_, choice, _)| choice.joined.readings.len()).sum();
+    overlay.spelling_roles.reserve_exact(roles);
 
     let mut sites = Vec::with_capacity(work.len());
+    let mut lists = ReaderLists::default();
     for (site, choice, range) in work {
         let mut indices = BTreeMap::new();
         let mut readers = BTreeMap::new();
         let ordinary = range.map(|(file, lo, hi)| {
-            for (&observer, candidate) in &choice.joined.readings {
+            for (&observer, candidate) in choice.joined.readings.iter() {
                 let ob = Obligation { file, lo, hi, key: candidate.expected.key };
                 let index = overlay.spellings.binary_search(&ob).expect("candidate slot inserted");
                 let unconditional = candidate.expected.requirement
@@ -734,6 +746,8 @@ pub(super) fn bind(
                     .map(|&id| (id, CandidateReading::Answer(SiteAnswer::Unobserved))),
             );
         }
+        let mut readers: CandidateReaders = readers.into_iter().collect();
+        readers.share(&mut lists);
         sites.push(CandidateSite {
             location: PhysicalSite {
                 path: site.file.path.clone(),
@@ -753,7 +767,53 @@ pub(super) fn bind(
 #[derive(Clone)]
 pub(super) struct Joined<'a> {
     pub action: &'a JudgeAction,
-    pub readings: BTreeMap<Digest, &'a Candidate>,
+    pub readings: Taken<'a>,
+}
+
+/// The candidate that is taken of each reader, in the order of the readers' ids. An image
+/// has one for each reader of each place, so it names both and copies neither (WP-1050).
+#[derive(Clone, Debug)]
+pub(super) struct Taken<'a>(Box<[(&'a Digest, &'a Candidate)]>);
+
+impl<'a> Taken<'a> {
+    /// `readings` are in the order of the ids, each once.
+    fn new(readings: Vec<(&'a Digest, &'a Candidate)>) -> Self {
+        debug_assert!(readings.is_sorted_by(|a, b| a.0 < b.0));
+        Self(readings.into())
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'a Digest, &'a Candidate)> {
+        self.0.iter().copied()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &'a Digest> {
+        self.iter().map(|(reader, _)| reader)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &'a Candidate> {
+        self.iter().map(|(_, candidate)| candidate)
+    }
+
+    #[cfg(test)]
+    pub fn get(&self, reader: &Digest) -> Option<&'a Candidate> {
+        let at = self.0.binary_search_by_key(&reader, |&(id, _)| id).ok()?;
+        Some(self.0[at].1)
+    }
+
+    /// Takes back what was taken of `readers`.
+    pub fn withhold(&mut self, readers: &BTreeSet<Digest>) {
+        if self.keys().any(|id| readers.contains(id)) {
+            self.0 = self.iter().filter(|(id, _)| !readers.contains(id)).collect();
+        }
+    }
 }
 
 fn replacement_bytes(candidates: &[Candidate]) -> u64 {
@@ -1017,10 +1077,11 @@ impl Offers {
             // rungs, including when that reader did not suggest this text.
             let unkeyed = self.unkeyed.get(site);
             let readings = offers
-                .iter()
+                .offered()
                 .filter(|(id, _)| !unkeyed.is_some_and(|readers| readers.contains_key(id)))
                 .filter_map(|(id, offer)| offer.candidates.first().map(|c| (id, c)))
                 .collect();
+            let readings = Taken::new(readings);
             let joined = Joined { action, readings };
             result.insert(site.clone(), Choice { joined, offers });
         }
@@ -1866,8 +1927,8 @@ pub(super) mod tests {
         let choices = union.sweep_choices(&actions);
         let first = &choices[&site].joined;
         assert_eq!(first.action, &JudgeAction::Replace(b"n::x".to_vec()));
-        assert_eq!(first.readings[&a].expected.key, a);
-        assert_eq!(first.readings[&b].expected.key, b);
+        assert_eq!(first.readings.get(&a).unwrap().expected.key, a);
+        assert_eq!(first.readings.get(&b).unwrap().expected.key, b);
     }
 
     fn verified_reader(
@@ -2029,7 +2090,7 @@ pub(super) mod tests {
                 hi: 10,
                 indices: BTreeMap::from([(0, SlotUse::CandidateOnly)]),
             }),
-            readers: Some(BTreeMap::from([(a, CandidateReading::Slot(0))])),
+            readers: Some([(a, CandidateReading::Slot(0))].into_iter().collect()),
         };
         let checked = report
             .migration_verdicts(JudgeInput {
@@ -2116,6 +2177,9 @@ pub(super) mod tests {
             residue: vec![],
         };
         let sites = bind(&set, &mut overlay, &choices, &[]);
+        // WP-1050: the reader list of a file is there once, whatever number of places it has.
+        let [first, second] = [0, 1].map(|at| sites[at].readers.as_ref().unwrap());
+        assert!(first.shares_list(second) && first.is_uniform() && second.is_uniform());
         assert_eq!(sites.len(), 2);
         overlay.validate().unwrap();
         let declared = Declared::none();

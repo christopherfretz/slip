@@ -10,8 +10,7 @@ use std::cell::Cell;
 use std::ffi::OsString;
 
 /// One pass that the outcome digest judges.
-pub(super) const ONE_PASS: &[&str] =
-    &["--judged-control", "--closed-world", "--outcome-digest", "only"];
+pub(super) const ONE_PASS: &[&str] = &["--judged-control", "--outcome-digest", "only"];
 
 thread_local! {
     static BY_COMPILER: Cell<bool> = const { Cell::new(false) };
@@ -38,7 +37,7 @@ pub(super) fn given(args: &[OsString]) -> Vec<OsString> {
     let mut args = args.to_vec();
     let at = args.windows(ONE_PASS.len()).position(|words| words == ONE_PASS);
     if let Some(at) = at.filter(|_| BY_COMPILER.get()) {
-        args.drain(at + 2..at + ONE_PASS.len());
+        args.drain(at + 1..at + ONE_PASS.len());
     }
     args
 }

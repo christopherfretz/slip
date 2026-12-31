@@ -198,12 +198,12 @@ impl Rows {
     }
 
     /// What holds an image that changes `changed`, released or not.
-    pub fn held(&self, changed: &BTreeMap<PathBuf, Vec<u8>>) -> Vec<Held> {
+    pub fn held(&self, changed: &BTreeSet<PathBuf>) -> Vec<Held> {
         if changed.is_empty() {
             return Vec::new();
         }
         let held = self.commands.iter().enumerate().filter_map(|(at, row)| match &row.said {
-            Asked::Reads(_) => Some((at, Some(row.reads(changed.keys())?.to_owned()))),
+            Asked::Reads(_) => Some((at, Some(row.reads(changed)?.to_owned()))),
             Asked::Silent(_) | Asked::NotCompiled => Some((at, None)),
         });
         held.collect()

@@ -44,9 +44,7 @@ impl Run<'_> {
         let tools = test_root(&format!("{tag}-{}-{standard}-{mode}", compiler.name));
         let rounds = tools.join("rounds");
         let own = ["--rounds-dir", rounds.to_str().unwrap()];
-        let judged = if options.contains(&OPEN_WORLD) { &JUDGED[..1] } else { &JUDGED[..] };
-        let options = options.iter().copied().filter(|option| *option != OPEN_WORLD);
-        let options: Vec<_> = judged.iter().copied().chain(options).chain(own).collect();
+        let options = [&JUDGED[..], options, &own].concat();
         let (code, _, ran) = case.run_beside(compiler, standard, &options, "\"-c\"", &[]);
         let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
         let conflicts = fs::read(rounds.join("conflicts.json")).ok();
@@ -129,10 +127,9 @@ fn wp982_a_stringized_name_is_accepted_and_told() {
     }
 }
 
-/// §1: without a digest, in an open world and with rows that are held the reader is
-/// refused for the rows of verify, and no word is said of the rule.
+/// §1: without a digest and with rows that are held the reader is refused for the rows of verify, and no word is said of the rule.
 #[test]
-fn wp982_without_the_digest_or_the_closed_world_nothing_is_accepted() {
+fn wp982_without_the_digest_or_with_held_rows_nothing_is_accepted() {
     for standard in STANDARDS {
         for options in [&[][..], &["--outcome-digest", "off"]] {
             let ended = checks("off").run(standard, options);
@@ -143,14 +140,11 @@ fn wp982_without_the_digest_or_the_closed_world_nothing_is_accepted() {
             assert!(get_field(&ended.ran.summary, "accepted_spelled_text").is_none());
         }
         for mode in [FIRST, ONLY] {
-            for held in [OPEN_WORLD, "--hold-unseen-rows"] {
-                let ended = checks("held").run(standard, &[&mode[..], &[held]].concat());
-                assert_eq!(items(&ended), [["proof", "Changed"]], "{}", ended.out);
-                let told = get_field(&ended.ran.summary, "accepted_spelled_text");
-                assert_eq!(told.map(|of| get_u64(of, "readers")), {
-                    (held != OPEN_WORLD).then_some(Some(0))
-                });
-            }
+            let options = [&mode[..], &["--hold-unseen-rows"]].concat();
+            let ended = checks("held").run(standard, &options);
+            assert_eq!(items(&ended), [["proof", "Changed"]], "{}", ended.out);
+            let told = get_field(&ended.ran.summary, "accepted_spelled_text");
+            assert_eq!(told.map(|of| get_u64(of, "readers")), Some(Some(0)));
         }
     }
 }
@@ -358,36 +352,18 @@ inline int is_new(const char *s) { return s[0] == 'a'; }
 inline void report(const char *) {}
 template <class T> const char *who() { return __PRETTY_FUNCTION__; }\n";
 
-/// §1: an open world bars a reader that verify accepts too, from the rule and from the
-/// line. With `first` the compiler accepts the spelled text of such a one without either,
-/// as it did before this rule.
+/// §1: of a reader that verify accepts, the rule accepts a text of the source and the line a
+/// text that the compiler makes.
 #[test]
-fn wp982_an_open_world_bars_a_reader_that_verify_accepts() {
+fn wp982_a_reader_that_verify_accepts_is_accepted_for_its_text() {
     let text = reads("is_new(STR(legacy::T))");
     let text = Run { tag: "open-text", dep: WHO, main: &text, policy: "", more: &[] };
     let name = reads("(report(who<legacy::T>()), 0)");
     let name = Run { tag: "open-name", main: &name, policy: LINE, ..text };
-    let different = ["proof", "digest_different"];
     for standard in STANDARDS {
         for mode in MODES {
-            // The closed world is what each of them lacks.
             published(&text.run(standard, mode), &clang(), standard, [0, 1]);
             published(&name.run(standard, mode), &clang(), standard, [0, 0]);
-
-            let open = [mode, &[OPEN_WORLD]].concat();
-            let ended = text.run(standard, &open);
-            assert!(get_field(&ended.ran.summary, "accepted_spelled_text").is_none());
-            assert!(!first_line(&ended).contains("spelled_text"), "{}", ended.out);
-            if mode == FIRST {
-                published(&ended, &clang(), standard, [0, 1]);
-                assert!(ended.out.contains("accepted 1 changed text(s) "), "{}", ended.out);
-            } else {
-                assert_eq!(items(&ended), [different], "{}", ended.out);
-            }
-            let ended = name.run(standard, &open);
-            let wanted = if mode == FIRST { ["proof", "compiled"] } else { different };
-            assert_eq!(items(&ended), [wanted], "{}", ended.out);
-            assert!(get_field(&ended.ran.summary, "waived_name_text").is_none(), "{}", ended.out);
         }
     }
 }

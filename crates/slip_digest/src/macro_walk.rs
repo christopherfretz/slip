@@ -143,7 +143,7 @@ pub(crate) struct Classes<'a> {
     pub row_ro: &'a [bool],
     /// Whether the main file is in a read-only context.
     pub main_ro: bool,
-    /// The run declares its closed world: (g) judges the operand of a computed
+    /// The run sees every compile of its databases: (g) judges the operand of a computed
     /// inclusion. Otherwise every such inclusion is a hit.
     pub closed_world: bool,
 }

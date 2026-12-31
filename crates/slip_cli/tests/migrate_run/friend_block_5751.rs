@@ -49,7 +49,7 @@ fn wp903_known_loss_a_friend_after_an_instantiated_block_declaration_is_refused(
                 for mode in MODES {
                     let at = format!("wp903-friend-{name}-{}-{standard}{mode}", database.name);
                     let root = test_root(&at);
-                    let options = ["--closed-world", mode];
+                    let options = [mode];
                     let (_, said, _) = run_switched(
                         &root,
                         "40",

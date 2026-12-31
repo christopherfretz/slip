@@ -29,25 +29,25 @@ In JSON:
 { "from": ["legacy"], "to": ["acme"] }
 ```
 
-### 1.1 The closed-world premise
+### 1.1 The closed world
 
-`slip plan --closed-world` and `slip migrate run --db ... --closed-world`
-record the operator's declaration that every translation unit that can
-include or import the run's owned files is among the plan's observers.
-The stored plan identifies that exact observer set. Using an existing
-`--plan` inherits its declaration. Neither selecting a subset of observers
-nor opening a previous plan adds the premise. Verify uses it only with
-complete coverage of the stored observer set (`spec/verify.md` §1).
+The tool answers for the builds the compilation database gives, and for nothing else.
+A program that no command compiles can change what it does, and no report says
+so. This is no option: there is no other mode, and nothing declares it.
 
-The plan, migration and verification reports state the premise. Verify also
-reports whether it could use the premise for the requested selection. The
-LLVM corpus targets that provide a whole slice declare the premise on the
-plan for that slice. An explicit target exclusion or a missing closure
-entry in the compilation database leaves the target's plan open-world.
+A run is **whole** when its plan left out no compile of its databases and it
+selects all of the plan's observers. An excluded entry that is no compile
+leaves nothing out. Where this specification says that something holds "in a
+closed world", it means a whole run. In a run that is not whole (a command
+that Slip cannot read, `--only`, `--limit`) the missing compiles are builds
+that the databases give and that nobody looked at, so what rests on them is
+refused.
 
-The premise changes verify's comparison and its outcome tier, and one rule of
-the fold: S2 for class allocation functions (§4.3 step 3). Raw facts, every
-other rule of the fold and the edits are the same in both worlds.
+A whole run differs from any other in verify's comparison and its outcome
+tier (`spec/verify.md` §1.1), and in one rule of the fold: S2 for class
+allocation functions (§4.3 step 3). Raw facts, every other rule of the fold
+and the edits are the same in both. Verify reports whether its run was whole
+(`closed_world_effective`).
 A `slip migrate run` with `--outcome-digest only` differs in more: it publishes what the
 units of the database agree on, also where that image does not link against a provider
 outside it ([WP-1018](landed/migrate/WP-1018.md) §1).
@@ -397,7 +397,10 @@ the namespace but written by `A`'s text. Such a row is recorded at `A`'s spans a
 tied to `A`, never at its own span. A friend declaration itself is no member of
 the namespace (its lexical context is its class); the name it introduces enters
 the members fact only through its class's spans (`09` §7 U4) and the
-declarations of it written at namespace scope. Every friend-first and
+declarations of it written at namespace scope. A parameter of the template
+that the friend names (`template <class T> class I { friend T; };`) is no member
+of a namespace and ties nothing (WP-1054); the friend of each specialisation
+names the class that `T` is there. Every friend-first and
 elaborated tie is expanded to a fixed point (a hidden friend's block-scope
 declaration reaches the class through the friend; fix round 9, SF-I1). The
 extract then checks each opening's member spans: two that overlap without being
@@ -1999,7 +2002,7 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    declares the entity at namespace scope. Policy `moves` for the
    entity or its unit overrides S2. Unevaluated references go through
    the ordinary rewriting and verification rules.
-   In a closed world that holds, a declared-only member whose key is in
+   In a whole run (§1.1), a declared-only member whose key is in
    `class_allocation` in every observer that records it as `Used`, and is
    `Unknown` in none, does not hold its class
    (`spec/landed/migrate/WP-780.md`).
@@ -3521,9 +3524,9 @@ runs, in order, stopping at the first failure:
   basis' (rule H-M of §11.2 over `RootSegments`, the tiling of the root body
   by the runs); a failure is a map **error**, never a refusal.
 
-**Placement assumptions.** A closed-world corpus target may opt into
+**Placement assumptions.** A corpus target may opt into
 `--placement-assumptions` for its complete compilation database. Placement
-assumptions are enabled only when the plan is closed-world, has at least one
+assumptions are enabled only when the plan has at least one
 observer, every observer is selected, every observer's round-0 survey status is
 `Ok` (but for one that a plan is made without, WP-1028,
 `spec/landed/migrate/WP-1028.md`), and no excluded database entry leaves the
@@ -3562,7 +3565,7 @@ zero when none are tied. When `--placement-assumptions` is requested but
 disabled, `slip migrate run` emits a single diagnostic on stderr at the
 point of decision naming every disabling cause (each excluded entry's path and
 language/reason, the number of unselected observers, each round-0 failure, and
-any missing closed-world premise or empty plan), records the same list under
+an empty plan), records the same list under
 `assumptions.disabled_by` (`[{kind, path, reason}]`) alongside
 `assumptions.requested` and `assumptions.enabled` in `summary.json`, and prints
 `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
@@ -3613,7 +3616,7 @@ when some command admitted it on A8 and either refused it on fleet scope or
 admitted it only on A5 or A6 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
-database is the configuration set (the closed-world opt-in, every command
+database is the configuration set (every command
 selected and parsed, but for one that a plan is made without: WP-1028,
 `spec/landed/migrate/WP-1028.md`), C2 every command answered (no answer, a record gap,
 an ambiguous buffer, precompiled input or changed content is a refusal,
@@ -3786,7 +3789,7 @@ Normative rules of this section:
 - **RQ-2** Every row is in exactly one class of 11.3; there is no default.
 - **RQ-3** (replaced by design 253r §2.6) P0 reads placements (π); the declarations on Kiln's recorded route of each walked component (the found declaration, using-shadows, using-directives, namespace aliases); and the written form of a directive's or alias's target. It computes no lookup set, decides for no declaration off the recorded route whether it is visible or hides another, and reads no overload. A reviewer who finds the walk reading a scope's contents, a declaration order or a candidate set reports emulation.
 - **RQ-4** A side is taken from the found declaration, not from its entity.
-- **RQ-14** (amended, 253r) The anchor is the first component that names neither a namespace nor a namespace alias (§11.1). The claim site is still the anchor's whole written name; the outcome is the name's. A row naming a namespace is never asked for a side.
+- **RQ-14** (amended, 253r) The anchor is the first component that names neither a namespace nor a namespace alias (§11.1). The claim site is still the anchor's whole written name; the outcome is the name's. A row naming a namespace is never asked for a side. (WP-1034) If a macro after the qualifier spells the anchor, the claim site is the qualifier alone (§11.3, class X).
 - **RQ-15** P0 is the table of §11.3 over the walk W of §11.3. A component's placement is read on every component from the leader through the anchor, not at the anchor alone.
 - **RQ-16** (amended, 253r2) A route that is not seen whole is `unseen`, with a cause (§11.3 causes): a record Kiln marks incomplete, ambiguous or fail-closed, two Kiln records that disagree, a missing record, a placement that parts from its view, a target that is not alive as written, an exposed step. `unseen` is never `keep`, never an edit, and is refused by K2.
 - **RQ-17** `reroot` changes only the root's own components. `spell` writes the path of the view holding the *found* declaration. No outcome writes the path of a namespace the name was merely looked up in.
@@ -4080,7 +4083,8 @@ class (RQ-14), in this order: L when its anchor is L (nothing of it is
 written); X when a component from the leader through the anchor is X, or the
 terminal's whole written name is not editable (a macro in the middle of a
 qualifier, `legacy::NS::f()` with `#define NS a`, makes the name X:
-`rq_row_class_x_macro_mid_qualifier`); D when the terminal's role is
+`rq_row_class_x_macro_mid_qualifier`; the exception is a qualifier of the
+file before an anchor that a macro spells, below); D when the terminal's role is
 declarative (a D role of the table, or a friend declarator), whatever the
 anchor's role (`legacy::C::f` in a qualified declarator-id is D although its
 anchor `C` is a type); else the anchor's class. The anchor row carries the
@@ -4089,6 +4093,19 @@ nothing (`prefix`, `tail`). Only an anchor whose name is class D or N has a
 claim site: its own whole written name's tier-0 range. A tail is found in the
 anchor's scope, so its spelling follows the anchor's and it is not asked
 again (design 195-Ka §3.1 does not name this outcome; it is `tail` here).
+
+**A qualifier before a last name that a macro spells** (WP-1034,
+[`landed/migrate/WP-1034.md`](landed/migrate/WP-1034.md)). In
+`vend::ALIAS_ID` with `#define ALIAS_ID other_id` the name is not X when
+every component before the anchor is file text of an owned file, the `::`
+after them is too, and the anchor's first token comes from a macro invoked
+after that `::` (object-like or function-like). The name then has the class
+of its role, D or N, and its claim site is the qualifier, `vend`. It gets the
+path that it gets before an anchor of the file (`::legacy::vend`, or the
+destination's spelling when the namespace moves). The invocation is left as
+written, and so is the macro. Where each token starts is read from Kiln:
+the location of the anchor, that of its outermost invocation, and the tokens
+that Kiln's lexer has before it.
 
 Class A's third source adds nothing to its second on a parsed unit: Kiln
 §18.12.4 states, for a specialisation's row `r` of an entry with found set `S`,

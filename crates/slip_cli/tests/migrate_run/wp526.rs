@@ -96,16 +96,20 @@ fn moves(tag: &str, source: &str, names: &[&str], deferred: Option<(u64, u64)>) 
     assert_eq!(get_u64(rounds_of(&summary).last().unwrap(), "movers"), Some(1));
     assert!(patch.contains("+namespace acme"), "{patch}");
     assert!(patch.lines().any(|l| l.starts_with('+') && l.contains("acme::S(\"123\")")), "{patch}");
-    wp343_verified(tag, &report, &patch);
+    // A pattern with no instantiation is accepted by its outcome.
+    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
+    if never {
+        assert_eq!(get_str(&report, "outcome_verdict"), Some("verified_by_outcome"), "{patch}");
+    } else {
+        wp343_verified(tag, &report, &patch);
+    }
     let strings = report.get("strings").unwrap();
     let listed = strings.get("listed").unwrap().as_array().unwrap();
     assert!(listed.iter().all(|item| get_u64(item, "count") == Some(1)));
     let mut listed: Vec<_> = listed.iter().map(|item| get_str(item, "name").unwrap()).collect();
     listed.sort_unstable();
     assert_eq!(listed, names, "{strings:?}");
-    // A pattern with no instantiation is listed with the other unwitnessed
-    // patterns; one with a proved decay is not.
-    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
+    // It is listed with the other unwitnessed patterns; one with a proved decay is not.
     assert_eq!(unwitnessed_names(&report), if never { &names[..1] } else { &[] });
     let Some((count, unwitnessed)) = deferred else {
         assert!(strings.get("deferred").is_none(), "{strings:?}");
@@ -379,54 +383,6 @@ fn wp526_only_the_pattern_without_an_instantiation_is_residue() {
     assert_eq!(unwitnessed_names(&report), ["N::run()"]);
 }
 
-/// The report of the image published under `root`, verified on a plan that
-/// declares the closed world.
-fn closed_world_report(root: &Path) -> Value {
-    let path = |name: &str| root.join(name);
-    let slip = |args: &[&dyn AsRef<std::ffi::OsStr>], codes: &[i32]| {
-        let args: Vec<OsString> = args.iter().map(|a| a.as_ref().to_owned()).collect();
-        let (code, out, err) = run_slip_env(&args, Some("1"));
-        assert!(codes.contains(&code), "{args:?}: {code}\n{out}\n{err}");
-        out
-    };
-    let store = path("closed-store");
-    let src = path("src");
-    let cdb = src.join("compile_commands.json");
-    let out = slip(&[&"plan", &"--db", &cdb, &"--store", &store, &"--closed-world"], &[0]);
-    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
-    let owned: [&dyn AsRef<std::ffi::OsStr>; 4] = [&"--owned", &src, &"-j", &"1"];
-    slip(
-        &[&[&"parse" as &dyn AsRef<_>, &"--plan", &plan, &"--store", &store], &owned[..]].concat(),
-        &[0],
-    );
-    let summary = json::parse(&fs::read(path("summary.json")).unwrap()).unwrap();
-    let overlay = get_str(&summary, "overlay").unwrap();
-    let id = Digest::from_hex(overlay).unwrap();
-    wp343_publish_overlay(&path("migrate-store"), &store, &id);
-    let (declared, report) = (path("declared.decl"), path("closed-report.json"));
-    slip(
-        &[
-            &"verify",
-            &"--round",
-            &"1",
-            &"-j",
-            &"1",
-            &"--plan",
-            &plan,
-            &"--store",
-            &store,
-            &"--overlay",
-            &overlay,
-            &"--declared",
-            &declared,
-            &"--report",
-            &report,
-        ],
-        &[0, 1],
-    );
-    json::parse(&fs::read(report).unwrap()).unwrap()
-}
-
 /// A known limit, pinned: the closed-world premise (`spec/verify.md` §1.1).
 /// A header has a template that a.cpp includes and does not instantiate.
 /// b.cpp instantiates it with `long`, and there the edit changes what the
@@ -485,10 +441,8 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
             "{tag}\n{patch}"
         );
         assert_eq!(unwitnessed_names(&report), listed, "{tag}");
-        let closed = closed_world_report(&root);
         let tier = if listed.is_empty() { "verified" } else { "verified_by_outcome" };
-        assert_eq!(get_str(&closed, "outcome_verdict"), Some(tier), "{tag}: {closed:?}");
-        assert_eq!(unwitnessed_names(&closed), listed, "{tag}");
+        assert_eq!(get_str(&report, "outcome_verdict"), Some(tier), "{tag}: {report:?}");
         if listed.is_empty() {
             continue;
         }
@@ -521,8 +475,7 @@ fn header_with(overload: &str) -> String {
 /// A known limit, pinned (`spec/verify.md` §1.1): a.cpp instantiates the
 /// pattern with a call that decays the literal, so the site has its witness
 /// and nothing is listed. b.cpp, outside the set, instantiates it with a type
-/// of its own, whose overload reads the bound: 24 before, 22 after. The
-/// closed world changes nothing in the verdict.
+/// of its own, whose overload reads the bound: 24 before, 22 after.
 #[test]
 fn wp526_a_witnessed_pattern_can_change_an_outside_unit_known_limit() {
     let tag = "wp526-outside-witnessed";
@@ -547,16 +500,12 @@ int main() { printf("%d %d\n", a(), P<q::Q>().run()); }
     assert_eq!(output(&root, &tus, "c++20", Some(&root.join("vfs.json"))), "7 22\n", "{patch}");
     assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
     assert!(unwitnessed_names(&report).is_empty(), "{report:?}");
-    let closed = closed_world_report(&root);
-    assert_eq!(get_str(&closed, "outcome_verdict"), Some("verified"), "{closed:?}");
-    assert!(unwitnessed_names(&closed).is_empty(), "{closed:?}");
 }
 
 /// A known limit, pinned: the instantiation stands in a branch of a.cpp that
 /// the only command of the set leaves out. The run reads the file and not
 /// the branch, so the program built with it goes from 24 to 22. No observer
-/// instantiates the pattern, so the site is listed, and without the closed
-/// world the verdict beside the list is `verified`.
+/// instantiates the pattern, so the site is listed and accepted by outcome.
 #[test]
 fn wp526_an_uncompiled_branch_can_change_known_limit() {
     let tag = "wp526-uncompiled-branch";
@@ -578,14 +527,13 @@ int main() { printf("%d\n", P<long>().run()); }
     let run = |vfs| output_with(&root, &["a.cpp"], "c++20", &["-DEXT"], vfs);
     assert_eq!((run(None).as_str(), run(Some(&vfs)).as_str()), ("24\n", "22\n"), "{patch}");
     assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
-    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+    assert_eq!(get_str(&report, "outcome_verdict"), Some("verified_by_outcome"), "{patch}");
 }
 
-/// A pattern without a witness is listed. On a plan without the closed world
-/// the verdict beside the list is `verified`; on one with it the site is
-/// accepted by outcome and the strict verdict is not reached.
+/// A pattern without a witness is listed and accepted by outcome, and the strict
+/// verdict is not reached.
 #[test]
-fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
+fn wp526_an_unwitnessed_pattern_is_accepted_by_outcome() {
     let tag = "wp526-premise";
     let root = test_root(tag);
     let header = header_with("");
@@ -593,11 +541,8 @@ fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
     let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
-    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
-    let closed = closed_world_report(&root);
-    assert_eq!(unwitnessed_names(&closed), ["P::run()"]);
-    assert_eq!(get_str(&closed, "verdict"), Some("not_verified"));
-    assert_eq!(get_str(&closed, "outcome_verdict"), Some("verified_by_outcome"));
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{patch}");
+    assert_eq!(get_str(&report, "outcome_verdict"), Some("verified_by_outcome"), "{patch}");
 }
 
 /// `spec/verify.md` §1.1, last sentences: an owned unit that no command reads

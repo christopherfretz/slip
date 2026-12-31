@@ -1,6 +1,8 @@
-# A use under `#if 0` is residue `not_compiled`; with `allow: residue` the run writes the rest.
+# A use under `#if 0` is residue: the run writes the rest, lists the place, and exits 0.
 spec: edits §8.4
 spec: edits §8.5
 run: rename --from a::f --to g
 state: verified_with_residue
 allow: residue
+exit: 0
+oracle: no-verify the run gives each place that no build compiles its class (edits §8.4), and `slip check` does not

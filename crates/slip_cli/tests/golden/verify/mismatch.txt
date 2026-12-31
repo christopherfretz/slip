@@ -1,5 +1,5 @@
 plan <id>
-closed_world false effective false, strict_patterns false
+closed_world_effective true
 round 0
 declared <id> rules <id>
 image <root>/s => <root>/post
@@ -13,6 +13,7 @@ observer never_parsed 0
 observer failed 0
 mismatch indeterminate_only 0
 mismatch verified_by_outcome 0
+outcome_verdict not_verified
 finding changed <key> observers 1 f0(old::S *)
   first <root>/s/u0.cpp
   field ImplicitCastExpr

@@ -263,11 +263,9 @@ fn wp979_a_name_in_a_string_needs_the_line() {
             assert!(ended.out.lines().next().unwrap().contains(first), "{}", ended.out);
             let alone = u64::from(mode == ONLY);
             assert_eq!(ended.count("front_end_reading_only"), Some(alone), "{}", ended.out);
-            // It accepts nothing in an open world, nor with rows that are held.
-            for held in [OPEN_WORLD, "--hold-unseen-rows"] {
-                let ended = run.by(of_clang, &[&mode[..], &[held]].concat());
-                assert_eq!(listed_kinds(&ended), kinds(&MESSAGE_ROWS));
-            }
+            // It accepts nothing with rows that are held.
+            let ended = run.by(of_clang, &[&mode[..], &["--hold-unseen-rows"]].concat());
+            assert_eq!(listed_kinds(&ended), kinds(&MESSAGE_ROWS));
         }
     }
 }
@@ -326,16 +324,11 @@ int main() { return legacy::Ctx().blocked(legacy::vend::Handle()) + legacy::Ctx:
     }
 }
 
-/// Without the promise that every build is seen nothing changes, and
 /// `--hold-unseen-rows` keeps each reader that verify refuses.
 #[test]
-fn wp979_an_open_world_and_a_held_row_keep_the_refusal() {
+fn wp979_a_held_row_keeps_the_refusal() {
     for (run, refusing) in Run::equal("held", STANDARD) {
         for mode in MODES {
-            let open = run.by(of_clang, &[&mode[..], &[OPEN_WORLD]].concat());
-            assert_eq!(listed_kinds(&open), kinds(refusing), "{}", open.out);
-            assert_eq!(open.table("refused", "equal"), 1, "{}", open.out);
-            says_nothing_new(&open);
             let held = run.by(of_clang, &[&mode[..], &["--hold-unseen-rows"]].concat());
             assert_eq!(listed_kinds(&held), kinds(refusing), "{}", held.out);
             let [why] = but_refused(&held)[..] else { panic!("{}", held.out) };

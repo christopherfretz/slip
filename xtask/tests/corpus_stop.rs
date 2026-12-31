@@ -354,7 +354,6 @@ fn build_fixture_plan(stage: &Path) -> (Plan, Digest, Vec<(Digest, Vec<u8>)>) {
     let plan = Plan {
         tool_slip: "0.0.0".to_owned(),
         tool_kiln: "1.4.0".to_owned(),
-        closed_world: true,
         configurations: vec![Configuration {
             name: "default".to_owned(),
             database: FileRef {

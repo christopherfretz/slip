@@ -1,8 +1,10 @@
 //! D-1 migration verdicts over an existing verify report (§10.2 and §10.5).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 mod differing;
+mod readers;
 
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
@@ -11,6 +13,7 @@ use slip_model::{DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Shard, S
 
 use differing::CompiledHere;
 pub use differing::{JudgedRow, RowClass, Undecided};
+pub use readers::{CandidateReaders, ReaderLists};
 
 use super::acceptance::{ObserverAcceptance, Reason, Tier};
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, kind_index, kind_name, obj, uv};
@@ -72,13 +75,14 @@ pub struct CandidateSite {
     /// `None` is an unknown reader set. `Some` lists every reader, including
     /// readers that failed to parse, with the answer from its bound verify
     /// shard. Only a complete coverage check may omit a reader.
-    pub readers: Option<BTreeMap<Digest, CandidateReading>>,
+    pub readers: Option<CandidateReaders>,
 }
 
 /// Rebuild the final overlay's role-scoped ordinary obligations. The caller
 /// still has to supply the exact tested image and every required reader.
 pub fn final_sites(overlay: &Overlay) -> Option<Vec<CandidateSite>> {
     let mut by_site = BTreeMap::new();
+    let mut lists = ReaderLists::default();
     for role in &overlay.spelling_roles {
         let index = usize::try_from(role.spelling).ok()?;
         let spelling = overlay.spellings.get(index)?;
@@ -109,10 +113,10 @@ pub fn final_sites(overlay: &Overlay) -> Option<Vec<CandidateSite>> {
     Some(
         by_site
             .into_iter()
-            .map(|(location, (ordinary, readers))| CandidateSite {
-                location,
-                ordinary: Some(ordinary),
-                readers: Some(readers),
+            .map(|(location, (ordinary, readers))| {
+                let mut readers: CandidateReaders = readers.into_iter().collect();
+                readers.share(&mut lists);
+                CandidateSite { location, ordinary: Some(ordinary), readers: Some(readers) }
             })
             .collect(),
     )
@@ -153,7 +157,7 @@ pub enum MigrationReason {
     NotParsed,
     Mismatch,
     Coverage,
-    OpenWorldEvidenceMissing,
+    ComparisonIncomplete,
     PatternResidue,
     Stale,
     Ownership,
@@ -170,7 +174,7 @@ impl MigrationReason {
             Self::NotParsed => "not_parsed",
             Self::Mismatch => "mismatch",
             Self::Coverage => "coverage",
-            Self::OpenWorldEvidenceMissing => "open_world_evidence_missing",
+            Self::ComparisonIncomplete => "comparison_incomplete",
             Self::PatternResidue => "pattern_residue",
             Self::Stale => "stale",
             Self::Ownership => "ownership",
@@ -187,7 +191,8 @@ pub struct MigrationVerdict {
     pub observer: Digest,
     pub tier: MigrationTier,
     pub reasons: BTreeSet<MigrationReason>,
-    pub sites: BTreeSet<PhysicalSite>,
+    /// The readers of a site share its place.
+    pub sites: BTreeSet<Arc<PhysicalSite>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -528,7 +533,7 @@ impl Report {
     /// reader (stale, spelling, ownership) is left to the gates, as it is for
     /// an accepted reader.
     pub fn migration_undecided(&self) -> BTreeMap<Digest, Undecided> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
+        if self.pattern_premise && !self.closed_world_complete() {
             return BTreeMap::new();
         }
         let acceptance = self.acceptance();
@@ -565,7 +570,7 @@ impl Report {
     /// nor one with a changed string or a pattern that no finding has. As for
     /// [`Report::migration_undecided`], what bars the run is left to the gates.
     pub fn migration_refused_by_rows(&self) -> BTreeSet<Digest> {
-        if self.pattern_premise.requested && !self.closed_world_complete() {
+        if self.pattern_premise && !self.closed_world_complete() {
             return BTreeSet::new();
         }
         let shown = |reason: &Reason| match reason {
@@ -810,7 +815,7 @@ impl Report {
 
     /// Interpret the exact comparison held by this report. When a requested
     /// closed-world comparison loses its premise, run this on an independent
-    /// open-world comparison of the same parsed image to obtain local tiers.
+    /// comparison without the premise (§1.1) of the same parsed image to obtain local tiers.
     /// This report cannot on its own issue those tiers from closed-world rows.
     pub fn migration_verdicts(&self, input: JudgeInput<'_>) -> Option<MigrationReport> {
         self.migration_verdicts_with_carry(input, &BTreeSet::new())
@@ -858,7 +863,7 @@ impl Report {
                 global.insert(MigrationReason::Spelling);
                 BTreeSet::new()
             });
-        let closed_world_lost = self.pattern_premise.requested && !self.closed_world_complete();
+        let closed_world_lost = self.pattern_premise && !self.closed_world_complete();
         let run_wide_failure = closed_world_lost
             || !global.is_empty()
             || !spelling_files.is_empty()
@@ -891,7 +896,7 @@ impl Report {
                 if self.pending_blocks_at(position, observer, restored) {
                     reasons.insert(MigrationReason::Ownership);
                 }
-                for &(site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
+                for (site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
                 {
                     reasons.insert(match answer {
                         SiteAnswer::Refuted => MigrationReason::SiteRefuted,
@@ -899,10 +904,10 @@ impl Report {
                         SiteAnswer::Unobserved => MigrationReason::SiteUnobserved,
                         SiteAnswer::Confirmed => unreachable!("only rejected sites are listed"),
                     });
-                    rejected_sites.insert(site.clone());
+                    rejected_sites.insert(Arc::clone(site));
                 }
                 if closed_world_lost && matches!(state, State::Verified | State::Mismatch) {
-                    reasons.insert(MigrationReason::OpenWorldEvidenceMissing);
+                    reasons.insert(MigrationReason::ComparisonIncomplete);
                 }
                 let accepted = tiers.get(&position);
                 let tier = if accepted.is_some_and(|a| a.tier == Tier::ByOutcome) {
@@ -1088,7 +1093,7 @@ struct CheckedSites<'a> {
     locations: BTreeSet<&'a PhysicalSite>,
     claimed_slots: BTreeSet<usize>,
     candidate_only: BTreeSet<usize>,
-    rejected_by_reader: BTreeMap<Digest, Vec<(&'a PhysicalSite, SiteAnswer)>>,
+    rejected_by_reader: BTreeMap<Digest, Vec<(Arc<PhysicalSite>, SiteAnswer)>>,
     attributed_parse_errors: AttributedErrors,
     answers: Vec<SiteAnswer>,
     base_readers: BTreeMap<PhysicalSite, BTreeSet<Digest>>,
@@ -1189,8 +1194,10 @@ impl<'a> CheckedSites<'a> {
         }
         self.answers.push(answer);
         if answer != SiteAnswer::Confirmed {
+            let place = Arc::new(physical.clone());
             for reader in readers.keys().copied().chain(additional) {
-                self.rejected_by_reader.entry(reader).or_default().push((physical, answer));
+                let rejected = self.rejected_by_reader.entry(reader).or_default();
+                rejected.push((Arc::clone(&place), answer));
             }
         }
     }
@@ -1200,7 +1207,7 @@ impl<'a> CheckedSites<'a> {
         ordinary: Option<&OrdinarySlots>,
         file: usize,
         overlay: &OverlayRun,
-        readers: &BTreeMap<Digest, CandidateReading>,
+        readers: &CandidateReaders,
     ) -> bool {
         if !readers.values().all(|reading| match reading {
             CandidateReading::Answer(_) | CandidateReading::BaseInputs => true,
@@ -1244,7 +1251,7 @@ fn site_answer(
     overlay: &OverlayRun,
     file: usize,
     slots: Option<&OrdinarySlots>,
-    readers: &BTreeMap<Digest, CandidateReading>,
+    readers: &CandidateReaders,
     observers: &BTreeMap<Digest, &ObserverRow>,
     attributed_parse_errors: &mut AttributedErrors,
 ) -> SiteAnswer {

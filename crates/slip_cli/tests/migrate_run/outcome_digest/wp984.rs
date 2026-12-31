@@ -90,7 +90,7 @@ fn says_nothing_new(ended: &Ended) {
 
 /// §1, records accept and the digest is equal in core for another class. `only` refuses,
 /// and the message says that the records accept. The compiled code differs, says Clang,
-/// so the refusal is right. `first`, `off` and an open world say what they said.
+/// so the refusal is right. `first` and `off` say what they said.
 #[test]
 fn wp984_a_difference_refuses_a_reader_that_the_records_accept() {
     let case = program("wp984-column", COLUMN);
@@ -118,9 +118,6 @@ fn wp984_a_difference_refuses_a_reader_that_the_records_accept() {
         assert!(message.starts_with("the compiler emits something else"), "{message}");
         says_nothing_new(&ended);
     }
-    let open = run_by("column-open", &case, of_clang, &[ONLY[0], ONLY[1], OPEN_WORLD]);
-    assert_eq!(what(open.refused()), ["proof", "digest_different"], "{}", open.out);
-    says_nothing_new(&open);
 }
 
 /// §1, the accepted class. Without its line the item of WP-963 says that the records
@@ -256,10 +253,9 @@ fn wp984_only_needs_no_compiler_on_the_machine() {
 }
 
 /// The exit code, the output and the patch of a move whose command names a program that is
-/// not on this machine. `closed`: the option `--closed-world` is given, to `slip plan` if
-/// the run has its plan from there (`planned`), and to the run itself if not.
-fn in_a_world(planned: bool, closed: bool) -> (i32, String, String) {
-    let root = test_root(&format!("wp984-world-{planned}-{closed}"));
+/// not on this machine. `planned`: the run has its plan from `slip plan`.
+fn without_its_compiler(planned: bool) -> (i32, String, String) {
+    let root = test_root(&format!("wp984-world-{planned}"));
     let [src, store, patch] = ["src", "store", "final.patch"].map(|name| root.join(name));
     fs::create_dir_all(&src).unwrap();
     let main = "namespace legacy { inline int g() { return 7; } }\n\
@@ -268,7 +264,6 @@ fn in_a_world(planned: bool, closed: bool) -> (i32, String, String) {
     let own = oracle::oracle().as_command_word();
     let db = write_cdb_standard(&src, own, &["a.cpp"], STANDARD);
     compiled_by(&db, ABSENT);
-    let world = if closed { &["--closed-world"][..] } else { &[] };
     let with = |words: &[&str], paths: &[(&str, &Path)]| {
         let mut args = os(words);
         args.extend(paths.iter().flat_map(|(flag, path)| [(*flag).into(), path.into()]));
@@ -278,22 +273,20 @@ fn in_a_world(planned: bool, closed: bool) -> (i32, String, String) {
     let run = [&run[..], &ONLY].concat();
     let paths = [("--owned", &*src), ("--store", &*store), ("--patch", &*patch)];
     let (code, out, err) = if planned {
-        let words = [&["plan"], world].concat();
-        let (code, out, err) = with(&words, &[("--db", &db), ("--store", &store)]);
+        let (code, out, err) = with(&["plan"], &[("--db", &db), ("--store", &store)]);
         assert_eq!(code, 0, "{out}{err}");
         let id = out.lines().next().unwrap().split_whitespace().last().unwrap();
         with(&[&run[..], &["--plan", id]].concat(), &paths)
     } else {
-        with(&[&run[..], world].concat(), &[&paths[..], &[("--db", &db)]].concat())
+        with(&run, &[&paths[..], &[("--db", &db)]].concat())
     };
     (code, format!("{out}{err}"), fs::read_to_string(patch).unwrap_or_default())
 }
 
-/// §2: the closed world is the one of the plan, wherever the plan is from. In it no
-/// compiler is looked up, and the digest judges.
+/// §2: wherever the plan is from, no compiler is looked up, and the digest judges.
 #[test]
-fn wp984_a_plan_of_a_closed_world_needs_no_compiler() {
-    let [given, planned] = [false, true].map(|planned| in_a_world(planned, true));
+fn wp984_a_plan_needs_no_compiler() {
+    let [given, planned] = [false, true].map(without_its_compiler);
     for (code, out, patch) in [&given, &planned] {
         assert_eq!(*code, 0, "{out}");
         assert!(out.contains("; decided by the outcome digest: 1 equal, "), "{out}");
@@ -302,16 +295,6 @@ fn wp984_a_plan_of_a_closed_world_needs_no_compiler() {
     // The first two lines name the file, which is another one for each run.
     let hunks = |patch: &str| patch.lines().skip(2).map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(hunks(&given.2), hunks(&planned.2));
-}
-
-/// §2: in an open world a compiler can be asked, so one has to be there, as before WP-984.
-#[test]
-fn wp984_an_open_world_needs_the_compiler() {
-    for planned in [false, true] {
-        let (code, out, patch) = in_a_world(planned, false);
-        assert_eq!((code, &*patch), (3, ""), "{out}");
-        assert!(out.contains("no compiler on this machine for "), "{out}");
-    }
 }
 
 /// §2: a command that the front end does not take has no digest, so its compiler is looked

@@ -39,6 +39,8 @@ struct Image {
     bits: u32,
     files: Files,
     id: ImageId,
+    /// Whether what only a judgment reads of it is gone.
+    settled: bool,
 }
 
 /// What a projection onto these bits gives in place of the ordinary image.
@@ -110,7 +112,8 @@ impl Lab {
             }
         }
         let id = ImageId { plan: digest(0), overlay: digest(bits), declared: digest(0) };
-        Image { bits, files: files.into_iter().map(|(k, b)| (k, digest(b))).collect(), id }
+        let files = files.into_iter().map(|(k, b)| (k, digest(b))).collect();
+        Image { bits, files, id, settled: false }
     }
     fn go(&mut self) -> Outcome<Image, u32> {
         run(self, self.image(0), (self.oracle)(0).into_keys().collect(), 100).unwrap()
@@ -132,7 +135,12 @@ impl Driver for Lab {
     fn files<'a>(&self, i: &'a Image) -> &'a Files {
         &i.files
     }
+    fn settled(&mut self, i: &mut Image) {
+        assert!(!i.settled, "an image becomes the control once");
+        i.settled = true;
+    }
     fn judge(&mut self, i: &Image) -> Result<Judgment<u32>, Infallible> {
+        assert!(!i.settled, "a judgment of the control");
         let declared =
             self.discovered.get(&(self.judged.len() + 1)).copied().unwrap_or(i.id.declared);
         let actual = ImageId { declared, ..i.id };
@@ -163,11 +171,14 @@ impl Driver for Lab {
         id: Digest,
         answer: &Judgment<u32>,
     ) -> Result<Retry<u32>, Infallible> {
+        assert!(!image.settled, "a check of the control");
         assert_eq!(answer.evidence, image.bits);
         assert!(!answer.readers[&id].accepted);
         Ok(self.retry_answer.take().expect("only one reader check was requested"))
     }
     fn propose(&mut self, c: &TestControl, _: &Ledger) -> Result<Vec<Unit>, Infallible> {
+        // WP-1050: every image that was judged before the next step let go of its readers.
+        assert!(c.image.settled);
         assert!(self.judged.contains(&c.id));
         assert_eq!(c.image.id.overlay, c.id.overlay);
         assert_eq!(c.image.id.plan, c.id.plan);
@@ -176,6 +187,7 @@ impl Driver for Lab {
         Ok(self.offers.get(self.seen.len() - 1).cloned().unwrap_or_default())
     }
     fn project(&mut self, c: &TestControl, units: &[Unit]) -> Result<Option<Image>, Infallible> {
+        assert!(c.image.settled);
         self.projected += 1;
         let mut bits = c.image.bits;
         let mut deltas: Vec<_> = units.iter().flat_map(|u| &u.deltas).collect();
@@ -264,6 +276,7 @@ fn wp583_difference_uses_real_bytes_including_restoration_to_base() {
             bits: 2,
             files: Files::from([(vec![0], digest(2))]),
             id: ImageId { plan: digest(0), overlay: digest(2), declared: digest(0) },
+            settled: false,
         },
         Readers::from([digest(0)]),
         40,
@@ -351,6 +364,7 @@ fn wp583_missing_verdict_is_rejected_and_no_proposal_spends_nothing() {
             bits: 0,
             files: Files::new(),
             id: ImageId { plan: digest(0), overlay: digest(0), declared: digest(0) },
+            settled: false,
         },
         Readers::from([digest(0)]),
         40,
