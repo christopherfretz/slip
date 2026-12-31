@@ -469,7 +469,7 @@ pub(super) mod tests {
     pub(in super::super) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
         use slip_model::migrate::MigrateRule;
         use slip_model::transform::Ownership;
-        use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
+        use slip_reduce::fold::{FoldOptions, NoFiles, Wraps, fold};
         use std::collections::BTreeMap;
 
         struct Empty;
@@ -485,8 +485,8 @@ pub(super) mod tests {
             }
         }
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let files = Ownership { owned: vec![b"/src".to_vec()], readonly: vec![], rebuilt: vec![] };
-        let mut options = FoldOptions::new(rule, files, Wraps::Wired, Derived::Unwired);
+        let files = Ownership { owned: vec![b"/src".to_vec()], readonly: vec![] };
+        let mut options = FoldOptions::new(rule, files, Wraps::Wired);
         let mut out = fold(&Empty, &BTreeMap::new(), &NoFiles, &mut options).unwrap();
         out.mover_units = movers.to_vec();
         out.mover_units.sort_unstable();

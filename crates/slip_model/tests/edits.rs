@@ -592,7 +592,6 @@ fn map_shard(edits: Edits) -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -682,7 +681,6 @@ fn small() -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -1191,7 +1189,7 @@ fn edits_unlisted_values() {
         (97, 0, 2),   // failure opt tag
         (141, 0, 4),  // stance
         (143, 0, 5),  // piece tag (3 is identifier, 4 is dependent)
-        (187, 0, 12), // reason (12 unlisted; 13 is `rebuilt`, 14 is `captured_at_instance`, 15 is `unsupported_role`, 16 is `outcome_only`)
+        (187, 0, 12), // reason (12 and 13 unlisted; 14 is `captured_at_instance`, 15 is `unsupported_role`, 16 is `outcome_only`)
         (187, 0, 17), // reason, the first after `outcome_only`
         (187, 0, 29), // reason 29 (`inline_unknown`) is retired (WP-298, Kiln WP-3850)
         (187, 0, 30), // reason 30 (`content_key_split`) is retired (WP-232, design 232r §5.5)
@@ -1259,8 +1257,7 @@ fn edits_unlisted_values() {
 // the last, 12, is Malformed (`edits_unlisted_values`). `directive` (10)
 // was added by WP-068, `instantiated` (11) by WP-139. (WP-139's fix round
 // added `no_holder` as 12 and its second review dropped it before any
-// release: 12 is unlisted again.) `rebuilt` (13) was added by WP-118,
-// 12 left unlisted.
+// release: 12 is unlisted again.) 13 is retired (WP-1021).
 #[test]
 fn edits_reason_values() {
     let all = [
@@ -1275,7 +1272,6 @@ fn edits_reason_values() {
         (Reason::MixedInstances, 9, "mixed_instances"),
         (Reason::Directive, 10, "directive"),
         (Reason::Instantiated, 11, "instantiated"),
-        (Reason::Rebuilt, 13, "rebuilt"),
         (Reason::CapturedAtInstance, 14, "captured_at_instance"),
         (Reason::UnsupportedRole, 15, "unsupported_role"),
         (Reason::IncludeSplit, 24, "include_split"),
@@ -2153,7 +2149,6 @@ fn ownership(owned: &[&[u8]], readonly: &[&[u8]]) -> Ownership {
     Ownership {
         owned: owned.iter().map(|p| p.to_vec()).collect(),
         readonly: readonly.iter().map(|p| p.to_vec()).collect(),
-        rebuilt: Vec::new(),
     }
 }
 
@@ -2298,18 +2293,12 @@ fn raw_transform(t: &Transform) -> (Vec<u8>, Vec<(String, usize)>) {
     r.e.uv(t.kind as u64);
     list(&mut r, &format!("{S}.ownership.owned"), &t.ownership.owned);
     list(&mut r, &format!("{S}.ownership.readonly"), &t.ownership.readonly);
-    // Version 3 (WP-118 R5.4): `rebuilt` after `readonly`, exactly when
-    // it is not empty.
     // Version 4 (WP-943): `free_in` after `dependent`, exactly when it is
-    // not empty, and then `rebuilt` either way.
+    // not empty.
     let free_in = t.rename.as_ref().is_some_and(|n| !n.free_in.is_empty());
-    let version = match (free_in, t.ownership.rebuilt.is_empty()) {
-        (true, _) => 4,
-        (false, true) => 2,
-        (false, false) => 3,
-    };
-    if version >= 3 {
-        list(&mut r, &format!("{S}.ownership.rebuilt"), &t.ownership.rebuilt);
+    let version = if free_in { 4 } else { 2 };
+    if version == 4 {
+        r.e.count(0); // the retired third list
     }
     r.mark(format!("{S}.indivisible"));
     r.e.bool(t.indivisible);
@@ -2635,12 +2624,12 @@ fn transform_structural() {
 fn transform_version_1_is_refused() {
     let bytes = rename_bytes();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 6] {
+    for v in [1u32, 3, 6] {
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())), (ErrorKind::UnsupportedVersion, 12));
     }
-    for v in [3, 4, 5] {
+    for v in [4, 5] {
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
@@ -2671,181 +2660,102 @@ fn s10_5_enumeration_names() {
 }
 
 // ---------------------------------------------------------------------------
-// WP-118: the third list, `rebuilt` (R5.2 to R5.5)
+// The class of a file (`spec/edits.md` §2.1), and the retired version 3
 
-fn three(owned: &[&[u8]], readonly: &[&[u8]], rebuilt: &[&[u8]]) -> Ownership {
-    Ownership {
-        rebuilt: rebuilt.iter().map(|p| p.to_vec()).collect(),
-        ..ownership(owned, readonly)
-    }
-}
-
-// R5.2: the class is the list of the longest covering entry; no entry is
+// The class is the list of the longest covering entry; no entry is
 // read-only; the index of the entry is returned; `is_owned` is
-// `class == Owned`. The attacks A1, A1c, A9 and the component rule.
+// `class == Owned`.
 #[test]
-fn class_of_three_lists() {
-    use slip_model::transform::FileClass::{Owned, ReadOnly, Rebuilt};
+fn class_of_two_lists() {
+    use slip_model::transform::FileClass::{Owned, ReadOnly};
     // No entry covers it.
-    let o = three(&[b"/s"], &[], &[]);
+    let o = ownership(&[b"/s"], &[]);
     assert_eq!(o.class_of(b"/t/x.h"), (ReadOnly, None));
     // Each list alone.
     assert_eq!(o.class_of(b"/s/x.h"), (Owned, Some(0)));
-    let o = three(&[b"/s"], &[b"/r"], &[b"/b"]);
-    assert_eq!(o.class_of(b"/r/x.h"), (ReadOnly, Some(0)));
-    assert_eq!(o.class_of(b"/b/x.h"), (Rebuilt, Some(0)));
-    assert_eq!(o.class(b"/b"), Rebuilt);
-    assert!(!o.is_owned(b"/b/x.h"), "a rebuilt file is not owned");
+    let o = ownership(&[b"/s"], &[b"/b", b"/r"]);
+    assert_eq!(o.class_of(b"/r/x.h"), (ReadOnly, Some(1)));
+    assert_eq!(o.class(b"/b"), ReadOnly);
+    assert!(!o.is_owned(b"/b/x.h"));
     // The index in its list.
-    let o = three(&[b"/s"], &[], &[b"/a", b"/b/gen", b"/c"]);
-    assert_eq!(o.class_of(b"/b/gen/x.h"), (Rebuilt, Some(1)));
+    let o = ownership(&[b"/a", b"/b/gen", b"/c"], &[]);
+    assert_eq!(o.class_of(b"/b/gen/x.h"), (Owned, Some(1)));
     // By component: `/b/gen` does not cover `/b/generated`.
     assert_eq!(o.class_of(b"/b/generated/x.h"), (ReadOnly, None));
-    // A1: `rebuilt /b`, `readonly /b/_deps`.
-    let o = three(&[b"/s"], &[b"/b/_deps"], &[b"/b"]);
+    // Read-only inside owned, and owned inside read-only.
+    let o = ownership(&[b"/b"], &[b"/b/_deps"]);
     assert_eq!(o.class(b"/b/_deps/inc/d.h"), ReadOnly);
-    assert_eq!(o.class(b"/b/gen/x.h"), Rebuilt);
-    // A1c: `rebuilt /b/gen` under `readonly /b`.
-    let o = three(&[b"/s"], &[b"/b"], &[b"/b/gen"]);
-    assert_eq!(o.class(b"/b/gen/x.h"), Rebuilt);
-    assert_eq!(o.class(b"/b/other.h"), ReadOnly);
-    // A9: `rebuilt /s`, `owned /s/src`.
-    let o = three(&[b"/s/src"], &[], &[b"/s"]);
+    assert_eq!(o.class(b"/b/gen/x.h"), Owned);
+    let o = ownership(&[b"/s/src"], &[b"/s"]);
     assert_eq!(o.class(b"/s/src/a.cc"), Owned);
     assert!(o.is_owned(b"/s/src/a.cc"));
-    assert_eq!(o.class(b"/s/gen/x.h"), Rebuilt);
-    // Owned inside rebuilt inside owned.
-    let o = three(&[b"/s", b"/s/b/mine"], &[], &[b"/s/b"]);
+    assert_eq!(o.class(b"/s/gen/x.h"), ReadOnly);
+    // Owned inside read-only inside owned.
+    let o = ownership(&[b"/s", b"/s/b/mine"], &[b"/s/b"]);
     assert_eq!(o.class(b"/s/b/mine/x.h"), Owned);
-    assert_eq!(o.class(b"/s/b/x.h"), Rebuilt);
+    assert_eq!(o.class(b"/s/b/x.h"), ReadOnly);
     assert_eq!(o.class(b"/s/x.h"), Owned);
-    // WP-118 review N1: a tie, only from a value that is not valid (one
-    // entry in two lists), fails closed: read-only, then rebuilt, then
-    // owned.
-    let o = three(&[b"/s/g"], &[b"/s/g"], &[b"/s/g"]);
+    // A tie, only from a value that is not valid (one entry in both lists),
+    // fails closed: read-only.
+    let o = ownership(&[b"/s/g"], &[b"/s/g"]);
     assert_eq!(o.class_of(b"/s/g/x.h"), (ReadOnly, Some(0)));
-    let o = three(&[b"/s/g"], &[], &[b"/s/g"]);
-    assert_eq!(o.class_of(b"/s/g/x.h"), (Rebuilt, Some(0)));
     assert!(!o.is_owned(b"/s/g/x.h"));
 }
 
-fn rename_request_v3() -> Transform {
-    Transform { ownership: three(&[b"/s"], &[b"/s/gen"], &[b"/s/b"]), ..rename_request() }
-}
-
-// R5.4: version 3, byte for byte, for a rebuilt list (the version 2 bytes
-// of `transform_bytes_exact` are kept for none); round trips, JSON with
-// the member, `dump`/`undump` keeping the version; R5.5: the request id
-// differs.
+// WP-1021: version 3 had a third list of files. A file of that version is
+// refused whole, in bytes and in JSON, and never read as another version.
 #[test]
-fn transform_v3_bytes_and_round_trip() {
-    let t = rename_request_v3();
-    let bytes = reseal(hex(&[
-        "53 4c 49 50 1a 0a 00 00  54 52 46 4d  03 00 00 00", // magic, TRFM, version 3
-        "01 1f",                                             // transform, 31 bytes:
-        "01",                                                //   rename
-        "01  02 2f 73",                                      //   owned ["/s"]
-        "01  06 2f 73 2f 67 65 6e",                          //   readonly ["/s/gen"]
-        "01  04 2f 73 2f 62",                                //   rebuilt ["/s/b"]
-        "01",                                                //   indivisible
-        "01",                                                //   rename:
-        "02  01 6e  01 66",                                  //     target ["n", "f"]
-        "01",                                                //     function
-        "01 67",                                             //     new_name "g"
-        "00",                                                //     dependent offer
-        "00",                                                //   no script
-        "00",                                                // end
-        RENAME_TRAILER,
-    ]));
-    assert_eq!(t.to_bytes(), bytes);
-    assert_eq!(raw_transform(&t).0, bytes);
-    assert_eq!(Transform::from_bytes(&bytes).unwrap(), t);
-    t.validate().unwrap();
-    let text = dump(&bytes).unwrap();
-    assert!(text.contains("\"version\": 3"), "{text}");
-    assert!(text.contains("\"rebuilt\": ["), "{text}");
-    assert_eq!(Transform::from_json(&parse(&text)).unwrap(), t);
-    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
-    // Version 2, as before, without the member.
-    let two = dump(&rename_request().to_bytes()).unwrap();
-    assert!(two.contains("\"version\": 2") && !two.contains("rebuilt"), "{two}");
-    assert_eq!(rename_request().to_bytes(), rename_bytes());
-    assert_ne!(content_id(&bytes).unwrap(), content_id(&rename_bytes()).unwrap());
-    // A script request with a list.
-    let mut s = script_request();
-    s.ownership.rebuilt = vec![b"/s/b".to_vec()];
-    assert_eq!(Transform::from_bytes(&s.to_bytes()).unwrap(), s);
-    assert_eq!(Transform::from_json(&s.to_json()).unwrap(), s);
-}
-
-// R5.3: each row of `rebuilt`, in order after the rows of the other two
-// lists, at its offset and its JSON path, by `validate` too.
-#[test]
-fn transform_v3_rebuilt_rules() {
-    let with = |owned: &[&[u8]], readonly: &[&[u8]], rebuilt: &[&[u8]]| Transform {
-        ownership: three(owned, readonly, rebuilt),
-        ..rename_request()
-    };
-    let at = |i: usize| format!("sections.transform.ownership.rebuilt[{i}]");
-    for bad in [&b"b"[..], b"/s/b/", b"/s//b", b"/s/./b", b"/s\0"] {
-        let what = refused(&with(&[b"/s"], &[], &[b"/a", bad]), &at(1));
-        assert_eq!(what, "not a canonical absolute path");
-    }
-    assert_eq!(
-        refused(&with(&[b"/s"], &[], &[b"/u", b"/t"]), &at(1)),
-        "rebuilt is not strictly ascending"
-    );
-    assert_eq!(
-        refused(&with(&[b"/s"], &[], &[b"/t", b"/t"]), &at(1)),
-        "rebuilt is not strictly ascending"
-    );
-    // A1d.
-    assert_eq!(refused(&with(&[b"/s"], &[], &[b"/"]), &at(0)), "a rebuilt entry is /");
-    assert_eq!(
-        refused(&with(&[b"/s"], &[b"/t"], &[b"/s"]), &at(0)),
-        "a rebuilt entry is also in owned"
-    );
-    // A1b.
-    assert_eq!(
-        refused(&with(&[b"/s"], &[b"/b/gen"], &[b"/b/gen"]), &at(0)),
-        "a rebuilt entry is also in readonly"
-    );
-    // In order: `/` before also-in-owned before also-in-readonly; the
-    // other lists' rows first.
-    assert_eq!(refused(&with(&[b"/"], &[b"/s"], &[b"/", b"/s"]), &at(0)), "a rebuilt entry is /");
-    assert_eq!(
-        refused(&with(&[b"/s"], &[b"/t"], &[b"/s", b"/t"]), &at(0)),
-        "a rebuilt entry is also in owned"
-    );
-    refused(&with(&[b"/s"], &[b"/u", b"/t"], &[b"x"]), "sections.transform.ownership.readonly[1]");
-}
-
-// R5.4: a version 3 container whose `rebuilt` is empty is a second
-// encoding of a version 2 value: refused at the list, in bytes and JSON;
-// a version 2 JSON with the member is refused.
-#[test]
-fn transform_v3_without_rebuilt_is_refused() {
+fn transform_v3_is_retired() {
+    let what = "container version 3 is retired";
     let bytes = rename_bytes();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    // The list goes after readonly: payload offset 13 (container 31).
-    let mut p3 = payload.to_vec();
-    p3.insert(13, 0);
     let mut w = Writer::new(*b"TRFM", 3);
-    w.section(1, &p3);
+    w.section(1, payload);
     let v3 = w.finish();
     let e = Transform::from_bytes(&v3).unwrap_err();
-    assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, 31), "{e}");
-    assert_eq!(e.what, "a version 3 container has no rebuilt entry");
-    let mut j = rename_request_v3().to_json();
-    set(&mut j, &["sections", "transform", "ownership", "rebuilt"], Value::Array(vec![]));
-    let je = Transform::from_json(&j).unwrap_err();
-    assert_eq!(
-        (je.path.as_str(), je.message.as_str()),
-        ("sections.transform.ownership.rebuilt", "a version 3 container has no rebuilt entry")
-    );
-    let mut j = rename_request_v3().to_json();
-    set(&mut j, &["version"], Value::Int(2));
+    assert_eq!((e.kind, e.offset, e.what), (ErrorKind::UnsupportedVersion, 12, what), "{e}");
+    assert!(dump(&v3).is_err());
+    let mut j = rename_request().to_json();
+    set(&mut j, &["version"], Value::Int(3));
+    let e = Transform::from_json(&j).unwrap_err();
+    assert_eq!((e.path.as_str(), e.message.as_str()), ("version", what));
+    assert!(undump(&j).is_err());
+    // The member of the third list is no member of a version that is read.
+    let mut j = rename_request().to_json();
+    let Value::Object(top) = &mut j else { panic!("an object") };
+    let Value::Object(sections) = &mut top.iter_mut().find(|(k, _)| k == "sections").unwrap().1
+    else {
+        panic!("an object")
+    };
+    let Value::Object(transform) = &mut sections[0].1 else { panic!("an object") };
+    let at = transform.iter_mut().find(|(k, _)| k == "ownership").unwrap();
+    let Value::Object(lists) = &mut at.1 else { panic!("an object") };
+    lists.push(("rebuilt".to_owned(), Value::Array(vec![])));
     assert!(Transform::from_json(&j).is_err());
+}
+
+// Versions 4 and up keep the count of the retired third list, always 0: the
+// bytes are what they were, and a request that has an entry there is refused.
+#[test]
+fn a_later_version_keeps_the_count_of_the_retired_list() {
+    let mut t = rename_request();
+    t.rename.as_mut().unwrap().free_in = vec![vec![b"n".to_vec()]];
+    let bytes = t.to_bytes();
+    let at = payload_at(&bytes, 1);
+    let lists: usize = [&t.ownership.owned, &t.ownership.readonly]
+        .iter()
+        .map(|l| 1 + l.iter().map(|p| 1 + p.len()).sum::<usize>())
+        .sum();
+    let count = 1 + lists;
+    assert_eq!(bytes[at + count], 0);
+    assert_eq!(Transform::from_bytes(&bytes).unwrap(), t);
+    let mut payload = bytes[at..bytes.len() - 33].to_vec();
+    payload.splice(count..=count, [1, 2, b'/', b'g']);
+    let mut w = Writer::new(*b"TRFM", 4);
+    w.section(1, &payload);
+    let e = Transform::from_bytes(&w.finish()).unwrap_err();
+    let what = "the retired third list of files has an entry";
+    assert_eq!((e.kind, e.what), (ErrorKind::Malformed, what), "{e}");
 }
 
 // spec/edits.md §3 (WP-943): a request without `free_in` has the bytes and
@@ -2855,12 +2765,11 @@ fn transform_v3_without_rebuilt_is_refused() {
 fn a_request_without_free_in_keeps_its_id() {
     let id = |t: &Transform| content_id(&t.to_bytes()).unwrap().to_string();
     assert_eq!(rename_request().to_bytes(), rename_bytes());
-    let have = [id(&rename_request()), id(&rename_request_v3()), id(&script_request())];
+    let have = [id(&rename_request()), id(&script_request())];
     assert_eq!(
         have,
         [
             "cb3667ba901da6672742f1f60c9aff56315644adfcd8056bc6f1d9819ed60e4d",
-            "dd3302895c40b0b3b351f7c1cedc058c861989de9eb7a684d682416847fe1eac",
             "fc3267cc241bf22f9f19e367c7bb1637a0372af1b1bd49ecc7d2ee56658a5a7e",
         ]
     );
@@ -2880,7 +2789,7 @@ fn free_in_request(names: &[&str]) -> Transform {
 }
 
 // spec/edits.md §3 (WP-943): version 4, byte for byte, exactly when
-// `free_in` is not empty, with the `rebuilt` list empty or not; round trips
+// `free_in` is not empty; round trips
 // of the bytes and of the JSON form; another id.
 #[test]
 fn transform_v4_bytes_and_round_trip() {
@@ -2891,7 +2800,7 @@ fn transform_v4_bytes_and_round_trip() {
         "01",                                                //   rename
         "01  02 2f 73",                                      //   owned ["/s"]
         "01  06 2f 73 2f 67 65 6e",                          //   readonly ["/s/gen"]
-        "00",                                                //   rebuilt []
+        "00",                                                //   the retired third list
         "01",                                                //   indivisible
         "01",                                                //   rename:
         "02  01 6e  01 66",                                  //     target ["n", "f"]
@@ -2905,18 +2814,12 @@ fn transform_v4_bytes_and_round_trip() {
     ]));
     assert_eq!(t.to_bytes(), bytes);
     assert_eq!(raw_transform(&t).0, bytes);
-    let mut both = t.clone();
-    both.ownership = three(&[b"/s"], &[b"/s/gen"], &[b"/s/b"]);
-    for t in [&t, &both] {
-        t.validate().unwrap();
-        let bytes = t.to_bytes();
-        assert_eq!(raw_transform(t).0, bytes);
-        assert_eq!(&Transform::from_bytes(&bytes).unwrap(), t);
-        let text = dump(&bytes).unwrap();
-        assert!(text.contains("\"version\": 4") && text.contains("\"free_in\": ["), "{text}");
-        assert_eq!(&Transform::from_json(&parse(&text)).unwrap(), t);
-        assert_eq!(undump(&parse(&text)).unwrap(), bytes);
-    }
+    t.validate().unwrap();
+    assert_eq!(Transform::from_bytes(&bytes).unwrap(), t);
+    let text = dump(&bytes).unwrap();
+    assert!(text.contains("\"version\": 4") && text.contains("\"free_in\": ["), "{text}");
+    assert_eq!(Transform::from_json(&parse(&text)).unwrap(), t);
+    assert_eq!(undump(&parse(&text)).unwrap(), bytes);
     assert_ne!(content_id(&bytes).unwrap(), content_id(&rename_bytes()).unwrap());
 }
 
@@ -2934,7 +2837,7 @@ fn transform_v4_free_in_rules() {
 }
 
 // spec/edits.md §3 (WP-943): a version 4 container without an entry is a
-// second encoding of a version 2 or 3 value, and refused.
+// second encoding of a version 2 value, and refused.
 #[test]
 fn transform_v4_without_free_in_is_refused() {
     let what = "a version 4 container has no free_in entry";
@@ -2953,9 +2856,7 @@ fn transform_v4_without_free_in_is_refused() {
     assert_eq!(e.path, "sections.transform.rename.free_in");
     assert_eq!(e.message, what);
     // A script request has no rename to hold one.
-    let mut script = script_request();
-    script.ownership = three(&[b"/s"], &[], &[b"/s/b"]);
-    let mut j = script.to_json();
+    let mut j = script_request().to_json();
     set(&mut j, &["version"], Value::Int(4));
     let e = Transform::from_json(&j).unwrap_err();
     assert_eq!((e.path.as_str(), e.message.as_str()), ("sections.transform.rename", what));

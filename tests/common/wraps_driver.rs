@@ -170,16 +170,16 @@ pub fn run_once_with(
     files: Files<'_>,
     views: Option<Views<'_>>,
 ) -> CaseResult {
-    run_once_with_rebuilt(r, name, policy, files, views, &[])
+    run_once_with_read_only(r, name, policy, files, views, &[])
 }
 
-fn run_once_with_rebuilt(
+fn run_once_with_read_only(
     r: &MigrateRule,
     name: &str,
     policy: &str,
     files: Files<'_>,
     views: Option<Views<'_>>,
-    rebuilt: &[&str],
+    read_only: &[&str],
 ) -> CaseResult {
     run_inline_case_wraps(
         name,
@@ -191,7 +191,7 @@ fn run_once_with_rebuilt(
         &[],
         views,
         Wraps::Wired,
-        rebuilt,
+        read_only,
     )
     .unwrap_or_else(|e| panic!("{name}: driver error {e}"))
 }
@@ -231,18 +231,18 @@ fn cure_until(
     files: Files<'_>,
     views: Option<Views<'_>>,
     terminal: Option<&str>,
-    rebuilt: &[&str],
+    read_only: &[&str],
 ) -> (Vec<CaseResult>, String) {
     let mut policy = policy.to_owned();
     let mut rounds: Vec<CaseResult> = Vec::new();
     for round in 0..MAX_ROUNDS {
-        let r = run_once_with_rebuilt(
+        let r = run_once_with_read_only(
             rule,
             &format!("{name}-r{round}"),
             &policy,
             files,
             views,
-            rebuilt,
+            read_only,
         );
         if r.input_refusal.is_some() {
             rounds.push(r);
@@ -302,7 +302,7 @@ fn verify_check(
     views: Views<'_>,
     rule: &MigrateRule,
     policy: &str,
-    rebuilt: &[&str],
+    read_only: &[&str],
 ) -> Outcome {
     let scratch = case_scratch(tag);
     let pre_files: Vec<_> = pre.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
@@ -354,7 +354,7 @@ fn verify_check(
         words.iter().map(|flags| flags.iter().map(String::as_str).collect()).collect();
     let observers: Vec<_> =
         views.iter().zip(&refs).map(|((name, _), flags)| (*name, flags.as_slice())).collect();
-    let outcome = verify_cli::verify_image_with_rebuilt(
+    let outcome = verify_cli::verify_image_with_read_only(
         &scratch.path().join("proof"),
         &Image {
             pre: pre.root(),
@@ -365,7 +365,7 @@ fn verify_check(
             stays: &stays,
             std: "c++20",
         },
-        rebuilt,
+        read_only,
     );
     match outcome {
         Outcome::Failed(error) => Outcome::Failed(error.replace(&to, "")),
@@ -391,8 +391,9 @@ pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) ->
     observe_case(v, rule, check, Observation::Converged, &[])
 }
 
-pub fn observe_rebuilt(v: &Variant<'_>, rebuilt: &[&str]) -> String {
-    observe_case(v, &rule(), None, Observation::Converged, rebuilt)
+/// [`observe`] with these directories read-only.
+pub fn observe_read_only(v: &Variant<'_>, read_only: &[&str]) -> String {
+    observe_case(v, &rule(), None, Observation::Converged, read_only)
 }
 
 #[derive(Clone, Copy)]
@@ -451,13 +452,13 @@ fn observe_case(
     rule: &MigrateRule,
     check: Option<&str>,
     expected: Observation<'_>,
-    rebuilt: &[&str],
+    read_only: &[&str],
 ) -> String {
     let pre: BTreeMap<String, Vec<u8>> =
         v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
     if v.pre_ill_formed {
         assert_pre_clang(v);
-        let run = run_once_with_rebuilt(rule, v.name, v.policy, v.files, v.views, rebuilt);
+        let run = run_once_with_read_only(rule, v.name, v.policy, v.files, v.views, read_only);
         let refusal = run.input_refusal.as_ref().unwrap_or_else(|| panic!("{}", run.summary()));
         assert_eq!(run.actual_post, pre, "{}: an ill-formed input was edited", v.name);
         return format!(
@@ -471,7 +472,8 @@ fn observe_case(
         Observation::TerminalRefusal(refusal) => Some(refusal),
         Observation::Converged => None,
     };
-    let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, terminal, rebuilt);
+    let (rounds, policy) =
+        cure_until(rule, v.name, v.policy, v.files, v.views, terminal, read_only);
     let result = rounds.last().unwrap();
     if let Some(refusal) = &result.input_refusal {
         assert_pre_clang(v);
@@ -517,7 +519,7 @@ fn observe_case(
         })
         .collect::<Vec<_>>();
     let clang = clang_observers(v, &pre, &result.actual_post, views, &stays, check);
-    let verify = match verify_check(v.name, v.files, result, views, rule, &policy, rebuilt) {
+    let verify = match verify_check(v.name, v.files, result, views, rule, &policy, read_only) {
         Outcome::Verified => "verified".into(),
         Outcome::Rejected(rejection) => format!("{:?}", rejection.lines),
         outcome @ Outcome::Failed(_) => {

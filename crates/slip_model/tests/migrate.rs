@@ -55,7 +55,6 @@ fn base_map_shard() -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -214,7 +213,6 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(1),
                 kind: KeyKind::Class,
                 dependency: false,
-                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(Designator {
@@ -231,7 +229,6 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(2),
                 kind: KeyKind::Function,
                 dependency: true,
-                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(Designator {
@@ -249,7 +246,6 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(3),
                 kind: KeyKind::Variable,
                 dependency: false,
-                rebuilt_opening: false,
                 is_unit: false,
                 unit: Some(d(1)),
                 designator: None,
@@ -262,7 +258,6 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             key: d(7),
             kind: KeyKind::Function,
             dependency: false,
-            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(Designator {
@@ -473,7 +468,6 @@ fn fact_blob_and_payload_reader_guards() {
             key: d(1),
             kind: KeyKind::Class,
             dependency: false,
-            rebuilt_opening: false,
             is_unit: true,
             unit: Some(d(2)),
             designator: None,
@@ -1828,7 +1822,6 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
                 key: d(1),
                 kind: KeyKind::Class,
                 dependency: false,
-                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(d_declared.clone()),
@@ -1840,7 +1833,6 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
                 key: d(2),
                 kind: KeyKind::Function,
                 dependency: true,
-                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(d_block.clone()),
@@ -1852,7 +1844,6 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
                 key: d(3),
                 kind: KeyKind::Function,
                 dependency: false,
-                rebuilt_opening: false,
                 is_unit: false,
                 unit: Some(d(1)),
                 designator: None,
@@ -1865,7 +1856,6 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
             key: d(4),
             kind: KeyKind::Function,
             dependency: false,
-            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(d_friend.clone()),
@@ -1899,7 +1889,6 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
             key: d(1),
             kind: KeyKind::Class,
             dependency: false,
-            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(d_declared.clone()),
@@ -2708,7 +2697,7 @@ fn an_unnamed_unit_stores_the_file_that_scopes_its_id() {
 }
 
 #[test]
-fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
+fn ownership_fact_flags_and_stay_reasons_on_the_wire() {
     let desig = Designator {
         scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
         name: Name::Identifier(b"DisableABI".to_vec()),
@@ -2720,7 +2709,6 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
             key: d(1),
             kind: KeyKind::Variable,
             dependency: false,
-            rebuilt_opening: true,
             is_unit: true,
             unit: None,
             designator: Some(desig),
@@ -2732,7 +2720,6 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
             key: d(2),
             kind: KeyKind::Function,
             dependency: false,
-            rebuilt_opening: true,
             is_unit: true,
             unit: None,
             designator: None,
@@ -2745,41 +2732,22 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
     let bytes = fact.to_bytes();
     assert_eq!(OwnershipFact::from_bytes(&bytes).unwrap(), fact);
 
-    // `dependency && rebuilt_opening` is invalid both in-memory and on the wire (flags = 33).
-    let mut bad = fact.clone();
-    bad.entities[0].dependency = true;
-    assert!(bad.validate().is_err());
+    // Bit 5 (32) is retired (WP-1021) and bit 6 (64) is reserved: both rejected.
+    for flags in [32, 64] {
+        let mut e = Encoder::new();
+        e.count(1)
+            .digest(&d(1))
+            .uv(KeyKind::Class.code())
+            .u8(flags)
+            .str("legacy::Bad")
+            .count(0)
+            .count(0);
+        assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    }
 
-    let mut e = Encoder::new();
-    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(33).str("legacy::Bad").count(0).count(0);
-    assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
-
-    // Bit 6 (64) is reserved and rejected.
-    let mut e64 = Encoder::new();
-    e64.count(1)
-        .digest(&d(1))
-        .uv(KeyKind::Class.code())
-        .u8(64)
-        .str("legacy::Bad")
-        .count(0)
-        .count(0);
-    assert_eq!(OwnershipFact::from_bytes(e64.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
-
-    // Old blob (bit 5 = 0) decodes `rebuilt_opening: false`.
-    let mut old = Encoder::new();
-    old.count(1)
-        .digest(&d(1))
-        .uv(KeyKind::Class.code())
-        .u8(16)
-        .str("legacy::Old")
-        .count(0)
-        .count(0);
-    let decoded = OwnershipFact::from_bytes(old.as_bytes()).unwrap();
-    assert!(!decoded.entities[0].rebuilt_opening);
-
-    // The generated-root, physical-friend and frozen reasons preserve wire order.
-    assert_eq!(StayReason::S1gGenerated.code(), 8);
-    assert_eq!(StayReason::from_code(8), Some(StayReason::S1gGenerated));
+    // The unwritable-opening, physical-friend and frozen reasons preserve wire order.
+    assert_eq!(StayReason::S1gUnwritable.code(), 8);
+    assert_eq!(StayReason::from_code(8), Some(StayReason::S1gUnwritable));
     assert_eq!(StayReason::PhysicalFriend.code(), 9);
     assert_eq!(StayReason::from_code(9), Some(StayReason::PhysicalFriend));
     assert_eq!(StayReason::S8Frozen.code(), 10);
@@ -2789,7 +2757,7 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
         entries: vec![StayEntry {
             key: d(1),
             reasons: vec![
-                StayReason::S1gGenerated,
+                StayReason::S1gUnwritable,
                 StayReason::PhysicalFriend,
                 StayReason::S8Frozen,
             ],

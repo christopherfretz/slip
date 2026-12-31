@@ -74,7 +74,6 @@ fn wp218_certifies_a_stringized_argument_in_the_exact_split() {
         &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
         &["m.cpp"],
         true,
-        None,
         &ONE_PASS,
         &|_, _| (),
     );
@@ -237,7 +236,6 @@ fn wp585_run(
         &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
         &["m.cpp"],
         true,
-        None,
         &["--site-ladders"],
         standard,
         &|src, vfs| {
@@ -320,7 +318,7 @@ fn wp585_length_of_the_literal_is_a_conflict_in_every_shape() {
         let rounds = root.join("rounds");
         let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
         let files = [("m.cpp", &*source), ("dep/lookup.h", LOOKUP)];
-        let ended = wp343_migrate(&root, standard, &files, &["m.cpp"], None, &options);
+        let ended = wp343_migrate(&root, standard, &files, &["m.cpp"], &options);
         // The line of each call, and nothing else.
         let calls = source.lines().zip(1..).filter(|(line, _)| line.contains("(detail::"));
         let calls: BTreeSet<_> = calls.map(|(_, n)| format!("Changed m.cpp:{n}")).collect();
@@ -469,7 +467,6 @@ fn wp585_one_use(
             &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
             &["m.cpp"],
             true,
-            None,
             options,
             standard,
             &|src, vfs| {
@@ -518,7 +515,6 @@ fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
             &files,
             &units,
             false,
-            None,
             &["--site-ladders"],
             standard,
             &|_, _| (),

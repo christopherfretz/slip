@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 row 18: generated gen.h, not written again, holds an empty opening of legacy. An empty opening in an owned file is nothing; in a read-only file it holds the dependency view of legacy, so the using-directive differs.

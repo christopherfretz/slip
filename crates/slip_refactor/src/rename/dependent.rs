@@ -1496,7 +1496,7 @@ mod tests {
         let dir = exe.parent().unwrap();
         let tree = Tree::new(dir, tag, &[("main.cpp", src.as_bytes())]).unwrap();
         let root = tree.root().to_str().unwrap().as_bytes().to_vec();
-        let ownership = Ownership { owned: vec![root], readonly: Vec::new(), rebuilt: Vec::new() };
+        let ownership = Ownership { owned: vec![root], readonly: Vec::new() };
         let req = Rename {
             target: target_path.iter().map(|s| s.as_bytes().to_vec()).collect(),
             kind: TargetKind::Function,

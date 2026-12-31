@@ -1,6 +1,6 @@
 //! Section 64 (`read_only_cuts`, ignorable) of a verify shard (`spec/model.md`
 //! §8; `spec/verify.md` §9.3, §9.4): read-only files that cut an include chain
-//! to owned or rebuilt code (entered directly through them, or WP-180
+//! to owned code (entered directly through them, or WP-180
 //! guard-skip tainted by them), regardless of whether the read-only file lies
 //! under the observer's command's `directory` or is covered by `--readonly`.
 //!

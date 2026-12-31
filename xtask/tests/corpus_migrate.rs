@@ -1781,13 +1781,16 @@ fn llvm_defaults_and_parse_args_validation() {
         parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme", "--only", "llvm/lib/IR/"]))
             .unwrap();
     assert_eq!(explicit.only, ["llvm/lib/IR/"]);
-    let (owned, readonly, rebuilt) = resolve_ownership(&corpus, &layout, &opts).unwrap();
+    let (owned, readonly) = resolve_ownership(&corpus, &layout, &opts).unwrap();
     assert_eq!(owned, LLVM_DEFAULT_OWNED.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>());
     assert_eq!(
         readonly,
-        LLVM_DEFAULT_READONLY.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>()
+        LLVM_DEFAULT_READONLY
+            .iter()
+            .map(|p| layout.dir.join(p))
+            .chain([layout.build.clone()])
+            .collect::<Vec<_>>()
     );
-    assert_eq!(rebuilt, vec![layout.build.clone()]);
     assert_eq!(
         resolve_unobserved(&corpus, &layout, &opts),
         LLVM_DEFAULT_UNOBSERVED.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>()
@@ -1803,10 +1806,9 @@ fn llvm_defaults_and_parse_args_validation() {
         "src/llvm/lib/IR",
     ]))
     .unwrap();
-    let (exp_owned, exp_readonly, _) =
-        resolve_ownership(&corpus, &layout, &explicit_owned).unwrap();
+    let (exp_owned, exp_readonly) = resolve_ownership(&corpus, &layout, &explicit_owned).unwrap();
     assert_eq!(exp_owned, vec![layout.dir.join("src/llvm/lib/IR")]);
-    assert!(exp_readonly.is_empty());
+    assert_eq!(exp_readonly, std::slice::from_ref(&layout.build));
     assert!(resolve_unobserved(&corpus, &layout, &explicit_owned).is_empty());
     // Default llvm ownership matches `[lib-support-slice]` in `bench/targets.toml`.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -7641,7 +7643,6 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

@@ -1401,7 +1401,7 @@ impl Walk<'_> {
 
 /// Finalizes all relaxed units at the end of `walk::run_relaxed`, AFTER all
 /// strict outputs (`digests`, `counters`, `causes`, `names`, `rule_use`,
-/// `made`, `fixed`, `rebuilt`, `existing_use`, `owned_lists`) are frozen.
+/// `made`, `fixed`, `existing_use`, `owned_lists`) are frozen.
 #[allow(
     clippy::too_many_lines,
     reason = "post-walk relaxed unit collection keeps strict-invariance isolation and counter emission in one sequential pass"

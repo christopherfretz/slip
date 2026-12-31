@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 R6.4 (S2): as generated-using-directive, with gen.h owned: its using-directives are owned references to the moved namespace, one for each part of legacy's key (dep.h keeps a dependency member of legacy).
