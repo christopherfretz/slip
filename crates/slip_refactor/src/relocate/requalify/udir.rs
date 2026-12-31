@@ -71,8 +71,7 @@ const MAX_CHAIN: usize = 256;
 pub const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 
 /// The prefix of the note a `directive_visibility_unknown` refusal carries at its
-/// site, followed by its [`VisibilityArm::name`] (diagnostic only: the run's pin
-/// explanation reads it, `spec/harness.md` §6.6).
+/// site, followed by its [`VisibilityArm::name`] (diagnostic only).
 pub const VISIBILITY_NOTE: &str = "directive_visibility_unknown: ";
 
 /// Which rule refused a directive `directive_visibility_unknown` (the note's code).
