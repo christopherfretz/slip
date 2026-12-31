@@ -137,3 +137,30 @@ fn wp996_a_unit_that_a_macro_writes_moves_with_its_parameters() {
     let stays = vec!["FunctionTemplate legacy::(anonymous namespace)::unit".to_owned()];
     assert_eq!(told("spelled", spelled, main), [moved, stays, vec![]]);
 }
+
+/// WP-1037. A `using enum` and an `asm` of an owned file are on no list; those of a
+/// read-only one stay, as all of it does. A function or variable with C linkage that
+/// another namespace declares first is on no list either. One that `legacy` declares first
+/// stays by its own file, as every entity does.
+#[test]
+fn wp1037_what_the_namespace_does_not_place_is_on_no_list() {
+    let moved = vec!["Namespace legacy".to_owned()];
+    let content = "namespace legacy { enum class E { a = 4 }; using enum E; asm(\"\"); }\n";
+    let owned = format!("#include \"m.h\"\n{content}");
+    assert_eq!(told("content", "", &owned), [moved.clone(), vec![], vec![]]);
+    let stays = ["Enum legacy::E", "UsingEnum legacy::E", "FileScopeAsm legacy::(unnamed)"];
+    let stays = stays.map(str::to_owned).to_vec();
+    let main = "#include \"m.h\"\nnamespace legacy { int g(); }\n";
+    assert_eq!(told("content-read-only", content, main), [moved.clone(), stays, vec![]]);
+
+    let declares = |namespace: &str| {
+        format!("namespace {namespace} {{ extern \"C\" {{ int cf(int); extern int cv; }} }}\n")
+    };
+    let main = format!("#include \"m.h\"\n{}", declares("legacy"));
+    for first in ["acme", "other"] {
+        let expected = [moved.clone(), vec![], vec![]];
+        assert_eq!(told(first, &declares(first), &main), expected, "{first}");
+    }
+    let [namespaces, stays, retained] = told("legacy-first", &declares("legacy"), &main);
+    assert_eq!((namespaces, stays.len(), retained), (moved, 2, vec![]), "{stays:?}");
+}

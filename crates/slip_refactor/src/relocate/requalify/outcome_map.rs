@@ -140,17 +140,26 @@ fn sides(
     moved.dedup();
     let (mut stays, mut retained) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
-    for d in world::placed_declarations(ast).filter(|&d| namespaces.under_from(ast, d)) {
+    for d in world::placed_declarations(ast) {
+        if !namespaces.under_from(ast, d) {
+            continue;
+        }
         let entity = ast.entity_key(ast.described_template(d).unwrap_or(d));
-        if !seen.insert(entity) {
+        // A function or variable with C linkage can be declared first in another
+        // namespace. It is a member of that one, and the move of this one neither takes
+        // it nor leaves it behind.
+        if !seen.insert(entity) || !namespaces.under_from(ast, entity) {
             continue;
         }
         let unit = namespace_scope_unit(ast, keys, entity);
         let stay = !keys.owned(unit) || {
             match keys.key_id(unit) {
                 Ok(key) => kept.binary_search(&key).is_ok(),
-                // What has no place of its own is on no list.
-                Err(NoKey::NotAUnit) => continue,
+                // What has no place of its own is on no list. Nor is an owned `using enum` or
+                // `asm`: its key is its content, by which `kept` names no `using enum`. What
+                // it does is judged where that shows, at the names that find an enumerator
+                // and in the unit's `asm` texts.
+                Err(NoKey::NotAUnit | NoKey::ContentKeyed) => continue,
                 Err(why) => {
                     let name = slip_digest::display_name(ast, unit);
                     return Err(format!("no key says whether `{name}` moves: {why:?}"));
