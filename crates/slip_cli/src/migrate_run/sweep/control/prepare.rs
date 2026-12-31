@@ -5,11 +5,13 @@ use slip_exec::progress;
 pub(super) struct Prepared {
     pub id: protocol::ImageId,
     pub files: protocol::Files,
+    /// Without its roles if the image is settled.
     pub overlay: Arc<Overlay>,
     pub lines: LineCounts,
     pub set_id: Digest,
     pub set: EditSet,
-    pub sites: Vec<slip_verify::run::migration::CandidateSite>,
+    /// `None` if the image is settled.
+    pub sites: Option<Vec<slip_verify::run::migration::CandidateSite>>,
     pub choices: Vec<judge_sites::Site>,
     pub declared: Declared,
     /// The units that the image moves.
@@ -19,6 +21,30 @@ pub(super) struct Prepared {
     pub unchanged: bool,
     /// The readers that could not read their definition sets again.
     pub unkeyed: judge_sites::Unkeyed,
+}
+
+impl Prepared {
+    /// Lets go of what only a judgment of the image reads: who reads each place, and in
+    /// which role each reader has a spelling (WP-1050). The store has the whole overlay.
+    pub fn settle(&mut self) {
+        self.sites = None;
+        if let Some(overlay) = Arc::get_mut(&mut self.overlay) {
+            overlay.spelling_roles = Vec::new();
+        }
+    }
+
+    /// The places with their readers, for a judgment.
+    pub fn judged_sites(&self) -> Result<&[slip_verify::run::migration::CandidateSite]> {
+        let sites = self.sites.as_deref();
+        sites.ok_or_else(|| Failure::Input("the image was judged before".into()))
+    }
+
+    /// The whole overlay of the image, as the judgment read it.
+    pub fn stored_overlay(&self, store: &Store) -> Result<Arc<Overlay>> {
+        let image = crate::image::read_overlay(store, &Digest(self.id.overlay));
+        let image = image.map_err(Failure::Input)?;
+        Ok(image.shared_overlay().expect("an image of the overlay form").1)
+    }
 }
 
 impl Engine<'_, '_> {
@@ -112,7 +138,7 @@ impl Engine<'_, '_> {
             lines,
             set_id,
             set,
-            sites,
+            sites: Some(sites),
             choices,
             declared,
             movers: self.movers.difference(&applied).copied().collect(),

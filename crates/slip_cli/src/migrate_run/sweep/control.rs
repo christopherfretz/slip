@@ -80,6 +80,10 @@ impl protocol::Driver for Engine<'_, '_> {
         &image.files
     }
 
+    fn settled(&mut self, image: &mut Prepared) {
+        image.settle();
+    }
+
     fn judge(&mut self, image: &Prepared) -> Result<protocol::Judgment<Measured>> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
@@ -416,6 +420,7 @@ pub(super) fn run(
                 } else {
                     let image = c.image;
                     basis.publish(&image.set, image.set_id)?;
+                    let overlay = image.stored_overlay(basis.store)?;
                     p.placement = m.evidence;
                     stop = if image.unchanged { "base_verified" } else { "refusal_free" };
                     held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
@@ -423,7 +428,7 @@ pub(super) fn run(
                         carried: None,
                         set_id: image.set_id,
                         set: image.set,
-                        final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
+                        final_image: Some((Digest(c.id.overlay), overlay, image.lines)),
                         sites: image.choices.into_iter().collect(),
                         rejected: None,
                     });

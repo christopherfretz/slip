@@ -51,10 +51,10 @@ pub(super) struct Transition {
 }
 
 pub(super) fn participants(ladders: &Ladders, table: &Physical, at: &Site) -> BTreeSet<Digest> {
-    let mut keys = ladders.sites[at].subjects.clone();
+    let mut keys = (*ladders.sites[at].subjects).clone();
     if let Some(unit) = ladders.sites[at].unit {
         for peer in &ladders.units[&unit] {
-            keys.extend(&ladders.sites[peer].subjects);
+            keys.extend(&*ladders.sites[peer].subjects);
         }
     }
     if let Site::Range(r) = at

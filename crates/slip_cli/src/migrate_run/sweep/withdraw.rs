@@ -286,7 +286,7 @@ impl Projection {
                 let members = l.unit.map(|id| &self.ladders.units[&id]);
                 for member in members.into_iter().flatten().chain(std::iter::once(at)) {
                     removed.insert(member.clone());
-                    for &subject in &self.ladders.sites[member].subjects {
+                    for &subject in &*self.ladders.sites[member].subjects {
                         if !roots.insert(subject) {
                             continue;
                         }
@@ -423,10 +423,11 @@ mod tests {
                     hi: 2,
                     indices: BTreeMap::from([(0, usage), (1, usage)]),
                 }),
-                readers: Some(BTreeMap::from([
-                    (reader, CandidateReading::Slot(0)),
-                    (other, CandidateReading::Slot(1)),
-                ])),
+                readers: Some(
+                    [(reader, CandidateReading::Slot(0)), (other, CandidateReading::Slot(1))]
+                        .into_iter()
+                        .collect(),
+                ),
             };
             let unchanged = if base { BTreeSet::from([reader, other]) } else { BTreeSet::new() };
             // A nonzero write on an original input normally disqualifies

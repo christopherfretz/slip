@@ -18,7 +18,8 @@ use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
 };
 use slip_verify::run::migration::{
-    CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SiteAnswer, SlotUse,
+    CandidateReaders, CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, ReaderLists,
+    SiteAnswer, SlotUse,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -763,20 +764,21 @@ pub(super) fn bind(
         .collect();
     for (_, choice, range) in &work {
         if let Some((file, lo, hi)) = *range {
-            overlay.spellings.extend(choice.joined.readings.values().map(|c| Obligation {
-                file,
-                lo,
-                hi,
-                key: c.expected.key,
-            }));
+            // Many readers ask for one slot: a slot is noted once for each place.
+            let keys: BTreeSet<_> =
+                choice.joined.readings.values().map(|c| c.expected.key).collect();
+            overlay.spellings.extend(keys.into_iter().map(|key| Obligation { file, lo, hi, key }));
         }
     }
     overlay.spellings.sort_unstable();
     overlay.spellings.dedup();
-    // Many readers ask for one slot, so most of the room is not used.
     overlay.spellings.shrink_to_fit();
+    let roles = work.iter().filter(|(.., range)| range.is_some());
+    let roles = roles.map(|(_, choice, _)| choice.joined.readings.len()).sum();
+    overlay.spelling_roles.reserve_exact(roles);
 
     let mut sites = Vec::with_capacity(work.len());
+    let mut lists = ReaderLists::default();
     for (site, choice, range) in work {
         let mut indices = BTreeMap::new();
         let mut readers = BTreeMap::new();
@@ -823,6 +825,8 @@ pub(super) fn bind(
                     .map(|&id| (id, CandidateReading::Answer(SiteAnswer::Unobserved))),
             );
         }
+        let mut readers: CandidateReaders = readers.into_iter().collect();
+        readers.share(&mut lists);
         sites.push(CandidateSite {
             location: PhysicalSite {
                 path: site.file.path.clone(),
@@ -2185,7 +2189,7 @@ pub(super) mod tests {
                 hi: 10,
                 indices: BTreeMap::from([(0, SlotUse::CandidateOnly)]),
             }),
-            readers: Some(BTreeMap::from([(a, CandidateReading::Slot(0))])),
+            readers: Some([(a, CandidateReading::Slot(0))].into_iter().collect()),
         };
         let checked = report
             .migration_verdicts(JudgeInput {
@@ -2291,6 +2295,9 @@ pub(super) mod tests {
             residue: vec![],
         };
         let sites = bind(&set, &mut overlay, &choices, &[]);
+        // WP-1050: the reader list of a file is there once, whatever number of places it has.
+        let [first, second] = [0, 1].map(|at| sites[at].readers.as_ref().unwrap());
+        assert!(first.shares_list(second) && first.is_uniform() && second.is_uniform());
         assert_eq!(sites.len(), 2);
         overlay.validate().unwrap();
         let declared = Declared::none();

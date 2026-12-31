@@ -1,5 +1,6 @@
 //! From the chosen rungs to the image that a comparison reads.
 use super::*;
+use slip_verify::run::migration::{CandidateReading, CandidateSite, ReaderLists};
 
 pub(super) type Declare<'a> = dyn Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared> + 'a;
 
@@ -7,7 +8,7 @@ pub(super) struct Built {
     pub overlay_id: Digest,
     pub overlay: Arc<Overlay>,
     pub lines: LineCounts,
-    pub sites: Vec<slip_verify::run::migration::CandidateSite>,
+    pub sites: Vec<CandidateSite>,
     /// The judge site of each candidate, in the same order.
     pub choices: Vec<judge_sites::Site>,
     pub declared: Declared,
@@ -134,15 +135,18 @@ impl Projection {
         let mut sites = judge_sites::bind(set, &mut overlay, &choices, &kept);
         // Keep a retired reader in scope when a shared slot still has
         // other trials. The judge must check its input identity afresh.
+        let mut lists = ReaderLists::default();
         for (at, candidate) in choices.keys().zip(&mut sites) {
             if let Some(retired) = self.withdrawal.retired.get(&at.physical())
                 && let Some(readers) = &mut candidate.readers
             {
-                for &id in retired {
-                    readers.insert(id, slip_verify::run::migration::CandidateReading::BaseInputs);
-                }
+                readers.extend_with(retired.iter().copied(), CandidateReading::BaseInputs);
+                readers.share(&mut lists);
             }
         }
+        // The readings of the places are not needed for the bytes of the image.
+        let choices = choices.into_keys().collect();
+        drop(actions);
         overlay.validate().map_err(Failure::Input)?;
         let problem = |e| commands::store_failure(basis.store.root(), &e);
         let overlay_id =
@@ -152,7 +156,6 @@ impl Projection {
         // sharing the opening undone for a different, pinned subject.
         let declared = declare(applied, &self.trials.created(set))?;
         let declared_id = basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
-        let choices = choices.into_keys().collect();
         let overlay = Arc::new(overlay);
         Ok(Ok(Built { overlay_id, overlay, lines, sites, choices, declared, declared_id }))
     }
