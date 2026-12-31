@@ -13,6 +13,7 @@ use slip_model::outcome_digest::{
     OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, UnitVerdict,
 };
 use slip_model::{Digest, Observer};
+use slip_refactor::relocate::requalify::REFUSED_MOVE;
 
 use super::super::{Value, json_obj, json_u64};
 use super::main_of;
@@ -192,9 +193,19 @@ impl Digested {
         Some(Self { kind: Some(kind), ..self.clone() })
     }
 
+    /// The refusal, if the front end refuses the move of the source (WP-1047). The rows
+    /// are then the declarations that it names, and its text has them too.
+    pub fn refused_move(&self) -> Option<&str> {
+        refused_move(&self.reason)
+    }
+
     /// The verdict in words, with the first row or the reason.
     pub fn words(&self) -> String {
         let mut out = format!("the outcome digest is {}", self.unit.name().replace('_', " "));
+        if self.refused_move().is_some() {
+            let _ = write!(out, ": {}", self.reason);
+            return out;
+        }
         if self.unequal > 0 {
             let _ = write!(out, ": {} live row(s) are not equal", self.unequal);
         }
@@ -325,15 +336,16 @@ impl Table {
             Ok(_) => None,
             Err(why) => Some(why),
         };
-        if let Some(reason) = whole.and_then(|why| {
-            why.strip_prefix("source: the front end refuses the move of the plan: ")
-        }) {
+        let refused = whole.and_then(refused_move);
+        if let Some(reason) = refused {
             *self.refusals.entry(refusal_kind(reason).to_owned()).or_default() += 1;
         }
         if let Ok(said) = said {
             self.not_live.count(said.not_live);
         }
-        let rows = said.map_or(&[][..], |said| &said.reasons);
+        // The rows of a refused move are what the refusal names, and its text has them.
+        let rows = said.ok().filter(|_| refused.is_none());
+        let rows = rows.map_or(&[][..], |said| &said.reasons);
         for (why, n) in rows {
             let [rows, readers] = self.reasons.entry(why.clone()).or_default();
             *rows += n;
@@ -432,6 +444,11 @@ impl Table {
             format!("accepted by records, digest different: {} reader(s){first}", self.holes()),
         ]
     }
+}
+
+/// What the front end says against the move of a source, if that is the `reason`.
+fn refused_move(reason: &str) -> Option<&str> {
+    reason.strip_prefix("source: ")?.strip_prefix(REFUSED_MOVE)
 }
 
 /// The word of a refused move under which the summary counts it: the kind of a

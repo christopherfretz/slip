@@ -47,7 +47,7 @@ pub use judge::{
     PostReason,
 };
 pub use outcome::ReaderOutcome;
-pub use outcome_map::with_judged_move;
+pub use outcome_map::{NoMove, REFUSED_MOVE, with_judged_move};
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};

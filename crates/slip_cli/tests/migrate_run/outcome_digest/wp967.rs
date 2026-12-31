@@ -2,14 +2,14 @@
 use super::super::emitted_images::gccs;
 use super::*;
 
-/// The reader has no digest, for `reason`, and nothing is published without a compiler.
-fn unknown(tag: &str, main: &str, reason: &str) {
+/// The reader has no digest, for `reason`, which names what is at `places`, and nothing is
+/// published without a compiler.
+fn unknown(tag: &str, main: &str, reason: &str, places: [&str; 2]) {
     let ended = without_a_compiler(tag, &program(tag, main), &FIRST);
     assert_eq!((ended.code, ended.ran.patch.as_str()), (1, ""), "{}", ended.out);
     assert_eq!(get_str(&ended.ran.summary, "stop_reason"), Some("conflicts"));
     assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
-    let refused = format!("source: the front end refuses the move of the plan: {reason}");
-    assert_eq!(ended.reasons(), [refused]);
+    assert_eq!(ended.reasons(), [placed(&ended, reason, &places)]);
 }
 
 #[test]
@@ -20,6 +20,7 @@ fn wp967_a_declaration_of_the_destination_and_its_definition_have_no_digest() {
 namespace legacy { int g() { return 3; } }
 int main() { return legacy::g() - 3; }\n",
         "DestinationCollision OneEntity(Function): `legacy::g()` and `acme::g()`",
+        ["m.cpp:2", "m.cpp:1"],
     );
 }
 
@@ -69,5 +70,6 @@ fn wp967_a_name_that_the_destination_reaches_elsewhere_has_no_digest() {
 namespace legacy { namespace v1 { inline int b() { return 3; } } }
 int main() { return acme::v1::a() + legacy::v1::b() - 5; }\n",
         "DestinationAmbiguous: `legacy::v1` and `acme::v1`",
+        ["m.cpp:2", "m.cpp:1"],
     );
 }

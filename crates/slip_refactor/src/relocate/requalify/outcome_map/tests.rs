@@ -30,19 +30,25 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
             let special = ast.decls.ids().find(|&d| ast.spec_info(d).is_some()).unwrap();
             let primary = ast.spec_info(special).unwrap().1.template;
             let name = |d| slip_digest::display_name(ast, d);
+            // The words, of the two declarations that are given with them.
+            let refusal = |error: &Error, incoming| {
+                let (words, named) = refusal(ast, error);
+                assert_eq!(named, [incoming, existing]);
+                words
+            };
             let collision =
-                |kind| refusal(ast, &Error::DestinationCollision { incoming, existing, kind });
+                |kind| refusal(&Error::DestinationCollision { incoming, existing, kind }, incoming);
             let mut told = vec![
                 (collision(Clash), "DestinationCollision Clash".to_owned()),
                 (
                     refusal(
-                        ast,
                         &Error::DestinationAmbiguous { incoming, scope: ast.tu, existing },
+                        incoming,
                     ),
                     "DestinationAmbiguous".to_owned(),
                 ),
                 (
-                    refusal(ast, &Error::DestinationInlineMismatch { incoming, existing }),
+                    refusal(&Error::DestinationInlineMismatch { incoming, existing }, incoming),
                     "DestinationInlineMismatch".to_owned(),
                 ),
             ];
@@ -67,7 +73,7 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
             assert!(name(primary).starts_with("legacy::t"), "{}", name(primary));
             assert_ne!(name(special), name(primary));
             assert_eq!(
-                refusal(ast, &rebind),
+                refusal(&rebind, special),
                 format!(
                     "DestinationCollision SpecializationMayRebind: `{}` and `acme::g(int)`, \
                      primary `{}`",
@@ -75,6 +81,16 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
                     name(primary)
                 )
             );
+            for (error, word) in [
+                (Error::StayInUnnamedNamespace(incoming), "StayInUnnamedNamespace"),
+                (Error::InvalidStay(incoming), "InvalidStay"),
+                (Error::Unkeyable(incoming), "Unkeyable"),
+            ] {
+                let said = (format!("{word}: `legacy::g(int)`"), vec![incoming]);
+                assert_eq!(super::refusal(ast, &error), said);
+            }
+            let none = ("InvalidNamespacePath".to_owned(), vec![]);
+            assert_eq!(super::refusal(ast, &Error::InvalidNamespacePath), none);
         })
         .unwrap();
     told.unwrap();
@@ -91,7 +107,7 @@ fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
     options.decl_extents_only = true;
     options.pp_record = true;
     options.resolve_skipped_includes = true;
-    let of = |unit: &slip_kiln::Unit<'_>| {
+    let of = |unit: &Unit<'_>| {
         let (ast, sm) = (unit.ast(), unit.sm());
         let path = |f: FileId| sm.file_name(f).as_bytes().to_vec();
         let input = Input { ast, sm, subject_path: &path, inclusions: unit.inclusions() };
@@ -136,4 +152,27 @@ fn wp996_a_unit_that_a_macro_writes_moves_with_its_parameters() {
     let main = "#include \"m.h\"\nnamespace legacy { namespace { DEFINE() } }\n";
     let stays = vec!["FunctionTemplate legacy::(anonymous namespace)::unit".to_owned()];
     assert_eq!(told("spelled", spelled, main), [moved, stays, vec![]]);
+}
+
+/// WP-1047. A namespace that nothing moves in is one stay, the outermost one. One that a
+/// part of moves is none, and an unnamed one is none.
+#[test]
+fn wp1047_a_namespace_that_stays_whole_is_one_stay() {
+    let header = "namespace legacy {
+namespace whole { namespace in { int a(); } namespace { int b; } }
+namespace part { int c(); namespace in { int d(); } }
+namespace { int e; namespace in { int f; } }
+}\n";
+    let main = "#include \"m.h\"
+namespace legacy { namespace part { int g(); } }
+int legacy::whole::in::a() { return 0; }\n";
+    let moved = vec!["Namespace legacy".to_owned()];
+    let stays = [
+        "Namespace legacy::whole",
+        "Function legacy::part::c()",
+        "Namespace legacy::part::in",
+        "Var legacy::(anonymous namespace)::e",
+        "Var legacy::(anonymous namespace)::in::f",
+    ];
+    assert_eq!(told("whole", header, main), [moved, stays.map(str::to_owned).to_vec(), vec![]]);
 }
