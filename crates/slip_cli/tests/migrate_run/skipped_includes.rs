@@ -14,7 +14,10 @@ use super::wp636_stays::{control, stays};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-const ENGINE: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
+/// The one pass, which the outcome digest judges.
+const ENGINE: [&str; 5] = ["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"];
+/// The same search without the digest, for `--records-only`.
+const JUDGED: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
 const MODES: [&[&str]; 2] = [&ENGINE, &LADDERS];
 
@@ -584,7 +587,7 @@ fn reads_string(program: &Program<'_>, name: &str) {
     });
     let standards = if program.full { &STANDARDS[..] } else { &["c++20"][..] };
     for std in standards {
-        for mode in [&ENGINE, &LADDERS] {
+        for mode in [&JUDGED, &LADDERS] {
             let options = [&mode[..], &["--records-only"]].concat();
             let did = program.migrate(&format!("{name}-records"), std, &options);
             by_records(&format!("{name} {std} {options:?}"), &did);
@@ -1403,7 +1406,7 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
         assert!(did.patch.contains("code/a.h"), "{what}: {}", did.patch);
     });
     for std in STANDARDS {
-        for mode in [&ENGINE, &LADDERS] {
+        for mode in [&JUDGED, &LADDERS] {
             let options = [&mode[..], &["--records-only"]].concat();
             let did = program.migrate("two-causes-records", std, &options);
             by_records(&format!("two-causes {std} {options:?}"), &did);

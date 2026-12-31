@@ -4,6 +4,7 @@ use super::case_scratch::Scratch;
 use super::conflict_list::{id, items, what};
 use super::conflict_resolutions::shell;
 use super::emitted_images::{Compiler, gccs};
+use super::one_pass::by_digest;
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -171,6 +172,7 @@ impl Tree<'_> {
 
 #[test]
 fn wp961_one_pass_the_list_the_steps_and_the_run_again() {
+    let _judge = by_digest();
     for compiler in gccs("the loop of one pass") {
         let tree = Tree::new(test_root(&format!("wp961-{}", compiler.name)), &compiler, &FILES);
         let (texts, prints) = (tree.texts(), tree.prints());
@@ -246,6 +248,7 @@ fn wp961_one_pass_the_list_the_steps_and_the_run_again() {
 /// about an item says `stale`.
 #[test]
 fn wp961_the_steps_of_another_tree_publish_nothing() {
+    let _judge = by_digest();
     let files = [
         ("ro/a.h", "#pragma once\nnamespace acme { inline int one() { return 1; } }\n"),
         (
@@ -274,9 +277,11 @@ fn wp961_the_steps_of_another_tree_publish_nothing() {
 /// `p18` of `docs/wp/WP-931.md`: from C++20 on a name before `<` may be a template that only an
 /// argument finds. So nothing reports the bare call of a template that stays, in a class template
 /// that no command instantiates, and an image with it could not be instantiated any more. The
-/// call gets its path (`spec/landed/migrate/WP-973.md` §1), and the run lists the template.
+/// call gets its path (`spec/landed/migrate/WP-973.md` §1). Only the comparison of the compiled
+/// code lists the template; the digest finds the reader equal.
 #[test]
 fn wp961_a_call_in_a_template_that_nobody_instantiates_is_published() {
+    let _judge = by_digest();
     let files = [
         (
             "ro/r.h",
@@ -309,7 +314,10 @@ fn wp961_a_call_in_a_template_that_nobody_instantiates_is_published() {
         assert_eq!(code, 0, "{said}");
         assert!(said.contains("moved 2/2, declared stays 0, waived 0"), "{said}");
         assert!(said.contains("judged control: published, 1 judgment(s)"), "{said}");
-        assert!(said.contains("released, compiled_by_no_reader: "), "{said}");
+        let digest = "waived 0; 1 reader(s) accepted on the front end's reading alone; the \
+                      command's compiler was not asked; decided by the outcome digest: 1 equal, \
+                      0 equal_in_core, 0 refused_over_records, 0 records_accept_digest_unknown\n";
+        assert!(said.contains(digest), "{said}");
         let patch = fs::read_to_string(tree.root.join("1.patch")).unwrap();
         assert!(patch.contains("{ return ::legacy::conv<int, T>(x); }"), "{patch}");
         let mut patch = proc::tool("patch");

@@ -119,6 +119,7 @@ fn sample() -> FreshName {
         dropped_argument: 3,
         stringized: 4,
         pasted: 5,
+        feature_test: 6,
     }
 }
 

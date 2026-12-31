@@ -1967,3 +1967,117 @@ fn wp1048_a_refuted_batch_is_projected_in_one_call() {
         }
     }
 }
+
+/// A reader for which verify compared nothing.
+fn without_a_verdict(file: u8, row: u32) -> Reader {
+    Reader { lost: true, ..reader(false, file, row) }
+}
+
+/// The state that the ledger keeps of the unit with this bit.
+fn kept(out: &Outcome<Image, u32>, bit: u8) -> (bool, Option<&Readers>) {
+    out.ledger.kept(&insert(bit))
+}
+
+/// `spec/landed/migrate/WP-1072.md` §2: an edit whose only reader has no verdict is in the
+/// image, and it is not settled. The edit before it, which another reader reads, is.
+#[test]
+fn wp1072_an_edit_whose_only_reader_has_no_verdict_is_not_settled() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, 0)),
+                (digest(1), without_a_verdict(1, 1)),
+            ])
+        },
+        vec![vec![unit(0)], vec![unit(1)], vec![unit(0), unit(1), unit(2)]],
+    );
+    (lab.files[0], lab.files[1], lab.files[2]) = (0, 1, 2);
+    let out = lab.go();
+    let lost = Readers::from([digest(1)]);
+    assert_eq!(kept(&out, 0), (true, None));
+    assert_eq!(kept(&out, 1), (false, Some(&lost)));
+    // Neither is offered again: the second trial would say no more than the first.
+    assert_eq!(out.generations[2].proposed, vec![unit(2)]);
+    let unconfirmed = Decision::Unconfirmed { readers: lost };
+    assert_eq!(story(&out, &unit(1)), [&Decision::Proposed, &Decision::InTrial, &unconfirmed]);
+    assert_eq!(out.stop, Stop::Rejected);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 7);
+}
+
+/// §2: once the reader has a verdict in the control, that verdict confirms the edit.
+#[test]
+fn wp1072_the_verdict_of_a_later_judgment_confirms_the_edit() {
+    let mut lab = Lab::new(
+        |bits| {
+            let second = if bits & 4 == 0 { without_a_verdict(1, 1) } else { reader(true, 1, 1) };
+            BTreeMap::from([(digest(0), reader(true, 0, 0)), (digest(1), second)])
+        },
+        vec![vec![unit(1)], vec![unit(2)]],
+    );
+    (lab.files[1], lab.files[2]) = (1, 1);
+    let out = lab.go();
+    assert_eq!(kept(&out, 1), (true, None));
+    let unconfirmed = Decision::Unconfirmed { readers: Readers::from([digest(1)]) };
+    let said = [&Decision::Proposed, &Decision::InTrial, &unconfirmed, &Decision::Accepted];
+    assert_eq!(story(&out, &unit(1)), said);
+    assert_eq!(out.stop, Stop::Published);
+}
+
+/// §2: a trial that loses a reader refutes nothing and accepts nothing. The unit is set
+/// aside, and what was tried with it goes on.
+#[test]
+fn wp1072_a_unit_whose_trial_loses_a_reader_is_set_aside_and_not_refuted() {
+    let mut lab = Lab::new(
+        |bits| {
+            let second = if bits & 2 == 0 { reader(true, 1, 1) } else { without_a_verdict(1, 1) };
+            BTreeMap::from([(digest(0), reader(bits & 1 != 0, 0, 0)), (digest(1), second)])
+        },
+        vec![vec![unit(0), unit(1)]],
+    );
+    lab.files[1] = 1;
+    let out = lab.go();
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 1);
+    let story = story(&out, &unit(1));
+    assert_eq!(story.last(), Some(&&Decision::Declined("no_verdict")));
+    assert!(!story.iter().any(|d| matches!(d, Decision::Refuted { .. } | Decision::Accepted)));
+    assert_eq!((kept(&out, 0), kept(&out, 1)), ((true, None), (false, None)));
+}
+
+/// §2: beside a unit that another reader refutes, the one that loses a reader is still set
+/// aside, and the third goes on.
+#[test]
+fn wp1072_a_refuted_unit_and_one_that_loses_a_reader_are_told_apart() {
+    for n in [3, 9] {
+        let mut lab = Lab::new(
+            |bits| {
+                let lost = if bits & 2 == 0 { reader(true, 1, 1) } else { without_a_verdict(1, 1) };
+                let one = reader(bits & 1 == 0, 0, bits & 1);
+                BTreeMap::from([(digest(0), one), (digest(1), lost)])
+            },
+            vec![(0..n).map(unit).collect()],
+        );
+        lab.files = std::array::from_fn(|i| i as u8);
+        let out = lab.go();
+        assert_eq!((out.stop, out.judgments), (Stop::Published, 3));
+        assert_eq!(out.control.as_ref().unwrap().image.bits, ((1 << n) - 1) ^ 3);
+        let last = |bit| (*story(&out, &unit(bit)).last().unwrap()).clone();
+        assert!(
+            matches!(last(0), Decision::Refuted { readers, .. } if readers == Readers::from([digest(0)]))
+        );
+        assert_eq!(last(1), Decision::Declined("no_verdict"));
+    }
+}
+
+/// §2: if the projections do not tell which unit loses the reader, the batch is halved.
+#[test]
+fn wp1072_a_batch_that_loses_a_reader_is_halved_to_the_end() {
+    let mut lab = Lab::new(
+        |bits| one(if bits & 16 == 0 { reader(true, 0, 0) } else { without_a_verdict(0, 0) }),
+        vec![(0..8).map(unit).collect()],
+    );
+    let out = lab.go();
+    assert_eq!(out.stop, Stop::Published);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 0xef);
+    assert_eq!(story(&out, &unit(4)).last(), Some(&&Decision::Declined("no_verdict")));
+}

@@ -18,6 +18,7 @@
 
 mod differing;
 mod expansions;
+mod map_digests;
 pub(crate) mod outcome_digest;
 mod pre_cache;
 mod source_keys;
@@ -234,7 +235,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let observer = &job.observer;
 
     // Step 0: the pre shard.
-    let pre = read_pre(store, job, params.pre)?;
+    let mut pre = read_pre(store, job, params.pre)?;
+    let stored = pre.as_mut().and_then(|p| p.shard.digests.as_mut());
+    map_digests::spoil(stored, &observer.main.path);
     let pre_digests = pre
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
@@ -2036,9 +2039,9 @@ fn pre_image(
         Err(reason) => return Ok(Err(reason)),
     };
     // R2.
-    let stored = pre.shard.digests.as_ref().map(without_units);
-    if stored.as_ref() != Some(&without_units(&pre_parsed.digests)) {
-        return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
+    let stored = pre.shard.digests.as_ref();
+    if let Some(reason) = map_digests::differ(stored, &pre_parsed.digests) {
+        return Ok(Err(reason));
     }
     Ok(Ok((comparison, pre_side, pre_parsed)))
 }
@@ -3335,16 +3338,6 @@ fn first_difference<'a>(left: &'a [FileRef], right: &'a [FileRef]) -> Option<&'a
                 }
             },
         }
-    }
-}
-
-/// Guard R2's view of a `digests` section: everything but the unit lists.
-fn without_units(d: &Digests) -> Digests {
-    Digests {
-        scheme: d.scheme,
-        tu: d.tu,
-        groups: d.groups.iter().map(|g| Group { units: None, ..g.clone() }).collect(),
-        alt: d.alt.clone(),
     }
 }
 

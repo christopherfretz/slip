@@ -92,6 +92,7 @@ fn status(d: &Decision) -> Value {
         Decision::Proposed => "proposed",
         Decision::InTrial => "in_trial",
         Decision::Accepted => "accepted",
+        Decision::Unconfirmed { .. } => "unconfirmed",
         Decision::Refuted { .. } => "refuted",
         Decision::Declined(_) => "declined",
         Decision::Withdrawn => "withdrawn",
@@ -105,6 +106,7 @@ fn decision(d: &Decision) -> Value {
             fields.push(("control", image(*control)));
             fields.push(("readers", readers(lost)));
         }
+        Decision::Unconfirmed { readers: lost } => fields.push(("readers", readers(lost))),
         Decision::Declined(reason) => fields.push(("reason", text(reason))),
         _ => (),
     }
