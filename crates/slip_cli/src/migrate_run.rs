@@ -92,6 +92,7 @@ mod repairs;
 pub(crate) mod reread;
 mod second;
 mod spelling_query;
+mod stay_roots;
 pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
@@ -2076,6 +2077,7 @@ fn run_steps(
             if one_pass {
                 let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
                 fields.extend(sweep::unwritten::summary(last));
+                fields.extend(sweep::control::stopped(last));
             }
             if let Some(waived) = waived.and_then(waive::Accepted::json) {
                 fields.push(("waived".into(), waived));
@@ -3623,6 +3625,9 @@ fn render_summary_json(
         ("policy", final_fold.map_or(Value::Null, |f| policy_report_json(f, unpublished))),
         ("sides", sides_json(final_fold, unpublished)),
         ("stayer_census", census::summary(final_fold, unpublished, pinned_by, follows, rounds)),
+    ]);
+    fields.extend(stay_roots::summary(final_fold));
+    fields.extend([
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
         (

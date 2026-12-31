@@ -273,7 +273,7 @@ fn gate(store: &Store, image: &Overlay, survey: Survey, readers: &[Reader]) -> V
     let lookup = |d: Digest| (d == Digest([1; 32])).then_some(survey);
     let input = JudgeInput { plan: PLAN, declared: DECLARED, round: 1, overlay: IMAGE, sites: &[] };
     let fold = fold_with_movers(&[]);
-    judge(store, lookup, &report, image, input, BTreeSet::new(), (&fold, &[])).unwrap().1
+    judge(store, lookup, &report, image, input, BTreeSet::new(), ((&fold, &[]), false)).unwrap().1
 }
 
 #[test]
@@ -429,7 +429,8 @@ fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
                     sites: &[],
                 };
                 let plan = (&fold, original.as_slice());
-                judge(store, lookup, &report, &image, input, BTreeSet::new(), plan).unwrap()
+                judge(store, lookup, &report, &image, input, BTreeSet::new(), (plan, false))
+                    .unwrap()
             };
             let (ordinary, from_tracks) = check(&survey(&original));
             let (ladder, from_adoption) = check(&|id| adopted.pending(id));

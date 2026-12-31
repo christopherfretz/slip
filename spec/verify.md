@@ -4449,7 +4449,7 @@ or carry the fact before enabling reuse.
 | C | step 2: `comparable(pre, post)` | `digests: <its message>` |
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
-| R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard` |
+| R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard (first: <name>; <n> differ)`, then a line for each of the first 8 that differ: its name and both values (`landed/migrate/WP-1072.md` §4) |
 | G3 | step 6 on the finding path requires the trace's `tu` digest to equal step 1's and the effective post inputs to be unchanged as defined below. On the report-only `only_post` path a failure omits post-side names and sites and keeps `verified` | `post-image: changed during the job` |
 
 `<status>` is the name of the status (`diagnosed`, `rejected`, `failed`);

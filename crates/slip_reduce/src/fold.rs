@@ -51,7 +51,7 @@ pub use body::{Bodies, Body};
 mod plan_gaps;
 pub use plan_gaps::{LeftOut, PlanGap, PlanGapKind, left_out};
 mod physical;
-pub use physical::{DeclarationRoot, Holder, Physical, Written};
+pub use physical::{DeclarationRoot, Holder, Physical, StayRoot, StayRoots, Written};
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
