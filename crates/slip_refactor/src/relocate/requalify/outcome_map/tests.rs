@@ -180,7 +180,8 @@ fn asked(tag: &str, macros: &str, main: &str) -> Result<[Vec<String>; 3], String
 /// WP-996. A macro of a read-only header writes a template in a namespace that moves, and
 /// its text spells the name of the template's parameter. The template moves, and the
 /// parameter is on no list: its place is that of the template. So is a parameter of a
-/// declarator. What the macro names itself is an entity of the header and stays.
+/// declarator. What the macro names itself is an entity of the header and stays, unless only
+/// the translation unit knows it.
 #[test]
 fn wp996_a_unit_that_a_macro_writes_moves_with_its_parameters() {
     let moved = vec!["Namespace legacy".to_owned()];
@@ -202,9 +203,12 @@ fn wp996_a_unit_that_a_macro_writes_moves_with_its_parameters() {
         }
     }
     let spelled = "#define DEFINE() template <class T> int unit(T x) { return x; }\n";
+    let main = "#include \"m.h\"\nnamespace legacy { DEFINE() }\n";
+    let stays = vec!["FunctionTemplate legacy::unit".to_owned()];
+    assert_eq!(told("spelled", spelled, main), [moved.clone(), stays, vec![]]);
+    // Only this translation unit knows the template of an unnamed namespace (WP-1075).
     let main = "#include \"m.h\"\nnamespace legacy { namespace { DEFINE() } }\n";
-    let stays = vec!["FunctionTemplate legacy::(anonymous namespace)::unit".to_owned()];
-    assert_eq!(told("spelled", spelled, main), [moved, stays, vec![]]);
+    assert_eq!(told("spelled-local", spelled, main), [moved, vec![], vec![]]);
 }
 
 /// WP-1037. A `using enum` and an `asm` of an owned file are on no list; those of a
