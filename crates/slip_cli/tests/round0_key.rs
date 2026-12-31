@@ -1817,8 +1817,8 @@ fn wp1031_a_changed_header_maps_its_readers_alone() {
 }
 
 /// A unit that cannot be read has no shard that can be taken again. Each run maps it, and
-/// it alone. One that the front end refuses is the one item of the list both times. One
-/// with an error ends the run without a list, both times in the same way.
+/// it alone. One that the front end refuses is the one item of the list both times, and
+/// so is one with an error: the run goes on without that unit and lists it (WP-1028).
 #[test]
 fn wp1031_a_unit_that_does_not_parse_is_mapped_again_alone() {
     // The case of WP-1007: a lookup that is not whole.
@@ -1827,7 +1827,7 @@ fn wp1031_a_unit_that_does_not_parse_is_mapped_again_alone() {
         template<class T> int check(void (T::*)()) { return 7; }\n\
         int k() { return check(&legacy::Node::f); }\n";
     for (tag, text, lists) in
-        [("refused", refused, true), ("diagnosed", "int broken = nothing;\n", false)]
+        [("refused", refused, true), ("diagnosed", "int broken = nothing;\n", true)]
     {
         let t = KeyTree::new(&format!("unparsed-{tag}"), &FOUR);
         t.append("b.cpp", text);
