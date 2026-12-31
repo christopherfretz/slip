@@ -4,6 +4,7 @@
 //! every command is the clang of the images.
 
 use super::emitted_images::{clang, compiled_by};
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::*;
 use slip_digest::map::with_input;
@@ -16,7 +17,6 @@ use slip_model::spelling_answers::{
 };
 use slip_model::{Phase, Plan, Shard, Status};
 
-const JUDGED: [&str; 2] = ["--judged-control", "--closed-world"];
 const ASK: [&str; 2] = ["--spelling-query", "ask"];
 const OFF: [&str; 2] = ["--spelling-query", "off"];
 
@@ -53,7 +53,7 @@ fn run_within(rounds: &str, root: &Path, files: &[(&str, &str)], options: &[&str
     if store.exists() {
         fs::remove_dir_all(&store).unwrap();
     }
-    let options = [&JUDGED[..], options].concat();
+    let options = [ONE_PASS, options].concat();
     let [("m.cpp", main), more @ ..] = files else { panic!("no m.cpp") };
     let (code, out, summary) =
         run_to_end(root, rounds, main, "", more, (&options, "c++20"), |db| {
@@ -356,7 +356,10 @@ int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }
 #[test]
 fn wp985_the_option_needs_the_judged_control() {
     for (options, said) in [
-        (&["--spelling-query", "ask"][..], "`--spelling-query ask` requires `--judged-control`"),
+        (
+            &["--site-ladders", "--spelling-query", "ask"][..],
+            "`--spelling-query ask` requires `--judged-control`",
+        ),
         (
             &["--judged-control", "--spelling-query", "x"],
             "`--spelling-query` takes `off`, `ask` or `use`",

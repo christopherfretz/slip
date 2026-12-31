@@ -4,12 +4,13 @@
 //! stand-in `slip units`; these run the real one on a real run.
 use super::*;
 use std::collections::BTreeSet;
+use wp276_reader_veto::{Published, published_under};
 
-fn units_named(root: &Path, summary: &Value, name: &str) -> BTreeSet<String> {
+fn units_named(store: &Path, summary: &Value, name: &str) -> BTreeSet<String> {
     let plan = get_str(summary, "plan").unwrap().to_owned();
     let out = proc::program(env!("CARGO_BIN_EXE_slip"))
         .args(os(&["units", "--plan", &plan, "--store"]))
-        .arg(root.join("store"))
+        .arg(store)
         .args(os(&["--fields", "--name", name]))
         .output()
         .unwrap();
@@ -34,31 +35,18 @@ fn id_set(v: &Value, key: &str) -> BTreeSet<String> {
 /// and each lands on the side the summary reports.
 #[test]
 fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
-    let root = test_root("wp397-e2e");
-    let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(
-        src.join("h.h"),
-        "#pragma once\nnamespace legacy {\n int only();\n template <class T> int t(T);\n \
+    let h = "#pragma once\nnamespace legacy {\n int only();\n template <class T> int t(T);\n \
          template <> inline int t<char>(char) { return 1; }\n inline int s() { return 0; }\n \
-         inline int m() { return 2; }\n static inline int loc() { return 7; }\n}\n",
-    )
-    .unwrap();
-    fs::write(src.join("other.h"), wp397_policy_asked::PINNED_MACRO).unwrap();
-    fs::write(
-        src.join("a.cpp"),
-        "#include \"h.h\"\n#include \"other.h\"\nint u() { return legacy::only() + legacy::t('c') + legacy::t(1) + \
-         legacy::s() + legacy::m() + legacy::formatv() + legacy::loc(); }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("b.cpp"),
-        "#include \"h.h\"\nint v() { return legacy::loc() + legacy::m(); }\n",
-    )
-    .unwrap();
+         inline int m() { return 2; }\n static inline int loc() { return 7; }\n}\n";
+    let a = "#include \"h.h\"\n#include \"other.h\"\nint u() { return legacy::only() + legacy::t('c') + legacy::t(1) + \
+         legacy::s() + legacy::m() + legacy::formatv() + legacy::loc(); }\n";
+    let b = "#include \"h.h\"\nint v() { return legacy::loc() + legacy::m(); }\n";
+    let files = [("h.h", h), ("other.h", wp397_policy_asked::MACRO), ("a.cpp", a), ("b.cpp", b)];
     let policy = "stay legacy::s()\nmoves legacy::only()\nmoves legacy::t<char>(char)\n\
                   moves legacy::formatv()\n";
-    let summary = run_migrate(&root, &src, &["a.cpp", "b.cpp"], Some(policy), None);
+    let Published { root, summary, .. } =
+        published_under("wp397-e2e", &files, &["a.cpp", "b.cpp"], policy);
+    let store = root.join("migrate-store");
     let sides = get_field(&summary, "sides").unwrap();
     let (movers, stayers) = (id_set(sides, "movers"), id_set(sides, "stayers"));
     let Some(Value::Array(entries)) = get_field(&summary, "policy") else { panic!() };
@@ -69,7 +57,7 @@ fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
         let target = entry.split_once(' ').unwrap().1;
         let Some(name) = target.strip_suffix("()") else { continue };
         let bound = id_set(e, "bound");
-        let got = units_named(&root, &summary, name);
+        let got = units_named(&store, &summary, name);
         assert_eq!(got, bound, "{entry}: slip units --name {name} vs the fold's binding");
     }
     // Sides the run reports for each name (what a registry witness would check).
@@ -86,7 +74,7 @@ fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
     for name in
         ["legacy::s", "legacy::m", "legacy::only", "legacy::formatv", "legacy::loc", "legacy::t"]
     {
-        let ids = units_named(&root, &summary, name);
+        let ids = units_named(&store, &summary, name);
         assert!(!ids.is_empty(), "{name} binds nothing");
         let mut sides: Vec<&str> = ids.iter().map(side).collect();
         sides.dedup();
@@ -96,7 +84,7 @@ fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
         ("legacy::s", vec!["stayer"]),
         ("legacy::m", vec!["mover"]),
         ("legacy::only", vec!["mover"]),
-        ("legacy::formatv", vec!["stayer"]),
+        ("legacy::formatv", vec!["mover"]),
         ("legacy::loc", vec!["mover"]),
         ("legacy::t", vec!["stayer"]),
     ];
@@ -143,6 +131,7 @@ fn wp397_readonly_stayer_agrees_between_policy_report_and_sides() {
         args.push(p.into());
     }
     args.extend(os(&["-j", "1"]));
+    args.extend(one_pass(&[]));
     let out = proc::program(env!("CARGO_BIN_EXE_slip"))
         .args(&args)
         .env("SLIP_HARNESS", "1")
@@ -153,7 +142,7 @@ fn wp397_readonly_stayer_agrees_between_policy_report_and_sides() {
     let Some(Value::Array(entries)) = get_field(&summary, "policy") else { panic!() };
     let stay = entries.iter().find(|e| get_str(e, "asked") == Some("stay")).unwrap();
     assert_eq!(get_u64(stay, "achieved"), Some(1), "the policy report: `stay legacy::e` honoured");
-    let ids = units_named(&root, &summary, "legacy::e");
+    let ids = units_named(&root.join("store"), &summary, "legacy::e");
     assert_eq!(ids, id_set(stay, "bound"));
     let sides = get_field(&summary, "sides").unwrap();
     let stayers = id_set(sides, "stayers");

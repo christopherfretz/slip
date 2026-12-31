@@ -430,18 +430,6 @@ namespace llvm::sys { namespace written_right { char f(const msys::written_right
 int u1() { M m; return m.v; }
 int g() { return u1(); }
 int main() { return g(); }
-//== constraint_param_20 c++20 7 - derived_changed template <llvm::sys::constraint_param_20::C> int llvm::msys::constraint_param_20::f(type-parameter-0-0)::<operands>
-//stay llvm::sys::constraint_param_20::keep
-//-- fwd.h
-namespace llvm::sys { namespace constraint_param_20 {
-#define BOTH template<class T> concept C = sizeof(T) > 0; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "constraint_param_20_fwd.h"
-namespace llvm::sys { namespace constraint_param_20 { template<C T> int f(T) { return 7; } } }
-void llvm::sys::constraint_param_20::keep() { }
-int main() { return llvm::sys::constraint_param_20::f(1); }
 //== constraint_param_23 c++23 7 - derived_changed template <llvm::sys::constraint_param_23::C> int llvm::msys::constraint_param_23::f(type-parameter-0-0)::<operands>
 //stay llvm::sys::constraint_param_23::keep
 //-- fwd.h
@@ -454,18 +442,6 @@ BOTH
 namespace llvm::sys { namespace constraint_param_23 { template<C T> int f(T) { return 7; } } }
 void llvm::sys::constraint_param_23::keep() { }
 int main() { return llvm::sys::constraint_param_23::f(1); }
-//== constraint_abbrev_20 c++20 7 - derived_changed template <llvm::sys::constraint_abbrev_20::C> int llvm::msys::constraint_abbrev_20::f(type-parameter-0-0)::<operands>
-//stay llvm::sys::constraint_abbrev_20::keep
-//-- fwd.h
-namespace llvm::sys { namespace constraint_abbrev_20 {
-#define BOTH template<class T> concept C = sizeof(T) > 0; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "constraint_abbrev_20_fwd.h"
-namespace llvm::sys { namespace constraint_abbrev_20 { int f(C auto) { return 7; } } }
-void llvm::sys::constraint_abbrev_20::keep() { }
-int main() { return llvm::sys::constraint_abbrev_20::f(1); }
 //== constraint_abbrev_23 c++23 7 - derived_changed template <llvm::sys::constraint_abbrev_23::C> int llvm::msys::constraint_abbrev_23::f(type-parameter-0-0)::<operands>
 //stay llvm::sys::constraint_abbrev_23::keep
 //-- fwd.h
@@ -478,19 +454,7 @@ BOTH
 namespace llvm::sys { namespace constraint_abbrev_23 { int f(C auto) { return 7; } } }
 void llvm::sys::constraint_abbrev_23::keep() { }
 int main() { return llvm::sys::constraint_abbrev_23::f(1); }
-//== constraint_klass_20 c++20 7 - derived_changed llvm::msys::constraint_klass_20::S::<operands>
-//stay llvm::sys::constraint_klass_20::keep
-//-- fwd.h
-namespace llvm::sys { namespace constraint_klass_20 {
-#define BOTH template<class T> concept C = sizeof(T) > 0; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "constraint_klass_20_fwd.h"
-namespace llvm::sys { namespace constraint_klass_20 { template<C T> struct S { static int g() { return 7; } }; int f(int) { return S<int>::g(); } } }
-void llvm::sys::constraint_klass_20::keep() { }
-int main() { return llvm::sys::constraint_klass_20::f(1); }
-//== constraint_klass_23 c++23 7 -/-/-+7 derived_changed llvm::msys::constraint_klass_23::S::<operands>
+//== constraint_klass_23 c++23 7 -+7 derived_changed llvm::msys::constraint_klass_23::S::<operands>
 //stay llvm::sys::constraint_klass_23::keep
 //-- fwd.h
 namespace llvm::sys { namespace constraint_klass_23 {
@@ -502,19 +466,6 @@ BOTH
 namespace llvm::sys { namespace constraint_klass_23 { template<C T> struct S { static int g() { return 7; } }; int f(int) { return S<int>::g(); } } }
 void llvm::sys::constraint_klass_23::keep() { }
 int main() { return llvm::sys::constraint_klass_23::f(1); }
-//== satisfied_param_same_20 c++20 7 - derived_changed template <llvm::sys::satisfied_param_same_20::C> int llvm::msys::satisfied_param_same_20::f(type-parameter-0-0)::<operands>
-//stay llvm::sys::satisfied_param_same_20::keep
-//-- fwd.h
-namespace llvm::msys { namespace satisfied_param_same_20 { struct E { }; } }
-namespace llvm::sys { namespace satisfied_param_same_20 {
-#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "satisfied_param_same_20_fwd.h"
-namespace llvm::sys { namespace satisfied_param_same_20 { int probe(const msys::satisfied_param_same_20::E&); template<class T> int f(T) { return 7; } template<C T> int f(T) { return 50; } int g() { return f(msys::satisfied_param_same_20::E{}); } } }
-void llvm::sys::satisfied_param_same_20::keep() { }
-int main() { return llvm::sys::satisfied_param_same_20::g(); }
 //== satisfied_param_same_23 c++23 7 - derived_changed template <llvm::sys::satisfied_param_same_23::C> int llvm::msys::satisfied_param_same_23::f(type-parameter-0-0)::<operands>
 //stay llvm::sys::satisfied_param_same_23::keep
 //-- fwd.h
@@ -528,19 +479,6 @@ BOTH
 namespace llvm::sys { namespace satisfied_param_same_23 { int probe(const msys::satisfied_param_same_23::E&); template<class T> int f(T) { return 7; } template<C T> int f(T) { return 50; } int g() { return f(msys::satisfied_param_same_23::E{}); } } }
 void llvm::sys::satisfied_param_same_23::keep() { }
 int main() { return llvm::sys::satisfied_param_same_23::g(); }
-//== satisfied_abbrev_same_20 c++20 7 - derived_changed template <llvm::sys::satisfied_abbrev_same_20::C> int llvm::msys::satisfied_abbrev_same_20::f(type-parameter-0-0)::<operands>
-//stay llvm::sys::satisfied_abbrev_same_20::keep
-//-- fwd.h
-namespace llvm::msys { namespace satisfied_abbrev_same_20 { struct E { }; } }
-namespace llvm::sys { namespace satisfied_abbrev_same_20 {
-#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "satisfied_abbrev_same_20_fwd.h"
-namespace llvm::sys { namespace satisfied_abbrev_same_20 { int probe(const msys::satisfied_abbrev_same_20::E&); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_same_20::E{}); } } }
-void llvm::sys::satisfied_abbrev_same_20::keep() { }
-int main() { return llvm::sys::satisfied_abbrev_same_20::g(); }
 //== satisfied_abbrev_same_23 c++23 7 - derived_changed template <llvm::sys::satisfied_abbrev_same_23::C> int llvm::msys::satisfied_abbrev_same_23::f(type-parameter-0-0)::<operands>
 //stay llvm::sys::satisfied_abbrev_same_23::keep
 //-- fwd.h
@@ -554,20 +492,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_abbrev_same_23 { int probe(const msys::satisfied_abbrev_same_23::E&); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_same_23::E{}); } } }
 void llvm::sys::satisfied_abbrev_same_23::keep() { }
 int main() { return llvm::sys::satisfied_abbrev_same_23::g(); }
-//== satisfied_klass_same_20 c++20 7 -/held/- derived_changed template <llvm::sys::satisfied_klass_same_20::C> llvm::msys::satisfied_klass_same_20::S<type-parameter-0-0>::<operands> || 
-//stay llvm::sys::satisfied_klass_same_20::keep
-//-- fwd.h
-namespace llvm::msys { namespace satisfied_klass_same_20 { struct E { }; } }
-namespace llvm::sys { namespace satisfied_klass_same_20 {
-#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "satisfied_klass_same_20_fwd.h"
-namespace llvm::sys { namespace satisfied_klass_same_20 { int probe(const msys::satisfied_klass_same_20::E&); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_same_20::E>::v(); } } }
-void llvm::sys::satisfied_klass_same_20::keep() { }
-int main() { return llvm::sys::satisfied_klass_same_20::g(); }
-//== satisfied_klass_same_23 c++23 7 -/held/- derived_changed template <llvm::sys::satisfied_klass_same_23::C> llvm::msys::satisfied_klass_same_23::S<type-parameter-0-0>::<operands> || 
+//== satisfied_klass_same_23 c++23 7 held/-
 //stay llvm::sys::satisfied_klass_same_23::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_klass_same_23 { struct E { }; } }
@@ -580,19 +505,6 @@ BOTH
 namespace llvm::sys { namespace satisfied_klass_same_23 { int probe(const msys::satisfied_klass_same_23::E&); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_same_23::E>::v(); } } }
 void llvm::sys::satisfied_klass_same_23::keep() { }
 int main() { return llvm::sys::satisfied_klass_same_23::g(); }
-//== satisfied_auto_param_same_20 c++20 7 - derived_changed template <class> int llvm::msys::satisfied_auto_param_same_20::h(type-parameter-0-0)::<operands>
-//stay llvm::sys::satisfied_auto_param_same_20::keep
-//-- fwd.h
-namespace llvm::msys { namespace satisfied_auto_param_same_20 { struct E { }; } }
-namespace llvm::sys { namespace satisfied_auto_param_same_20 {
-#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
-BOTH
-} }
-//-- m.cpp
-#include "satisfied_auto_param_same_20_fwd.h"
-namespace llvm::sys { namespace satisfied_auto_param_same_20 { int probe(const msys::satisfied_auto_param_same_20::E&); int h(auto x) { return requires { { x } -> C; } ? 50 : 7; } int g() { return h(msys::satisfied_auto_param_same_20::E{}); } } }
-void llvm::sys::satisfied_auto_param_same_20::keep() { }
-int main() { return llvm::sys::satisfied_auto_param_same_20::g(); }
 //== satisfied_auto_param_same_23 c++23 7 - derived_changed template <class> int llvm::msys::satisfied_auto_param_same_23::h(type-parameter-0-0)::<operands>
 //stay llvm::sys::satisfied_auto_param_same_23::keep
 //-- fwd.h

@@ -2,10 +2,9 @@
 //!
 //! `T` moves, and the name in the `^^` with it; `T` stays, and the name goes
 //! on naming it. A name that would name another entity after the move is
-//! refused. The site ladders and the ordinary mode find a right image for more
-//! programs than the engine. No mode publishes a wrong one, except for functions
-//! and variables with C language linkage (`known_limit_g_plus_plus_…` and the
-//! ordinary mode in `a_reflection_of_an_entity_with_c_linkage_is_undecided`).
+//! refused. The site ladders find a right image for more programs than the engine.
+//! Neither publishes a wrong one, except for functions and variables with C language
+//! linkage (`known_limit_g_plus_plus_…`).
 //!
 //! Everything is C++26. The values are g++ 16.1's, with `-std=c++26
 //! -freflection`: 7 before the move, and 7 after it for each published image.
@@ -21,9 +20,8 @@ const ENGINE: (&str, &[&str]) =
     ("engine", &["--closed-world", "--judged-control", "--judge-rounds", "40"]);
 const LADDERS: (&str, &[&str]) =
     ("ladders", &["--closed-world", "--site-ladders", "--judge-rounds", "20"]);
-const ORDINARY: (&str, &[&str]) = ("ordinary", &["--closed-world"]);
 /// The engine first: it is the mode a migration runs in.
-const EVERY_MODE: [(&str, &[&str]); 3] = [ENGINE, LADDERS, ORDINARY];
+const BOTH_MODES: [(&str, &[&str]); 2] = [ENGINE, LADDERS];
 
 struct Ran {
     stop: String,
@@ -33,8 +31,6 @@ struct Ran {
     changed: bool,
     /// The causes of the rejected readers' undecided rows.
     causes: Counts,
-    /// The causes of the readers whose image is published and not verified.
-    not_verified: Counts,
     /// What the engine left in `legacy`, and why.
     stays: Stays,
     err: String,
@@ -104,17 +100,12 @@ fn migrated_at(
     let rejected: Vec<_> = (rounds.iter().filter_map(|round| round.get("publication")))
         .flat_map(|gate| gate.get("rejected").unwrap().as_array().unwrap())
         .collect();
-    let not_verified = (rounds.iter().filter_map(|round| round.get("publication")))
-        .flat_map(|gate| gate.get("published_not_verified").unwrap().as_array().unwrap())
-        .flat_map(|row| members(row, "causes"))
-        .collect();
     let has_changed = |row| members(row, "findings").iter().any(|(kind, _)| kind == "changed");
     Ran {
         stop: get_str(&summary, "stop_reason").unwrap().to_owned(),
         image,
         changed: rejected.iter().any(|row| has_changed(row)),
         causes: rejected.iter().flat_map(|row| members(row, "causes")).collect(),
-        not_verified,
         stays: stays(rounds),
         err,
         at,
@@ -134,16 +125,6 @@ impl Ran {
     fn counts(&self, moved: usize, stay: usize) {
         let counts = format!(", {moved} movers, {stay} stayers,");
         assert!(self.at.contains(&counts), "{counts} {}", self.at);
-    }
-
-    /// Nothing is published, and a row says what changed. `cause` is that of the
-    /// undecided rows beside it, if there are any.
-    fn refuses(&self, cause: Option<&str>) {
-        let ended = ["rejected", "base_verified", "verify_rejected"].contains(&&self.stop[..]);
-        assert!(ended && self.image.is_none() && self.changed, "{}", self.at);
-        let mut causes: Vec<_> = self.causes.iter().map(|(name, _)| &name[..]).collect();
-        causes.dedup();
-        assert_eq!(causes, cause.as_slice(), "{}", self.at);
     }
 
     /// The engine writes the path of each `^^`, and nothing stays (WP-896). The value
@@ -208,7 +189,7 @@ fn a_type_reflected_for_a_constraint_or_a_partial_specialisation_moves() {
          namespace legacy {{ inline int h() {{ return (g<^^T>() + Y<^^T, int>::v) / 2; }} }}\n\
          int main() {{ return legacy::h(); }}\n"
     );
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         migrated("matched", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
     refused.runs(2);
@@ -225,7 +206,7 @@ fn a_reflected_type_moves_with_its_declaration() {
              int main() {{ return (a + S::b + c() + d) / 4; }}\n",
             USES.replace('@', operand)
         );
-        for mode in EVERY_MODE {
+        for mode in BOTH_MODES {
             migrated(name, mode, "", &main).publishes(&main.replace("legacy", "acme"));
         }
     }
@@ -242,7 +223,7 @@ fn a_reflected_type_named_inside_the_moved_namespace_moves() {
          int main() {{ return (legacy::a + legacy::S::b + legacy::c() + legacy::d) / 4; }}\n",
         USES.replace('@', "T")
     );
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         migrated("inside", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
     refused.runs(2);
@@ -262,7 +243,7 @@ fn a_reflected_type_of_a_dependency_stays() {
     );
     let image =
         main.replace("legacy::T", "acme::T").replace("legacy { struct T", "acme { struct T");
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         migrated("stays", mode, dep, &main).publishes(&image);
     }
     refused.runs(2);
@@ -328,7 +309,7 @@ fn a_qualified_type_is_right_in_every_form() {
         ("shadowed-inside", &shadowed[..], "dep", true, &FORMS[5..]),
     ] {
         let main = qualified(from, forms, &PLACES, inside, "^^");
-        for mode in EVERY_MODE {
+        for mode in BOTH_MODES {
             migrated(name, mode, dep, &main).publishes(&main.replace("legacy", "acme"));
         }
     }
@@ -362,24 +343,14 @@ fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_names_it_from_
     refused.runs(10);
 }
 
-/// The site ladders and the ordinary mode publish a right image of the ten.
-/// The ladders do so in one program too. The ordinary mode publishes nothing
-/// for a program that has the type in a parameter and in a variable, with a
-/// reflection or without.
+/// The site ladders publish a right image of the ten in one program.
 #[test]
-fn a_type_whose_qualifier_is_taken_is_right_in_the_other_modes() {
+fn a_type_whose_qualifier_is_taken_is_right_with_the_ladders() {
     let refused = refused_for(NO_REFLECTION);
     let dep = qualifier_taken();
-    let moves = |tag: &str, mode, forms: &[&str], places: &[&str]| {
-        let ran = migrated(tag, mode, &dep, &qualified("dep", forms, places, true, "^^"));
-        assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
-    };
-    moves("taken-all", LADDERS, &FORMS[..5], &PLACES);
-    for place in PLACES {
-        for (n, form) in FORMS[..5].iter().enumerate() {
-            moves(&format!("taken-{place}-{n}"), ORDINARY, &[form], &[place]);
-        }
-    }
+    let main = qualified("dep", &FORMS[..5], &PLACES, true, "^^");
+    let ran = migrated("taken-all", LADDERS, &dep, &main);
+    assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
     refused.runs(1);
 }
 
@@ -436,7 +407,7 @@ const TAKEN: [(&str, &str, &str, [&str; 2]); 6] = [
 /// The engine finds the change, and writes the path that the planner offers (WP-896,
 /// WP-964). A name in the argument of a macro has no such offer: the engine leaves the
 /// four users in `legacy` and publishes the rest. The site ladders publish such an
-/// image too, by their own plan. The ordinary mode refuses all.
+/// image too, by their own plan.
 #[test]
 fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
     let _back_out = back_out::back_out();
@@ -457,9 +428,6 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
             migrated(&format!("{tag}-macro"), ENGINE, &format!("{NAME}{dep}"), &in_macro)
                 .leaves(&["legacy::S", "legacy::a", "legacy::c()", "legacy::d"], 2);
         }
-        // `AX<^^@>`: a substitution by a reflection has no account.
-        let undecided = Some("unaccounted substitution/unaccounted");
-        migrated(&tag, ORDINARY, dep, &main).refuses(undecided);
         let ran = migrated(&tag, LADDERS, dep, &main);
         let image = ran.image.as_deref().expect(&ran.at);
         assert!(image.contains("acme { struct M {}; }"), "{}", ran.at);
@@ -487,7 +455,6 @@ fn a_dependent_reflection_of_a_type_that_another_one_replaces_keeps_its_user() {
     ran.counts(3, 0);
     let (dep_macro, main_macro) = (format!("{NAME}{dep}"), main.replace("W<Dep>", "W<NAME(Dep)>"));
     migrated("dependent-macro", ENGINE, &dep_macro, &main_macro).leaves(&["legacy::a"], 2);
-    migrated("dependent", ORDINARY, dep, main).refuses(None);
     let ran = migrated("dependent", LADDERS, dep, main);
     let image = ran.image.as_deref().expect(&ran.at);
     assert!(image.contains("namespace legacy { constexpr int a = W<Dep>::v; }"), "{}", ran.at);
@@ -533,7 +500,7 @@ fn reflects(declared: &str, operands: &[&str]) -> String {
 fn a_reflected_declaration_moves_with_the_namespace() {
     let refused = refused_for(NO_REFLECTION);
     let main = reflects(MOVED, &DECLARATIONS);
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         migrated("declarations", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
     refused.runs(2);
@@ -553,7 +520,7 @@ fn a_namespace_that_a_read_only_header_reflects_holds_nothing_back() {
         );
         let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\nlegacy::M m;\n\
             int main() { return d(); }\n";
-        for mode in EVERY_MODE {
+        for mode in BOTH_MODES {
             let ran = migrated(&format!("namespace-of-a-header-{name}"), mode, &dep, main);
             ran.publishes(&main.replace("legacy", "acme"));
         }
@@ -572,7 +539,7 @@ fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
          namespace legacy {{ inline int h() {{ return (Q<^^dep> + Q<^^dep::n>) / 2; }} }}\n\
          int main() {{ return legacy::h(); }}\n"
     );
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         migrated("namespace-beside", mode, dep, &main).publishes(&main.replace("legacy", "acme"));
     }
     refused.runs(2);
@@ -590,7 +557,6 @@ fn known_loss_a_reflection_of_the_global_namespace_holds_the_file() {
         let ran = migrated("global-namespace", mode, dep, main);
         assert_eq!((&ran.stop[..], ran.image.as_deref()), (stop, None), "{}", ran.at);
     }
-    migrated("global-namespace", ORDINARY, dep, main).publishes(&main.replace("legacy", "acme"));
 }
 
 /// `^^legacy::n`, by what `n` is.
@@ -612,7 +578,7 @@ fn a_qualified_name_of_a_function_or_an_alias_moves() {
         [("function", "void n();"), ("alias", "namespace k {} namespace n = k;")]
     {
         let main = reflects_qualified(declared);
-        for mode in EVERY_MODE {
+        for mode in BOTH_MODES {
             let ran = migrated(&format!("qualified-{name}"), mode, "", &main);
             ran.publishes(&main.replace("legacy", "acme"));
         }
@@ -626,7 +592,7 @@ fn a_qualified_name_of_a_function_or_an_alias_moves() {
 fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
     let _back_out = back_out::back_out();
     let main = reflects_qualified("namespace n {}");
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         let ran = migrated("qualified-namespace", mode, "", &main);
         assert_eq!((&ran.stop[..], ran.image.as_deref()), ("base_verified", None), "{}", ran.at);
     }
@@ -634,8 +600,8 @@ fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
 
 /// A name in a `^^` that is another function, another namespace, or another
 /// specialisation of a variable template, after the move: 7 before, and the image by
-/// hand is 50 with g++ 16.1. The engine and the ladders leave its user in `legacy`, and
-/// the ordinary mode refuses. For the function and the variable the planner offers the
+/// hand is 50 with g++ 16.1. The engine and the ladders leave its user in `legacy`.
+/// For the function and the variable the planner offers the
 /// name from the root, and the engine writes it (WP-896, WP-964); in the argument of a
 /// macro it has no such offer.
 #[test]
@@ -685,7 +651,6 @@ fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
         } else {
             ran.leaves(&["legacy::a"], 2);
         }
-        migrated(&tag, ORDINARY, dep, &main).refuses(None);
         let ran = migrated(&tag, LADDERS, dep, &main);
         let kept = format!("namespace legacy {{ constexpr int a = Q<^^{operand}>; }}");
         assert!(ran.image.as_deref().is_some_and(|image| image.contains(&kept)), "{}", ran.at);
@@ -711,7 +676,7 @@ fn known_loss_a_reflection_of_the_moved_namespace_is_refused() {
     for (name, dep, main) in
         [("alone", "", &own), ("beside", "namespace acme { struct Z; }\n", &both)]
     {
-        for mode in EVERY_MODE {
+        for mode in BOTH_MODES {
             let ran = migrated(&format!("itself-{name}"), mode, dep, main);
             assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
             assert!(!ran.changed && ran.causes.is_empty(), "{}", ran.at);
@@ -755,14 +720,12 @@ fn a_reflected_specialisation_of_a_variable_template_moves_with_its_users() {
     refused.runs(1);
 }
 
-/// The other modes publish the same. Until Kiln WP-5560 they published nothing.
+/// The ladders publish the same. Until Kiln WP-5560 they published nothing.
 #[test]
-fn a_reflected_specialisation_of_a_variable_template_moves_in_the_other_modes() {
+fn a_reflected_specialisation_of_a_variable_template_moves_with_the_ladders() {
     let refused = refused_for(NO_REFLECTION);
-    for mode in [LADDERS, ORDINARY] {
-        let main = reflected_variable_specialisation();
-        names_the_template_that_stays(&migrated("variable-specialisation", mode, "", &main));
-    }
+    let main = reflected_variable_specialisation();
+    names_the_template_that_stays(&migrated("variable-specialisation", LADDERS, "", &main));
     refused.runs(1);
 }
 
@@ -782,7 +745,7 @@ fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
     let root = test_root("reflected-variable-beside-by-hand");
     let exit = gnu_exit("g++-16", &root, &["-std=c++26", "-freflection"], dep, &wrong);
     assert!([None, Some(50)].contains(&exit), "{exit:?}: {wrong}");
-    for mode in EVERY_MODE {
+    for mode in BOTH_MODES {
         names_the_template_that_stays(&migrated("variable-beside", mode, dep, &main));
     }
     refused.runs(2);
@@ -837,8 +800,7 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
 /// after the move or only the program before it. In the others one namespace
 /// declares the entity, and an image would be right. The last two have the
 /// reflection in the name of a declaration of the moved namespace, whose key is
-/// undecided too, and no mode has an image. The ordinary mode ends as written
-/// there: a specialisation stays, and a function ends the run.
+/// undecided too: a function ends the run.
 const C_LINKAGE: [(&str, &str, &str, Result<i32, &str>); 11] = [
     (
         "function",
@@ -913,10 +875,8 @@ const UNRELATED: &str =
 
 /// The front end has one reflection for all declarations of the entity, so none
 /// is decided, with one namespace or with two. The engine and the ladders
-/// publish nothing. The ordinary mode publishes the image, if it has one, and
-/// names the file as not verified, as for every reader that is only undecided.
-/// A function with such a reflection in its parameters has no key, and the run
-/// ends in every mode, for `b.cpp` too.
+/// publish nothing. A function with such a reflection in its parameters has no key,
+/// and the run ends in both, for `b.cpp` too.
 #[test]
 fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
     for (name, dep, program, after) in C_LINKAGE {
@@ -930,16 +890,6 @@ fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
             assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
             assert_eq!(ran.err.contains("ownership_unkeyed"), ends, "{}", ran.at);
         }
-        let ran = run(ORDINARY);
-        assert_eq!(ran.stop, after.err().unwrap_or("refusal_free"), "{}", ran.at);
-        assert_eq!(ran.image.is_some(), after.is_ok(), "{}", ran.at);
-        assert_eq!(ran.err.contains("ownership_unkeyed"), ends, "{}", ran.at);
-        if after.is_err() {
-            assert!(ran.at.contains("moved 0/"), "{}", ran.at);
-            continue;
-        }
-        let [(cause, _)] = &ran.not_verified[..] else { panic!("{}", ran.at) };
-        assert_eq!(cause, "unsupported kiln/reflected-c-linkage", "{}", ran.at);
     }
 }
 
@@ -996,7 +946,7 @@ const ONE_ENTITY: [(&str, &str, &[&str]); 4] = [
 /// language linkage in two namespaces declare one function ([dcl.link]). Clang
 /// has one entity, and so has the front end: the array bound is 7, the type, its
 /// member and the specialisation are the same before the move and after it, and
-/// every mode publishes the image. g++ 16.1 tells `::cv` and `acme::cv` apart,
+/// both modes publish the image. g++ 16.1 tells `::cv` and `acme::cv` apart,
 /// and the image returns 50 for 7 with it. The programs that reflect a type with
 /// the address or a member of one are published since the digest says what they
 /// are (WP-772): before that the engine and the ladders refused them. The other
@@ -1014,7 +964,7 @@ fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
         let image = main.replace("legacy", "acme");
         for standard in standards {
-            for mode in EVERY_MODE {
+            for mode in BOTH_MODES {
                 let tag = format!("one-entity-{name}-{standard}");
                 migrated_at(standard, &tag, mode, dep, (&main, None), 50).publishes(&image);
             }
@@ -1041,10 +991,10 @@ fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
 }
 
 /// Block-scope declarations of such an entity and using-declarations of it: the
-/// read-only file, the program without its `main`, and how the engine, the
-/// ladders and the ordinary mode end. The program returns 7 with g++ 16.1, and
+/// read-only file, the program without its `main`, and how the engine and
+/// the ladders end. The program returns 7 with g++ 16.1, and
 /// so does every published image.
-const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
+const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 2]); 15] = [
     // A block-scope declaration in an owned file that introduces the entity to
     // the moved namespace is refused by itself, with a reflection or without.
     (
@@ -1053,55 +1003,55 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
         "template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::cv> = 7;\n\
          namespace legacy { struct M {}; extern \"C\" { int h() {\n\
          void cv(); return Q<^^cv> == 7 ? 50 : 7; } } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
     (
         "block-of-the-new-namespace",
         "namespace acme { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" { int h() {\n\
          void cv(); constexpr bool one = ^^cv == ::acme::ref; return one ? 50 : 7; } } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
     (
         "block-function",
         "namespace legacy { extern \"C\" void cv(); constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" { int h() {\n\
          void cv(); constexpr bool one = ^^cv == ref; return one ? 7 : 50; } } }\n",
-        ["base_verified", "reader_not_accepted", "refusal_free"],
+        ["base_verified", "reader_not_accepted"],
     ),
     (
         "block-variable",
         "namespace legacy { extern \"C\" int cv; constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" { int h() {\n\
          extern int cv; constexpr bool one = ^^cv == ref; return one ? 7 : 50; } } }\n",
-        ["base_verified", "reader_not_accepted", "refusal_free"],
+        ["base_verified", "reader_not_accepted"],
     ),
     (
         "block-in-the-dependency",
         "namespace acme { extern \"C\" { inline int g() { void cv(); return 0; } } }\n\
          extern \"C\" void cv();\n",
         SELECTS,
-        ["base_verified", "reader_not_accepted", "refusal_free"],
+        ["base_verified", "reader_not_accepted"],
     ),
     (
         "using-in-the-new-namespace",
         "extern \"C\" void cv();\nnamespace acme { using ::cv; }\n",
         SELECTS,
-        ["base_verified", "base_verified", "verify_rejected"],
+        ["base_verified", "base_verified"],
     ),
     (
         "using-of-a-second-declaration",
         "extern \"C\" void cv();\nnamespace acme { namespace deep { extern \"C\" void cv(); }\n\
          using deep::cv; }\n",
         SELECTS,
-        ["base_verified", "base_verified", "verify_rejected"],
+        ["base_verified", "base_verified"],
     ),
     (
         "using-of-a-second-declaration-inline",
         "extern \"C\" int cv();\n\
          namespace acme { inline namespace v1 { extern \"C\" int cv(); } using v1::cv; }\n",
         SELECTS,
-        ["base_verified", "base_verified", "verify_rejected"],
+        ["base_verified", "base_verified"],
     ),
     // `^^` may name what a using-declarator introduces only if that is
     // reflection-transparent ([expr.reflect]/5.1): its namespace has to contain
@@ -1112,7 +1062,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
         "",
         "namespace legacy { namespace { extern \"C\" int cv(); constexpr auto ref = ^^cv; }\n\
          using legacy::cv; int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["base_verified", "reader_not_accepted", "refusal_free"],
+        ["base_verified", "reader_not_accepted"],
     ),
     (
         "using-unnamed-in-the-dependency",
@@ -1120,7 +1070,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
          using legacy::cv; }\n",
         "namespace legacy { struct M {};\n\
          int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["base_verified", "reader_not_accepted", "refusal_free"],
+        ["base_verified", "reader_not_accepted"],
     ),
     // A loss: an inline one is as good, and the front end rejects it, with C
     // language linkage or without. The run ends.
@@ -1129,14 +1079,14 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
         "",
         "namespace legacy { inline namespace v1 { extern \"C\" int cv(); constexpr auto ref = ^^cv; }\n\
          using v1::cv; int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
     (
         "using-reflected-inline-without-linkage",
         "",
         "namespace legacy { inline namespace v1 { void cv(); constexpr auto ref = ^^cv; }\n\
          using v1::cv; int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
     // The rest is ill-formed by the same rule: `legacy` does not contain the
     // namespace of the declaration. The front end rejects it. g++ 16.1 does not.
@@ -1145,14 +1095,14 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
         "extern \"C\" void cv();\n",
         "template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::cv> = 7;\n\
          namespace legacy { struct M {}; using ::cv; int h() { return Q<^^cv>; } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
     (
         "using-reflected-beside-the-new-namespace",
         "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n",
         "template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::cv> = 7;\n\
          namespace legacy { struct M {}; using ::cv; int h() { return Q<^^cv>; } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
     (
         "using-reflected-in-the-dependency",
@@ -1160,7 +1110,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
          namespace legacy { using ::acme::cv; constexpr auto ref = ^^cv; }\n",
         "namespace legacy { struct M {}; extern \"C\" void cv();\n\
          int h() { constexpr bool one = ^^cv == ref; return one ? 7 : 50; } }\n",
-        ["fold_error"; 3],
+        ["fold_error"; 2],
     ),
 ];
 
@@ -1169,7 +1119,7 @@ fn no_wrong_image_with_another_declaration_of_an_entity_with_c_linkage() {
     let _back_out = back_out::back_out();
     for (name, dep, program, ends) in OTHER_DECLARATIONS {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
-        for (mode, end) in EVERY_MODE.into_iter().zip(ends) {
+        for (mode, end) in BOTH_MODES.into_iter().zip(ends) {
             let ran = migrated(&format!("c-linkage-{name}"), mode, dep, &main);
             assert_eq!(ran.stop, end, "{}", ran.at);
             assert_eq!(ran.image.is_some(), end == "refusal_free", "{}", ran.at);
@@ -1244,7 +1194,7 @@ fn mixed_exit(src: &Path) -> Option<i32> {
 #[test]
 fn a_reflected_type_moves_in_a_program_of_two_standards() {
     let refused = refused_for(NO_REFLECTION);
-    for (mode, options) in EVERY_MODE {
+    for (mode, options) in BOTH_MODES {
         let root = test_root(&format!("reflected-mixed-{mode}"));
         let src = root.join("src");
         fs::create_dir_all(&src).unwrap();
