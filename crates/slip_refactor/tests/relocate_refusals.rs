@@ -6952,8 +6952,7 @@ fn k3_q1_v9_only_the_path_differs_refuses() {
 // WP-243's `round_refuses` does not see it and Pass 5b reads that round's sides,
 // although the round is never applied and its pins join the stay set next round
 // (`09` §11.3). `spec/migrate.md` kind 3 records the limit; the full fix is for whoever
-// applies an accepted round to raise the error from the fold's collision data
-// (`FoldOutput::provisional_collisions` is a step toward it).
+// applies an accepted round to raise the error from the fold's collision data.
 
 const WP243_ACME_DEP: &str = "#pragma once\ninline namespace acme {\nint x;\n}\n";
 

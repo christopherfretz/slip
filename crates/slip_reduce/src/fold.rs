@@ -491,8 +491,7 @@ pub enum FoldError {
     /// kept root can change a using-directive's side through the stay fixed point, where
     /// no record lists the directive's users, so the fold settles no collision. Names a
     /// staying and a moving copy by `(file, offset)`. Raised only in a round with no block
-    /// refusal (WP-243); a refused round records its collisions in
-    /// `FoldOutput::provisional_collisions` instead.
+    /// refusal (WP-243).
     ContentKeySplit { id: Digest, staying: (Vec<u8>, u64), moving: (Vec<u8>, u64) },
 }
 
@@ -805,14 +804,6 @@ pub struct FoldOutput {
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
-    /// Review 243 SF-2: in a round with a block refusal, the content-key collisions Pass 5b
-    /// reads there (by the logic that fails a round with no block refusal), in id order.
-    /// They are provisional: such a round applies nothing, and its sides may change once
-    /// its pins are added. Empty in a round with no block refusal, where a collision fails
-    /// the fold (`FoldError::ContentKeySplit`). `slip migrate survey` reports them
-    /// (`spec/migrate.md` §10); whoever applies an accepted round can raise the error from
-    /// them (SF-1).
-    pub provisional_collisions: Vec<ContentKeyCollision>,
     /// WP-254 (OWN-G2): canonical paths of files covered by none of `--owned`,
     /// `--readonly` or `--rebuilt` that declared an entity under `--from`,
     /// sorted ascending (non-empty only when `FoldOptions::unlisted_readonly` is
@@ -907,32 +898,14 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
                 .any(|other| other.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi)))
 }
 
-/// A content-key collision Pass 5b reads (design 232r §5.5): two copies of unit `id`, one
-/// staying and one moving, named by `(file, offset)` as `FoldError::ContentKeySplit`
-/// names them (the first staying and the first moving copy of `id`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ContentKeyCollision {
-    pub id: Digest,
-    pub staying: (Vec<u8>, u64),
-    pub moving: (Vec<u8>, u64),
-}
-
-impl ContentKeyCollision {
-    /// The fold's error for this collision.
-    fn into_error(self) -> FoldError {
-        FoldError::ContentKeySplit { id: self.id, staying: self.staying, moving: self.moving }
-    }
-}
-
 /// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
 /// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
 /// shown to leave every using-directive on its side (a pin spreads through the stay
 /// fixed point into other roots, re-check c WA 1), so in a round with no refusal the
 /// first collision (the smallest colliding id) fails the fold with
 /// `FoldError::ContentKeySplit`. Refusing the minimum is design work (232r CS-1).
-/// Returns every colliding id in id order, each with its first staying and first moving
-/// copy.
-fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
+/// The error names the first staying and the first moving copy of that id.
+fn unnamed_collision(files: &[PendingFile<'_>]) -> Option<FoldError> {
     let mut staying: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     for (fi, pf) in files.iter().enumerate() {
@@ -944,17 +917,14 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
             }
         }
     }
-    moving
-        .iter()
-        .filter_map(|(id, &(mf, mlo))| {
-            let &(sf, slo) = staying.get(id)?;
-            Some(ContentKeyCollision {
-                id: *id,
-                staying: (files[sf].file.clone(), slo),
-                moving: (files[mf].file.clone(), mlo),
-            })
+    moving.iter().find_map(|(id, &(mf, mlo))| {
+        let &(sf, slo) = staying.get(id)?;
+        Some(FoldError::ContentKeySplit {
+            id: *id,
+            staying: (files[sf].file.clone(), slo),
+            moving: (files[mf].file.clone(), mlo),
         })
-        .collect()
+    })
 }
 
 /// Whether the round refuses: some opening of some file records a block refusal (its
@@ -3569,20 +3539,15 @@ fn fold_from_summary(
     // and its sides are provisional (for example, a unit in a refused span or a
     // `block_refused` opening reads as moving, although its refusal's pins keep it in
     // place next round; and a pin reaches other blocks through the stay fixed point), so
-    // its collisions, read by the same logic, are only recorded
-    // (`FoldOutput::provisional_collisions`, which the survey reports, review 243 SF-2):
-    // the driver adds the pins and folds again, and the first round with no block refusal
-    // is checked. A refusal the map writes (`inline_mismatch`) is no
-    // block refusal, so such a round is still checked: it fails closed (review 243 SF-1).
-    let collisions = unnamed_collisions(&pending_files);
-    let provisional_collisions = if round_refuses(&pending_files) {
-        collisions
-    } else {
-        if let Some(c) = collisions.into_iter().next() {
-            return Err(c.into_error());
-        }
-        Vec::new()
-    };
+    // its collisions are not read: the driver adds the pins and folds again, and the first
+    // round with no block refusal is checked. A refusal the map writes (`inline_mismatch`)
+    // is no block refusal, so such a round is still checked: it fails closed (review 243
+    // SF-1).
+    if !round_refuses(&pending_files)
+        && let Some(e) = unnamed_collision(&pending_files)
+    {
+        return Err(e);
+    }
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, scope_file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
@@ -3799,7 +3764,6 @@ fn fold_from_summary(
         notes,
         macro_block_pins,
         unkeyed_blocks,
-        provisional_collisions,
         unlisted_root_files,
         stay_why,
         local_movers: local_entities
