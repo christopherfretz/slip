@@ -1514,7 +1514,9 @@ impl Judged<'_> {
                     && item.readers.is_subset(readers)
                     && !nominees.is_disjoint(&spaces)
             });
-            item.after = root.map(|(.., id)| id.clone());
+            if let Some((.., id)) = root {
+                item.after = Some(id.clone());
+            }
         }
         in_order(items);
     }
