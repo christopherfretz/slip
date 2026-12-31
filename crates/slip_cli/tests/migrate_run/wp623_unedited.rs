@@ -5,6 +5,7 @@
 use super::built::{gcc, with_linker};
 use super::emitted_images::{compiled_by, gccs};
 use super::equal_undecided::OTHER;
+use super::one_pass::ONE_PASS;
 use super::refused::{self, refused_for};
 use super::wp438_judge::run_fixture;
 use super::wp463_ladders::{report, rows};
@@ -37,6 +38,8 @@ struct Program<'a> {
     units: &'a [&'a str],
     /// The compiler that the database names, if it is not Clang.
     compiler: Option<&'a str>,
+    /// The steps file.
+    steps: &'a str,
 }
 
 impl Program<'_> {
@@ -60,13 +63,19 @@ pub(super) struct Judged<'a> {
     program: Program<'a>,
 }
 
-/// Runs the judged control over `files`.
-pub(super) fn judge<'a>(
+/// [`judge`] with the comparison of the compiled code as the judge.
+pub(super) fn judge_compared<'a>(
     tag: &str,
     standard: &'a str,
     files: Files<'a>,
     options: &[&str],
 ) -> Judged<'a> {
+    let _judge = one_pass::by_compiler();
+    judge(tag, standard, files, options)
+}
+
+/// Runs the one pass over `files`, and the digest judges.
+fn judge<'a>(tag: &str, standard: &'a str, files: Files<'a>, options: &[&str]) -> Judged<'a> {
     judge_program(tag, standard, Program { files, ..Program::default() }, options)
 }
 
@@ -77,7 +86,7 @@ fn judge_program<'a>(
     options: &[&str],
 ) -> Judged<'a> {
     let root = test_root(&format!("wp623-{tag}-{standard}"));
-    let options = [&["--judged-control"], options].concat();
+    let options = [ONE_PASS, options].concat();
     let summary = run_program(&root, standard, program, &options);
     Judged { root, summary, standard, program }
 }
@@ -89,7 +98,7 @@ fn run_program(root: &Path, standard: &str, program: Program<'_>, options: &[&st
         std::os::unix::fs::symlink(to, src.join(name)).unwrap();
     }
     let (main, extra) = program.files.split_first().unwrap();
-    run_fixture(root, "40", main.1, "", extra, (options, standard), |cdb| {
+    run_fixture(root, "40", main.1, program.steps, extra, (options, standard), |cdb| {
         let mut text = fs::read_to_string(cdb).unwrap();
         for unit in program.units() {
             let own = format!("\"-c\", \"{}\"", src.join(unit).display());
@@ -378,7 +387,7 @@ fn wp623_each_undecided_part_of_an_unedited_reader() {
 /// GCC refuses it too.
 #[test]
 fn wp623_a_reader_of_an_edited_header_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let order = format!(
         "{GONE}inline int n = 7;
 template <class T> struct St {{ static int v; }};
@@ -494,7 +503,7 @@ fn wp623_a_reader_that_embeds_an_unedited_file_is_unchanged() {
 /// each reader changes with it.
 #[test]
 fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let [named, linked, searched] = [
         ("named", "#embed \"m.cpp\""),
         ("linked", "#embed \"link.h\""),
@@ -536,7 +545,7 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
 /// wrong twin is `wp623_a_reader_of_an_edited_header_is_judged`.
 #[test]
 fn wp623_the_same_header_in_an_edited_reader_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let uses = |name: &str| {
         format!("#include \"dep/dep.h\"\nint {name}() {{ Q q; return gone(&q) - 7; }}\n")
     };
@@ -616,7 +625,7 @@ fn wp623_what_an_unedited_reader_calls_stays() {
 /// the values are Clang's.
 #[test]
 fn wp623_a_reader_that_names_the_destination_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let body = "__attribute__((weak)) extern int moved(); return moved ? 1 : 0;";
     let programs = [
         (
@@ -660,7 +669,7 @@ fn wp623_the_rule_holds_with_passes() {
 /// the first. `c.cpp` includes `fun.h`, which only the second pass of a
 /// ladder run edits: its first image does not have the file, and in its
 /// last its base is the source. The judged control edits it in one pass and
-/// judges `c.cpp`, whose code is equal and holds no moved name (WP-907). No
+/// judges `c.cpp`: verify leaves a row of it undecided, and its digest is equal. No
 /// program is known whose second pass gains there.
 #[test]
 fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
@@ -709,9 +718,11 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
         run.published();
         assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
         let counts = get_field(&run.summary, "emitted_readers").unwrap();
-        let judged = rows(counts, "no_moved_name_readers");
-        let c = run.root.join("src/c.cpp").display().to_string();
-        assert_eq!(judged, [Value::Str(c)], "{standard}");
+        let counts = ["readers", "settled_by_digest", "accepted_undecided"]
+            .map(|what| get_u64(counts, what).unwrap());
+        assert_eq!(counts, [3, 3, 1], "{standard}");
+        let undecided = rows(run.control(), "unverified").iter().map(main_name);
+        assert_eq!(undecided.collect::<Vec<_>>(), ["c.cpp"], "{standard}");
         run.values((57, 57), true);
     }
 }
@@ -815,7 +826,7 @@ const TEXTS: [(&str, &str); 8] = [
 /// what moves leaves its reader `unchanged` (WP-921).
 #[test]
 fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let (main, units) = readers(UNDECIDED, &TEXTS);
     let mut files = vec![("m.cpp", &main[..]), ("h.h", MOVED_H)];
     files.extend(units.iter().map(|(n, text)| (&n[..], &text[..])));
@@ -843,7 +854,7 @@ fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
 /// mangled one is enough.
 #[test]
 fn wp623_a_reader_with_a_weak_alias_pragma_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for (target, judged) in [("_Ztarget", true), ("target", false)] {
         let b = format!(
             "{UNDECIDED}extern \"C\" int {target}() {{ return 0; }}\n\
@@ -956,9 +967,11 @@ fn known_wrong_wp623_an_old_linkage_name_that_no_record_has_is_not_seen() {
 /// Without the undecided line both modes publish that image, and so does a
 /// main without the rule. With it, the ladder loop publishes nothing, and the
 /// judged control publishes, which it does not on a main without the rule. The
-/// ladder loop runs at `standards`.
+/// ladder loop runs at `standards`. `text` is the entity whose text changes, if a line of
+/// the steps file has to accept that, and the end of its reader.
 fn effect_between_units(
     tag: &str,
+    text: Option<(&str, &str)>,
     standards: &[&str],
     (main, reader): (&str, &str),
     dep: Files<'_>,
@@ -970,8 +983,13 @@ fn effect_between_units(
         let files = [&[("m.cpp", main), ("h.h", MOVED_H)], dep, &[("b.cpp", &b[..])]].concat();
         for standard in ALL {
             let tag = format!("{tag}-{undecided}");
-            let run = judge(&tag, standard, &files, &[]);
+            let steps = if text.is_some() { NAME_TEXT } else { "" };
+            let program = Program { files: &files, steps, ..Program::default() };
+            let run = judge_program(&tag, standard, program, &[]);
             run.published();
+            if let Some((name, reader)) = text {
+                accepts_the_text_of(&run.summary, name, reader);
+            }
             let listed = if undecided { vec!["b.cpp"] } else { vec![] };
             assert_eq!(run.unchanged(), (1, listed), "{tag} {standard}");
             run.post();
@@ -1005,6 +1023,21 @@ fn effect_between_units(
     }
 }
 
+/// The line of the steps file that accepts a text made from a name.
+pub(super) const NAME_TEXT: &str = "waive-class name-text \"the text of a moved name\"\n";
+
+/// The run accepted a row of text by [`NAME_TEXT`], the one of `name` in the reader that ends
+/// with `reader`, and no other.
+#[track_caller]
+pub(super) fn accepts_the_text_of(summary: &Value, name: &str, reader: &str) {
+    let waived = get_field(summary, "waived_name_text").unwrap();
+    let counts = ["readers", "rows"].map(|what| get_u64(waived, what));
+    assert_eq!(counts, [Some(1); 2], "{waived:?}");
+    let [item] = rows(waived, "items") else { panic!("{waived:?}") };
+    assert_eq!(get_str(item, "name"), Some(name), "{waived:?}");
+    assert!(get_str(item, "reader").unwrap().ends_with(reader), "{waived:?}");
+}
+
 /// STATED LIMIT of the class above, known wrong, not wanted behaviour. An
 /// identifier with C linkage is its own linkage name, and the front end does
 /// not say that it is also that of `legacy::moved` before the move, or of
@@ -1019,7 +1052,7 @@ fn known_wrong_wp623_a_linkage_name_that_is_an_identifier_is_not_seen() {
             "extern \"C\" __attribute__((weak)) int {name}();\n\
              int other() {{ return {name} ? 1 : 0; }}\n"
         );
-        effect_between_units(&format!("identifier-{way}"), ALL, (&main, &b), &[], values);
+        effect_between_units(&format!("identifier-{way}"), None, ALL, (&main, &b), &[], values);
     }
 }
 
@@ -1038,7 +1071,14 @@ fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
     let base = "#pragma once\nstruct Base { virtual ~Base() {} };\n";
     let b = "#include <cstring>\n#include <typeinfo>\n#include \"dep/base.h\"\n\
              int other(const Base &b) { return int(std::strlen(typeid(b).name())); }\n";
-    effect_between_units("type-name", &["c++17"], (main, b), &[("dep/base.h", base)], (11, 9));
+    effect_between_units(
+        "type-name",
+        None,
+        &["c++17"],
+        (main, b),
+        &[("dep/base.h", base)],
+        (11, 9),
+    );
     let main = "#include \"h.h\"\n#include \"dep/named.h\"\n\
                 namespace legacy { struct D {}; }\nint other(const Base &);\n\
                 int main() { return legacy::zero() + other(Named<legacy::D>()); }\n";
@@ -1049,8 +1089,10 @@ fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
     let b = "#include <cstring>\n#include \"dep/base.h\"\n\
              int other(const Base &b) { return std::strchr(b.name(), 'y') ? 1 : 0; }\n";
     let dep = [("dep/base.h", base), ("dep/named.h", named)];
-    effect_between_units("function-name", &["c++17"], (main, b), &dep, (1, 0));
-    refused.runs(8);
+    let text = Some(("Named<legacy::D>::name() const", "/m.cpp"));
+    effect_between_units("function-name", text, &["c++17"], (main, b), &dep, (1, 0));
+    // The ladder loop knows no such line.
+    refused.runs(2);
 }
 
 /// STATED LIMIT, known wrong, not wanted behaviour: two units end with one
@@ -1067,20 +1109,20 @@ fn known_wrong_wp623_one_linkage_name_for_two_kinds_is_not_seen() {
                 int main() { return legacy::zero() + legacy::S::one() + other(); }\n";
     let b = "namespace acme { struct S { static int one() { return 5; } }; }\n\
              int other() { return 10 * acme::S::one(); }\n";
-    effect_between_units("kinds-body", &["c++17"], (main, b), &[], (57, 77));
+    effect_between_units("kinds-body", None, &["c++17"], (main, b), &[], (57, 77));
     let main = "#include \"h.h\"\n\
                 namespace legacy { namespace S { int f() { return 0; } } }\nint other();\n\
                 int main() { return legacy::zero() + other(); }\n";
     let b = "namespace acme { struct S { __attribute__((weak)) static int f(); }; }\n\
              int other() { return &acme::S::f ? 1 : 0; }\n";
-    effect_between_units("kinds-weak", &["c++17"], (main, b), &[], (0, 1));
+    effect_between_units("kinds-weak", None, &["c++17"], (main, b), &[], (0, 1));
     let main = "#include \"h.h\"\n\
                 namespace legacy { struct E {}; void moved() { throw E{}; } }\nint other(void (*)());\n\
                 int main() { return legacy::zero() + other(legacy::moved); }\n";
     let b = "namespace acme { enum class E { a }; }\nint other(void (*call)()) {\n\
              try { call(); } catch (acme::E &) { return 1; } catch (...) { return 2; }\n\
              return 3; }\n";
-    effect_between_units("kinds-catch", &["c++17"], (main, b), &[], (2, 1));
+    effect_between_units("kinds-catch", None, &["c++17"], (main, b), &[], (2, 1));
 }
 
 /// The twin of the last test with entities of one kind. No edit reaches
@@ -1089,7 +1131,7 @@ fn known_wrong_wp623_one_linkage_name_for_two_kinds_is_not_seen() {
 /// rest is published.
 #[test]
 fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "#include \"h.h\"\nnamespace legacy { inline int one() { return 7; } }\n\
                 int other();\n\
                 int main() { return legacy::zero() + legacy::one() + other(); }\n";
@@ -1117,7 +1159,7 @@ fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
 /// wrong and refused, and what `x.rsp` is edited for stays (WP-919).
 #[test]
 fn wp623_a_reader_whose_response_file_is_edited_is_judged() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "namespace legacy { inline int f() { return 7; } }
 struct S { S &operator-(int) { return *this; } S &operator=(int) { return *this; } };
 int DLEG;
@@ -1180,7 +1222,7 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
 /// reaches the reader.
 #[test]
 fn wp623_a_reader_of_two_entries_has_the_response_files_of_both() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let main = "namespace legacy { inline int f() { return 7; } }
 struct S { S &operator-(int) { return *this; } S &operator=(int) { return *this; } };
 int DLEG;
@@ -1204,9 +1246,8 @@ return other(); }
             let root = test_root(&format!("wp623-entries-{tag}-{standard}"));
             let src = root.join("src");
             let own = format!("\"-c\", \"{}\"", src.join("b.cpp").display());
-            let options = ["--judged-control"];
             let summary =
-                run_fixture(&root, "40", main, "", &files[1..], (&options, standard), |cdb| {
+                run_fixture(&root, "40", main, "", &files[1..], (ONE_PASS, standard), |cdb| {
                     let text = fs::read_to_string(cdb).unwrap();
                     let entry = text.lines().find(|l| l.contains(&own)).unwrap();
                     let entry = entry.trim_end_matches(',');
@@ -1241,7 +1282,7 @@ return other(); }
 /// nothing is published. A module is C++20.
 #[test]
 fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let header = "#pragma once\nnamespace legacy { inline int g() { return 7; } }\n";
     let own = "export module M;\nnamespace legacy { inline int f() { return 7; } }\n\
                export inline int from() { return legacy::f(); }\n";
@@ -1266,8 +1307,7 @@ fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
             slip_kiln::tree::run_kiln(&args).expect("the module file");
             let program =
                 Program { files: &files, flags: &flags, units: &["m.cppm"], ..Program::default() };
-            let options = ["--judged-control"];
-            let summary = run_program(&root, standard, program, &options);
+            let summary = run_program(&root, standard, program, ONE_PASS);
             let run = Judged { root, summary, standard, program };
             assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");
             let said = format!("{:?}", run.control());
