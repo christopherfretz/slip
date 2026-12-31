@@ -162,9 +162,8 @@ int main() { return AS(int (*)(int))(1) + AS(int (*)(long))(1L) - 3; }\n";
 /// §1: the whole name is an argument that the macro uses twice.
 #[test]
 fn wp1055_two_overloads_of_a_name_in_an_argument_are_one_edit() {
-    let main = format!(
-        "#include \"m.h\"\n{TWO}int main() {{ return TWO(::legacy::m::pick) - 3; }}\n"
-    );
+    let main =
+        format!("#include \"m.h\"\n{TWO}int main() {{ return TWO(::legacy::m::pick) - 3; }}\n");
     let edit = "+int main() { return TWO(::acme::m::pick) - 3; }\n";
     equal("argument", &main, &[("m.h", PICK)], edit);
 }

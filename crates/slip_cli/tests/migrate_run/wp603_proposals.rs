@@ -7,7 +7,7 @@ use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
 use super::wp636_proposals::first_run;
-use super::wp636_stays::rejection;
+use super::wp636_stays::{answered, rejection, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -1965,31 +1965,6 @@ namespace llvm { namespace detail { inline int Take(int e) { return e; } } }
         end: Rejected(&["m.cpp: finding: Changed"]),
     },
     Case {
-        name: "kept-constant",
-        main: r#"#include "h.h"
-namespace llvm { int spare; }
-int f(int x){switch(x){CASE(first) return 1;} return 0;}
-int g(int);
-int main(){ return f(0)==1 && g(42)==1 ? 0 : 1; }
-"#,
-        extra: &[("dep/a.h", "namespace llvm { namespace Intrinsic { enum Keeper {keep=42}; } }
-"), ("h.h", r#"#pragma once
-#include "dep/a.h"
-namespace llvm { namespace Intrinsic {
-#if 1
-enum ID {first, second};
-#endif
-} }
-using namespace llvm;
-#define CASE(x) case Intrinsic::x:
-"#), ("k.cpp", r#"#include "h.h"
-int g(int x){switch(x){CASE(keep) return 1;} return 0;}
-"#)],
-        policy: "",
-        judged: 1,
-        end: Rejected(&["m.cpp: diagnostic: no member named 'first' in namespace 'llvm::Intrinsic'"]),
-    },
-    Case {
         name: "one-bad-unit-of-two",
         main: "namespace llvm { template <class T> int pick(T x) { return x; } }
 namespace mason { inline int pick(int) { return 55; } }
@@ -2278,6 +2253,63 @@ int main() { return call(3); }
 fn wp603_known_limits_publish_nothing() {
     let _back_out = back_out::back_out();
     check("limits", LIMITS);
+}
+
+/// Behaviour changed: this case now publishes, because two readers need different text at
+/// the qualifier in `CASE`, so it keeps the text of the source (WP-1055). The error of the
+/// first image is then at that place and names `Intrinsic::ID` alone. It was one of a macro
+/// argument, without a name, and all that its reader reads stayed.
+#[test]
+fn wp603_a_constant_that_a_kept_qualifier_finds_stays_alone() {
+    let _back_out = back_out::back_out();
+    let main = r#"#include "h.h"
+namespace llvm { int spare; }
+int f(int x){switch(x){CASE(first) return 1;} return 0;}
+int g(int);
+int main(){ return f(0)==1 && g(42)==1 ? 0 : 1; }
+"#;
+    let extra = [
+        (
+            "dep/a.h",
+            "namespace llvm { namespace Intrinsic { enum Keeper {keep=42}; } }
+",
+        ),
+        (
+            "h.h",
+            r#"#pragma once
+#include "dep/a.h"
+namespace llvm { namespace Intrinsic {
+#if 1
+enum ID {first, second};
+#endif
+} }
+using namespace llvm;
+#define CASE(x) case Intrinsic::x:
+"#,
+        ),
+        (
+            "k.cpp",
+            r#"#include "h.h"
+int g(int x){switch(x){CASE(keep) return 1;} return 0;}
+"#,
+        ),
+    ];
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp603-kept-constant-{standard}");
+        let run = migrate_at(standard, &tag, main, &extra, "", JUDGED, None);
+        let first = ["k.cpp", "m.cpp"]
+            .map(|reader| format!("{reader}: diagnostic: reference to 'Intrinsic' is ambiguous"));
+        let stays = ["refuted_name: llvm::Intrinsic::ID"];
+        answered(&run.root, &run.summary, &first.each_ref().map(|s| &**s), "refusal_free", &stays);
+        let lines = [
+            "using namespace llvm; namespace mason { } using namespace ::mason;",
+            "namespace mason { int spare; }",
+        ];
+        assert_eq!(added(&run.patch), lines, "{tag}");
+        // Every reader accepts the image, and each program returns 0.
+        verified(&run, 0);
+        same_value(standard, &run.root, &run.summary, 0);
+    }
 }
 
 /// The program of `cases` with this name.

@@ -5,9 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
-use slip_model::edits::{
-    Edits, GroupMember, InsertStance, Reason, Stance, TokenRange, split_name,
-};
+use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange, split_name};
 
 use crate::groups::Ties;
 use crate::pass1::kpieces;
