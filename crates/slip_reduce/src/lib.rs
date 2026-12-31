@@ -31,7 +31,6 @@ mod records;
 mod runs;
 mod set;
 mod subjects;
-pub mod survey;
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};

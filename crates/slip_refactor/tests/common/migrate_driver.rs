@@ -42,7 +42,8 @@ use slip_model::migrate::{
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::fold::{
-    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, Wraps, fold, verify_basis,
+    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, PolicyBinding, Wraps, fold,
+    verify_basis,
 };
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
@@ -252,7 +253,8 @@ pub struct CaseResult {
     pub expected_state: String,
     pub edit_set: Option<EditSet>,
     pub fold_error: Option<String>,
-    pub fold_notes: Vec<String>,
+    /// What each policy entry of the last round bound to.
+    pub fold_bindings: Vec<PolicyBinding>,
     /// A named input refusal at the fold, with the case root rendered relative.
     pub input_refusal: Option<String>,
     /// The final basis stay set and the source root used for its TU-local keys.
@@ -367,7 +369,7 @@ fn run_case_with(
                 expected_state: cfg.state,
                 edit_set: None,
                 fold_error: Some(e.to_string()),
-                fold_notes: Vec::new(),
+                fold_bindings: Vec::new(),
                 input_refusal: None,
                 stay_set: None,
                 actual_post: BTreeMap::new(),
@@ -774,7 +776,7 @@ fn run_pipeline_in(
                     expected_state: cfg.state.clone(),
                     edit_set: None,
                     fold_error: Some(e),
-                    fold_notes: Vec::new(),
+                    fold_bindings: Vec::new(),
                     input_refusal: None,
                     stay_set: None,
                     actual_post: pre_files.clone(),
@@ -865,7 +867,7 @@ fn run_pipeline_in(
                 expected_state: cfg.state.clone(),
                 edit_set: None,
                 fold_error: Some(e.to_string()),
-                fold_notes: Vec::new(),
+                fold_bindings: Vec::new(),
                 input_refusal: is_input.then(|| e.to_string().replace(&format!("{root_str}/"), "")),
                 stay_set: None,
                 actual_post: pre_files.clone(),
@@ -1112,7 +1114,7 @@ fn run_pipeline_in(
         expected_state: cfg.state.clone(),
         edit_set: Some(edit_set),
         fold_error: None,
-        fold_notes: fold_out.notes,
+        fold_bindings: fold_out.bindings,
         input_refusal: None,
         stay_set: Some((fold_out.stay_set, root_str)),
         actual_post,
