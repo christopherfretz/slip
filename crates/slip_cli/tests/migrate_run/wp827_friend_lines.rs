@@ -478,7 +478,7 @@ fn wp827_a_ladder_run_takes_a_class_that_only_a_friend_line_declares() {
 /// the same because nothing is held.
 #[test]
 fn wp827_a_judged_run_takes_a_class_that_only_a_friend_line_declares() {
-    let (same_store, [off, on]) = off_and_on(&ONLY_LINE, &["--judged-control"]);
+    let (same_store, [off, on]) = off_and_on(&ONLY_LINE, ONE_PASS);
     assert!(off.contains("+namespace acme { class A { friend class W;"), "{off}");
     assert_eq!(on, off);
     assert!(!same_store, "the switch did not reach the workers");
@@ -509,7 +509,7 @@ fn wp827_limit_a_friend_function_of_a_read_only_file_ends_the_run() {
     };
     for switch in [None, Some("1")] {
         let root = test_root(&format!("wp827-{}-{}", p.name, switch.unwrap_or("off")));
-        let options = (&["--judged-control"][..], "c++20");
+        let options = (ONE_PASS, "c++20");
         let (code, said, summary) =
             run_switched(&root, "40", p.main, p.policy, p.files, options, |_| {}, switch);
         assert_eq!(code, 1, "{switch:?}: {said}");

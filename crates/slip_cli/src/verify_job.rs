@@ -405,7 +405,8 @@ fn fresh_facts(
     let wrote = |path: &[u8], lo: u64, hi: u64| wrote(overlay, path, lo, hi);
     let rename = slip_kiln::fresh_name::Rename { was, now, namespace, wrote: &wrote };
     let mut facts = slip_kiln::fresh_name::facts(unit, &rename);
-    facts.keys = post.substitutions;
+    let FreshKeys { keys, beside, others, stop: _ } = post.fresh_keys.clone();
+    (facts.keys, facts.beside, facts.others) = (keys, beside, others);
     let spellings = post.spellings.as_ref().map(|(s, _)| s);
     facts.n1 = with_spelling_checks(facts.n1, spellings, now);
     facts
@@ -737,14 +738,28 @@ fn compare_live(
             pairs,
             &comparison,
         );
-        if let Some(open) = &open {
-            post.substitutions = substitutions_alone(
-                &comparison.findings,
-                open,
-                &pre_image.keys,
-                &post.outcome_keys,
-            );
-        }
+        post.fresh_keys = fresh_keys(
+            &comparison.findings,
+            open.as_ref(),
+            (&pre_image.keys, &post.outcome_keys),
+            pairs,
+            params.rename_request,
+            |others, pre_keys, post_keys| {
+                tier_of(
+                    others,
+                    &g,
+                    TierSide {
+                        digests: &pre_image.digests,
+                        keys: pre_keys,
+                        counters: &pre.shard.counters,
+                    },
+                    TierSide { digests: &post.digests, keys: post_keys, counters: &post.counters },
+                    post.relaxed.len(),
+                    &post.indeterminate_attempts,
+                    pairs,
+                )
+            },
+        );
         if let Some(outcome::Undecided { equal, differing }) = open {
             if equal > 0 && (differing.is_empty() || walk.ladders) {
                 let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
@@ -806,6 +821,7 @@ fn compare_live(
     let mut keys = locate::traced(&comparison.findings, params.limit, locate_n);
     if locate_n > 0 {
         keys.extend(locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post));
+        keys.extend(post.fresh_keys.stop.as_ref().and_then(|f| f.key));
         keys.sort_unstable();
         keys.dedup();
     }
@@ -848,6 +864,7 @@ fn compare_live(
                     differing::section(&rows, &assertion_pairs, pre_side.as_ref(), &post_side);
             }
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            post.fresh_keys.locate(pre_side.as_ref(), &post_side);
             if params.declared.site_scoped()
                 && let Some(before) = &pre_side
             {
@@ -2135,8 +2152,8 @@ struct Post {
     fresh_name: Option<FreshName>,
     /// Section 72 (WP-1005), for a batch of renames.
     fresh_names: Option<Vec<FreshName>>,
-    /// `FreshName::keys`.
-    substitutions: u64,
+    /// What the sections 71 and 72 say of the findings.
+    fresh_keys: FreshKeys,
     /// When the tier refused: what each rule did not waive (WP-279).
     not_waived: Vec<NotWaived>,
     /// The cause of each indeterminate finding's key (§4 step 5
@@ -2429,7 +2446,7 @@ impl Post {
             one_sided_derived: None,
             fresh_name: None,
             fresh_names: None,
-            substitutions: 0,
+            fresh_keys: FreshKeys::none(),
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
             blame: None,
@@ -2491,7 +2508,7 @@ impl Post {
             one_sided_derived,
             fresh_name,
             fresh_names,
-            substitutions: _,
+            fresh_keys: _,
             not_waived,
             finding_causes,
             blame,
@@ -2713,18 +2730,107 @@ fn causes_section(
     })
 }
 
-/// How many findings the observer has, when each is a key that both images
-/// leave undecided and equal for substitutions alone (WP-948); else 0.
-fn substitutions_alone(
+/// What the fresh-name rule reads of an observer's findings: `keys`, `beside`
+/// and `others` of [`FreshName`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FreshKeys {
+    keys: u64,
+    beside: u64,
+    others: FreshCondition,
+    /// The finding that `others` fails for. It has its name and its place only
+    /// after step 6 ([`FreshKeys::locate`]).
+    stop: Option<Finding>,
+}
+
+impl FreshKeys {
+    /// The rule has nothing to decide.
+    fn none() -> FreshKeys {
+        FreshKeys { keys: 0, beside: 0, others: FreshCondition::holds(), stop: None }
+    }
+
+    /// `finding`, if the reason is about one, stops the observer.
+    fn stopped(why: &str, finding: Option<&Finding>) -> FreshKeys {
+        let others = FreshCondition::bare(FreshState::Fails, why, "");
+        FreshKeys { others, stop: finding.cloned(), ..FreshKeys::none() }
+    }
+
+    /// Gives `others` the name of the finding that it fails for, and the place in
+    /// the image, as the verdict's findings have them.
+    fn locate(&mut self, pre: Option<&locate::Side>, post: &locate::Side) {
+        let Some(stop) = &mut self.stop else { return };
+        locate::fill(std::slice::from_mut(stop), 1, pre, post);
+        self.others.name.clone_from(&stop.name);
+        if let Some(at) = stop.location.as_ref().map(|w| &w.post)
+            && !at.file.is_empty()
+            && at.line > 0
+            && at.column > 0
+        {
+            self.others.file.clone_from(&at.file);
+            (self.others.line, self.others.column) = (at.line, at.column);
+        }
+    }
+}
+
+/// Splits `findings` into the keys that both images leave undecided and equal
+/// for substitutions alone (WP-948) and the others, and joins the two
+/// acceptances (`spec/landed/verify/WP-1066.md`): `tier` is asked about the
+/// others and each image's facts (`keys`, pre and post) without those of the
+/// first, so it answers as for an observer that has only them. `open` is what
+/// [`undecided`] says of all of them: no key may differ.
+///
+/// Outside a rename request (`request`) nothing is joined: one other finding
+/// leaves the observer to the tier, `tier` is not asked and no finding is named.
+fn fresh_keys(
     findings: &[Finding],
-    open: &outcome::Undecided<'_>,
-    pre: &[outcome::KeyFacts],
-    post: &[outcome::KeyFacts],
-) -> u64 {
-    let all = open.differing.is_empty()
-        && open.equal == findings.len() as u64
-        && findings.iter().all(|f| outcome::substitution_alone(f, pre, post));
-    if all { open.equal } else { 0 }
+    open: Option<&outcome::Undecided<'_>>,
+    (pre, post): (&[outcome::KeyFacts], &[outcome::KeyFacts]),
+    pairs: &[ClearedNomination],
+    request: bool,
+    tier: impl FnOnce(
+        &[Finding],
+        &[outcome::KeyFacts],
+        &[outcome::KeyFacts],
+    ) -> Option<Result<ByOutcome, outcome::Refused>>,
+) -> FreshKeys {
+    let (alone, others): (Vec<&Finding>, Vec<&Finding>) =
+        findings.iter().partition(|f| outcome::substitution_alone(f, pre, post));
+    if alone.is_empty() || (!request && !others.is_empty()) {
+        return FreshKeys::none();
+    }
+    let stopped = |why: &str, finding: Option<&Finding>| {
+        if request { FreshKeys::stopped(why, finding) } else { FreshKeys::none() }
+    };
+    if !others.is_empty() {
+        let mut decided: Vec<Digest> = alone.iter().filter_map(|f| f.key).collect();
+        decided.sort_unstable();
+        let rest = |facts: &[outcome::KeyFacts]| -> Vec<outcome::KeyFacts> {
+            let is_other = |k: &&outcome::KeyFacts| decided.binary_search(&k.key).is_err();
+            facts.iter().filter(is_other).cloned().collect()
+        };
+        let (pre, post) = (rest(pre), rest(post));
+        let others: Vec<Finding> = others.iter().copied().cloned().collect();
+        match tier(&others, &pre, &post) {
+            Some(Ok(_)) => {}
+            Some(Err(refused)) => {
+                let finding = outcome::refused_finding(&refused, &others, &pre, &post, pairs);
+                return stopped(&format!("the tier does not accept it: {refused}"), finding);
+            }
+            None => return stopped("the tier gives no answer", None),
+        }
+    }
+    let cleared: u64 = pairs.iter().map(ClearedNomination::findings).sum();
+    match open {
+        Some(open) if !open.differing.is_empty() => {
+            stopped("its key differs between the images", Some(open.differing[0]))
+        }
+        Some(open) if open.equal + cleared == findings.len() as u64 => FreshKeys {
+            keys: alone.len() as u64,
+            beside: others.len() as u64,
+            others: FreshCondition::holds(),
+            stop: None,
+        },
+        _ => stopped("the records of the reader are not whole", None),
+    }
 }
 
 /// The note of each of `keys` that `strings` has, in their order. The key says which
@@ -4421,11 +4527,22 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             assert!(cleared_nominations(&findings, &pre, &post, &both).clear.is_empty());
         }
 
+        /// [`super::super::fresh_keys`] where the tier refuses every other finding.
+        fn keys_of(
+            findings: &[Finding],
+            open: &outcome::Undecided<'_>,
+            pre: &[outcome::KeyFacts],
+            post: &[outcome::KeyFacts],
+        ) -> u64 {
+            let refuses = |_: &[Finding], _: &[_], _: &[_]| Some(Err(Refused::NoKey));
+            super::super::fresh_keys(findings, Some(open), (pre, post), &[], true, refuses).keys
+        }
+
         /// Section 71's `keys`: the findings, when each is a key that is
-        /// undecided and equal for substitutions alone, else 0.
+        /// undecided and equal for substitutions alone, or the tier accepts
+        /// the others; else 0.
         #[test]
         fn wp948_keys_count_only_a_reader_that_substitutions_alone_refuse() {
-            use super::super::substitutions_alone;
             let keys = |causes: &[Cause]| {
                 let (all, outcome_keys) = walk(3, causes);
                 key_facts_of(&all, &outcome_keys)
@@ -4433,29 +4550,102 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             let (alone, mixed) = (keys(&[UNACC, OUTCOME]), keys(&[UNACC, Cause::UndeclaredLocal]));
             let all = [finding(1), finding(2), finding(3)];
             let open = |equal| outcome::Undecided { equal, differing: vec![] };
-            assert_eq!(substitutions_alone(&all, &open(3), &alone, &alone), 3);
+            assert_eq!(keys_of(&all, &open(3), &alone, &alone), 3);
             // A finding of unequal digests beside the equal ones.
             let differs = Finding { post: Some(d(201)), ..finding(3) };
             let some = [finding(1), finding(2), differs.clone()];
             let listed = outcome::Undecided { equal: 2, differing: vec![&differs] };
-            assert_eq!(substitutions_alone(&some, &listed, &alone, &alone), 0);
+            assert_eq!(keys_of(&some, &listed, &alone, &alone), 0);
             // Each guard by itself.
-            assert_eq!(substitutions_alone(&some, &open(3), &alone, &alone), 0, "the digests");
-            assert_eq!(substitutions_alone(&all, &open(2), &alone, &alone), 0, "the count");
+            assert_eq!(keys_of(&some, &open(3), &alone, &alone), 0, "the digests");
+            assert_eq!(keys_of(&all, &open(2), &alone, &alone), 0, "the count");
             let listed = outcome::Undecided { equal: 3, differing: vec![&differs] };
-            assert_eq!(substitutions_alone(&all, &listed, &alone, &alone), 0, "the list");
+            assert_eq!(keys_of(&all, &listed, &alone, &alone), 0, "the list");
             // Another cause, in either image or in both.
             for (pre, post) in [(&mixed, &alone), (&alone, &mixed), (&mixed, &mixed)] {
-                assert_eq!(substitutions_alone(&all, &open(3), pre, post), 0, "the causes");
+                assert_eq!(keys_of(&all, &open(3), pre, post), 0, "the causes");
             }
             // A kind of finding that has no cause, a key without a record,
             // and one without a cause.
             let added = Finding { kind: FindingKind::Added, ..finding(3) };
             let some = [finding(1), finding(2), added];
-            assert_eq!(substitutions_alone(&some, &open(3), &alone, &alone), 0, "the kind");
-            assert_eq!(substitutions_alone(&all, &open(3), &alone[..2], &alone), 0);
-            assert_eq!(substitutions_alone(&all, &open(3), &alone, &alone[..2]), 0);
-            assert_eq!(substitutions_alone(&all, &open(3), &keys(&[]), &keys(&[])), 0);
+            assert_eq!(keys_of(&some, &open(3), &alone, &alone), 0, "the kind");
+            assert_eq!(keys_of(&all, &open(3), &alone[..2], &alone), 0);
+            assert_eq!(keys_of(&all, &open(3), &alone, &alone[..2]), 0);
+            assert_eq!(keys_of(&all, &open(3), &keys(&[]), &keys(&[])), 0);
+        }
+
+        /// `spec/landed/verify/WP-1066.md` §2: the join of the two
+        /// acceptances, with each part empty, both there, and a key that differs.
+        #[test]
+        fn wp1066_the_join_of_the_keys_and_of_what_the_tier_accepts() {
+            use super::super::{FreshKeys, fresh_keys};
+            use slip_model::fresh_name::{FreshCondition, FreshState};
+            use slip_model::verdict::ByOutcome;
+            let (all, outcome_keys) = walk(3, &[UNACC, OUTCOME]);
+            let mut facts = key_facts_of(&all, &outcome_keys);
+            // The third key is the tier's: a cause of another class.
+            facts[2].causes = vec!["unaccounted ParamData/flags-default-arg-pending".to_owned()];
+            let other = finding(3);
+            let both = [finding(1), other.clone(), finding(2)];
+            let open = |equal| outcome::Undecided { equal, differing: vec![] };
+            let accepts = |findings: &[Finding]| {
+                Some(Ok(ByOutcome {
+                    keys: findings.len() as u64,
+                    waived: vec![],
+                    templates: vec![],
+                    templates_more: 0,
+                    nominations: vec![],
+                }))
+            };
+            let never = |_: &[Finding], _: &[_], _: &[_]| -> Option<Result<ByOutcome, Refused>> {
+                panic!("the tier is asked about no finding")
+            };
+            let images = (&facts[..], &facts[..]);
+            let decided = |keys, beside| FreshKeys { keys, beside, ..FreshKeys::none() };
+            let stopped = |why: &str, stop: Option<&Finding>| FreshKeys {
+                others: FreshCondition::bare(FreshState::Fails, why, ""),
+                stop: stop.cloned(),
+                ..FreshKeys::none()
+            };
+
+            // Both: the tier has the others, and the facts without the keys'.
+            let asked = |findings: &[Finding], pre: &[outcome::KeyFacts], post: &[_]| {
+                assert_eq!(findings, std::slice::from_ref(&other));
+                assert_eq!((pre, post), (&facts[2..], &facts[2..]));
+                accepts(findings)
+            };
+            let got = fresh_keys(&both, Some(&open(3)), images, &[], true, asked);
+            assert_eq!(got, decided(2, 1));
+            // Only keys, and only others: nobody asks the tier.
+            let keys = [finding(1), finding(2)];
+            let two = (&facts[..2], &facts[..2]);
+            assert_eq!(fresh_keys(&keys, Some(&open(2)), two, &[], true, never), decided(2, 0));
+            let one = std::slice::from_ref(&other);
+            assert_eq!(
+                fresh_keys(one, Some(&open(1)), images, &[], true, never),
+                FreshKeys::none()
+            );
+
+            // The tier refuses one of the others: it is named, with the rule.
+            let refuses = |_: &[Finding], _: &[_], _: &[_]| Some(Err(Refused::Units { key: d(3) }));
+            let got = fresh_keys(&both, Some(&open(3)), images, &[], true, refuses);
+            let why = format!("the tier does not accept it: {}", Refused::Units { key: d(3) });
+            assert_eq!(got, stopped(&why, Some(&other)));
+            // The tier accepts them, and a key differs, or the records have a gap.
+            let differs = outcome::Undecided { equal: 2, differing: vec![&other] };
+            let yes = |findings: &[Finding], _: &[_], _: &[_]| accepts(findings);
+            let got = fresh_keys(&both, Some(&differs), images, &[], true, yes);
+            assert_eq!(got, stopped("its key differs between the images", Some(&other)));
+            let gap = stopped("the records of the reader are not whole", None);
+            assert_eq!(fresh_keys(&both, None, images, &[], true, yes), gap);
+            assert_eq!(fresh_keys(&both, Some(&open(2)), images, &[], true, yes), gap);
+
+            // No rename request: as before this rule, and no finding is named.
+            let none = FreshKeys::none();
+            assert_eq!(fresh_keys(&both, Some(&open(3)), images, &[], false, never), none);
+            assert_eq!(fresh_keys(&keys, None, two, &[], false, never), none);
+            assert_eq!(fresh_keys(&keys, Some(&open(2)), two, &[], false, never), decided(2, 0));
         }
 
         #[test]
