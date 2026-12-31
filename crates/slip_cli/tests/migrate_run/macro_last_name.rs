@@ -116,3 +116,61 @@ fn wp1034_a_class_type_before_the_qualifier_of_a_friend_publishes_nothing() {
         }
     }
 }
+
+/// The target of an alias (WP-1036) and a qualifier before a macro-spelled last name (WP-1034
+/// §1) in one file. Both are written from the root. A name through the alias stays as it is:
+/// the alias moves with its block, and names what it did.
+#[test]
+fn wp1034_an_alias_target_beside_a_macro_spelled_last_name_is_published() {
+    let main = "#include \"dep/lib.h\"\n\
+                namespace legacy::proj {\n\
+                namespace al = vend;\n\
+                inline int f() { return vend::ALIAS_ID; }\n\
+                inline int g() { return al::ALIAS_ID; }\n\
+                }\n\
+                int main() { return legacy::proj::f() + legacy::proj::g() == 4 ? 0 : 1; }\n";
+    let case = Case::new("wp1034-alias", &[("dep/lib.h", LIB), ("m.cpp", main)]);
+    for compiler in compilers() {
+        let ran = case.run(&compiler, "gnu++23", ONE_PASS);
+        let [_, image] = moved(&ran, &compiler, "gnu++23", [0, 0]);
+        let want = main
+            .replace("legacy::proj", "acme::proj")
+            .replace("al = vend;", "al = ::legacy::vend;")
+            .replace("return vend::", "return ::legacy::vend::");
+        assert_eq!(fs::read_to_string(image.join("m.cpp")).unwrap(), want, "{}", ran.at);
+        assert_eq!(fs::read_to_string(image.join("dep/lib.h")).unwrap(), LIB, "{}", ran.at);
+    }
+}
+
+/// Today's behaviour. The name is written in full through an alias that moves. With a last name
+/// of the file it is published; before a macro the qualifier gets no text that the image has,
+/// and nothing is published.
+#[test]
+fn limit_a_full_name_through_a_moved_alias_before_a_macro_publishes_nothing() {
+    for last in ["ALIAS_ID", "other_id"] {
+        let main = format!(
+            "#include \"dep/lib.h\"\n\
+             namespace legacy::proj {{\n\
+             namespace al = ::legacy::vend;\n\
+             inline int f() {{ return legacy::proj::al::{last}; }}\n\
+             }}\n\
+             int main() {{ return legacy::proj::f() == 2 ? 0 : 1; }}\n"
+        );
+        let case =
+            Case::new(&format!("wp1034-full-{last}"), &[("dep/lib.h", LIB), ("m.cpp", &main)]);
+        for compiler in compilers() {
+            let (code, _, ran) = case.run_beside(&compiler, "gnu++23", ONE_PASS, "\"-c\"", &[]);
+            if last == "other_id" {
+                moved(&ran, &compiler, "gnu++23", [0, 0]);
+                continue;
+            }
+            let stop = get_str(&ran.summary, "stop_reason");
+            assert_eq!((code, stop, &ran.patch[..]), (1, Some("conflicts"), ""), "{}", ran.at);
+            assert!(
+                ran.said.contains("no member named 'proj' in namespace 'legacy'"),
+                "{}",
+                ran.at
+            );
+        }
+    }
+}
