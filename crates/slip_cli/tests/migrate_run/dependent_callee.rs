@@ -819,7 +819,23 @@ fn wp1038_a_plain_callee_that_the_arguments_find_too_keeps_its_name() {
     }
 }
 
-/// WP-1038: the same, but the new namespace has a function that the bare name would find too.
+/// WP-1038: the callee stands in an assertion of a class template, whose key and whose place in
+/// the class change with the form.
+#[test]
+fn wp1038_a_plain_callee_in_an_assertion_of_a_class_gets_its_path() {
+    let text = "template <class T> struct W { static_assert(swab(T{}) == 0); int n = 0; };";
+    for compiler in compilers() {
+        for (set, lib) in SWABS {
+            let lib = lib.replace("inline", "constexpr").replace("> U", "> constexpr U");
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-assertion-{set}");
+            let ended = run(&tag, &lib, &ranks(text, "legacy::proj::W<int>{}.n"), by, ONE_PASS);
+            ended.writes("static_assert(::legacy::swab(T{}) == 0);", 0);
+        }
+    }
+}
+
+/// WP-1038: both lookups find the function, but the new namespace has a function that the bare name would find too.
 /// The judged image refuses the name, and its path is the next form.
 #[test]
 fn wp1038_a_name_that_the_image_refuses_gets_its_path() {

@@ -1554,8 +1554,8 @@ pub(crate) fn collect_relaxed(
             None
         };
 
-    // The relaxed digest of each assertion, which the list of its class takes.
-    let mut asserted: HashMap<Digest, Digest> = HashMap::new();
+    // The relaxed digests of each assertion, which the list of its class takes.
+    let mut asserted: HashMap<Digest, Asserted> = HashMap::new();
     let lists = |&i: &usize| {
         matches!(written[i].relaxed(), Some(UnitRelaxOut::Pending(p))
             if p.edits.iter().any(|e| matches!(e, PendingEdit::Members { .. })))
@@ -1574,7 +1574,8 @@ pub(crate) fn collect_relaxed(
                 };
                 if let Some(draft) = finalize_pending_unit(w, pending, scope, &asserted) {
                     if written[i].kind == KeyKind::StaticAssert {
-                        asserted.insert(written[i].key, draft.relaxed);
+                        let RelaxedDraft { relaxed, open, .. } = draft;
+                        asserted.insert(written[i].key, Asserted { relaxed, open });
                     }
                     finalized.push((i, draft));
                 }
@@ -1636,7 +1637,7 @@ fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,
     scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
-    asserted: &HashMap<Digest, Digest>,
+    asserted: &HashMap<Digest, Asserted>,
 ) -> Option<RelaxedDraft> {
     let strict = &pending.strict_stream;
     let mut stream_prime = Vec::with_capacity(strict.len() + pending.edits.len());
@@ -1648,6 +1649,8 @@ fn finalize_pending_unit(
     let callees = callee_sites(w, pending, scope);
     // The places in `set_sels` of the callees that are a plain name.
     let mut plain = Vec::new();
+    // Where `stream'` has the relaxed digest of an assertion, with its `open`.
+    let mut opens: Vec<(usize, Digest)> = Vec::new();
     let is_plain = |e: ExprId, ast: &Ast| !ast.templates.expr_targs.contains(e);
 
     for edit in &pending.edits {
@@ -1773,9 +1776,13 @@ fn finalize_pending_unit(
                     "relaxed splice out of order"
                 );
                 stream_prime.extend_from_slice(&strict[cursor..*start]);
-                if let Some((list, keys)) = member_sites(members, asserted) {
+                if let Some((list, keys, open)) = member_sites(members, asserted) {
                     stream_prime.push(3);
                     stream_prime.extend_from_slice(&list);
+                    // The digests are the end of the list.
+                    let first = stream_prime.len() - open.len() * size_of::<Digest>();
+                    let places = (first..).step_by(size_of::<Digest>());
+                    opens.extend(places.zip(open));
                     sites.extend(keys.into_iter().map(RelaxedSite::member));
                     has_stream_site = true;
                 } else {
@@ -1872,11 +1879,14 @@ fn finalize_pending_unit(
     let sel = encode_sel(&set_sels);
     let frame = frame_with_forms(frame_digest(&stream_prime, &list_prime), &sites);
     let relaxed = relaxed_digest(&stream_prime, &list_prime, &sel);
-    let open = if plain.is_empty() {
+    let open = if plain.is_empty() && opens.is_empty() {
         relaxed
     } else {
         for at in plain {
             set_sels[at].clear();
+        }
+        for (at, open) in opens {
+            stream_prime[at..at + size_of::<Digest>()].copy_from_slice(open.as_bytes());
         }
         relaxed_digest(&stream_prime, &list_prime, &encode_sel(&set_sels))
     };
@@ -1934,18 +1944,30 @@ fn resolved_site(w: &mut Walk<'_>, function: DeclId) -> Option<RelaxedSite> {
     Some(RelaxedSite { kind: SiteKind::Set, elems, ..RelaxedSite::member(payload) })
 }
 
+/// What the list of a class has of an assertion: [`RelaxedUnit::open`] and
+/// [`RelaxedUnit::relaxed`] of its unit.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Asserted {
+    open: Digest,
+    relaxed: Digest,
+}
+
 /// The member list of a class with its assertions as sites (`spec/digest.md`
 /// §8.1, WP-877): the keys of the other members, then the relaxed digests of
 /// the assertions, ascending; and the keys of these assertions in that order.
 /// An assertion without a relaxed digest stays among the keys, and so do two
 /// of one relaxed digest: which of them is which in the other image cannot be
 /// said. `None` without a site.
+///
+/// The order is by [`Asserted::open`] first, which is one in both images where a
+/// callee has a path in one alone (WP-1038). These are the last part of the answer.
+#[allow(clippy::type_complexity, reason = "the list, and two digests of each site")]
 fn member_sites(
     members: &[Listed],
-    asserted: &HashMap<Digest, Digest>,
-) -> Option<(Vec<u8>, Vec<Digest>)> {
-    // The relaxed digest, the key, how many have it.
-    let mut found: Vec<(Digest, Digest, usize)> = members
+    asserted: &HashMap<Digest, Asserted>,
+) -> Option<(Vec<u8>, Vec<Digest>, Vec<Digest>)> {
+    // The relaxed digests, the key, how many have it.
+    let mut found: Vec<(Asserted, Digest, usize)> = members
         .iter()
         .filter(|m| m.assertions > 0)
         .filter_map(|m| {
@@ -1954,10 +1976,10 @@ fn member_sites(
         })
         .collect();
     found.sort_unstable();
-    let sites: Vec<(Digest, Digest)> = found
+    let sites: Vec<(Asserted, Digest)> = found
         .chunk_by(|a, b| a.0 == b.0)
         .filter_map(|alike| match alike {
-            [(relaxed, key, 1)] => Some((*relaxed, *key)),
+            [(of, key, 1)] => Some((*of, *key)),
             _ => None,
         })
         .collect();
@@ -1972,10 +1994,11 @@ fn member_sites(
         }
     }
     list.count(sites.len());
-    for (relaxed, _) in &sites {
-        list.digest(relaxed);
+    for (of, _) in &sites {
+        list.digest(&of.relaxed);
     }
-    Some((list.into_bytes(), sites.into_iter().map(|(_, key)| key).collect()))
+    let (of, keys): (Vec<_>, Vec<_>) = sites.into_iter().unzip();
+    Some((list.into_bytes(), keys, of.into_iter().map(|of| of.open).collect()))
 }
 
 #[allow(clippy::too_many_lines, reason = "one site: its joined elements, classes and flags")]
@@ -2277,10 +2300,11 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
     fn member_sites_are_the_assertions_with_a_relaxed_digest_of_their_own() {
         let key = |k: u8| Digest([k; 32]);
         let listed = |k: u8, assertions| Listed { key: key(k).0.to_vec(), assertions };
-        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), key(r))).collect();
+        let same = |r: u8| Asserted { open: key(r), relaxed: key(r) };
+        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), same(r))).collect();
         // The keys, and the sites as `(relaxed, key)`.
         let sites = |members: &[Listed], of: &[(u8, u8)]| {
-            member_sites(members, &relaxed(of)).map(|(list, sites)| {
+            member_sites(members, &relaxed(of)).map(|(list, sites, open)| {
                 let mut d = slip_model::wire::Decoder::new(&list);
                 let mut run = || -> Vec<u8> {
                     let n = d.uv().unwrap();
@@ -2288,6 +2312,7 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
                 };
                 let (keys, digests) = (run(), run());
                 assert_eq!(d.remaining(), 0, "nothing after the two lists");
+                assert_eq!(open.iter().map(|k| k.0[0]).collect::<Vec<_>>(), digests);
                 (keys, digests.into_iter().zip(sites.iter().map(|k| k.0[0])).collect::<Vec<_>>())
             })
         };
@@ -2303,5 +2328,11 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
         let three = [listed(2, 1), listed(3, 1), listed(4, 1)];
         let found = sites(&three, &[(2, 9), (3, 9), (4, 5)]);
         assert_eq!(found, Some((vec![2, 3], vec![(5, 4)])));
+        // WP-1038: the order is that of `open`, which both images have.
+        let both =
+            |k: u8, open, relaxed| (key(k), Asserted { open: key(open), relaxed: key(relaxed) });
+        let of = HashMap::from([both(2, 6, 9), both(3, 7, 8)]);
+        let (_, sites, open) = member_sites(&two, &of).unwrap();
+        assert_eq!((sites, open), (vec![key(2), key(3)], vec![key(6), key(7)]));
     }
 }
