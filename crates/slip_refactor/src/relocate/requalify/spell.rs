@@ -1252,15 +1252,20 @@ fn new_root_spelling(
 /// the one that holds it: the target of a namespace alias, whose nominee can be the root
 /// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
 /// Where the target is itself an alias, `L` in `namespace M = L;`, and the view is not what `L`
-/// names, the view holds `L`, which keeps its name (WP-1036).
+/// names, the view holds `L`, which keeps its name (WP-1036). So does the target of a
+/// using-directive, where the view is the namespace that it names (WP-1045).
 fn names_nominee(ask: &Ask<'_>, view: DeclId, components: &[ImageComponent]) -> bool {
     let ast = ask.unit.ast();
     let anchor = ast.written_refs.get(ask.anchor);
     let named = anchor.found.or(anchor.entity).and_then(|d| component_namespace(ast, d));
+    let is_view = |ns| ns == ast.primary_context(view);
     !components.is_empty()
         && ask.anchor == ask.terminal
-        && anchor.role == RefRole::NamespaceAlias
-        && named.is_none_or(|(ns, alias)| !alias || ns == ast.primary_context(view))
+        && match anchor.role {
+            RefRole::NamespaceAlias => named.is_none_or(|(ns, alias)| !alias || is_view(ns)),
+            RefRole::UsingDirective => named.is_some_and(|(ns, _)| is_view(ns)),
+            _ => false,
+        }
 }
 
 /// Splits the image `path` of a namespace that a target names ([`names_nominee`]): the last

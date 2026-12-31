@@ -6,15 +6,18 @@
 use std::collections::BTreeSet;
 
 use super::emitted_images::{Compiler, Ran, clang, gccs};
-use super::equal_undecided::{Case, ENGINE, decided_in, moved, value};
+use super::equal_undecided::{Case, decided_in, moved, value};
+use super::one_pass::ONE_PASS;
 use super::wp463_ladders::rows;
 use super::wp567_member_qualifier::verify_whole_image;
 use super::wp630_flipped_value::{findings_of, image_report};
+use super::wp636_stays::control;
 use super::*;
 
 const LOST: &str = "unaccounted spelling/pseudo-destructor-qualifier";
 /// The engine, with the declared set that [`verify_whole_image`] reads.
-const DECLARED: [&str; 3] = [ENGINE, "--declared", "ROOT/declared.decl"];
+const DECLARED: [&str; 5] =
+    [ONE_PASS[0], ONE_PASS[1], ONE_PASS[2], "--declared", "ROOT/declared.decl"];
 
 fn compilers() -> Vec<Compiler> {
     let mut all = gccs("destructor calls with a qualifier");
@@ -34,17 +37,20 @@ fn causes(ran: &Ran) -> (String, BTreeSet<String>) {
     (get_str(&report, "verdict").unwrap().to_owned(), causes.collect())
 }
 
-/// The image is published and right, and the records alone decide it: the comparison of the
-/// emitted code had no undecided row, and `slip verify` has no finding.
+/// The image is published and right, and the records alone decide each reader: none has an
+/// undecided row, the digest is equal, and `slip verify` has no finding.
 fn decided_by_records(case: &Case, compiler: &Compiler, standard: &str, code: i32) {
     let ran = case.run(compiler, standard, &DECLARED);
     moved(&ran, compiler, standard, [code, code]);
-    let readers = rows(&ran.summary, "emitted");
-    assert!(!readers.is_empty(), "{}", ran.at);
-    for reader in readers {
-        let undecided = get_field(reader, "undecided");
-        assert!(matches!(undecided, None | Some(Value::Null)), "{}: {reader:?}", ran.at);
+    let readers = get_field(&ran.summary, "emitted_readers").unwrap();
+    let count = |what: &str| get_u64(readers, what).unwrap();
+    assert!(count("readers") > 0, "{}", ran.at);
+    for by in ["decided_by_records", "settled_by_digest"] {
+        assert_eq!(count(by), count("readers"), "{} {by}: {readers:?}", ran.at);
     }
+    assert_eq!(count("accepted_undecided"), 0, "{}: {readers:?}", ran.at);
+    assert_eq!(get_u64(&ran.summary, "decided_by_digest"), Some(count("readers")), "{}", ran.at);
+    assert!(rows(control(&ran.summary), "unverified").is_empty(), "{}", ran.at);
     assert_eq!(causes(&ran), ("verified".to_owned(), BTreeSet::new()), "{}", ran.at);
 }
 
@@ -198,7 +204,7 @@ fn a_replaced_parameter_as_qualifier_is_decided() {
 /// of `p->N::Y<T>::~Y()`, which Clang does not accept.
 #[test]
 fn a_qualifier_without_a_record_stays_undecided() {
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     let int = limit(
         "int",
         "",

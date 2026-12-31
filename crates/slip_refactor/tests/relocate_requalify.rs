@@ -269,6 +269,40 @@ fn an_uncertified_alias_target_has_candidates_that_name_the_namespace() {
     assert_eq!(candidates.collect::<Vec<_>>(), expected);
 }
 
+/// WP-1045: so has the name of a using-directive, where the destination is declared already.
+/// The last component is written once.
+#[test]
+fn a_directive_has_candidates_that_name_the_namespace() {
+    const SOURCE: &str = "namespace acme::in { inline int there() { return 1; } }\n\
+                          namespace legacy::in { inline int f() { return 1; } }\n\
+                          using namespace legacy;\n\
+                          using namespace in;\n\
+                          int u() { return f(); }\n";
+    let c = Case {
+        name: "directive-candidates",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let mut seen = run_with_judge_sites(&c, true);
+    let claims = seen.pop().unwrap().claims.unwrap();
+    let at = SOURCE.find("in;").unwrap();
+    let site = claims.judge_sites.iter().find(|s| s.lo as usize == at);
+    let site = site.unwrap_or_else(|| panic!("{:#?}", claims.judge_sites));
+    let candidates = site.candidates.iter().map(|c| match &c.action {
+        JudgeAction::Replace(text) => String::from_utf8_lossy(text),
+        JudgeAction::Keep => "keep".into(),
+    });
+    assert_eq!(candidates.collect::<Vec<_>>(), ["keep", "acme::in", "::acme::in"]);
+}
+
 /// WP-630. What a template's definition finds for a name that a specialization can look
 /// up again gives the judge something to try, unless a base of the object can hide the
 /// name: the class of `n` has a base `T`, and the class of `t` is not known at all. The
