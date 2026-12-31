@@ -7225,8 +7225,8 @@ fn own_g_unlisted_file_declaring_under_root_is_input_error() {
     assert!(err.to_string().contains("build/abi-breaking.h"), "{err}");
 }
 
-/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default and lists the file in
-/// `unlisted_root_files`, making its entities S1 dependency stayers.
+/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default and counts the file that
+/// the fold names without the flag, making its entities S1 dependency stayers.
 #[test]
 fn own_g_unlisted_readonly_flag_restores() {
     let fx = Fixture::build_with_ownership(
@@ -7245,14 +7245,19 @@ fn own_g_unlisted_readonly_flag_restores() {
     let mut opts = fx.opts();
     opts.unlisted_readonly = true;
     let out = fx.fold_with(&mut opts).expect("fold succeeds with --unlisted-readonly");
-    assert_eq!(out.unlisted_root_files, vec![fx.path("build/abi-breaking.h")]);
+    let err = fx.fold_with(&mut fx.opts()).unwrap_err();
+    let named = vec![fx.path("build/abi-breaking.h")];
+    assert!(
+        matches!(&err, FoldError::UnlistedDeclaringFiles { files } if *files == named),
+        "{err}"
+    );
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(1));
     let k = fx.key_named("legacy::DisableABI");
     assert_eq!(own_g_reasons(&out, &k), Some(&[StayReason::S1Dependency][..]));
 }
 
 /// Design 195-Ka §11 A3: a file explicitly listed in `--readonly` declaring under `--from`
-/// succeeds with `unlisted_root_files` empty and S1 dependency stay reasons.
+/// succeeds, counts no unlisted file and gives S1 dependency stay reasons.
 #[test]
 fn own_g_listed_readonly_is_s1() {
     let fx = Fixture::build_with_ownership(
@@ -7266,7 +7271,6 @@ fn own_g_listed_readonly_is_s1() {
         &["dep"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k = fx.key_named("legacy::ThirdParty");
     assert_eq!(own_g_reasons(&out, &k), Some(&[StayReason::S1Dependency][..]));
@@ -7300,7 +7304,6 @@ fn own_g_generated_opening_units_are_s1() {
         &["build"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k_disable = fx.key_named("legacy::DisableABIBreakingChecks");
     let k_verify = fx.key_named("legacy::VerifyDisableABIBreakingChecks");
@@ -7339,7 +7342,7 @@ fn own_g_generated_fragment_in_owned_block() {
         &["gen"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
+    assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k = fx.key_named("legacy::frag_val");
     assert_eq!(
         own_g_reasons(&out, &k),
@@ -7379,7 +7382,7 @@ fn own_g_longest_entry_readonly_inside_owned() {
         &["build/_deps"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
+    assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k_gen = fx.key_named("legacy::GenVal");
     let k_dep = fx.key_named("legacy::DepVal");
     assert_eq!(own_g_reasons(&out, &k_gen), None, "a mover of an owned file");
@@ -7408,7 +7411,7 @@ fn own_g_probe_unlisted_outside_from_and_ref_only_allowed() {
         &[],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
+    assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     assert_eq!(own_g_reasons(&out, &fx.key_named("legacy::ok")), None);
 }
 

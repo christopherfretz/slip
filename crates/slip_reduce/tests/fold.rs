@@ -8764,26 +8764,21 @@ fn own_g_fold_unlisted_declaring_file_error_and_unlisted_readonly() {
     assert!(err.to_string().contains("/other/gen_b.h"), "{err}");
     assert!(err.to_string().contains("--unlisted-readonly"), "{err}");
 
-    // `--unlisted-readonly` restores the old default and records the files in `unlisted_root_files`.
+    // `--unlisted-readonly` restores the old default and counts the files the error names.
     let mut opts_ro = FoldOptions::new(rule(), ownership, Wraps::Unwired);
     opts_ro.unlisted_readonly = true;
     let out = fold(&shards, &store, &NoFiles, &mut opts_ro).unwrap();
-    assert_eq!(
-        out.unlisted_root_files,
-        vec![b"/build/gen_a.h".to_vec(), b"/other/gen_b.h".to_vec()]
-    );
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(2));
     assert_eq!(own_g_reasons(&out, &k1), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(own_g_reasons(&out, &k2), Some(&[StayReason::S1Dependency][..]));
 
-    // Listing them in `--readonly` succeeds with `unlisted_root_files` empty and S1 stay reasons.
+    // Listing them in `--readonly` succeeds, counts none and gives S1 stay reasons.
     let listed_ro = slip_model::transform::Ownership {
         owned: vec![b"/src".to_vec()],
         readonly: vec![b"/build".to_vec(), b"/other".to_vec()],
     };
     let mut opts_listed = FoldOptions::new(rule(), listed_ro, Wraps::Unwired);
     let out_listed = fold(&shards, &store, &NoFiles, &mut opts_listed).unwrap();
-    assert!(out_listed.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out_listed, "m4.fold.unlisted_root_files"), Some(0));
     assert_eq!(own_g_reasons(&out_listed, &k1), Some(&[StayReason::S1Dependency][..]));
 }

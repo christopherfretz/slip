@@ -246,8 +246,8 @@ pub struct FoldOptions {
     /// OWN-G2: when `false` (the default), a file covered by none of `ownership`'s
     /// lists (`owned`, `readonly`) that declares an entity under
     /// `--from` fails the fold with [`FoldError::UnlistedDeclaringFiles`]. Setting
-    /// `true` (`--unlisted-readonly`) restores the old read-only default and records
-    /// those files in [`FoldOutput::unlisted_root_files`].
+    /// `true` (`--unlisted-readonly`) restores the old read-only default and counts
+    /// those files in `m4.fold.unlisted_root_files`.
     pub unlisted_readonly: bool,
     /// The shards are every unit of a closed world (`spec/migrate.md` §1.1), so a
     /// class allocation function that only constructor and destructor definitions use
@@ -769,11 +769,6 @@ pub struct FoldOutput {
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
-    /// WP-254 (OWN-G2): canonical paths of files covered by neither `--owned`
-    /// nor `--readonly` that declared an entity under `--from`,
-    /// sorted ascending (non-empty only when `FoldOptions::unlisted_readonly` is
-    /// `true`; otherwise [`fold`] returns [`FoldError::UnlistedDeclaringFiles`]).
-    pub unlisted_root_files: Vec<Vec<u8>>,
     /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
     /// opening at, or whose readings disagree on the name token),
     /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading) and
@@ -3483,8 +3478,6 @@ fn fold_from_summary(
     };
     let root_digest = basis.root_digest();
 
-    let unlisted_root_files: Vec<Vec<u8>> = unlisted_root_files.into_iter().collect();
-    let unlisted_root_files_count = unlisted_root_files.len() as u64;
     // WP-295: the stay explanation, one row per stay-set entry.
     let name_of = |k: &Digest| {
         entities
@@ -3556,7 +3549,6 @@ fn fold_from_summary(
         pin_names,
         macro_block_pins,
         unkeyed_blocks,
-        unlisted_root_files,
         stay_why,
         local_movers: local_entities
             .into_keys()
@@ -3581,7 +3573,7 @@ fn fold_from_summary(
             Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
             Counter {
                 name: "m4.fold.unlisted_root_files".to_owned(),
-                value: unlisted_root_files_count,
+                value: unlisted_root_files.len() as u64,
             },
             Counter {
                 name: "m4.fold.stay_not_honoured".to_owned(),
