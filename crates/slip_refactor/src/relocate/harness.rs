@@ -17,7 +17,7 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
 
 use super::blocks::{
-    MigrateClaimBuilder, MigratePlan, finish_unit_plan, plan_blocks, unit_plan_input,
+    MigrateClaimBuilder, MigratePlan, Wanted, finish_unit_plan, plan_blocks, unit_plan_input,
     write_requalify_claims,
 };
 use super::requalify::{self, Survey};
@@ -266,7 +266,7 @@ fn ask_placements<L: BasisPartLoader>(
     let sites = slip_kiln::sites::Sites::new(unit, ownership);
     let files = |f| sites.file_ref(f);
     let mut builder = MigrateClaimBuilder::new();
-    builder.placements_only = true;
+    builder.wanted = Wanted::Placements;
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
     write_requalify_claims(
         unit,
