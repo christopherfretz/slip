@@ -823,6 +823,10 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
 }
 
 #[cfg(test)]
+#[path = "zz_r895_refill.rs"]
+mod zz_r895_refill;
+
+#[cfg(test)]
 mod tests {
     use super::{record_threads_in, with_round_threads, with_threads, with_threads_within};
     use slip_exec::jobserver::Pool;
