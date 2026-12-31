@@ -455,6 +455,7 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// WP-361: the directives of the plan's directive fallback set (a contest
     /// between includers over one of them, [`super::udir::fallback_set`]): a kept
     /// one is never written from the global namespace ([`Self::kept_rooted_view`]).
+    /// WP-1036: and the aliases with two targets ([`super::nsalias`]), kept as written.
     fallback: HashSet<DeclId>,
     /// WP-264: the holders (`enclosing`) of written names whose unit is in the
     /// plan's bringer holders ([`super::bringer_holders`]): their names are
@@ -902,6 +903,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let mut out: Vec<(DeclId, Vec<Vec<u8>>)> = self
             .fallback
             .iter()
+            .filter(|&&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
             .filter_map(|&d| {
                 let r = ast.written_refs.get(*self.targets.get(&d)?);
                 let n = ast.first(r.found.or(r.entity)?);
@@ -1953,11 +1955,22 @@ impl<'u, 'c> Classifier<'u, 'c> {
             cx.respell.insert(d, Ok((Side::S, view)));
             return Ok(Side::S);
         }
+        // An alias that is not in `aliases` keeps its text, at any scope, as a block
+        // directive does: both take their target from the namespace it names. One that
+        // names two namespaces in two readers keeps its text whatever it finds.
+        let alias =
+            ast.decls.get(d).kind() == DeclKind::NamespaceAlias && !self.fallback.contains(&d);
+        let kept = alias || (self.block_directive(d) && !self.udirs.contains_key(&d));
+        if alias
+            && walked == Err(Cause::AliasDead)
+            && let Some((lost, side, holder)) = self.lost_alias(found.last(), cx)
+        {
+            let denoted = self.denotes(lost, cx)?.side();
+            cx.respell.insert(d, Ok((side, holder)));
+            return Ok(denoted);
+        }
         let side = walked?;
-        if ast.decls.get(d).kind() == DeclKind::UsingDirective
-            && self.block_directive(d)
-            && !self.udirs.contains_key(&d)
-            && let Some(respell) = self.nominee_respell(&components, &found, start, cx)
+        if kept && let Some(respell) = self.nominee_respell(&components, &found, (start, alias), cx)
         {
             cx.respell.insert(d, respell);
             return respell.map(|(side, _)| side);
@@ -1996,23 +2009,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
         self.rooted_view(d, cx)
     }
 
-    /// A block using-directive (namespace-scope ones are U1's) whose target, as
-    /// written, no longer finds its nominee (WP-343): some namespace under the
-    /// root, not the root, that a component of the target found (Kiln's route
-    /// records) is not declared in the image on the side the walk is on there
-    /// (its openings' placement), so the target's lookup changes; e.g.
+    /// A block using-directive (namespace-scope ones are U1's), or a namespace alias at
+    /// any scope that U3 does not turn (`alias`, WP-1036), whose target, as written,
+    /// no longer finds its nominee (WP-343): some namespace under the root, not the
+    /// root, that a component of the target found (Kiln's route records) is not
+    /// declared in the image on the side the walk is on there (its openings'
+    /// placement), so the target's lookup changes; e.g.
     /// `using namespace sys::fs;` in the body of a function that moves, where
     /// `sys` would find the moved part of `sys` first. `None` when every step is
     /// declared on its side. Else the nominee (the one namespace the last
     /// component found) is written directly toward the one side that declares
-    /// it in the image: its side and its holding namespace; a nominee declared
-    /// on both sides (each directive would nominate one part), on neither, or
-    /// not one namespace under the root cannot be written exactly: `alias_dead`.
+    /// it in the image: its side, and its holding namespace or, for an alias, the
+    /// nominee itself; a nominee declared on both sides (each directive would
+    /// nominate one part), on neither, or not one namespace under the root cannot be
+    /// written exactly: `alias_dead`.
     fn nominee_respell(
         &self,
         components: &[Component],
         found: &[Vec<DeclId>],
-        start: Start,
+        (start, alias): (Start, bool),
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Option<Result<(Side, DeclId), Cause>> {
         let ast = self.ast;
@@ -2043,10 +2058,37 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 (false, true) => Side::M,
                 (true, true) | (false, false) => return None,
             };
+            // The path that an alias's target is written with ends at the view.
+            if alias {
+                return Some((side, ast.primary_context(n)));
+            }
             let parent = ast.enclosing_namespace(ast.decls.get(n).ctx()?);
             (ast.decls.get(parent).kind() == DeclKind::Namespace).then_some((side, parent))
         });
         Some(written.ok_or(Cause::AliasDead))
+    }
+
+    /// WP-1036: the one alias that the target of another alias `found` (Kiln's route records),
+    /// where that target's walk is dead, with the side it is placed on and the namespace that
+    /// holds it. The target is written toward it by its own name: `namespace V = L;` in a
+    /// block that moves is `namespace V = ::legacy::L;` when `L` stays. `None` for an alias
+    /// in a function, which no path reaches, and for one outside the root.
+    fn lost_alias(
+        &self,
+        found: Option<&Vec<DeclId>>,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Option<(DeclId, Side, DeclId)> {
+        let ast = self.ast;
+        let &lost = found?.first()?;
+        let one = |&f: &DeclId| ast.entity_key(f) == ast.entity_key(lost);
+        if ast.decls.get(lost).kind() != DeclKind::NamespaceAlias || !found?.iter().all(one) {
+            return None;
+        }
+        let holder = ast.primary_context(ast.redecl_context(ast.decls.get(lost).ctx()?));
+        let Event::Need(side @ (Side::S | Side::M)) = self.need_placed(lost, cx) else {
+            return None;
+        };
+        (ast.decls.get(holder).kind() == DeclKind::Namespace).then_some((lost, side, holder))
     }
 
     /// The path of `f` when it is a namespace under the root, not the root.
@@ -2168,8 +2210,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
 
     /// [`Self::nominee_respell`]'s answer, as P0's outcome, for a name with no
     /// anchor that is a written using-directive's target (Kiln's
-    /// `using-directive` row the directive holds), or the target of an alias at the
-    /// movers' view: `spell` toward the nominee, or `unseen` with its cause.
+    /// `using-directive` row the directive holds), or a namespace alias's target
+    /// (U3's at the movers' view, or `nominee_respell`'s): `spell` toward the nominee,
+    /// or `unseen` with its cause.
     fn target_respell(
         &self,
         anchor: Option<usize>,
@@ -2180,9 +2223,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if anchor.is_some() {
             return None;
         }
-        // For safety: a kept alias keeps its text.
-        let alias =
-            holder::namespace_alias_of(self.ast, terminal).filter(|d| self.aliases.contains_key(d));
+        let alias = holder::namespace_alias_of(self.ast, terminal);
         let d = alias.or_else(|| holder::using_directive_of(self.ast, terminal))?;
         if self.targets.get(&d) != Some(&terminal) {
             return None;

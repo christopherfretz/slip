@@ -3551,6 +3551,8 @@ mod alias_holds;
 mod alias_targets;
 #[path = "migrate_run/defaulted_comparison.rs"]
 mod defaulted_comparison;
+#[path = "migrate_run/relative_targets.rs"]
+mod relative_targets;
 #[path = "migrate_run/wp623_unedited.rs"]
 mod wp623_unedited;
 
