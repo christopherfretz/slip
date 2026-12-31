@@ -1348,8 +1348,9 @@ fn forms_pass(
         _ => return Err(SiteRefusal::Other),
     };
     let one_set = pre_s.payload == post_s.payload;
+    let one_choice = pre.picks.rows == post.picks.rows;
     if pre.path == post.path {
-        let as_it_was = pre.spelling == post.spelling && (one_set || !pre.path);
+        let as_it_was = pre.spelling == post.spelling && one_choice && (one_set || !pre.path);
         return if as_it_was { Ok(None) } else { Err(SiteRefusal::Other) };
     }
     let known = |s: &RelaxedSite| {
@@ -1358,7 +1359,9 @@ fn forms_pass(
             && s.elems.iter().all(|e| e.key.is_some())
             && set_payload_digest_checked(&s.elems) == Some(s.payload)
     };
-    if !one_set || !known(pre_s) || !known(post_s) {
+    // The rows of a function that the definition already took are not recorded.
+    let one_choice = one_choice || (pre.picks.sole && post.picks.sole);
+    if !one_set || !one_choice || !known(pre_s) || !known(post_s) {
         return Err(SiteRefusal::Other);
     }
     if pre_s.keep || post_s.keep {
@@ -1368,6 +1371,33 @@ fn forms_pass(
         return Err(SiteRefusal::Other);
     }
     Ok(Some(SitePass::SetsOnly { gained: pre.path, lost: post.path }))
+}
+
+/// Whether the relaxed digests of a pair are equal. Where a callee has a path in one
+/// image alone, that image can have no record of what the instantiations selected
+/// there. So the digests without the rows of the plain callees are compared, and
+/// [`forms_pass`] compares the rows of each (WP-1038). The same for a class with such an
+/// assertion, which [`assertion_pair`] compares.
+fn one_digest(pre: &RelaxedUnit, post: &RelaxedUnit, cx: &RelaxedContext<'_>) -> bool {
+    let sites = |p: &RelaxedUnit, q: &RelaxedUnit| {
+        let calls = |(p, q): (&RelaxedSite, &RelaxedSite)| Some(p.call?.path != q.call?.path);
+        p.sites.iter().zip(&q.sites).any(|pair| calls(pair) == Some(true))
+    };
+    let listed = |(p, q): (&RelaxedSite, &RelaxedSite)| {
+        let of = |units: &[RelaxedUnit], site: &RelaxedSite| {
+            units.iter().position(|u| u.class == pre.class && u.key == site.payload)
+        };
+        p.kind == SiteKind::Member
+            && q.kind == SiteKind::Member
+            && p.payload != q.payload
+            && of(cx.pre, p)
+                .zip(of(cx.post, q))
+                .is_some_and(|(p, q)| sites(&cx.pre[p], &cx.post[q]))
+    };
+    pre.sites.len() == post.sites.len()
+        && (pre.relaxed == post.relaxed
+            || (pre.open == post.open
+                && (sites(pre, post) || pre.sites.iter().zip(&post.sites).any(listed))))
 }
 
 /// Whether the set of `has` has an element that the one of `lacks` has not.
@@ -1479,14 +1509,15 @@ fn assertion_pair(
     };
     // The front end's list leaves two alike without a site. Asked again here:
     // of two, nothing says which is which.
-    let alike = |units: &[RelaxedUnit], sites: &[RelaxedSite], relaxed: Digest| {
+    let digest = |u: &RelaxedUnit| if pre_u.relaxed == post_u.relaxed { u.relaxed } else { u.open };
+    let alike = |units: &[RelaxedUnit], sites: &[RelaxedSite], of: &RelaxedUnit| {
         let same = |s: &&RelaxedSite| {
             s.kind == SiteKind::Member
-                && units.iter().any(|u| u.key == s.payload && u.relaxed == relaxed)
+                && units.iter().any(|u| u.key == s.payload && digest(u) == digest(of))
         };
         sites.iter().filter(same).count() != 1
     };
-    if alike(cx.pre, sites.0, pre_u.relaxed) || alike(cx.post, sites.1, post_u.relaxed) {
+    if alike(cx.pre, sites.0, pre_u) || alike(cx.post, sites.1, post_u) {
         return Err(PairRefusal::Alike);
     }
     let operands = |m: &Multisets<'_>, key: Digest| -> Option<Vec<Digest>> {
@@ -1502,8 +1533,7 @@ fn assertion_pair(
     // Step 2r on the pair. What it accepts for one key is not accepted here:
     // the pair goes to the comparison of the compiled code all the same.
     if [gone, new].iter().any(|k| alt_keys.binary_search(k).is_ok())
-        || pre_u.relaxed != post_u.relaxed
-        || pre_u.sites.len() != post_u.sites.len()
+        || !one_digest(pre_u, post_u, cx)
     {
         return Err(PairRefusal::Step);
     }
@@ -1561,7 +1591,7 @@ fn try_step_2r(
         return Ok(Step2r::Refused);
     };
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
-    if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
+    if !one_digest(pre_u, post_u, cx) {
         stats.refused += 1;
         stats.refused_digest += 1;
         return Ok(Step2r::Refused);

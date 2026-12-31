@@ -149,7 +149,7 @@ fn wp511_moving_name_must_be_a_subject_of_the_refuted_site() {
     let at = site(FILE, 42, 43);
     // Keep the old-name record and its live opening. Only OTHER is
     // refuted here, and both declarations are moving.
-    p.ladders.sites.get_mut(&at).unwrap().subjects = BTreeSet::from([OTHER]);
+    p.ladders.sites.get_mut(&at).unwrap().subjects = BTreeSet::from([OTHER]).into();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     p.step(
         &BTreeMap::from([(at, "diagnostic")]),
