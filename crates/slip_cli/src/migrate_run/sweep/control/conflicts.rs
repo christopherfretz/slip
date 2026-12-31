@@ -2144,13 +2144,8 @@ impl Judged<'_> {
         let report = resolutions::to_file(class).then(|| {
             let at = item.row.at.is_some().then_some(&at);
             let unit = item.subjects.first().filter(|_| class == PLAN);
-            report(
-                item,
-                (at, unit.and_then(|key| self.name(key))),
-                witness.as_deref(),
-                &tried,
-                name,
-            )
+            let of = (at, unit.and_then(|key| self.name(key)));
+            report(item, of, witness.as_deref(), &tried, name)
         });
         let report = report.map(|text| text + &held_text(&held));
         let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
