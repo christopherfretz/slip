@@ -1013,11 +1013,7 @@ mod tests {
             .parse(&observer, &options, |unit| {
                 let file = unit.main_file().unwrap();
                 let input = &unit.inputs()[0];
-                let own = Ownership {
-                    owned: vec![input.path.clone()],
-                    readonly: vec![],
-                    rebuilt: vec![],
-                };
+                let own = Ownership { owned: vec![input.path.clone()], readonly: vec![] };
                 let mut builder = MigrateClaimBuilder::new();
                 let world0 = World::build(unit, &rule, &own, &builder).unwrap();
                 assert_eq!(world0.split_blockers(unit), None);

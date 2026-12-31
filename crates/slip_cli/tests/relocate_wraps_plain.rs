@@ -129,12 +129,12 @@ fn wp297_clang_checks_changed_dependency_with_observer_flags() {
 }
 
 #[test]
-fn wp297_rebuilt_ownership_is_explicit_even_under_gen() {
-    use wraps_driver::{Variant, observe, observe_rebuilt};
+fn wp297_ownership_is_explicit_even_under_gen() {
+    use wraps_driver::{Variant, observe, observe_read_only};
 
     let case = Variant {
         class: "ownership",
-        name: "explicit-rebuilt",
+        name: "explicit-read-only",
         policy: "",
         files: &[
             ("gen/api.h", "namespace legacy { inline int helper() { return 7; } }\n"),
@@ -148,16 +148,16 @@ fn wp297_rebuilt_ownership_is_explicit_even_under_gen() {
     assert_eq!(
         observe(&case),
         concat!(
-            "ownership\texplicit-rebuilt\trename-owner\t[\"Some(Accepted):{}\"]\t",
+            "ownership\texplicit-read-only\trename-owner\t[\"Some(Accepted):{}\"]\t",
             "a.cpp=f618ea399754031216024d6832524bc873bae6042e57c1b6b5f9658e06a7e5fc,",
             "gen/api.h=f384a69f671c24fc2119d9f7321986946995e487177ebb1a183ffec94c766329\t",
             "[(\"a.cpp\", \"ok\", \"ok\", \"unchecked\")]\tverified",
         ),
     );
     assert_eq!(
-        observe_rebuilt(&case, &["gen"]),
+        observe_read_only(&case, &["gen"]),
         concat!(
-            "ownership\texplicit-rebuilt\trename-owner\t[\"Some(Refused):{}\"]\t",
+            "ownership\texplicit-read-only\trename-owner\t[\"Some(Refused):{}\"]\t",
             "a.cpp=120e87d1c7bb497c85dd19bae4695aa9fadcce49c90c73860c95e696dc563950,",
             "gen/api.h=6448bef29e248cf3f16a44eb8c04b4ae9e840370ecae6c23e9d96b3f3852a34f\t",
             "[(\"a.cpp\", \"ok\", \"ok\", \"unchecked\")]\tverified",

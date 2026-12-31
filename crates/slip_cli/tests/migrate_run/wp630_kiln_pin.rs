@@ -25,7 +25,6 @@ pub(super) fn run(
         &[("a.cpp", source), ("dep/dep.h", dependency)],
         &["a.cpp"],
         false,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));

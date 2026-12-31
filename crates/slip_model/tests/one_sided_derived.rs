@@ -75,7 +75,6 @@ fn verify_shard(
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

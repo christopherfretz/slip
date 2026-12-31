@@ -17,7 +17,6 @@ fn check_census(header: &str, source: &str, needle: &str, entity_name: &str) {
     let own = Ownership {
         owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
         readonly: vec![],
-        rebuilt: vec![],
     };
 
     // Full survey options (matching `survey_plan_parse_options`).
@@ -157,7 +156,6 @@ fn check_written_snapshot(case: &str, directive: &str) {
     let own = Ownership {
         owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
         readonly: vec![],
-        rebuilt: vec![],
     };
     let mut options = ParseOptions::default();
     options.pp_record = true;
@@ -249,7 +247,6 @@ fn the_planner_takes_only_what_is_declared_at_block_scope_alone() {
         let own = Ownership {
             owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
             readonly: vec![],
-            rebuilt: vec![],
         };
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let mut options = ParseOptions::default();
@@ -327,7 +324,6 @@ fn of_friend_ties<T: Send>(
     let own = Ownership {
         owned: vec![bytes(tree.root())],
         readonly: readonly.iter().map(|dir| bytes(&tree.root().join(dir))).collect(),
-        rebuilt: vec![],
     };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let mut options = ParseOptions::default();

@@ -29,7 +29,7 @@ pub(super) fn refused_under(
     let root = test_root(tag);
     let options = options_under(&root, &ONE_PASS, policy);
     let options: Vec<&str> = options.iter().map(String::as_str).collect();
-    let ended = wp343_migrate(&root, "c++20", files, tus, None, &options);
+    let ended = wp343_migrate(&root, "c++20", files, tus, &options);
     causes_of(&root, &ended)
 }
 
@@ -53,7 +53,7 @@ fn published(
     let options = options_under(&root, pass, policy);
     let options: Vec<&str> = options.iter().map(String::as_str).collect();
     let (patch, report, summary) =
-        wp343_run_in(&root, tag, files, tus, false, None, &options, "c++20", &|_, _| ());
+        wp343_run_in(&root, tag, files, tus, false, &options, "c++20", &|_, _| ());
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
     let state = if policy.is_empty() { "complete" } else { "declared_partial" };
     assert_eq!(get_str(&summary, "plan_state"), Some(state), "{tag}: {summary:?}");

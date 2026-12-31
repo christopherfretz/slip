@@ -443,7 +443,7 @@ fn wp172_item10_shared_detail_beside_newlib_and_members_amendment() {
 /// Also sweeps adversarial C++ constructs: `#include` and macro expansion,
 /// templates and instantiated hidden friends, unnamed and inline namespaces,
 /// nested namespaces, `static`, `const`, `using`, `static_assert`, read-only
-/// dependency, and rebuilt generated header.
+/// dependency, and read-only generated header.
 #[allow(clippy::too_many_lines, reason = "comprehensive null-move + adversarial C++ sweep")]
 #[test]
 fn wp172_item10_null_move_and_adversarial_cpp_variants() {
@@ -520,7 +520,7 @@ fn wp172_item10_null_move_and_adversarial_cpp_variants() {
         s(&src),
         "--readonly",
         s(&dep),
-        "--rebuilt",
+        "--readonly",
         s(&gen_dir),
         "-j2",
     ]);
@@ -540,8 +540,7 @@ fn wp172_item10_null_move_and_adversarial_cpp_variants() {
     let rules = slip_model::keys::RuleTable::new(vec![rule.clone()]).unwrap();
     let own = Ownership {
         owned: vec![s(&src).as_bytes().to_vec()],
-        readonly: vec![s(&dep).as_bytes().to_vec()],
-        rebuilt: vec![s(&gen_dir).as_bytes().to_vec()],
+        readonly: vec![s(&dep).as_bytes().to_vec(), s(&gen_dir).as_bytes().to_vec()],
     };
 
     let st = Store::open(&store, Access::Shared).unwrap();
@@ -995,10 +994,8 @@ fn wp172_item10_every_input_error_writes_nothing() {
     let own_a = Ownership {
         owned: vec![s(&src).as_bytes().to_vec()],
         readonly: vec![s(&other_dir).as_bytes().to_vec()],
-        rebuilt: vec![],
     };
-    let own_b =
-        Ownership { owned: vec![s(&src).as_bytes().to_vec()], readonly: vec![], rebuilt: vec![] };
+    let own_b = Ownership { owned: vec![s(&src).as_bytes().to_vec()], readonly: vec![] };
     let id_a = content_digest(&own_a.to_bytes()).to_string();
     let id_b = content_digest(&own_b.to_bytes()).to_string();
     assert!(err.contains(&id_a) && err.contains(&id_b), "must name both files ids: {err}");
@@ -6268,7 +6265,6 @@ fn wp223_check_declared_filters_against_round_map_shard() {
         ownership: Ownership {
             owned: vec![pre.to_str().unwrap().as_bytes().to_vec()],
             readonly: Vec::new(),
-            rebuilt: Vec::new(),
         },
         indivisible: false,
         rename: None,

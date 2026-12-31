@@ -1300,8 +1300,7 @@ mod tests {
                 let mut keys = Keys::new(&input);
                 let mut params = HolderCache::default();
                 let mut ns_cache = NsCache::new(&rule);
-                let ownership =
-                    Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
+                let ownership = Ownership { owned: Vec::new(), readonly: Vec::new() };
                 let mut file_cache = FileCache::new(&ownership, &sp);
                 let mut record_params = HolderCache::default();
                 let mut record = |moved: &[DeclId], keys: &mut Keys<'_>| {

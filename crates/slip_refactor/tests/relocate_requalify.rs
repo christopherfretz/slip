@@ -25,7 +25,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Observer, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::rejected::{SPELL_NOTE, SpellRejected};
 use slip_refactor::relocate::requalify::{
@@ -201,7 +201,6 @@ fn judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -247,7 +246,6 @@ fn an_uncertified_alias_target_has_candidates_that_name_the_namespace() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -295,7 +293,6 @@ fn wp630_definition_only_routes_offer_and_never_certify() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -355,7 +352,6 @@ fn ambiguous_record(name: &str, namespaces: &str) {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -523,8 +519,6 @@ struct Case<'a> {
     patch_a: Option<fn(&mut FileBasisPart)>,
     /// The rule's `--from` (`legacy` unless a test says otherwise).
     from: &'a str,
-    /// A subdirectory of rebuilt files (`Ownership::rebuilt`), if any.
-    rebuilt: Option<&'a str>,
     /// `replace` claims to plant in the main file, each alone on the waived plan:
     /// at the first `sub` inside the first `needle` (FR2 R1). A needle written
     /// `KEEP:<needle>` plants a `keep` there instead (FR3, M20).
@@ -1103,7 +1097,6 @@ fn run_planned(
     let ownership = Ownership {
         owned: vec![root.as_bytes().to_vec()],
         readonly: c.readonly.map(|d| vec![format!("{root}/{d}").into_bytes()]).unwrap_or_default(),
-        rebuilt: c.rebuilt.map(|d| vec![format!("{root}/{d}").into_bytes()]).unwrap_or_default(),
     };
     let from = c.from.to_owned();
     let plants: Vec<(String, String)> =
@@ -1124,7 +1117,7 @@ fn run_planned(
             .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps, Derived::Unwired);
+    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps);
     opts.policy = policy;
     opts.physical_only = physical_only;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
@@ -1241,7 +1234,6 @@ fn one_as(
         mains: &[main],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole,
@@ -1289,7 +1281,6 @@ fn many_as(
         mains,
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole,
@@ -1811,7 +1802,6 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
         mains: &["a.cpp"],
         patch_a: Some(member_macro_body),
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -1856,7 +1846,6 @@ fn rq_counters_and_shared_header_tally() {
         mains: &["a.cpp", "b.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -2002,7 +1991,6 @@ fn rq_name_anchor_include_order() {
             mains: &["a.cpp", "b.cpp"],
             patch_a: None,
             from: "legacy",
-            rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
             whole: false,
@@ -2071,7 +2059,6 @@ fn rq_contest_from_h_violating_forward_decl() {
             mains: &["a.cpp", "b.cpp"],
             patch_a: None,
             from: "legacy",
-            rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
             // `fwd.h`'s mixed root renamed whole: its `S` breaks H.
@@ -2154,7 +2141,6 @@ fn rq_world_unplaced_replace_fails_closed() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[("namespace NSNAME {", "NSNAME")],
         wraps: Wraps::Wired,
         whole: false,
@@ -2177,7 +2163,6 @@ fn rq_world_unplaced_replace_fails_closed() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[
             ("return legacy::inner", "legacy"),
             ("namespace inner", "inner"),
@@ -2458,7 +2443,6 @@ fn rq_side_text_two_component_rule() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "outer::legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -2473,12 +2457,11 @@ fn rq_side_text_two_component_rule() {
     }
 }
 
-/// FR2 R4 (M25): a rebuilt file is not owned: its rows are class X (§11.3), like a
-/// read-only file's.
+/// FR2 R4 (M25): a generated, read-only file is not owned: its rows are class X (§11.3).
 #[test]
-fn rq_row_class_rebuilt_file() {
+fn rq_row_class_read_only_file() {
     let s = run(&Case {
-        name: "rq-rebuilt",
+        name: "rq-read-only",
         files: &[
             ("gen/g.h", "#pragma once\ninline int q() { return legacy::f(); }\n"),
             (
@@ -2486,12 +2469,11 @@ fn rq_row_class_rebuilt_file() {
                 "namespace legacy {\ninline int f() { return 1; }\n}\n#include \"gen/g.h\"\nint u() { return q(); }\n",
             ),
         ],
-        readonly: None,
+        readonly: Some("gen"),
         policy: "",
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: Some("gen"),
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -2517,7 +2499,6 @@ fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)])
         mains: &[main],
         patch_a: None,
         from,
-        rebuilt: None,
         plants,
         wraps: Wraps::Wired,
         whole: false,
@@ -3728,7 +3709,6 @@ fn unwired(name: &str, files: &[(&str, &str)], mains: &[&str]) -> Vec<Seen> {
         mains,
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Unwired,
         whole: false,
@@ -4442,7 +4422,6 @@ fn rq_waived_root_contest_not_refusal_free() {
         mains: &["a.cpp", "b.cpp"],
         patch_a: Some(member_macro_body),
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -4968,7 +4947,6 @@ fn rq_udir_block_chain_capture_refused_stay_not_honoured() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Unwired,
         whole: false,
@@ -6178,7 +6156,6 @@ fn one_declining(
         mains: &[main],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -6468,12 +6445,13 @@ fn rq_x_two_expansions_disagree() {
     assert!(s.claims().iter().all(|c| c.text != "MK"), "{:#?}", s.claims());
 }
 
-/// WP-254 review SF2: `gen/req.inc` (rebuilt) names the owned mover `target`
-/// (`legacy::target()`) at TU scope. The row is class X and refused `rebuilt`, with
-/// pins (clang 19 rejects the unrefused post image: `use of undeclared identifier
-/// 'legacy'`).
+/// WP-254 review SF2: `gen/req.inc` (read-only) names the owned mover `target`
+/// (`legacy::target()`) at TU scope. The row is class X, and the requalifier makes no
+/// claim there: `target` moves and nothing refuses the unit (clang 19 rejects that image:
+/// `use of undeclared identifier 'legacy'`). The survey lists such a name in its section
+/// `closure`, and `slip verify` refuses the image.
 #[test]
-fn rq_x_rebuilt_reference_refuses_rebuilt() {
+fn rq_x_generated_reference_gets_no_claim() {
     let files = [
         ("api.h", "#pragma once\nnamespace legacy { inline int target() { return 1; } }\n"),
         ("gen/req.inc", "inline int call_target() { return legacy::target(); }\n"),
@@ -6483,14 +6461,13 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
         ),
     ];
     let s = run(&Case {
-        name: "rq-x-rebuilt",
+        name: "rq-x-generated",
         files: &files,
-        readonly: None,
+        readonly: Some("gen"),
         policy: "",
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: Some("gen"),
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -6501,12 +6478,8 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
     let d = dump(&s);
     let rows: Vec<&RowView> = s.rows.iter().filter(|r| r.file == "req.inc").collect();
     assert!(rows.iter().any(|r| r.class == RowClass::X), "{d}");
-    let c: Vec<&ClaimView> = s.claims().iter().filter(|c| c.stance == Stance::Refuse).collect();
-    assert!(
-        c.iter()
-            .any(|c| c.reason == Reason::Rebuilt && c.pins.iter().any(|p| p.contains("target"))),
-        "{c:#?}\n{d}"
-    );
+    assert!(s.claims().iter().all(|c| c.file != "req.inc"), "{:#?}\n{d}", s.claims());
+    assert!(s.claims().iter().all(|c| c.stance != Stance::Refuse), "{:#?}\n{d}", s.claims());
 }
 
 /// WP-248 re-check c: Kiln records no row at a root opening's own name token
@@ -6578,7 +6551,6 @@ fn rq_r4_inline_root_the_name_passes_refuses() {
             mains: &["a.cpp"],
             patch_a: None,
             from: "outer::legacy",
-            rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
             whole: false,
@@ -7714,7 +7686,7 @@ fn wp378_directive_holder_pins_its_unit_never_pin_none() {
 
 /// WP-379's reduced `IntrinsicImpl.inc` (`spec/landed/migrate/WP-379.md`): the
 /// owned part of `legacy::Intrinsic`, a generated per-target enumeration that
-/// stays (its opening is rebuilt), and the includer's directive. `IMPL` is the
+/// stays (its opening is read-only), and the includer's directive. `IMPL` is the
 /// generated definition, written at file scope through the directive.
 const WP379_OWN: &str = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
     namespace Intrinsic {\ntypedef unsigned ID;\n\
@@ -7730,7 +7702,7 @@ const WP379_POLICY: &str = "stay legacy::Intrinsic::ID\nstay legacy::Intrinsic::
     stay legacy::Intrinsic::IndependentIntrinsics\n";
 
 /// One round of the WP-379 shape, `impl` included by `a.cpp` after its directive
-/// from `impl_path`, with `gen` rebuilt. With `mover`, the owned part of
+/// from `impl_path`, with `gen` read-only. With `mover`, the owned part of
 /// `Intrinsic` also has a class that moves, so there is an `acme::Intrinsic`.
 /// Without it that namespace is not opened (WP-932).
 fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str, mover: bool) -> Seen {
@@ -7747,12 +7719,11 @@ fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str, mover: bool
             (impl_path, impl_text),
             ("a.cpp", a),
         ],
-        readonly: None,
+        readonly: Some("gen"),
         policy: WP379_POLICY,
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: Some("gen"),
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,
@@ -7764,19 +7735,16 @@ fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str, mover: bool
 
 /// WP-379: the generated definition's file-scope names find only stayers, but
 /// the pair of `using namespace legacy;` gives `Intrinsic` a second side
-/// (`acme::Intrinsic`), so P0 would respell them from the root, in a rebuilt
-/// file: `rebuilt`, `pin none`, every round. The pair is not written instead
-/// (`m4.rq.udir.unpaired`): no claim refuses a name of the generated file.
+/// (`acme::Intrinsic`). The pair is written with and without that second side.
 #[test]
-fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
+fn wp379_generated_name_through_a_pair() {
     let a = "#include \"own.h\"\nusing namespace legacy;\n\
         namespace legacy { int owned_fn() { return 1; } }\n\
         #include \"gen/IntrinsicImpl.inc\"\n\
         int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
-    // The mover the includer names through the kept directive is written toward it. With
-    // no `acme::Intrinsic` the pair can stand, and brings that mover.
-    for (mover, unpaired, respelled) in [(true, 1, &["::acme::owned_fn"][..]), (false, 0, &[])] {
-        let tag = format!("wp379-unpair-{mover}");
+    // The pair brings the mover the includer names through the kept directive.
+    for mover in [true, false] {
+        let tag = format!("wp379-generated-{mover}");
         let s = wp379_case(&tag, "gen/IntrinsicImpl.inc", WP379_IMPL, a, mover);
         let refused: Vec<&ClaimView> = s
             .claims()
@@ -7785,20 +7753,19 @@ fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
             .collect();
         assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
         let counters = s.claim_counters();
-        assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&unpaired), "{counters:?}");
-        assert_eq!(counters.get("m4.rq.udir.pair"), Some(&(1 - unpaired)), "{counters:?}");
+        assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
+        assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
         let uses: Vec<&str> = s
             .claims()
             .iter()
             .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
             .map(|c| c.image.as_str())
             .collect();
-        assert_eq!(uses, respelled, "{}", dump(&s));
+        assert!(uses.is_empty(), "{uses:?}\n{}", dump(&s));
     }
 }
 
-/// WP-379's rule is for `rebuilt` refusals only: the same definition written in
-/// an owned macro's body is the macro path's (`macro_body`, tier 2), and the pair
+/// The same definition written in an owned macro's body is the macro path's (`macro_body`, tier 2), and the pair
 /// is written. Since WP-373 the refusal is the body site's own: the
 /// definition's declarator name `Intrinsic::getForBuiltin` in `defs.h`, cause
 /// `declarative`, where the class X invocation was refused before.
@@ -8198,7 +8165,6 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         mains: &["a.cpp"],
         patch_a: None,
         from: "legacy",
-        rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
         whole: false,

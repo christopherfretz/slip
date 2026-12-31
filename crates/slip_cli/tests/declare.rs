@@ -2003,8 +2003,6 @@ fn existing_fixture() -> ExistingFixture {
     let dep_fn =
         key(KeyKind::Function, Parent::Unit(acme.id()), ident("dep"), Some(Digest([6; 32])));
     let dep_ns = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("dep_ns"), None);
-    let c_rebuilt =
-        key(KeyKind::Function, Parent::CLinkage, ident("c_rebuilt"), Some(Digest([7; 32])));
     let fallback = Record {
         id: Digest([0xfe; 32]),
         key: None,
@@ -2036,15 +2034,11 @@ fn existing_fixture() -> ExistingFixture {
         rec(&amb_var, "acme::amb"),
         rec(&dep_fn, "acme::dep()"),
         rec(&dep_ns, "acme::dep_ns"),
-        rec(&c_rebuilt, "acme::c_rebuilt()"),
         fallback,
     ];
     let post = vec![rec(&acme, "acme"), rec(&sub, "acme::sub"), rec(&modern, "modern")];
-    let facts = Facts {
-        dependency: [dep_fn.id(), dep_ns.id(), c_rebuilt.id()].into_iter().collect(),
-        c_linkage_rebuilt: [c_rebuilt.id()].into_iter().collect(),
-        ..Facts::default()
-    };
+    let facts =
+        Facts { dependency: [dep_fn.id(), dep_ns.id()].into_iter().collect(), ..Facts::default() };
     ExistingFixture { pre, post, facts, x, newlib, helper }
 }
 
@@ -2074,14 +2068,10 @@ fn wp144_existing_resolution_and_errors() {
     let d = finish(&read(ok_a).unwrap(), ra, &[]).unwrap();
     assert_eq!((d.existing(), d.existing_local().len()), (want_existing.as_slice(), 3));
 
-    // `DependencyEntity`: non-namespace and C-linkage-in-rebuilt.
-    for text in [
-        "relocate legacy => :: acme\nexisting acme::dep()\n",
-        "relocate legacy => :: acme\nexisting acme::c_rebuilt()\n",
-    ] {
-        let e = go(text).unwrap_err();
-        assert_eq!((e.line, e.kind), (2, ErrorKind::DependencyEntity), "{text}: {e}");
-    }
+    // `DependencyEntity`: a dependency's entity that is no namespace.
+    let text = "relocate legacy => :: acme\nexisting acme::dep()\n";
+    let e = go(text).unwrap_err();
+    assert_eq!((e.line, e.kind), (2, ErrorKind::DependencyEntity), "{text}: {e}");
 
     // M1: a dep-opened named namespace IS accepted in `existing` (lists its owned part).
     let dep_ns_ok =
@@ -2498,11 +2488,8 @@ fn loop_existing_program_wide_local_and_whole_namespace() {
         resolved.existing_local.iter().map(|e| e.file.as_slice()).collect();
     assert_eq!(local_files, vec![b"/case/a.cpp".as_slice(), b"/case/a.h".as_slice()]);
     let declared = finish(&lines, resolved, &[]).unwrap();
-    let owned = slip_model::transform::Ownership {
-        owned: vec![b"/case".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let owned =
+        slip_model::transform::Ownership { owned: vec![b"/case".to_vec()], readonly: vec![] };
     let roundtripped = Declared::from_bytes(&declared.clone().with_files(Some(owned)).to_bytes())
         .expect("DECL v4");
     assert_eq!(roundtripped.existing(), declared.existing());
