@@ -26,19 +26,19 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
-    AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveWitnessRecord, DirectivesFact,
-    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
-    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
-    MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact, RootEntitiesFact,
-    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason, StringsRttiFact,
-    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind,
+    DirectiveScope, DirectiveTableFact, DirectiveTokenClass, DirectiveWitnessRecord,
+    DirectivesFact, FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE,
+    FACT_KIND_DIRECTIVES, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact,
+    RootEntitiesFact, ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason,
+    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldContext, FoldOptions, FoldOutput, FoldRule, Wraps, fold};
+use slip_reduce::fold::{FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, Wraps, fold};
 use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -361,6 +361,14 @@ fn key_of_entity(fx: &SurveyFixture, obs_idx: usize, rel_file: &str, needle: &st
             panic!("entity `{needle}` not found in `{rel_file}`; available: {names:?}")
         })
         .key
+}
+
+/// The entities associated with the uses of `op` in `rows`. Every such use calls the
+/// `callee` named.
+fn assoc_of_op(rows: &[AdlUseEntry], op: &str, callee: &str) -> BTreeSet<Digest> {
+    let of_op: Vec<_> = rows.iter().filter(|u| u.op_spelling == op).collect();
+    assert!(of_op.iter().all(|u| u.callee_name.starts_with(callee)), "{callee}: {of_op:#?}");
+    of_op.iter().flat_map(|u| u.assoc_entities.iter().copied()).collect()
 }
 
 const ALL_12_FIXTURE_FILES: &[(&str, &str)] = &[
@@ -2275,6 +2283,10 @@ fn survey_kind_17_unknown_operator_rows_and_the_stay_set_of_known_ones() {
             let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
             let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
             let e3 = key_of_entity(&fx, 0, "a.cpp", "legacy::E3");
+            let named = assoc_of_op(&uses, "operator<", "legacy::operator<");
+            for (name, key) in [("E1", e1), ("E2", e2), ("E3", e3)] {
+                assert!(named.contains(&key), "known: no operator< row names {name}: {lt_rows:#?}");
+            }
             // `E1` and `E3` are held solely by `StayReason::S4Adl` while `E2` moves.
             assert_eq!(
                 out.stay_set.get(&e1),
@@ -2345,6 +2357,10 @@ fn s4_adl_holds_one_enum_of_a_comparison_and_the_other_moves() {
 
     let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
     let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
+    // The one comparison names both, the held one and the one that moves.
+    let uses = fx.adl_uses(0, "a.cpp").uses;
+    let named = assoc_of_op(&uses, "operator<", "legacy::operator<");
+    assert!(named.contains(&e1) && named.contains(&e2), "{uses:#?}");
     assert_eq!(out.stay_set.get(&e1), Some(&[StayReason::S4Adl][..]));
     assert!(!out.stay_set.contains(&e2));
 }
@@ -2821,6 +2837,39 @@ fn round0_refusal_goes_before_a_content_key_collision() {
             "{tag}: round 0"
         );
     }
+}
+
+/// The premise of the test above: its `x.h` does hold a collision. Without block 2 no
+/// block is refused, and the fold fails at the two copies, in the order staying, moving;
+/// without the copy in block 3 it folds.
+#[test]
+fn round0_fixture_collides_once_nothing_refuses() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+             namespace legacy { static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
+    let x_ctl = "#pragma once\n\
+                 namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+                 namespace legacy { constexpr int k() { return 1; } }\n";
+    let m = "#include \"x.h\"\n\
+             int use() { return legacy::S{1}.s + legacy::k(); }\n";
+    let fold_of = |tag: &str, xh: &str| {
+        let files: &[(&str, &str)] = &[("x.h", xh), ("m.cpp", m)];
+        let fx = SurveyFixture::build(&format!("round0-premise-{tag}"), files, &[("m.cpp", &[])]);
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
+        opts.policy = Policy::parse("stay legacy::S\n").unwrap();
+        let x_path = format!("{}/x.h", fx.tree.root().to_string_lossy()).into_bytes();
+        (fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).map(|_| ()), x_path)
+    };
+    let (collision, x_path) = fold_of("collision", x);
+    let at = |n| x.match_indices("static_assert(").nth(n).unwrap().0 as u64;
+    match collision {
+        Err(FoldError::ContentKeySplit { staying, moving, .. }) => {
+            assert_eq!(staying, (x_path.clone(), at(0)), "the staying copy");
+            assert_eq!(moving, (x_path, at(1)), "the moving copy");
+        }
+        other => panic!("two copies on two sides: {other:?}"),
+    }
+    assert_eq!(fold_of("control", x_ctl).0, Ok(()), "one copy");
 }
 
 /// The range-for comparison is an implicit lookup. Its kind-7 route is the
