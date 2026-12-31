@@ -96,7 +96,7 @@ pub(super) fn program(tag: &str, files: &[(String, String)]) -> case_scratch::Sc
     let mut db = Vec::new();
     for (name, text) in files {
         fs::write(src.join(name), text).unwrap();
-        if name.ends_with(".cpp") {
+        if Path::new(name).extension().is_some_and(|e| e == "cpp") {
             db.push(format!(
                 r#"{{"directory":"{dir}","file":"{dir}/{name}","arguments":["{}","-std=c++20","-c","{dir}/{name}"]}}"#,
                 cc.display()

@@ -12,10 +12,11 @@ use std::{fs, path::Path};
 fn repairs(good: usize, bad: usize) -> Vec<(String, String)> {
     let ambiguous = "#include \"common.h\"\nnamespace other { namespace acme { int q(); } }\n\
                      using namespace other;\n";
-    let classes: String = (0..bad).map(|b| format!("struct C{b} {{ int x; }};\n")).collect();
-    let moving: String = (0..bad).map(|b| format!("struct S{b} {{ int v; }};\n")).collect();
-    let functions: String =
-        (0..good).map(|n| format!("inline int k{n}() {{ return {n}; }}\n")).collect();
+    let lines =
+        |of: usize, line: fn(usize) -> String| (0..of).map(line).collect::<Vec<_>>().concat();
+    let classes = lines(bad, |b| format!("struct C{b} {{ int x; }};\n"));
+    let moving = lines(bad, |b| format!("struct S{b} {{ int v; }};\n"));
+    let functions = lines(good, |n| format!("inline int k{n}() {{ return {n}; }}\n"));
     let header = format!("{HEADER}{classes}namespace legacy {{\n{moving}{functions}}}\n");
     let mut files = vec![
         ("common.h".to_owned(), header),
