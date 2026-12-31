@@ -64,7 +64,10 @@ impl Projection {
         verdict: &publication::Verdict,
         overlay: &Overlay,
         evidence: &Diagnostics,
+        judged: bool,
     ) {
+        // The search without the judged control has one text for a directive or none.
+        let several = |n: usize| judged || n == 1;
         self.nominations.clear();
         self.survey.directive_sites.clear();
         let mut readers = BTreeMap::new();
@@ -107,7 +110,10 @@ impl Projection {
                     };
                     // Readers that find two namespaces by the name have a key each.
                     let &(a, b, ..) = owners.first().unwrap();
-                    if pre >= hi || owners.iter().any(|o| (o.0, o.1) != (a, b)) {
+                    if pre >= hi
+                        || !several(owners.len())
+                        || owners.iter().any(|o| (o.0, o.1) != (a, b))
+                    {
                         continue;
                     }
                     let at = site(path, a, b);
@@ -121,7 +127,8 @@ impl Projection {
                     if image.is_some_and(|file| file.kept_post_range(lo, hi).is_none()) {
                         continue;
                     }
-                    let Some(names) = self.survey.directives.get(&(path.clone(), lo)) else {
+                    let names = self.survey.directives.get(&(path.clone(), lo));
+                    let Some(names) = names.filter(|names| several(names.len())) else {
                         continue;
                     };
                     let mut choices = BTreeSet::new();
@@ -158,15 +165,27 @@ impl Projection {
                 }
             }
         }
-        self.offer_nominations(&readers);
+        self.offer_nominations(&readers, judged);
     }
 
-    fn offer_nominations(&mut self, readers: &BTreeMap<Site, Digest>) {
+    fn offer_nominations(&mut self, readers: &BTreeMap<Site, Digest>, judged: bool) {
         for (at, choices) in &self.nominations {
             let Site::Range(r) = at else {
                 continue;
             };
-            let mut texts: Vec<_> = forms(choices).into_iter().cloned().collect();
+            if !judged && choices.len() != 1 {
+                let mut offers = Proposals::default();
+                offers.observe(at.clone(), &[], Reason::None);
+                self.ladders
+                    .sites
+                    .extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
+                continue;
+            }
+            let mut texts: Vec<_> = if judged {
+                forms(choices).into_iter().cloned().collect()
+            } else {
+                choices.iter().map(|c| c.text.clone()).collect()
+            };
             // The empty opening is for the one reader form that it completes.
             if let (1, Some(Choice { key, text, later: Some((name, suffix)), .. })) =
                 (choices.len(), choices.first())

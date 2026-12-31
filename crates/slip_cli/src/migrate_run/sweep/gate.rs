@@ -86,14 +86,15 @@ impl Projection {
             return Judged { verdict, blame, stop, ..Judged::default() };
         }
         self.tag_diagnostics(context.table, &verdict, overlay, &evidence.diagnosed, &mut blame);
-        self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed);
+        let judged = basis.args.judged_control;
+        self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed, judged);
         let mut refuted = withdraw::Refuted::default();
         let mut bindings = BTreeMap::new();
         let found = report.migration_refuted_bindings();
         // Which namespace a directive names is compared by the records of each reader, and
         // where they refuse one its digest has to accept it. The key of a namespace of which
         // only a part moves, or that is there already, is no answer to that (WP-1045).
-        let directive = |at: &Site| super::control::directive(context.table, at);
+        let directive = |at: &Site| judged && super::control::directive(context.table, at);
         for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
             self.checked_slots.insert(at.clone(), *answer);
             if let Some(readers) = checked.base_readers.get(&candidate.location) {
