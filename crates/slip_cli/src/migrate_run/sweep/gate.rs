@@ -138,7 +138,12 @@ impl Projection {
         // C-linkage keep still does not identify a broken choice.
         let observers = basis.plan.observers.len();
         let clean = blame.can_accept() && publishable(checked, &verdict, slots.len(), observers);
-        let whole = whole(checked, &verdict, slots.len(), observers);
+        // The target of a using-directive has no key in a reader for which only a part of
+        // the namespace moves, so such a reader cannot answer there. The records of each
+        // reader compare the directive, and where they refuse one its digest has to accept
+        // it (WP-1045).
+        let open = |n: usize| slots.get(n).is_some_and(|at| super::control::directive(context.table, at));
+        let whole = whole(checked, &verdict, slots.len(), observers, open);
         let but_for = blame.only_readers().filter(|_| whole).map(|mut readers| {
             readers.extend(verdict.rejected.keys().chain(&verdict.unaccepted));
             readers

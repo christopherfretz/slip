@@ -6,7 +6,7 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
-use slip_model::verdict::{Finding, FindingKind};
+use slip_model::verdict::{Finding, FindingKind, Where};
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
 pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
@@ -47,6 +47,8 @@ pub(super) struct Measured {
     pub but_for: Option<BTreeSet<Digest>>,
     /// The readers that verify refuses for findings alone.
     pub by_rows: BTreeSet<Digest>,
+    /// Those of them that hold nothing back in the search ([`protocol::Reader::overruled`]).
+    pub overruled: protocol::Readers,
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     pub unverified: Vec<(Digest, String, bool)>,
@@ -196,6 +198,14 @@ pub(super) fn unverifiable(findings: &[Finding]) -> Option<Unverifiable> {
     Some(Unverifiable { why: why.clone(), differs })
 }
 
+/// Whether a finding says that a using-directive is gone or new: its key holds the name of
+/// its namespace.
+fn of_directive(f: &Finding) -> bool {
+    let node = |at: &Where| [&at.pre, &at.post].iter().any(|site| site.node == "using_directive");
+    matches!(f.kind, FindingKind::Added | FindingKind::Removed)
+        && f.location.as_ref().is_some_and(node)
+}
+
 impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
@@ -237,6 +247,7 @@ impl Measured {
             publishes: false,
             but_for: None,
             by_rows: BTreeSet::new(),
+            overruled: protocol::Readers::new(),
             unverified: Vec::new(),
             unchanged: slip_verify::run::IdenticalFold::default(),
             image: image_of(Digest([0; 32]), Vec::new()),
@@ -398,6 +409,8 @@ impl Engine<'_, '_> {
         let (refused, unverifiable) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
+        let by_rows = report.migration_refused_by_rows();
+        self.overrule_directives(round, &judged.verdict, &by_rows, &mut readers, &rows)?;
         for key in judged.blame.units.keys() {
             let signals = judged.blame.declarations.get(key);
             let readers = signals.into_iter().flat_map(|signals| &signals.readers);
@@ -433,7 +446,8 @@ impl Engine<'_, '_> {
             .collect();
         let evidence = Measured {
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
-            by_rows: report.migration_refused_by_rows(),
+            by_rows,
+            overruled: readers.iter().filter(|(_, r)| r.overruled).map(|(&id, _)| id).collect(),
             frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
@@ -688,6 +702,32 @@ impl Engine<'_, '_> {
             self.stopped.insert(id, (why, listed));
         }
         Ok((refused, past_cure))
+    }
+
+    /// WP-1045. A record names a using-directive by its namespace, and so differs in
+    /// each reader for which another part of that namespace stays. Nothing else is
+    /// against such a reader here, and its outcome digest is equal: the end of the search
+    /// accepts it over these rows (`conflicts/overrule.rs`), so no trial is worse for it.
+    fn overrule_directives(
+        &self,
+        round: u64,
+        verdict: &publication::Verdict,
+        by_rows: &BTreeSet<Digest>,
+        answers: &mut Answers,
+        rows: &Rows,
+    ) -> Result<()> {
+        for (&id, over) in &verdict.over {
+            let Some(reader) = answers.get_mut(&id.0).filter(|r| !r.accepted) else { continue };
+            if !by_rows.contains(&id)
+                || !matches!(over.speaks(), Some(Ok(_)))
+                || rows.of(id).any(|(_, reason, ..)| reason != "finding")
+            {
+                continue;
+            }
+            let found = self.basis.findings(round, id)?;
+            reader.overruled = !found.is_empty() && found.iter().all(of_directive);
+        }
+        Ok(())
     }
 
     /// The sites that still have a choice to offer a split entity.

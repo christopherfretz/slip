@@ -76,9 +76,19 @@ pub struct ImageId {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Reader {
     pub accepted: bool,
+    /// Rejected, but for rows alone over which the end of the search can accept it. A trial
+    /// that leaves a reader so made it no worse. It still holds the image back.
+    pub overruled: bool,
     pub rows: BTreeSet<Digest>,
     pub untargeted: BTreeSet<Digest>,
     pub inputs: Rc<BTreeSet<Vec<u8>>>,
+}
+
+impl Reader {
+    /// Whether nothing is left for a step to cure.
+    pub fn holds(&self) -> bool {
+        self.accepted || self.overruled
+    }
 }
 
 #[derive(Debug)]

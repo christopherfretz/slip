@@ -23,6 +23,7 @@ mod late;
 mod past;
 mod prepare;
 mod proposals;
+pub(super) use proposals::directive;
 mod rows;
 mod stay;
 mod written;

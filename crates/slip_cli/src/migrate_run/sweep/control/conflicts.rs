@@ -882,8 +882,25 @@ impl<'a> Index<'a> {
 }
 
 /// The spellings that the search judged at each place where one was refuted, in
-/// that order, with the kinds of the rows that name the place.
-pub(super) type Tried = BTreeMap<Site, Vec<(Rung, BTreeSet<String>)>>;
+/// that order.
+pub(super) type Tried = BTreeMap<Site, Vec<(Rung, Refuted)>>;
+
+/// The kinds of the rows that name the place of a spelling, and the readers that have one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Refuted {
+    kinds: BTreeSet<String>,
+    readers: BTreeSet<Digest>,
+}
+
+impl Refuted {
+    /// The first of the readers by name.
+    fn first(&self, name: &dyn Fn(&Digest) -> String) -> Vec<String> {
+        let mut names: Vec<_> = self.readers.iter().map(name).collect();
+        names.sort();
+        names.truncate(NAMED);
+        names
+    }
+}
 
 /// Take what one judged image refutes.
 pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
@@ -891,26 +908,43 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
     if sites.is_empty() {
         return;
     }
-    let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at)).collect();
+    let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at, f.reader)).collect();
     for at in sites {
         let Some(ladder) = m.frame.sites.get(at) else { continue };
-        let mut kinds = BTreeSet::new();
+        let mut by = Refuted::default();
         for (reader, asked) in m.requests.get(at).into_iter().flatten() {
+            // Its digest accepts the text (WP-1045).
+            if m.overruled.contains(reader) {
+                continue;
+            }
+            by.readers.insert(Digest(*reader));
             for row in asked {
-                kinds.extend(m.rows.kind(*reader, *row).map(ToOwned::to_owned));
+                by.kinds.extend(m.rows.kind(*reader, *row).map(ToOwned::to_owned));
             }
         }
         let (path, lo, hi, _) = coordinates(at);
-        if found.range((path, lo)..=(path, hi)).any(|(_, offset)| covers(at, path, *offset)) {
-            kinds.insert("denotes_other".into());
+        for (_, offset, reader) in found.range((path, lo, Digest([0; 32]))..) {
+            if *offset > hi {
+                break;
+            }
+            if covers(at, path, *offset) {
+                by.kinds.insert("denotes_other".into());
+                by.readers.insert(*reader);
+            }
         }
-        if kinds.is_empty() {
-            kinds.insert("not_confirmed".into());
+        if by.kinds.is_empty() {
+            if m.requests.contains_key(at) && !m.failures.contains(at) {
+                continue;
+            }
+            by.kinds.insert("not_confirmed".into());
         }
         let rungs = tried.entry(at.clone()).or_default();
         match rungs.iter_mut().find(|(rung, _)| rung == ladder.chosen()) {
-            Some((_, all)) => all.append(&mut kinds),
-            None => rungs.push((ladder.chosen().clone(), kinds)),
+            Some((_, all)) => {
+                all.kinds.append(&mut by.kinds);
+                all.readers.append(&mut by.readers);
+            }
+            None => rungs.push((ladder.chosen().clone(), by)),
         }
     }
 }
@@ -1673,15 +1707,15 @@ impl Judged<'_> {
     }
 
     /// The spellings that the search judged at the place of an item.
-    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
+    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
         let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
         let Some(At::Offset(path, lo)) = at else { return Vec::new() };
         let path = self.root.whole(path);
         let mut out = Vec::new();
         for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
-            for (rung, kinds) in rungs {
+            for (rung, by) in rungs {
                 let text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
-                out.push((text, kinds.iter().cloned().collect()));
+                out.push((text, by.clone()));
             }
         }
         out
@@ -1857,11 +1891,19 @@ impl Judged<'_> {
         let report = resolutions::to_file(class).then(|| {
             let at = item.row.at.is_some().then_some(&at);
             let unit = item.subjects.first().filter(|_| class == PLAN);
-            report(item, (at, unit.and_then(|key| self.name(key))), witness.as_deref(), &tried)
+            report(item, (at, unit.and_then(|key| self.name(key))), witness.as_deref(), &tried, name)
         });
-        let tried = tried.into_iter().map(|(text, kinds)| {
-            let kinds = kinds.into_iter().map(Value::Str).collect();
-            json_obj(vec![("spelling", Value::Str(text)), ("refuted_by", Value::Array(kinds))])
+        let tried = tried.into_iter().map(|(text, by)| {
+            let first = by.first(name).into_iter().map(Value::Str).collect();
+            let readers = json_obj(vec![
+                ("count", json_u64(by.readers.len() as u64)),
+                ("first", Value::Array(first)),
+            ]);
+            json_obj(vec![
+                ("spelling", Value::Str(text)),
+                ("refuted_by", Value::Array(by.kinds.into_iter().map(Value::Str).collect())),
+                ("readers", readers),
+            ])
         });
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
@@ -2481,7 +2523,8 @@ fn report(
     item: &Item,
     (place, unit): (Option<&Value>, Option<String>),
     witness: Option<&str>,
-    tried: &[(String, Vec<String>)],
+    tried: &[(String, Refuted)],
+    name: &dyn Fn(&Digest) -> String,
 ) -> String {
     let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
     if let Some(unit) = unit {
@@ -2500,8 +2543,16 @@ fn report(
         let _ = write!(out, "\n{}", no_step(&item.row.kind));
         return out;
     }
-    for (text, kinds) in tried {
+    for (text, by) in tried {
+        let kinds: Vec<_> = by.kinds.iter().map(String::as_str).collect();
         let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
+        let first = by.first(name);
+        if !first.is_empty() {
+            let _ = write!(out, " in {}", first.join(", "));
+        }
+        if by.readers.len() > first.len() {
+            let _ = write!(out, " and {} more", by.readers.len() - first.len());
+        }
     }
     if tried.is_empty() {
         out.push_str("\ntried: no spelling at this place");

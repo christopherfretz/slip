@@ -22,7 +22,7 @@ pub(super) type Step = (Delta, Site, Rung);
 /// Whether `at` is the target of a written using-directive, or the slot
 /// after its semicolon where a pair writes the companion directive. A wrap
 /// can open at the same offset, in a slot of its own.
-pub(super) fn directive(table: &Physical, at: &Site) -> bool {
+pub(in super::super) fn directive(table: &Physical, at: &Site) -> bool {
     let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
     table.directives.get(path).is_some_and(|rows| match at {
         Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
@@ -136,9 +136,14 @@ impl Engine<'_, '_> {
     }
 }
 
-/// The sites that the comparison of the control refuted, or that a row names.
+/// The sites that the comparison of the control refuted, or that a row names. Not one that
+/// only readers name which the end of the search accepts (WP-1045).
 fn refuted(m: &Measured) -> BTreeSet<Site> {
-    m.failures.iter().chain(m.requests.keys()).cloned().collect()
+    let settled = |at: &Site| {
+        let mut readers = m.requests.get(at).into_iter().flat_map(BTreeMap::keys).peekable();
+        readers.peek().is_some() && readers.all(|id| m.overruled.contains(id))
+    };
+    m.failures.iter().chain(m.requests.keys()).filter(|at| !settled(at)).cloned().collect()
 }
 
 /// The steps to try, and those no image can take, with the reason.
