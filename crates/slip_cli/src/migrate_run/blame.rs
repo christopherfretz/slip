@@ -19,7 +19,7 @@ use slip_model::migrate::{
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
 use slip_model::{Digest, Shard};
-use slip_reduce::ladder::{Ladders, Site};
+use slip_reduce::ladder::{Ladder, Ladders, Site};
 
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
@@ -469,6 +469,7 @@ impl<'a> Index<'a> {
         ladders: &'a Ladders,
         movers: &'a BTreeSet<Digest>,
     ) -> Self {
+        let path = |(_, l): &(_, &Ladder)| l.goes_to_name() || l.came_from_name();
         let mut this = Self {
             deliveries: BTreeMap::new(),
             pre: BTreeMap::new(),
@@ -478,14 +479,11 @@ impl<'a> Index<'a> {
             movers,
             callees: BTreeMap::new(),
             names: BTreeSet::new(),
-            paths: BTreeSet::new(),
+            paths: ladders.sites.iter().filter(path).map(|(site, _)| site).collect(),
         };
         for (site, ladder) in &ladders.sites {
             if ladder.goes_from_name() {
                 this.names.insert(site);
-            }
-            if ladder.goes_to_name() || ladder.came_from_name() {
-                this.paths.insert(site);
             }
             if ladder.goes_to_name() {
                 for &unit in &ladder.subjects {
@@ -1280,7 +1278,7 @@ mod tests {
     use slip_model::overlay::{OverlayFile, OverlaySpan};
     use slip_model::verdict::SourcePoint;
     use slip_model::verdict::{FindingKind, Where};
-    use slip_reduce::ladder::{Base, Insertion, Ladder, Piece, Proposal, Proposals, Range, Rung};
+    use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
 
     const PATH: &[u8] = b"/src/pattern.h";
     const KEY: Digest = Digest([2; 32]);
@@ -1681,7 +1679,7 @@ mod tests {
     }
 
     /// The ladder of a callee whose path is tried after its name, which is chosen.
-    fn name_before_path(site: Site) -> Ladder {
+    fn name_before_path(site: &Site) -> Ladder {
         let mut proposals = Proposals::default();
         let path = Rung::replace(vec![Piece::Literal(b"::a::f".to_vec())]);
         proposals.add(Proposal {
@@ -1690,7 +1688,7 @@ mod tests {
             subjects: vec![],
             unit: vec![],
         });
-        proposals.reduce(|_, _| Base { rank: 0, start: false }).sites.remove(&site).unwrap()
+        proposals.reduce(|_, _| Base { rank: 0, start: false }).sites.remove(site).unwrap()
     }
 
     /// WP-973 §4: a finding of either unit leads to the callee, and one of a unit
@@ -1728,7 +1726,7 @@ mod tests {
         assert_eq!(target(&ladders), Target::Edited(range(0)));
         // The name is before the path.
         let (_, _, mut ladders, _) = fixture();
-        ladders.sites.insert(range(4), name_before_path(range(4)));
+        ladders.sites.insert(range(4), name_before_path(&range(4)));
         assert_eq!(target(&ladders), Target::Edited(range(0)));
         assert!(ladders.advance(&range(4)));
         assert_eq!(target(&ladders), Target::Edited(range(4)));
