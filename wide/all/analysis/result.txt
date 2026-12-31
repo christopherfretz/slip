@@ -1,0 +1,23 @@
+left out, the front end refuses them: 18
+  src/clang/lib/AST/ParentMapContext.cpp
+  src/clang/lib/Interpreter/CodeCompletion.cpp
+  src/clang/lib/Interpreter/IncrementalParser.cpp
+  src/clang/lib/Interpreter/Interpreter.cpp
+  src/clang/lib/Interpreter/Value.cpp
+  src/clang/tools/clang-fuzzer/ClangFuzzer.cpp
+  src/clang/tools/clang-fuzzer/ClangObjectiveCFuzzer.cpp
+  src/clang/tools/clang-repl/ClangRepl.cpp
+  src/clang/tools/libclang/CIndex.cpp
+  src/clang/tools/libclang/CIndexCodeCompletion.cpp
+  src/clang/tools/libclang/CIndexDiagnostic.cpp
+  src/clang/tools/libclang/CXIndexDataConsumer.cpp
+  src/clang/tools/libclang/CXLoadedDiagnostic.cpp
+  src/clang/tools/libclang/CXSourceLocation.cpp
+  src/clang/tools/libclang/CXStoredDiagnostic.cpp
+  src/clang/tools/libclang/Indexing.cpp
+  src/clang/unittests/Interpreter/ExceptionTests/InterpreterExceptionTest.cpp
+  src/clang/unittests/Interpreter/IncrementalCompilerBuilderTest.cpp
+joined: 1225 units, 189 owned paths
+start 04:34:07 UTC, 1798691647
+exit 1; end 06:43:11 UTC, 1798699391
+OUT: 54529 MiB

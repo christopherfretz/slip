@@ -69,6 +69,10 @@ for line in open(out + '/rounds/run.log', errors='replace'):
         s.update(end=at, wall=float(w[1]) if w else at - s['start'], top=int(w[2]) if w else None, ended=text.split(':')[0])
     elif 'top process' in text:
         s['top'] = int(re.search(r'top process (\d+) MiB', text)[1])
+    elif text.startswith('waited '):
+        w = re.match(r'waited ([\d.]+) s for the memory budget, (\d+) running', text)
+        if w:
+            s.setdefault('waits', []).append((float(w[1]), int(w[2])))
     elif 'still running' not in text:
         s['notes'].append(text)
 total = max(s['seen'] for s in steps)
@@ -161,3 +165,9 @@ for s in steps:
     for n in s['notes']:
         if not re.match(r'\d+ of \d+', n):
             print('- minute %.1f, %s: %s' % (s['start'] / 60, s['name'], n[:200]))
+print('\nStarts that waited for the memory budget:\n')
+print('| Step | From minute | Starts that waited | Waited, s in all | Workers then running |\n|---|---|---|---|---|')
+for s in steps:
+    w = s.get('waits')
+    if w:
+        print('| %s | %.1f | %d | %.0f | %d to %d |' % (s['name'], s['start'] / 60, len(w), sum(x[0] for x in w), min(x[1] for x in w), max(x[1] for x in w)))

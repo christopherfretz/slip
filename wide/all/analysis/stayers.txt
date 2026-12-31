@@ -1,0 +1,621 @@
+stop: pass_abandoned
+judgments: 0
+why: site ladder apply: Invalid("head obligation at 2496: `callee` meant as two entities (uses_disagree)")
+
+openings the plan could not write (movers held to the old name by each):
+  src/clang/include/clang/AST/ASTFwd.h:17 stay_not_honoured, 473: clang::NoMergeAttr, clang::TypedefDecl, clang::PreferredNameAttr
+  src/clang/include/clang/AST/Attr.h:35 stay_not_honoured, 1: clang::AttributeCommonInfo
+  src/clang/include/clang/AST/Type.h:111 stay_not_honoured, 8: clang::TypedefNameDecl, clang::TemplateArgumentLoc, clang::CanQual
+  src/clang/include/clang/AST/Type.h:1678 unkeyed_unit, 2: clang::IsEnumDeclComplete(clang::EnumDecl *), clang::IsEnumDeclScoped(clang::EnumDecl *)
+  src/clang/lib/Analysis/FlowSensitive/Models/UncheckedOptionalAccessModel.cpp:38 unkeyed_unit, 2: clang::dataflow::UncheckedOptionalAccessModel, clang::dataflow::UncheckedOptionalAccessDiagnoser
+  src/clang/unittests/Analysis/FlowSensitive/SolverTest.h:17 stay_not_honoured, 1: clang::dataflow::test::SolverTest
+
+pins by the plan they came from:
+  before plan 2 485 {'unwritten_opening:stay_not_honoured': 481, 'unwritten_opening:unkeyed_unit': 4}
+  before plan 3 1 {'unwritten_opening:stay_not_honoured': 1}
+
+stayers by rule ("-:abandoned": a mover of the last fold that no judgment took):
+   13303 -:abandoned
+     486 S6:pin
+     377 S7:dependent_to_primary
+     115 S7:primary_to_dependent
+      85 PhysicalFriend:physical_friend
+       8 S2:member
+       2 S2:declared_only
+
+last plan, the names behind the earlier roots:
+   clang::StringRef ['-:abandoned']
+   clang::FloatModeKind ['-:abandoned']
+   clang::TypeDependenceScope ['-:abandoned']
+   clang::operator| ['-:abandoned']
+   clang::operator& ['-:abandoned']
+   clang::BinaryOperatorKind ['-:abandoned']
+
+all stayers of the last fold but the pins:
+   PhysicalFriend:physical_friend clang::hash_value(clang::APValue::LValuePathEntry)
+   PhysicalFriend:physical_friend clang::operator!=(clang::APValue::LValuePathEntry, clang::APValue::LValuePathEntry)
+   PhysicalFriend:physical_friend clang::operator!=(clang::ASTContext::import_iterator, clang::ASTContext::import_iterator)
+   PhysicalFriend:physical_friend clang::operator!=(clang::BaseUsingDecl::shadow_iterator, clang::BaseUsingDecl::shadow_iterator)
+   PhysicalFriend:physical_friend clang::operator!=(clang::Decl::redecl_iterator, clang::Decl::redecl_iterator)
+   PhysicalFriend:physical_friend clang::operator!=(clang::DeclContext::all_lookups_iterator, clang::DeclContext::all_lookups_iterator)
+   PhysicalFriend:physical_friend clang::operator!=(clang::DeclContext::decl_iterator, clang::DeclContext::decl_iterator)
+   PhysicalFriend:physical_friend clang::operator!=(clang::DeclarationName, clang::DeclarationName)
+   PhysicalFriend:physical_friend clang::operator!=(clang::FunctionType::ExtParameterInfo, clang::FunctionType::ExtParameterInfo)
+   PhysicalFriend:physical_friend clang::operator!=(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isKnownCategory>, clang::ObjCInterfaceDecl::filtered_category_
+   PhysicalFriend:physical_friend clang::operator!=(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isKnownExtension>, clang::ObjCInterfaceDecl::filtered_category
+   PhysicalFriend:physical_friend clang::operator!=(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isVisibleCategory>, clang::ObjCInterfaceDecl::filtered_categor
+   PhysicalFriend:physical_friend clang::operator!=(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isVisibleExtension>, clang::ObjCInterfaceDecl::filtered_catego
+   PhysicalFriend:physical_friend clang::operator!=(clang::ObjCInterfaceDecl::filtered_category_iterator<Filter>, clang::ObjCInterfaceDecl::filtered_category_iterator<Filter>)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::APValue::LValueBase &, const clang::APValue::LValueBase &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::filtered_decl_iterator<clang::ObjCMethodDecl, &clang::ObjCMethodDecl::isClassMethod> &, const clang::DeclContext::fi
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::filtered_decl_iterator<clang::ObjCMethodDecl, &clang::ObjCMethodDecl::isInstanceMethod> &, const clang::DeclContext:
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::filtered_decl_iterator<clang::ObjCPropertyDecl, &clang::ObjCPropertyDecl::isClassProperty> &, const clang::DeclConte
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::filtered_decl_iterator<clang::ObjCPropertyDecl, &clang::ObjCPropertyDecl::isInstanceProperty> &, const clang::DeclCo
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::filtered_decl_iterator<type-parameter-0-0, Acceptable> &, const clang::DeclContext::filtered_decl_iterator<type-para
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::CXXConstructorDecl> &, const clang::DeclContext::specific_decl_iterator<clang::CXXCons
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::CXXMethodDecl> &, const clang::DeclContext::specific_decl_iterator<clang::CXXMethodDec
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::EnumConstantDecl> &, const clang::DeclContext::specific_decl_iterator<clang::EnumConst
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::FieldDecl> &, const clang::DeclContext::specific_decl_iterator<clang::FieldDecl> &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::FunctionTemplateDecl> &, const clang::DeclContext::specific_decl_iterator<clang::Funct
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::NamespaceDecl> &, const clang::DeclContext::specific_decl_iterator<clang::NamespaceDec
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::ObjCImplementationDecl> &, const clang::DeclContext::specific_decl_iterator<clang::Obj
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::ObjCIvarDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCIvarDecl>
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::ObjCMethodDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCMethodD
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::ObjCPropertyDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCPrope
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::ObjCPropertyImplDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCP
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<clang::VarDecl> &, const clang::DeclContext::specific_decl_iterator<clang::VarDecl> &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::DeclContext::specific_decl_iterator<type-parameter-0-0> &, const clang::DeclContext::specific_decl_iterator<type-parameter-0-0> &
+   PhysicalFriend:physical_friend clang::operator!=(const clang::FunctionEffectsRef &, const clang::FunctionEffectsRef &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::QualType &, const clang::QualType &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable::redecl_iterator &, const clang::Redeclarable::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable<clang::FunctionDecl>::redecl_iterator &, const clang::Redeclarable<clang::FunctionDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable<clang::ObjCInterfaceDecl>::redecl_iterator &, const clang::Redeclarable<clang::ObjCInterfaceDecl>::redecl_iterator &
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable<clang::ObjCProtocolDecl>::redecl_iterator &, const clang::Redeclarable<clang::ObjCProtocolDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable<clang::TagDecl>::redecl_iterator &, const clang::Redeclarable<clang::TagDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable<clang::UsingShadowDecl>::redecl_iterator &, const clang::Redeclarable<clang::UsingShadowDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator!=(const clang::Redeclarable<clang::VarDecl>::redecl_iterator &, const clang::Redeclarable<clang::VarDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator<(const clang::QualType &, const clang::QualType &)
+   PhysicalFriend:physical_friend clang::operator<<(llvm::raw_ostream &, const clang::QualType::StreamedQualTypeHelper &)
+   PhysicalFriend:physical_friend clang::operator==(clang::APValue::LValuePathEntry, clang::APValue::LValuePathEntry)
+   PhysicalFriend:physical_friend clang::operator==(clang::ASTContext::import_iterator, clang::ASTContext::import_iterator)
+   PhysicalFriend:physical_friend clang::operator==(clang::BaseUsingDecl::shadow_iterator, clang::BaseUsingDecl::shadow_iterator)
+   PhysicalFriend:physical_friend clang::operator==(clang::Decl::redecl_iterator, clang::Decl::redecl_iterator)
+   PhysicalFriend:physical_friend clang::operator==(clang::DeclContext::all_lookups_iterator, clang::DeclContext::all_lookups_iterator)
+   PhysicalFriend:physical_friend clang::operator==(clang::DeclContext::decl_iterator, clang::DeclContext::decl_iterator)
+   PhysicalFriend:physical_friend clang::operator==(clang::DeclarationName, clang::DeclarationName)
+   PhysicalFriend:physical_friend clang::operator==(clang::FunctionType::ExtParameterInfo, clang::FunctionType::ExtParameterInfo)
+   PhysicalFriend:physical_friend clang::operator==(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isKnownCategory>, clang::ObjCInterfaceDecl::filtered_category_
+   PhysicalFriend:physical_friend clang::operator==(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isKnownExtension>, clang::ObjCInterfaceDecl::filtered_category
+   PhysicalFriend:physical_friend clang::operator==(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isVisibleCategory>, clang::ObjCInterfaceDecl::filtered_categor
+   PhysicalFriend:physical_friend clang::operator==(clang::ObjCInterfaceDecl::filtered_category_iterator<&clang::ObjCInterfaceDecl::isVisibleExtension>, clang::ObjCInterfaceDecl::filtered_catego
+   PhysicalFriend:physical_friend clang::operator==(clang::ObjCInterfaceDecl::filtered_category_iterator<Filter>, clang::ObjCInterfaceDecl::filtered_category_iterator<Filter>)
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::filtered_decl_iterator<clang::ObjCMethodDecl, &clang::ObjCMethodDecl::isClassMethod> &, const clang::DeclContext::fi
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::filtered_decl_iterator<clang::ObjCMethodDecl, &clang::ObjCMethodDecl::isInstanceMethod> &, const clang::DeclContext:
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::filtered_decl_iterator<clang::ObjCPropertyDecl, &clang::ObjCPropertyDecl::isClassProperty> &, const clang::DeclConte
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::filtered_decl_iterator<clang::ObjCPropertyDecl, &clang::ObjCPropertyDecl::isInstanceProperty> &, const clang::DeclCo
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::filtered_decl_iterator<type-parameter-0-0, Acceptable> &, const clang::DeclContext::filtered_decl_iterator<type-para
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::CXXConstructorDecl> &, const clang::DeclContext::specific_decl_iterator<clang::CXXCons
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::CXXMethodDecl> &, const clang::DeclContext::specific_decl_iterator<clang::CXXMethodDec
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::EnumConstantDecl> &, const clang::DeclContext::specific_decl_iterator<clang::EnumConst
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::FieldDecl> &, const clang::DeclContext::specific_decl_iterator<clang::FieldDecl> &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::FunctionTemplateDecl> &, const clang::DeclContext::specific_decl_iterator<clang::Funct
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::NamespaceDecl> &, const clang::DeclContext::specific_decl_iterator<clang::NamespaceDec
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::ObjCImplementationDecl> &, const clang::DeclContext::specific_decl_iterator<clang::Obj
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::ObjCIvarDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCIvarDecl>
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::ObjCMethodDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCMethodD
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::ObjCPropertyDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCPrope
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::ObjCPropertyImplDecl> &, const clang::DeclContext::specific_decl_iterator<clang::ObjCP
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<clang::VarDecl> &, const clang::DeclContext::specific_decl_iterator<clang::VarDecl> &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::DeclContext::specific_decl_iterator<type-parameter-0-0> &, const clang::DeclContext::specific_decl_iterator<type-parameter-0-0> &
+   PhysicalFriend:physical_friend clang::operator==(const clang::FunctionEffectsRef &, const clang::FunctionEffectsRef &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::QualType &, const clang::QualType &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable::redecl_iterator &, const clang::Redeclarable::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable<clang::FunctionDecl>::redecl_iterator &, const clang::Redeclarable<clang::FunctionDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable<clang::ObjCInterfaceDecl>::redecl_iterator &, const clang::Redeclarable<clang::ObjCInterfaceDecl>::redecl_iterator &
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable<clang::ObjCProtocolDecl>::redecl_iterator &, const clang::Redeclarable<clang::ObjCProtocolDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable<clang::TagDecl>::redecl_iterator &, const clang::Redeclarable<clang::TagDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable<clang::UsingShadowDecl>::redecl_iterator &, const clang::Redeclarable<clang::UsingShadowDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator==(const clang::Redeclarable<clang::VarDecl>::redecl_iterator &, const clang::Redeclarable<clang::VarDecl>::redecl_iterator &)
+   PhysicalFriend:physical_friend clang::operator|(clang::Parser::SkipUntilFlags, clang::Parser::SkipUntilFlags)
+   S2:declared_only clang::cxloc::translateCXRangeToCharRange(CXSourceRange)
+   S2:declared_only clang::cxloc::translateSourceRange(const clang::SourceManager &, const clang::LangOptions &, const clang::CharSourceRange &)
+   S2:member clang::IncrementalCompilerBuilder
+   S2:member clang::IncrementalParser
+   S2:member clang::Interpreter
+   S2:member clang::ParentMapContext
+   S2:member clang::ReplCodeCompleter
+   S2:member clang::Value
+   S2:member clang::cxcursor::CursorVisitor
+   S2:member clang::cxindex::Logger
+   S7:dependent_to_primary clang::APValue
+   S7:dependent_to_primary clang::ASTContext
+   S7:dependent_to_primary clang::ASTImporter
+   S7:dependent_to_primary clang::ASTRecordLayout
+   S7:dependent_to_primary clang::ASTTemplateArgumentListInfo
+   S7:dependent_to_primary clang::AbstractConditionalOperator
+   S7:dependent_to_primary clang::AdjustedType
+   S7:dependent_to_primary clang::ArrayInitIndexExpr
+   S7:dependent_to_primary clang::ArrayInitLoopExpr
+   S7:dependent_to_primary clang::ArrayParameterType
+   S7:dependent_to_primary clang::ArraySectionExpr
+   S7:dependent_to_primary clang::ArrayType
+   S7:dependent_to_primary clang::ArrayTypeTraitExpr
+   S7:dependent_to_primary clang::AsTypeExpr
+   S7:dependent_to_primary clang::AsmStmt
+   S7:dependent_to_primary clang::AssumedTemplateStorage
+   S7:dependent_to_primary clang::AtomicExpr
+   S7:dependent_to_primary clang::AtomicType
+   S7:dependent_to_primary clang::AttributedStmt
+   S7:dependent_to_primary clang::AttributedType
+   S7:dependent_to_primary clang::AutoType
+   S7:dependent_to_primary clang::BTFTagAttributedType
+   S7:dependent_to_primary clang::BaseUsingDecl
+   S7:dependent_to_primary clang::BinaryConditionalOperator
+   S7:dependent_to_primary clang::BindingDecl
+   S7:dependent_to_primary clang::BitIntType
+   S7:dependent_to_primary clang::BlockPointerType
+   S7:dependent_to_primary clang::BuiltinBitCastExpr
+   S7:dependent_to_primary clang::BuiltinType
+   S7:dependent_to_primary clang::CStyleCastExpr
+   S7:dependent_to_primary clang::CUDAKernelCallExpr
+   S7:dependent_to_primary clang::CXXAddrspaceCastExpr
+   S7:dependent_to_primary clang::CXXBasePaths
+   S7:dependent_to_primary clang::CXXCatchStmt
+   S7:dependent_to_primary clang::CXXConstCastExpr
+   S7:dependent_to_primary clang::CXXConstructExpr
+   S7:dependent_to_primary clang::CXXConstructorDecl
+   S7:dependent_to_primary clang::CXXConversionDecl
+   S7:dependent_to_primary clang::CXXDeductionGuideDecl
+   S7:dependent_to_primary clang::CXXDefaultArgExpr
+   S7:dependent_to_primary clang::CXXDefaultInitExpr
+   S7:dependent_to_primary clang::CXXDeleteExpr
+   S7:dependent_to_primary clang::CXXDependentScopeMemberExpr
+   S7:dependent_to_primary clang::CXXDestructorDecl
+   S7:dependent_to_primary clang::CXXDynamicCastExpr
+   S7:dependent_to_primary clang::CXXFoldExpr
+   S7:dependent_to_primary clang::CXXForRangeStmt
+   S7:dependent_to_primary clang::CXXFunctionalCastExpr
+   S7:dependent_to_primary clang::CXXInheritedCtorInitExpr
+   S7:dependent_to_primary clang::CXXNamedCastExpr
+   S7:dependent_to_primary clang::CXXNewExpr
+   S7:dependent_to_primary clang::CXXNoexceptExpr
+   S7:dependent_to_primary clang::CXXOperatorCallExpr
+   S7:dependent_to_primary clang::CXXParenListInitExpr
+   S7:dependent_to_primary clang::CXXPseudoDestructorExpr
+   S7:dependent_to_primary clang::CXXReinterpretCastExpr
+   S7:dependent_to_primary clang::CXXRewrittenBinaryOperator
+   S7:dependent_to_primary clang::CXXScalarValueInitExpr
+   S7:dependent_to_primary clang::CXXStaticCastExpr
+   S7:dependent_to_primary clang::CXXStdInitializerListExpr
+   S7:dependent_to_primary clang::CXXTemporaryObjectExpr
+   S7:dependent_to_primary clang::CXXThrowExpr
+   S7:dependent_to_primary clang::CXXTryStmt
+   S7:dependent_to_primary clang::CXXTypeidExpr
+   S7:dependent_to_primary clang::CXXUnresolvedConstructExpr
+   S7:dependent_to_primary clang::CXXUuidofExpr
+   S7:dependent_to_primary clang::CapturedDecl
+   S7:dependent_to_primary clang::CapturedStmt
+   S7:dependent_to_primary clang::CastExpr
+   S7:dependent_to_primary clang::ClassTemplateDecl
+   S7:dependent_to_primary clang::ClassTemplatePartialSpecializationDecl
+   S7:dependent_to_primary clang::ClassTemplateSpecializationDecl
+   S7:dependent_to_primary clang::CoawaitExpr
+   S7:dependent_to_primary clang::ComparisonCategories
+   S7:dependent_to_primary clang::ComparisonCategoryInfo
+   S7:dependent_to_primary clang::ComplexType
+   S7:dependent_to_primary clang::CompoundStmt
+   S7:dependent_to_primary clang::ConceptDecl
+   S7:dependent_to_primary clang::ConceptSpecializationExpr
+   S7:dependent_to_primary clang::ConditionalOperator
+   S7:dependent_to_primary clang::ConstantArrayType
+   S7:dependent_to_primary clang::ConstantExpr
+   S7:dependent_to_primary clang::ConstantMatrixType
+   S7:dependent_to_primary clang::ConstructorUsingShadowDecl
+   S7:dependent_to_primary clang::ConvertVectorExpr
+   S7:dependent_to_primary clang::CoreturnStmt
+   S7:dependent_to_primary clang::CoroutineBodyStmt
+   S7:dependent_to_primary clang::CoroutineSuspendExpr
+   S7:dependent_to_primary clang::CountAttributedType
+   S7:dependent_to_primary clang::CoyieldExpr
+   S7:dependent_to_primary clang::DecayedType
+   S7:dependent_to_primary clang::Decl
+   S7:dependent_to_primary clang::DeclListNode
+   S7:dependent_to_primary clang::DeclRefExpr
+   S7:dependent_to_primary clang::DeclarationName
+   S7:dependent_to_primary clang::DeclaratorDecl
+   S7:dependent_to_primary clang::DecltypeType
+   S7:dependent_to_primary clang::DecompositionDecl
+   S7:dependent_to_primary clang::DeducedTemplateSpecializationType
+   S7:dependent_to_primary clang::DependentAddressSpaceType
+   S7:dependent_to_primary clang::DependentBitIntType
+   S7:dependent_to_primary clang::DependentCoawaitExpr
+   S7:dependent_to_primary clang::DependentNameType
+   S7:dependent_to_primary clang::DependentScopeDeclRefExpr
+   S7:dependent_to_primary clang::DependentSizedArrayType
+   S7:dependent_to_primary clang::DependentSizedExtVectorType
+   S7:dependent_to_primary clang::DependentSizedMatrixType
+   S7:dependent_to_primary clang::DependentStoredDeclsMap
+   S7:dependent_to_primary clang::DependentTemplateName
+   S7:dependent_to_primary clang::DependentTemplateSpecializationType
+   S7:dependent_to_primary clang::DependentVectorType
+   S7:dependent_to_primary clang::DiagnosticsEngine
+   S7:dependent_to_primary clang::ElaboratedType
+   S7:dependent_to_primary clang::EmbedExpr
+   S7:dependent_to_primary clang::EnumConstantDecl
+   S7:dependent_to_primary clang::EnumDecl
+   S7:dependent_to_primary clang::EnumType
+   S7:dependent_to_primary clang::ExportDecl
+   S7:dependent_to_primary clang::Expr
+   S7:dependent_to_primary clang::ExprWithCleanups
+   S7:dependent_to_primary clang::ExpressionTraitExpr
+   S7:dependent_to_primary clang::ExtQualsTypeCommonBase
+   S7:dependent_to_primary clang::ExtVectorType
+   S7:dependent_to_primary clang::FieldDecl
+   S7:dependent_to_primary clang::FileID
+   S7:dependent_to_primary clang::ForStmt
+   S7:dependent_to_primary clang::FriendDecl
+   S7:dependent_to_primary clang::FriendTemplateDecl
+   S7:dependent_to_primary clang::FunctionDecl
+   S7:dependent_to_primary clang::FunctionEffectsRef
+   S7:dependent_to_primary clang::FunctionNoProtoType
+   S7:dependent_to_primary clang::FunctionParmPackExpr
+   S7:dependent_to_primary clang::FunctionProtoType
+   S7:dependent_to_primary clang::FunctionTemplateDecl
+   S7:dependent_to_primary clang::GCCAsmStmt
+   S7:dependent_to_primary clang::GenericSelectionExpr
+   S7:dependent_to_primary clang::HLSLBufferDecl
+   S7:dependent_to_primary clang::ImplicitConceptSpecializationDecl
+   S7:dependent_to_primary clang::ImportDecl
+   S7:dependent_to_primary clang::IncompleteArrayType
+   S7:dependent_to_primary clang::IndirectFieldDecl
+   S7:dependent_to_primary clang::InitListExpr
+   S7:dependent_to_primary clang::InjectedClassNameType
+   S7:dependent_to_primary clang::LValueReferenceType
+   S7:dependent_to_primary clang::LambdaCapture
+   S7:dependent_to_primary clang::Lexer
+   S7:dependent_to_primary clang::LifetimeExtendedTemporaryDecl
+   S7:dependent_to_primary clang::LocInfoType
+   S7:dependent_to_primary clang::LocalDeclID
+   S7:dependent_to_primary clang::MSAsmStmt
+   S7:dependent_to_primary clang::MSDependentExistsStmt
+   S7:dependent_to_primary clang::MSGuidDecl
+   S7:dependent_to_primary clang::MSPropertyDecl
+   S7:dependent_to_primary clang::MSPropertyRefExpr
+   S7:dependent_to_primary clang::MSPropertySubscriptExpr
+   S7:dependent_to_primary clang::MacroInfo
+   S7:dependent_to_primary clang::MacroQualifiedType
+   S7:dependent_to_primary clang::MatrixType
+   S7:dependent_to_primary clang::MemberExpr
+   S7:dependent_to_primary clang::MemberPointerType
+   S7:dependent_to_primary clang::ModuleMacro
+   S7:dependent_to_primary clang::NamespaceAliasDecl
+   S7:dependent_to_primary clang::NamespaceDecl
+   S7:dependent_to_primary clang::NonTypeTemplateParmDecl
+   S7:dependent_to_primary clang::NormalizedConstraint
+   S7:dependent_to_primary clang::OMPAllocateDecl
+   S7:dependent_to_primary clang::OMPArrayShapingExpr
+   S7:dependent_to_primary clang::OMPAtomicDirective
+   S7:dependent_to_primary clang::OMPBarrierDirective
+   S7:dependent_to_primary clang::OMPCancelDirective
+   S7:dependent_to_primary clang::OMPCancellationPointDirective
+   S7:dependent_to_primary clang::OMPCanonicalLoop
+   S7:dependent_to_primary clang::OMPCapturedExprDecl
+   S7:dependent_to_primary clang::OMPChildren
+   S7:dependent_to_primary clang::OMPClauseWithPostUpdate
+   S7:dependent_to_primary clang::OMPClauseWithPreInit
+   S7:dependent_to_primary clang::OMPCriticalDirective
+   S7:dependent_to_primary clang::OMPDeclareMapperDecl
+   S7:dependent_to_primary clang::OMPDeclareReductionDecl
+   S7:dependent_to_primary clang::OMPDepobjDirective
+   S7:dependent_to_primary clang::OMPDispatchDirective
+   S7:dependent_to_primary clang::OMPDistributeDirective
+   S7:dependent_to_primary clang::OMPDistributeParallelForDirective
+   S7:dependent_to_primary clang::OMPDistributeParallelForSimdDirective
+   S7:dependent_to_primary clang::OMPDistributeSimdDirective
+   S7:dependent_to_primary clang::OMPErrorDirective
+   S7:dependent_to_primary clang::OMPFlushDirective
+   S7:dependent_to_primary clang::OMPForDirective
+   S7:dependent_to_primary clang::OMPForSimdDirective
+   S7:dependent_to_primary clang::OMPGenericLoopDirective
+   S7:dependent_to_primary clang::OMPInterchangeDirective
+   S7:dependent_to_primary clang::OMPInteropDirective
+   S7:dependent_to_primary clang::OMPIteratorExpr
+   S7:dependent_to_primary clang::OMPLoopBasedDirective
+   S7:dependent_to_primary clang::OMPLoopDirective
+   S7:dependent_to_primary clang::OMPLoopTransformationDirective
+   S7:dependent_to_primary clang::OMPMaskedDirective
+   S7:dependent_to_primary clang::OMPMaskedTaskLoopDirective
+   S7:dependent_to_primary clang::OMPMaskedTaskLoopSimdDirective
+   S7:dependent_to_primary clang::OMPMasterDirective
+   S7:dependent_to_primary clang::OMPMasterTaskLoopDirective
+   S7:dependent_to_primary clang::OMPMasterTaskLoopSimdDirective
+   S7:dependent_to_primary clang::OMPMetaDirective
+   S7:dependent_to_primary clang::OMPOrderedDirective
+   S7:dependent_to_primary clang::OMPParallelDirective
+   S7:dependent_to_primary clang::OMPParallelForDirective
+   S7:dependent_to_primary clang::OMPParallelForSimdDirective
+   S7:dependent_to_primary clang::OMPParallelGenericLoopDirective
+   S7:dependent_to_primary clang::OMPParallelMaskedDirective
+   S7:dependent_to_primary clang::OMPParallelMaskedTaskLoopDirective
+   S7:dependent_to_primary clang::OMPParallelMaskedTaskLoopSimdDirective
+   S7:dependent_to_primary clang::OMPParallelMasterDirective
+   S7:dependent_to_primary clang::OMPParallelMasterTaskLoopDirective
+   S7:dependent_to_primary clang::OMPParallelMasterTaskLoopSimdDirective
+   S7:dependent_to_primary clang::OMPParallelSectionsDirective
+   S7:dependent_to_primary clang::OMPRequiresDecl
+   S7:dependent_to_primary clang::OMPReverseDirective
+   S7:dependent_to_primary clang::OMPScanDirective
+   S7:dependent_to_primary clang::OMPScopeDirective
+   S7:dependent_to_primary clang::OMPSectionDirective
+   S7:dependent_to_primary clang::OMPSectionsDirective
+   S7:dependent_to_primary clang::OMPSimdDirective
+   S7:dependent_to_primary clang::OMPSingleDirective
+   S7:dependent_to_primary clang::OMPTargetDataDirective
+   S7:dependent_to_primary clang::OMPTargetDirective
+   S7:dependent_to_primary clang::OMPTargetEnterDataDirective
+   S7:dependent_to_primary clang::OMPTargetExitDataDirective
+   S7:dependent_to_primary clang::OMPTargetParallelDirective
+   S7:dependent_to_primary clang::OMPTargetParallelForDirective
+   S7:dependent_to_primary clang::OMPTargetParallelForSimdDirective
+   S7:dependent_to_primary clang::OMPTargetParallelGenericLoopDirective
+   S7:dependent_to_primary clang::OMPTargetSimdDirective
+   S7:dependent_to_primary clang::OMPTargetTeamsDirective
+   S7:dependent_to_primary clang::OMPTargetTeamsDistributeDirective
+   S7:dependent_to_primary clang::OMPTargetTeamsDistributeParallelForDirective
+   S7:dependent_to_primary clang::OMPTargetTeamsDistributeParallelForSimdDirective
+   S7:dependent_to_primary clang::OMPTargetTeamsDistributeSimdDirective
+   S7:dependent_to_primary clang::OMPTargetTeamsGenericLoopDirective
+   S7:dependent_to_primary clang::OMPTargetUpdateDirective
+   S7:dependent_to_primary clang::OMPTaskDirective
+   S7:dependent_to_primary clang::OMPTaskLoopDirective
+   S7:dependent_to_primary clang::OMPTaskLoopSimdDirective
+   S7:dependent_to_primary clang::OMPTaskgroupDirective
+   S7:dependent_to_primary clang::OMPTaskwaitDirective
+   S7:dependent_to_primary clang::OMPTaskyieldDirective
+   S7:dependent_to_primary clang::OMPTeamsDirective
+   S7:dependent_to_primary clang::OMPTeamsDistributeDirective
+   S7:dependent_to_primary clang::OMPTeamsDistributeParallelForDirective
+   S7:dependent_to_primary clang::OMPTeamsDistributeParallelForSimdDirective
+   S7:dependent_to_primary clang::OMPTeamsDistributeSimdDirective
+   S7:dependent_to_primary clang::OMPTeamsGenericLoopDirective
+   S7:dependent_to_primary clang::OMPThreadPrivateDecl
+   S7:dependent_to_primary clang::OMPTileDirective
+   S7:dependent_to_primary clang::OMPTraitInfo
+   S7:dependent_to_primary clang::OMPUnrollDirective
+   S7:dependent_to_primary clang::ObjCArrayLiteral
+   S7:dependent_to_primary clang::ObjCAvailabilityCheckExpr
+   S7:dependent_to_primary clang::ObjCBoxedExpr
+   S7:dependent_to_primary clang::ObjCBridgedCastExpr
+   S7:dependent_to_primary clang::ObjCCategoryDecl
+   S7:dependent_to_primary clang::ObjCCategoryImplDecl
+   S7:dependent_to_primary clang::ObjCDictionaryLiteral
+   S7:dependent_to_primary clang::ObjCImplementationDecl
+   S7:dependent_to_primary clang::ObjCIndirectCopyRestoreExpr
+   S7:dependent_to_primary clang::ObjCInterfaceDecl
+   S7:dependent_to_primary clang::ObjCInterfaceType
+   S7:dependent_to_primary clang::ObjCMessageExpr
+   S7:dependent_to_primary clang::ObjCMethodDecl
+   S7:dependent_to_primary clang::ObjCObjectPointerType
+   S7:dependent_to_primary clang::ObjCObjectTypeImpl
+   S7:dependent_to_primary clang::ObjCPropertyImplDecl
+   S7:dependent_to_primary clang::ObjCPropertyRefExpr
+   S7:dependent_to_primary clang::ObjCProtocolDecl
+   S7:dependent_to_primary clang::ObjCProtocolExpr
+   S7:dependent_to_primary clang::ObjCSubscriptRefExpr
+   S7:dependent_to_primary clang::ObjCTypeParamDecl
+   S7:dependent_to_primary clang::ObjCTypeParamType
+   S7:dependent_to_primary clang::OpaqueValueExpr
+   S7:dependent_to_primary clang::OpenACCAssociatedStmtConstruct
+   S7:dependent_to_primary clang::OpenACCComputeConstruct
+   S7:dependent_to_primary clang::OpenACCConstructStmt
+   S7:dependent_to_primary clang::OpenACCLoopConstruct
+   S7:dependent_to_primary clang::OpenCLOptions
+   S7:dependent_to_primary clang::OverloadExpr
+   S7:dependent_to_primary clang::OverloadedTemplateStorage
+   S7:dependent_to_primary clang::PackExpansionExpr
+   S7:dependent_to_primary clang::PackExpansionType
+   S7:dependent_to_primary clang::PackIndexingExpr
+   S7:dependent_to_primary clang::PackIndexingType
+   S7:dependent_to_primary clang::ParenListExpr
+   S7:dependent_to_primary clang::ParenType
+   S7:dependent_to_primary clang::ParmVarDecl
+   S7:dependent_to_primary clang::PipeType
+   S7:dependent_to_primary clang::PointerType
+   S7:dependent_to_primary clang::PragmaCommentDecl
+   S7:dependent_to_primary clang::PragmaDetectMismatchDecl
+   S7:dependent_to_primary clang::PredefinedExpr
+   S7:dependent_to_primary clang::PreprocessedEntity
+   S7:dependent_to_primary clang::PreprocessingRecord
+   S7:dependent_to_primary clang::Preprocessor
+   S7:dependent_to_primary clang::PreprocessorLexer
+   S7:dependent_to_primary clang::PseudoObjectExpr
+   S7:dependent_to_primary clang::QualifiedTemplateName
+   S7:dependent_to_primary clang::RValueReferenceType
+   S7:dependent_to_primary clang::RawComment
+   S7:dependent_to_primary clang::RawCommentList
+   S7:dependent_to_primary clang::RecordDecl
+   S7:dependent_to_primary clang::RecordType
+   S7:dependent_to_primary clang::RecoveryExpr
+   S7:dependent_to_primary clang::Redeclarable
+   S7:dependent_to_primary clang::RedeclarableTemplateDecl
+   S7:dependent_to_primary clang::RequiresExpr
+   S7:dependent_to_primary clang::RequiresExprBodyDecl
+   S7:dependent_to_primary clang::SEHExceptStmt
+   S7:dependent_to_primary clang::SEHFinallyStmt
+   S7:dependent_to_primary clang::SEHTryStmt
+   S7:dependent_to_primary clang::SYCLUniqueStableNameExpr
+   S7:dependent_to_primary clang::Selector
+   S7:dependent_to_primary clang::Sema
+   S7:dependent_to_primary clang::SemaCUDA
+   S7:dependent_to_primary clang::SemaOpenMP
+   S7:dependent_to_primary clang::SizeOfPackExpr
+   S7:dependent_to_primary clang::SourceLocExpr
+   S7:dependent_to_primary clang::SourceLocation
+   S7:dependent_to_primary clang::SourceManager
+   S7:dependent_to_primary clang::StaticAssertDecl
+   S7:dependent_to_primary clang::Stmt
+   S7:dependent_to_primary clang::StoredDeclsMap
+   S7:dependent_to_primary clang::StringLiteral
+   S7:dependent_to_primary clang::SubstNonTypeTemplateParmExpr
+   S7:dependent_to_primary clang::SubstNonTypeTemplateParmPackExpr
+   S7:dependent_to_primary clang::SubstTemplateTemplateParmStorage
+   S7:dependent_to_primary clang::SubstTemplateTypeParmPackType
+   S7:dependent_to_primary clang::SubstTemplateTypeParmType
+   S7:dependent_to_primary clang::TagDecl
+   S7:dependent_to_primary clang::TagType
+   S7:dependent_to_primary clang::TemplateDecl
+   S7:dependent_to_primary clang::TemplateParamObjectDecl
+   S7:dependent_to_primary clang::TemplateSpecializationType
+   S7:dependent_to_primary clang::TemplateTemplateParmDecl
+   S7:dependent_to_primary clang::TemplateTypeParmDecl
+   S7:dependent_to_primary clang::TemplateTypeParmType
+   S7:dependent_to_primary clang::TokenLexer
+   S7:dependent_to_primary clang::TopLevelStmtDecl
+   S7:dependent_to_primary clang::Type
+   S7:dependent_to_primary clang::TypeAliasTemplateDecl
+   S7:dependent_to_primary clang::TypeDecl
+   S7:dependent_to_primary clang::TypeOfExprType
+   S7:dependent_to_primary clang::TypeOfType
+   S7:dependent_to_primary clang::TypeSourceInfo
+   S7:dependent_to_primary clang::TypeTraitExpr
+   S7:dependent_to_primary clang::TypedefType
+   S7:dependent_to_primary clang::UnaryOperator
+   S7:dependent_to_primary clang::UnaryTransformType
+   S7:dependent_to_primary clang::UnnamedGlobalConstantDecl
+   S7:dependent_to_primary clang::UnresolvedLookupExpr
+   S7:dependent_to_primary clang::UnresolvedMemberExpr
+   S7:dependent_to_primary clang::UnresolvedSetIterator
+   S7:dependent_to_primary clang::UnresolvedUsingType
+   S7:dependent_to_primary clang::UnresolvedUsingTypenameDecl
+   S7:dependent_to_primary clang::UnresolvedUsingValueDecl
+   S7:dependent_to_primary clang::UserDefinedLiteral
+   S7:dependent_to_primary clang::UsingDecl
+   S7:dependent_to_primary clang::UsingDirectiveDecl
+   S7:dependent_to_primary clang::UsingEnumDecl
+   S7:dependent_to_primary clang::UsingPackDecl
+   S7:dependent_to_primary clang::UsingShadowDecl
+   S7:dependent_to_primary clang::UsingType
+   S7:dependent_to_primary clang::VarDecl
+   S7:dependent_to_primary clang::VarTemplateDecl
+   S7:dependent_to_primary clang::VarTemplatePartialSpecializationDecl
+   S7:dependent_to_primary clang::VarTemplateSpecializationDecl
+   S7:dependent_to_primary clang::VariableArrayType
+   S7:dependent_to_primary clang::VectorType
+   S7:dependent_to_primary clang::concepts::ExprRequirement
+   S7:dependent_to_primary clang::concepts::NestedRequirement
+   S7:dependent_to_primary clang::concepts::TypeRequirement
+   S7:primary_to_dependent clang::ASTDeclReader
+   S7:primary_to_dependent clang::ASTDeclWriter
+   S7:primary_to_dependent clang::ASTIdentifierIterator
+   S7:primary_to_dependent clang::ASTNodeImporter
+   S7:primary_to_dependent clang::ASTReader
+   S7:primary_to_dependent clang::ASTRecordReader
+   S7:primary_to_dependent clang::ASTRecordWriter
+   S7:primary_to_dependent clang::ASTStmtReader
+   S7:primary_to_dependent clang::ASTStmtWriter
+   S7:primary_to_dependent clang::ASTUnit
+   S7:primary_to_dependent clang::ASTUnresolvedSet
+   S7:primary_to_dependent clang::ASTWriter
+   S7:primary_to_dependent clang::ArgumentPackSubstitutionRAII
+   S7:primary_to_dependent clang::ArraySubscriptExpr
+   S7:primary_to_dependent clang::BalancedDelimiterTracker
+   S7:primary_to_dependent clang::BinaryOperator
+   S7:primary_to_dependent clang::BlockDecl
+   S7:primary_to_dependent clang::BlockDeclRefExpr
+   S7:primary_to_dependent clang::BreakStmt
+   S7:primary_to_dependent clang::CXXBoolLiteralExpr
+   S7:primary_to_dependent clang::CXXClassMemberWrapper
+   S7:primary_to_dependent clang::CXXNullPtrLiteralExpr
+   S7:primary_to_dependent clang::CXXRecordDecl
+   S7:primary_to_dependent clang::CXXThisExpr
+   S7:primary_to_dependent clang::CallExpr
+   S7:primary_to_dependent clang::CaseStmt
+   S7:primary_to_dependent clang::CharacterLiteral
+   S7:primary_to_dependent clang::ColonProtectionRAIIObject
+   S7:primary_to_dependent clang::ConcurrencyCheck
+   S7:primary_to_dependent clang::ContinueStmt
+   S7:primary_to_dependent clang::DeclContext
+   S7:primary_to_dependent clang::DeclContextLookupResult
+   S7:primary_to_dependent clang::DeclarationNameTable
+   S7:primary_to_dependent clang::DependentDiagnostic
+   S7:primary_to_dependent clang::DesignatedInitExpr
+   S7:primary_to_dependent clang::Diagnostic
+   S7:primary_to_dependent clang::DiagnosticBuilder
+   S7:primary_to_dependent clang::DiagnosticErrorTrap
+   S7:primary_to_dependent clang::DiagnosticIDs
+   S7:primary_to_dependent clang::DiagnosticsTestHelper(clang::DiagnosticsEngine &)
+   S7:primary_to_dependent clang::DoStmt
+   S7:primary_to_dependent clang::ExtQuals
+   S7:primary_to_dependent clang::ExternalASTSource
+   S7:primary_to_dependent clang::ExternalSemaSource
+   S7:primary_to_dependent clang::FloatingLiteral
+   S7:primary_to_dependent clang::FunctionEffectIterator
+   S7:primary_to_dependent clang::FunctionEffectSet
+   S7:primary_to_dependent clang::FunctionType
+   S7:primary_to_dependent clang::GlobalDeclID
+   S7:primary_to_dependent clang::GotoStmt
+   S7:primary_to_dependent clang::IdentifierTable
+   S7:primary_to_dependent clang::IfStmt
+   S7:primary_to_dependent clang::ImplicitCastExpr
+   S7:primary_to_dependent clang::ImplicitParamDecl
+   S7:primary_to_dependent clang::InMessageExpressionRAIIObject
+   S7:primary_to_dependent clang::IndirectGotoStmt
+   S7:primary_to_dependent clang::InitializationSequence
+   S7:primary_to_dependent clang::LabelStmt
+   S7:primary_to_dependent clang::LambdaExpr
+   S7:primary_to_dependent clang::LazyASTUnresolvedSet
+   S7:primary_to_dependent clang::LinkageComputer
+   S7:primary_to_dependent clang::LinkageSpecDecl
+   S7:primary_to_dependent clang::MacroArgs
+   S7:primary_to_dependent clang::MaterializeTemporaryExpr
+   S7:primary_to_dependent clang::MatrixSubscriptExpr
+   S7:primary_to_dependent clang::NamedDecl
+   S7:primary_to_dependent clang::NestedNameSpecifier
+   S7:primary_to_dependent clang::NullStmt
+   S7:primary_to_dependent clang::ODRDiagsEmitter
+   S7:primary_to_dependent clang::OMPClauseReader
+   S7:primary_to_dependent clang::OMPDeclarativeDirective
+   S7:primary_to_dependent clang::OMPExecutableDirective
+   S7:primary_to_dependent clang::OMPMappableExprListClause
+   S7:primary_to_dependent clang::OMPVarListClause
+   S7:primary_to_dependent clang::ObjCContainerDecl
+   S7:primary_to_dependent clang::ObjCDeclContextSwitch
+   S7:primary_to_dependent clang::ObjCObjectType
+   S7:primary_to_dependent clang::ObjCProtocolQualifiers
+   S7:primary_to_dependent clang::OffsetOfExpr
+   S7:primary_to_dependent clang::OffsetOfStateRAIIObject
+   S7:primary_to_dependent clang::PCHValidator
+   S7:primary_to_dependent clang::ParenBraceBracketBalancer
+   S7:primary_to_dependent clang::Parser
+   S7:primary_to_dependent clang::ParsingOpenACCDirectiveRAII
+   S7:primary_to_dependent clang::ParsingOpenMPDirectiveRAII
+   S7:primary_to_dependent clang::PartialDiagnostic
+   S7:primary_to_dependent clang::PoisonSEHIdentifiersRAIIObject
+   S7:primary_to_dependent clang::QualType
+   S7:primary_to_dependent clang::QualifierCollector
+   S7:primary_to_dependent clang::RecursiveASTVisitor
+   S7:primary_to_dependent clang::RedeclarableTemplate
+   S7:primary_to_dependent clang::ReferenceType
+   S7:primary_to_dependent clang::ReturnStmt
+   S7:primary_to_dependent clang::SelectorTable
+   S7:primary_to_dependent clang::ShuffleVectorExpr
+   S7:primary_to_dependent clang::SourceLocationEncoding
+   S7:primary_to_dependent clang::SourceLocationSequence
+   S7:primary_to_dependent clang::SourceManagerTestHelper
+   S7:primary_to_dependent clang::StmtExpr
+   S7:primary_to_dependent clang::StmtIteratorBase
+   S7:primary_to_dependent clang::StoredDeclsList
+   S7:primary_to_dependent clang::SwitchCase
+   S7:primary_to_dependent clang::SwitchStmt
+   S7:primary_to_dependent clang::TemplateDeclInstantiator
+   S7:primary_to_dependent clang::TypeLocReader
+   S7:primary_to_dependent clang::TypePropertyCache
+   S7:primary_to_dependent clang::TypeWithKeyword
+   S7:primary_to_dependent clang::UnaryExprOrTypeTraitExpr
+   S7:primary_to_dependent clang::UnresolvedSet
+   S7:primary_to_dependent clang::UnresolvedSetImpl
+   S7:primary_to_dependent clang::VAOptDefinitionContext
+   S7:primary_to_dependent clang::VariadicMacroScopeGuard
+   S7:primary_to_dependent clang::WhileStmt
+   S7:primary_to_dependent clang::hash_value(const clang::APValue::LValueBase &)
+   S7:primary_to_dependent clang::operator==(const clang::APValue::LValueBase &, const clang::APValue::LValueBase &)

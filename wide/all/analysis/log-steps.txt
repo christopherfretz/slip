@@ -1,0 +1,93 @@
+04:34:07 slip 0.0.0 (kiln 1.4.0+58f15ae50), -j default, closed world, 1224 database entries, started 2026-12-31 04:34:07 UTC
+04:34:07 slip: [steps file] start
+04:34:07 slip: [steps file] done: 0 lines, 0.0 s, top process 9 MiB
+04:34:07 slip: [store] start
+04:34:07 slip: [store] done: 0.0 s, top process 9 MiB
+04:34:07 slip: [database] start
+04:34:07 slip: [database] done: 1224 entries, 0.7 s, top process 25 MiB
+04:34:07 slip: [compilers] start: 1224 commands
+04:34:08 slip: [compilers] done: 1224 commands, 0.9 s, top process 26 MiB
+04:34:08 slip: [survey] start: 1224 units
+04:34:08 slip: [survey] 0 of the stored shards are of this survey
+04:45:14 slip: [survey] done: 1224 units, 665.4 s, top process 29 MiB
+04:45:14 slip: [survey, read] start: 1224 readers
+04:45:46 slip: [survey, read] 4275 owned files, --owned paths: 189
+04:45:46 slip: [survey, read] done: 1224 readers, 32.2 s, top process 540 MiB
+04:45:46 slip: [survey, placements: discover] start: 1224 units
+04:48:42 slip: [survey, placements: discover] done: 1224 units, 175.9 s, top process 843 MiB
+04:48:42 slip: [survey, placements: check] start: 1224 units
+04:51:32 slip: [survey, placements: check] done: 1224 units, 170.3 s, top process 938 MiB
+04:51:32 slip: [survey, placements: rediscover] start: 174 units
+04:52:00 slip: [survey, placements: rediscover] check: 9470 cuts asked, 1224 units, 11591280 answers received, 287454 held, 11303826 not read, 54843865 bytes held, close_observed 0.436 s
+04:52:00 slip: [survey, placements: rediscover] done: 174 units, 27.7 s, top process 946 MiB
+04:52:00 slip: [survey, with placements] start: 1224 units
+05:01:31 slip: [survey, with placements] done: 1224 units, 571.4 s, top process 951 MiB
+05:01:31 slip: [fold 1] start: 1224 readers
+05:01:54 slip: [fold 1] 13790 movers, 586 stayers, 0 plan gaps, 8 fixed-point steps
+05:01:54 slip: [fold 1] done: 1224 readers, 23.0 s, top process 1180 MiB
+05:01:54 slip: [plan, placements: discover] start: 1224 units
+05:06:38 slip: [plan, placements: discover] done: 1224 units, 283.4 s, top process 1534 MiB
+05:06:38 slip: [plan, placements: check] start: 1224 units
+05:09:25 slip: [plan, placements: check] done: 1224 units, 167.6 s, top process 1705 MiB
+05:09:25 slip: [plan, placements: rediscover] start: 283 units
+05:10:31 slip: [plan, placements: rediscover] check: 1286 cuts asked, 1224 units, 1574064 answers received, 419448 held, 1154616 not read, 77550446 bytes held, close_observed 0.657 s
+05:10:32 slip: [plan, placements: rediscover] done: 283 units, 66.4 s, top process 1734 MiB
+05:10:32 slip: [plan 1] start: 1224 units
+05:22:32 slip: [plan 1] done: 1224 units, 720.2 s, top process 1735 MiB
+05:22:32 slip: [plan 1, read] start: 1224 readers
+05:26:42 slip: [plan 1, read] 36011723 offers
+05:26:44 slip: [plan 1, read] done: 1224 readers, 252.5 s, top process 3015 MiB
+05:26:44 slip: [reduce 1] start: 1224 readers
+05:30:14 slip: [reduce 1] done: 1224 readers, 210.0 s, top process 3747 MiB
+05:30:14 slip: [plain map] start: 1224 units
+05:37:31 slip: [plain map] done: 1224 units, 436.4 s, top process 3747 MiB
+05:37:31 slip: [plain map, read 1] start: 1224 readers
+05:38:33 slip: [plain map, read 1] done: 1224 readers, 62.4 s, top process 3747 MiB
+05:38:33 slip: [fold 2] start: 1224 readers
+05:38:56 slip: [fold 2] 13304 movers, 1072 stayers, 0 plan gaps, 8 fixed-point steps
+05:38:58 slip: [fold 2] done: 1224 readers, 25.2 s, top process 3681 MiB
+05:38:58 slip: [plan, placements: discover] start: 1224 units
+05:43:40 slip: [plan, placements: discover] done: 1224 units, 281.9 s, top process 3681 MiB
+05:43:40 slip: [plan, placements: check] start: 1224 units
+05:46:26 slip: [plan, placements: check] done: 1224 units, 166.2 s, top process 3681 MiB
+05:46:26 slip: [plan, placements: rediscover] start: 308 units
+05:47:34 slip: [plan, placements: rediscover] check: 1178 cuts asked, 1224 units, 1441872 answers received, 356248 held, 1085624 not read, 65997576 bytes held, close_observed 0.752 s
+05:47:35 slip: [plan, placements: rediscover] done: 308 units, 68.6 s, top process 3681 MiB
+05:47:35 slip: [plan 2] start: 1224 units
+05:59:32 slip: [plan 2] done: 1224 units, 716.6 s, top process 3681 MiB
+05:59:32 slip: [plan 2, read] start: 1224 readers
+06:03:39 slip: [plan 2, read] 36008032 offers
+06:03:42 slip: [plan 2, read] done: 1224 readers, 250.2 s, top process 3681 MiB
+06:03:42 slip: [reduce 2] start: 1224 readers
+06:07:07 slip: [reduce 2] done: 1224 readers, 205.0 s, top process 3877 MiB
+06:07:07 slip: [plain map, read 2] start: 1224 readers
+06:08:04 slip: [plain map, read 2] done: 1224 readers, 57.1 s, top process 3877 MiB
+06:08:04 slip: [fold 3] start: 1224 readers
+06:08:30 slip: [fold 3] 13303 movers, 1073 stayers, 0 plan gaps, 8 fixed-point steps
+06:08:32 slip: [fold 3] done: 1224 readers, 27.8 s, top process 3879 MiB
+06:08:32 slip: [plan, placements: discover] start: 1224 units
+06:13:43 slip: [plan, placements: discover] done: 1224 units, 311.5 s, top process 3879 MiB
+06:13:43 slip: [plan, placements: check] start: 1224 units
+06:16:28 slip: [plan, placements: check] done: 1224 units, 165.3 s, top process 3879 MiB
+06:16:28 slip: [plan, placements: rediscover] start: 308 units
+06:17:36 slip: [plan, placements: rediscover] check: 1178 cuts asked, 1224 units, 1441872 answers received, 356248 held, 1085624 not read, 65997576 bytes held, close_observed 0.651 s
+06:17:37 slip: [plan, placements: rediscover] done: 308 units, 68.1 s, top process 3879 MiB
+06:17:37 slip: [plan 3] start: 1224 units
+06:29:34 slip: [plan 3] done: 1224 units, 717.6 s, top process 3879 MiB
+06:29:34 slip: [plan 3, read] start: 1224 readers
+06:33:59 slip: [plan 3, read] 36008029 offers
+06:34:02 slip: [plan 3, read] done: 1224 readers, 267.4 s, top process 3885 MiB
+06:34:02 slip: [reduce 3] start: 1224 readers
+06:37:37 slip: [reduce 3] done: 1224 readers, 215.5 s, top process 3898 MiB
+06:37:37 slip: [plain map, read 3] start: 1224 readers
+06:38:39 slip: [plain map, read 3] done: 1224 readers, 61.9 s, top process 3898 MiB
+06:38:39 slip: [definition sets, re-read 1] start: 858 readers
+06:38:39 slip: [definition sets, re-read 1] for units that stay: 859 readers affected, 46236 sites to look up
+06:42:54 slip: [definition sets, re-read 1] done: 858 readers, 255.0 s, top process 3898 MiB
+06:42:54 slip: [image 1] start: 216368 edits
+06:42:54 slip: [image 1] 203 units stay in it
+06:43:04 slip: [image 1] done: 216368 edits, 10.0 s, top process 5487 MiB
+06:43:04 slip: [publication] start
+06:43:10 slip: [publication] exit 1: nothing is published: pass_abandoned, 0 plan gaps
+06:43:11 slip: [publication] done: 0 files, 6.9 s, top process 5487 MiB
+06:43:11 slip: end of the run: exit 1, 7744.2 s
