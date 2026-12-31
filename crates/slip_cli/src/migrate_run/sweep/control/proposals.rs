@@ -139,7 +139,7 @@ impl Engine<'_, '_> {
     /// WP-1045: for each pair whose old name a reader refutes and whose new one none does, the
     /// new name alone. The reader has no part that stays, and the others may not need it. It is
     /// one step of the two sites, and goes before what is left for the old name.
-    fn alone(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Step>> {
+    fn new_alone(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Step>> {
         let (table, ladders) = (self.context.table, &self.p.ladders);
         let refuted = refuted(m);
         let free = |at: &Site| {
@@ -246,7 +246,7 @@ impl Engine<'_, '_> {
         let wanted = self.wanted(m, ledger).into_iter();
         let mut wanted: Vec<VecDeque<_>> =
             wanted.map(|steps| steps.into_iter().map(|step| vec![step]).collect()).collect();
-        for steps in self.alone(m, ledger) {
+        for steps in self.new_alone(m, ledger) {
             let same = |site: &&mut VecDeque<Vec<Step>>| {
                 site.front().is_some_and(|first| first[0].1 == steps[0].1)
             };

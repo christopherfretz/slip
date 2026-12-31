@@ -52,7 +52,7 @@ struct Engine<'a, 'b> {
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
-    /// Those of them that write the new name of a pair alone ([`Engine::alone`]), with a reader
+    /// Those of them that write the new name of a pair alone ([`Engine::new_alone`]), with a reader
     /// that asks for it.
     alone: BTreeMap<Delta, Option<Digest>>,
     /// Every file that some image changed.
@@ -144,18 +144,32 @@ impl protocol::Driver for Engine<'_, '_> {
             return Ok(None);
         }
         let image = self.prepare_like(None, Some(&c.judgment.evidence.frame))?.ok();
-        self.late.image = image.as_ref().map(|image| image.id);
+        self.projected(image.as_ref(), units);
+        Ok(image)
+    }
+
+    fn project_each(
+        &mut self,
+        c: &Control,
+        units: &[Unit],
+        each: protocol::Each<'_, Self, Prepared>,
+    ) -> Result<()> {
+        self.prepare_each(&c.judgment.evidence.frame, units, each)
+    }
+}
+
+impl Engine<'_, '_> {
+    /// Takes note of the image that the projection has now, with these units, if one can hold it.
+    fn projected(&mut self, image: Option<&Prepared>, units: &[Unit]) {
+        self.late.image = image.map(|image| image.id);
         if let Some(id) = self.late.image {
             self.front_end.projected(id, &self.p.ladders);
             if self.basis.args.rounds_dir.is_some() {
                 self.turn(id, units);
             }
         }
-        Ok(image)
     }
-}
 
-impl Engine<'_, '_> {
     /// Keep what the directives that these units step say in the image.
     fn turn(&mut self, id: protocol::ImageId, units: &[Unit]) {
         let steps = units.iter().flat_map(|unit| &unit.deltas).filter_map(|d| self.steps.get(d));
