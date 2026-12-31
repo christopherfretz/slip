@@ -3743,14 +3743,39 @@ fn rq_macro_last_name_in_a_namespace_that_moves() {
     }
 }
 
+/// WP-1034 §2: a declarator whose qualifier would get a new leading `::`. Kiln certifies no
+/// placement for a name that is not file text, so it is refused.
+#[test]
+fn rq_macro_last_name_of_a_declarator_is_refused() {
+    let s = one(
+        "rq-macro-last-declarator",
+        &[
+            (
+                "dep/vend.h",
+                "namespace legacy { namespace vend { int made(int); } }\n#define MADE made\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/vend.h\"\nnamespace legacy { int vend::MADE(int x) { return x; } }\n",
+            ),
+        ],
+        Some("dep"),
+        "",
+    );
+    let made = s.claim("a.cpp", "vend");
+    let want = (Stance::Refuse, Reason::DeclaratorPlacementUnknown);
+    assert_eq!((made.stance, made.reason), want, "{}", dump(&s));
+}
+
 /// WP-1034 §2: no site when the `::` is not the file's (`vend LAST` with
-/// `#define LAST ::other_id`), when a macro spells the qualifier, and when the whole name is in
-/// the argument of a macro. Nothing of any of them is edited.
+/// `#define LAST ::other_id`, or `vend COLONS ALIAS_ID`), when another invocation stands before
+/// it, when a macro spells the qualifier, and when the whole name is in the argument of a macro.
+/// Nothing of any of them is edited.
 #[test]
 fn rq_macro_last_name_without_a_qualifier_of_the_file() {
     let s = macro_last(
         "rq-macro-last-none",
-        "#define LAST ::other_id\n#define SPACE vend\n#define WHOLE(x) (x)\ninline int a() { return vend LAST; }\ninline int b() { return SPACE::ALIAS_ID; }\ninline int c() { return WHOLE(vend::ALIAS_ID); }",
+        "#define LAST ::other_id\n#define SPACE vend\n#define WHOLE(x) (x)\ninline int a() { return vend LAST; }\ninline int b() { return SPACE::ALIAS_ID; }\ninline int c() { return WHOLE(vend::ALIAS_ID); }\n#define COLONS ::\n#define NOTHING\ninline int d() { return vend COLONS ALIAS_ID; }\ninline int e() { return vend NOTHING::ALIAS_ID; }",
     );
     let d = dump(&s);
     assert!(s.sites.is_empty(), "{d}");
