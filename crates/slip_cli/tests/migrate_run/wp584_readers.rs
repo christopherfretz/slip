@@ -2,6 +2,7 @@
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
 use super::built::{gcc, with_linker};
+use super::one_pass::by_digest;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::listed_first;
@@ -260,6 +261,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
 /// nobody uses the alias (`alias_targets.rs` has the rule).
 #[test]
 fn wp584_an_alias_of_the_moving_namespace_moves_with_it() {
+    let _judge = by_digest();
     let f = "namespace legacy { inline int f() { return 7; } }\n";
     let other =
         "namespace legacy { int other() { return 1; } }\nint use() { return legacy::other(); }\n";
@@ -425,6 +427,7 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
 /// before and after with GCC too.
 #[test]
 fn wp584_an_enumerator_by_a_using_declaration_is_published() {
+    let _judge = by_digest();
     let programs = [
         ("enum-declared", "namespace legacy { enum class E { a = 7 }; using E::a; }", "a"),
         ("enum-class", "namespace legacy { struct S { enum K { a = 7 }; }; using S::a; }", "a"),
@@ -529,6 +532,7 @@ namespace in { inline int q() { return 6; } } }
 /// publishes that once the stays are declared (WP-980).
 #[test]
 fn wp584_limit_a_name_that_a_macro_writes_keeps_what_it_names() {
+    let _judge = by_digest();
     let lambda = "auto make = [] { enum E { a = 7 }; return a; };";
     let function = "auto make() { enum E { a = 7 }; return a; }";
     let rest = "namespace legacy { inline int g() { return static_cast<int>(@a); } }\n\

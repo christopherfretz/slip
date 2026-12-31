@@ -247,6 +247,7 @@ impl Driver for Model {
                 untargeted,
                 inputs: Rc::new(inputs),
                 overruled: false,
+                lost: false,
             };
             readers.insert(d(n), reader);
         }

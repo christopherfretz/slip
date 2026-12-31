@@ -4,6 +4,7 @@
 //!
 //! C++20 and C++23, the judged engine and the site ladders. The values are those of GCC
 //! 13, GCC 14 and Clang 19.
+use super::one_pass::by_digest;
 use super::wp630_flipped_value::hand_image;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
@@ -16,6 +17,7 @@ const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 /// the image returns 1 as before.
 #[test]
 fn wp802_a_root_of_a_macro_moves_into_a_populated_destination() {
+    let _judge = by_digest();
     let gcc = both_gcc();
     let source = format!(
         "namespace acme {{ int dep() {{ return 5; }} }}\n{OPEN}\

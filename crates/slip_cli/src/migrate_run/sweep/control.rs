@@ -28,6 +28,7 @@ mod rows;
 mod stay;
 mod written;
 use compare::Measured;
+pub(in super::super) use compare::stopped;
 use frame::Frame;
 use image::{Declare, Refused};
 pub(super) use late::Failed;
@@ -415,7 +416,7 @@ pub(super) fn run(
                             driver.accept_over(image, over, &mut m.verdict.over);
                             driver.waive(image, waived);
                         }
-                        conflicts::Applied::Refused(list, over, by_rule) => {
+                        conflicts::Applied::Refused(mut list, over, by_rule) => {
                             // They hold nothing back.
                             let mut held = rejected.clone();
                             let texts = by_rule.readers();
@@ -423,6 +424,12 @@ pub(super) fn run(
                             let equal = |id| over.is(id) && !over.for_texts.contains(&id);
                             let accepted = |id| equal(id) || texts.contains(&id);
                             held.retain(|id| !accepted(Digest(*id)));
+                            let end = (result.stop, result.forward_stop);
+                            let why = m.why_stopped(end, &held);
+                            conflicts::say_why(&mut list.0, why.clone());
+                            if let Value::Object(fields) = &mut trace {
+                                fields.extend(why);
+                            }
                             let why = m.unpublished(&held, basis.tracks, &p);
                             let told = over.for_texts.clone();
                             driver.images.overrule(image, over, &mut m.verdict.over);

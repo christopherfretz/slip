@@ -1,6 +1,7 @@
 //! WP-903 (`docs/wp/WP-903.md`): what a friend that redeclares a function of an earlier block
 //! scope (Kiln WP-5751) changes for a run.
 use super::emitted_images::{clang, compiled_by, gccs};
+use super::one_pass::by_digest;
 use super::wp438_judge::run_switched;
 use super::wp584_compilers::code_at;
 use super::*;
@@ -22,6 +23,7 @@ const FRIEND_FIRST: &str = "struct Set { friend int hook(int); };\nint hook(int)
 /// right: every compiler gives 50.
 #[test]
 fn wp903_known_loss_a_friend_after_an_instantiated_block_declaration_is_refused() {
+    let _judge = by_digest();
     let databases: Vec<_> = gccs("a friend after a block-scope declaration in a generic body")
         .into_iter()
         .chain([clang()])

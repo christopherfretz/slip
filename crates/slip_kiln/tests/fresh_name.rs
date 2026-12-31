@@ -312,9 +312,6 @@ fn wp948_records_a_directive_beside_a_header_name() {
         let f = named(&[header, ("t.cpp", text)], "A", "B", &Extra::default());
         fails(&f.records, "a directive names it", "A", place);
     }
-    // An operand of another question.
-    let f = of("#if __has_cpp_attribute(A)\n#endif\n");
-    fails(&f.records, "the preprocessor consumed the name", "A", (1, 25));
 }
 
 #[test]
@@ -721,4 +718,131 @@ fn wp998_n2_of_a_namespace_that_does_not_hold() {
     assert_eq!(f.n2.state, FreshState::Unknown, "{f:#?}");
     assert_eq!(f.n2.why, "a name without a recorded entity", "{f:#?}");
     assert_eq!((f.n2.name.as_str(), f.n2.line, f.n2.column), ("A", 2, 9), "{f:#?}");
+}
+
+/// Every feature test of the front end whose operand names no entity
+/// (`spec/landed/verify/WP-1079.md` §2).
+const FEATURE_TESTS: [&str; 16] = [
+    "__has_attribute",
+    "__has_cpp_attribute",
+    "__has_declspec_attribute",
+    "__has_builtin",
+    "__has_constexpr_builtin",
+    "__has_feature",
+    "__has_extension",
+    "__is_identifier",
+    "__is_target_arch",
+    "__is_target_vendor",
+    "__is_target_os",
+    "__is_target_environment",
+    "__is_target_variant_os",
+    "__is_target_variant_environment",
+    "__building_module",
+    // The same question in a line of code.
+    "int v = __has_attribute",
+];
+
+#[test]
+fn wp1079_the_operand_of_a_feature_test_is_no_use_of_the_name() {
+    for (name, was, now) in [("A", "A", "B"), ("B", "A", "B")] {
+        for test in FEATURE_TESTS {
+            let text = if test.starts_with("int") {
+                format!("{test}({name});\n")
+            } else {
+                format!("#if {test}({name})\n#endif\n")
+            };
+            let f = named(&[("t.cpp", &text)], was, now, &Extra::default());
+            free(&f);
+            assert_eq!(f.feature_test, 1, "{text} {f:#?}");
+        }
+    }
+    // A scope and an attribute: each word is the operand's.
+    for (operand, count) in [("gnu::A", 1), ("A::packed", 1), ("A::A", 2), ("A::B", 2)] {
+        let f = of(&format!("#if __has_cpp_attribute({operand})\n#endif\n"));
+        free(&f);
+        assert_eq!(f.feature_test, count, "{operand} {f:#?}");
+    }
+    // A string has no word of the unit, and is not counted.
+    let f = of("#if __has_warning(\"-WA\")\n#endif\n");
+    free(&f);
+    assert_eq!(f.feature_test, 0, "{f:#?}");
+}
+
+/// The operand reaches the test through macros: the record has the way.
+#[test]
+fn wp1079_an_operand_that_macros_carry() {
+    for text in [
+        "#define ATTR A\n#if __has_attribute(ATTR)\n#endif\n",
+        "#define ATTR gnu::A\n#if __has_cpp_attribute(ATTR)\n#endif\n",
+        "#define IN A\n#define ATTR IN\n#if __has_attribute(ATTR)\n#endif\n",
+        "#define ID(x) x\n#if __has_attribute(ID(A))\n#endif\n",
+        "#define ID(x) x\n#define ATTR A\n#if __has_attribute(ID(ATTR))\n#endif\n",
+        "#define HAS __has_attribute(A)\n#if HAS\n#endif\n",
+        "#define HAS(x) __has_attribute(x)\n#if HAS(A)\n#endif\n",
+        "#define IN(x) __has_attribute(x)\n#define HAS(x) IN(x)\n#if HAS(A)\n#endif\n",
+        "#define ATTR A\n#define HAS __has_attribute(ATTR)\n#if HAS\n#endif\n",
+        "#define ATTR A\n#define HAS(x) __has_attribute(x)\n#if HAS(ATTR)\n#endif\n",
+    ] {
+        let f = of(text);
+        free(&f);
+        assert_eq!(f.feature_test, 1, "{text} {f:#?}");
+    }
+    // `ATTR` is the operand itself: the body is never read.
+    let f = of("#define ATTR A\n#if __has_builtin(ATTR)\n#endif\n");
+    free(&f);
+    assert_eq!((f.feature_test, f.unexpanded_body), (0, 1), "{f:#?}");
+}
+
+/// What a directive reads beside a feature test is what it was, also when one
+/// macro carries both.
+#[test]
+fn wp1079_a_directive_beside_a_feature_test() {
+    for (text, place) in [
+        ("#if __has_attribute(A) && defined(A)\n#endif\n", (1, 35)),
+        ("#if __has_attribute(A) && A\n#endif\n", (1, 27)),
+        ("#if defined(A) || __has_attribute(A)\n#endif\n", (1, 13)),
+        ("#define M A\n#if __has_attribute(unused) && M\n#endif\n", (1, 11)),
+        ("#define M(x) (__has_attribute(unused) && x)\n#if M(A)\n#endif\n", (2, 7)),
+        ("#define U unused\n#define M(x) (__has_attribute(U) && x)\n#if M(A)\n#endif\n", (3, 7)),
+        ("#define M A\n#if __has_attribute(M) && M\n#endif\n", (1, 11)),
+        ("#ifdef A\n#endif\n", (1, 8)),
+        ("#pragma weak A\n", (1, 14)),
+    ] {
+        fails(&of(text).records, "a directive names it", "A", place);
+    }
+}
+
+/// The parameters of `__has_embed` are no feature's name and no header's.
+#[test]
+fn wp1079_another_operand_of_a_builtin_still_fails() {
+    let text = "#if __has_embed(\"e.bin\" if_empty(A))\n#endif\n";
+    let f = named(&[("inc/e.bin", "x"), ("t.cpp", text)], "A", "B", &Extra::default());
+    fails(&f.records, "the preprocessor consumed the name", "A", (1, 34));
+    assert_eq!(f.feature_test, 0, "{f:#?}");
+}
+
+/// A token that the rename wrote makes the test another question.
+#[test]
+fn wp1079_an_operand_that_the_rename_wrote() {
+    for (text, place) in [
+        ("#define OPEN(n) namespace n { int v = __has_attribute(n); }\nOPEN(B$)\n", (2, 6)),
+        ("#define N B$\nnamespace N {}\n#if __has_attribute(N)\n#endif\n", (1, 11)),
+    ] {
+        let f = of_namespace(text);
+        fails(&f.records, "a feature test asks for a token of the rename", "B", place);
+        assert_eq!(f.feature_test, 0, "{f:#?}");
+    }
+}
+
+/// Two operands that the rule does not take: the record has no fate for a word
+/// that a macro puts into a feature test outside a directive, and a word made
+/// by `##` is a pasted name.
+#[test]
+fn limit_wp1079_an_operand_that_still_fails() {
+    let untold = "the preprocessing record does not say what became of the name";
+    let f = of("#define ATTR A\nint v = __has_attribute(ATTR);\n");
+    fails(&f.records, untold, "A", (1, 14));
+    let text = "#define CAT(x, y) x##y\n#if __has_attribute(CAT(A, 1))\n#endif\n";
+    let f = named(&[("t.cpp", text)], "A1", "B", &Extra::default());
+    fails(&f.records, "a macro pastes the name", "A1", (2, 21));
 }

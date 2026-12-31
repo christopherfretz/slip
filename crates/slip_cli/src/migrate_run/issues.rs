@@ -272,6 +272,32 @@ pub(super) fn split_movers(
     out
 }
 
+/// Whether a reader without a verdict can have read `file`: its image parse did, or it
+/// is not known what that read, and the source of the reader has it (WP-1072).
+pub(super) fn unheard_reads(
+    unheard: &BTreeMap<Digest, Option<BTreeSet<Vec<u8>>>>,
+    tracks: &[super::UnitTrack],
+    file: &Vec<u8>,
+) -> bool {
+    unheard.iter().any(|(id, read)| {
+        read.as_ref().is_some_and(|read| read.contains(file)) || reads(tracks, id, file)
+    })
+}
+
+impl Issue {
+    /// A name that no reader saw, in a file that a reader without a verdict reads.
+    pub fn unseen_by(
+        &self,
+        unheard: &BTreeMap<Digest, Option<BTreeSet<Vec<u8>>>>,
+        tracks: &[super::UnitTrack],
+    ) -> bool {
+        let field = |key| self.evidence.get(key).and_then(Value::as_str);
+        field("why") == Some("unseen")
+            && field("file")
+                .is_some_and(|file| unheard_reads(unheard, tracks, &file.as_bytes().to_vec()))
+    }
+}
+
 fn reads(tracks: &[super::UnitTrack], observer: &Digest, file: &Vec<u8>) -> bool {
     tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
 }

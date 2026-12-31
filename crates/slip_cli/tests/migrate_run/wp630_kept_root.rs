@@ -4,6 +4,7 @@
 //! wrong are in `wp630_flipped_value.rs`
 //! (`wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused`).
 use super::built::with_linker;
+use super::one_pass::by_digest;
 use super::wp463_ladders;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, rejected};
@@ -165,6 +166,7 @@ fn wp802_a_trait_whose_failed_attempt_vanishes_is_published() {
 /// `acme::GPU` through the one that is added before it, and the image is right.
 #[test]
 fn wp630_a_refused_directive_stays_and_the_rest_moves() {
+    let _judge = by_digest();
     let gcc = both_gcc();
     let row = vec![5; gcc.len() + 1];
     let later = |line: &dyn Fn(usize) -> String| (0..9).map(line).collect::<String>();

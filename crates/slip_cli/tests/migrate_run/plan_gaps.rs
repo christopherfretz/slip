@@ -2,6 +2,7 @@
 //! place is an item of the list. Every other reader is judged, and nothing is published.
 use super::conflict_list::{at, entities, id, items, readers, strings, what};
 use super::openings_not_written::TWO_OPENINGS;
+use super::stay_spreads::after_stay;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -228,8 +229,9 @@ fn wp999_a_stay_line_by_hand_does_not_lift_a_plan_gap() {
         ran.says_no_step(gap);
         let counts = ["total", "accepted", "not_parsed"].map(|what| count(&list, what));
         assert_eq!(counts, [2, 1, 1], "{list:?}");
-        let others: Vec<_> =
-            items(&list).iter().filter(|i| get_str(i, "class") != Some("plan")).collect();
+        // The friend of the class follows it (WP-1068).
+        let others = after_stay(items(&list), (NAME, "S3", 1)).iter();
+        let others: Vec<_> = others.filter(|i| get_str(i, "class") != Some("plan")).collect();
         let [other] = others[..] else { panic!("{list:?}") };
         assert_eq!(what(other)[1], "sema_unknown_typename", "{list:?}");
         // The other item has its steps, and the gap adds none to them.

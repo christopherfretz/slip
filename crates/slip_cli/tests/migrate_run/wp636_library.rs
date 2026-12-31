@@ -2,6 +2,7 @@
 //! namespace, and verify cannot answer for that file. No edit of the owned
 //! files is the cause. The program has three such causes, so that it says
 //! something of the shape and not of one cause.
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::rows;
 use super::wp636_stays::{answered, causes, control, same_value};
@@ -77,6 +78,7 @@ return lib() + {value}; }} }}\nint t() {{ return legacy::q(); }}\n"
 /// all three functions move.
 #[test]
 fn wp636_nothing_stays_for_a_skipped_include_of_a_system_header() {
+    let _judge = by_digest();
     let then = Then {
         stop: "refusal_free",
         stays: &[],
