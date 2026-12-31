@@ -265,6 +265,16 @@ impl Physical {
         self.locals.get(key).map(|(raw, file)| (raw, file.as_slice()))
     }
 
+    /// The one entity that the reports call `name`: of those that are local to a file, one
+    /// of `file`. None if the plan has none, or several.
+    pub fn named(&self, name: &str, file: &[u8]) -> Option<Digest> {
+        let here = |key: &Digest| self.local(key).is_none_or(|(_, of)| of == file);
+        let residents = self.residents.iter().map(|(key, (_, of))| (key, of));
+        let all = self.labels.iter().chain(residents).filter(|(key, of)| *of == name && here(key));
+        let mut all: BTreeSet<_> = all.map(|(key, _)| *key).collect();
+        all.pop_first().filter(|_| all.is_empty())
+    }
+
     /// The units that are local to a file and have the key `raw` without it.
     pub fn locals(&self, raw: &Digest) -> impl Iterator<Item = Digest> {
         self.locals.iter().filter(move |(_, (of, _))| of == raw).map(|(key, _)| *key)

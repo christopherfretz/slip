@@ -91,8 +91,10 @@ impl Files {
     }
 }
 
-/// What the readers of one site offer there, in the order of the readers' ids. The
-/// sites that the same readers offer at hold one list of them.
+/// What the readers of one site offer there, in the order of the readers' ids. As
+/// offers are read, the sites that the same readers offer at hold one list of them.
+/// After [`Offers::withhold`] two sites whose readers are now the same may hold a list
+/// each, and a site may name an equal body once per reader.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Readings {
     readers: Arc<[Digest]>,
@@ -909,10 +911,64 @@ impl Site {
             hi: self.hi.into(),
         })
     }
+
+    fn definition(&self) -> DefinitionSite {
+        (self.file.path.clone(), self.lo, self.hi)
+    }
 }
 
 /// A reader, and the sites of its definition sets.
 pub(super) type Asked<'a> = (&'a Observer, BTreeSet<DefinitionSite>);
+
+/// What the readers of a changed movement are asked ([`Offers::wanted`]).
+pub(super) struct Wanted<'a> {
+    pub affected: usize,
+    /// Every reader once, in the order of the run.
+    pub asked: Vec<Asked<'a>>,
+    /// The places of the offers, for each of `asked`.
+    places: Vec<BTreeSet<Site>>,
+}
+
+#[cfg(test)]
+impl<'a> Wanted<'a> {
+    pub fn of(asked: Vec<Asked<'a>>) -> Self {
+        Self { affected: asked.len(), places: vec![BTreeSet::new(); asked.len()], asked }
+    }
+}
+
+impl Wanted<'_> {
+    pub fn sites(&self) -> usize {
+        self.places.iter().map(BTreeSet::len).sum()
+    }
+
+    /// `read` is asked for the answers in the order of the readers, so the first one
+    /// that ends the run is the same however many are read at once.
+    pub fn answers(
+        self,
+        mut read: impl FnMut(
+            &Observer,
+            &BTreeSet<DefinitionSite>,
+        ) -> crate::commands::Result<super::reread::Read>,
+    ) -> crate::commands::Result<Rechecked> {
+        let mut rechecked = Rechecked { keys: Vec::new() };
+        for ((observer, places), sites) in self.asked.into_iter().zip(self.places) {
+            let (files, keys) = read(observer, &places)?;
+            let known = |s: &Site| files.iter().any(|f| f.path == s.file.path);
+            let keys = keys.and_then(|keys| {
+                let key = |s: &Site| keys.get(&s.definition()).copied().filter(|_| known(s));
+                let all: Option<Vec<_>> = sites.iter().map(key).collect();
+                all.ok_or(RecheckFailure::Unavailable)
+            });
+            let keys = match keys {
+                Ok(keys) => keys.into_iter().map(Ok).collect(),
+                Err(why) => vec![Err(why); sites.len()],
+            };
+            let rows = sites.into_iter().zip(keys);
+            rechecked.keys.extend(rows.map(|(site, key)| (site, observer.id, key)));
+        }
+        Ok(rechecked)
+    }
+}
 
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
@@ -986,35 +1042,30 @@ impl Offers {
     /// Role obligations always name entities in the pre-image key space.
     /// A closed definition set instead embeds destination identities. Read
     /// the exact original lookup again for observers whose movement changed.
+    /// What such an observer answered before for the same question is in `held`.
     pub(super) fn recheck_definitions(
         &self,
         basis: &super::judge::Basis<'_>,
         rule: &slip_model::migrate::MigrateRule,
-        live: &BTreeSet<Digest>,
+        held: &mut super::reread::Held,
+        live: BTreeSet<Digest>,
         affected: &BTreeSet<Digest>,
         err: &mut dyn std::io::Write,
     ) -> crate::commands::Result<Rechecked> {
-        self.recheck_readers(basis.selected, affected, |asked| {
-            let answers = super::reread::run(basis, rule, live, asked, err)?;
-            Ok(move |observer: &Observer, sites: &_| answers.of(observer, sites, err))
-        })
+        let wanted = self.wanted(basis.selected, affected);
+        let question = super::reread::Question { live, wanted };
+        let questions = std::slice::from_ref(&question);
+        let answered = super::reread::ask(basis, rule, held, questions, err)?;
+        question.wanted.answers(|observer, sites| answered[0].of(observer, sites))
     }
 
-    /// `ask` gets every reader once, in the order of `selected`, with its sites.
-    /// What it returns is then asked for the answers in that order, so the first
-    /// reader that ends the run is the same however many are read at once.
-    fn recheck_readers<R>(
+    /// The readers of `selected` that have a definition set to read again, if they are
+    /// `affected`.
+    pub(super) fn wanted<'a>(
         &self,
-        selected: &[Observer],
+        selected: &'a [Observer],
         affected: &BTreeSet<Digest>,
-        ask: impl FnOnce(&[Asked<'_>]) -> crate::commands::Result<R>,
-    ) -> crate::commands::Result<Rechecked>
-    where
-        R: FnMut(
-            &Observer,
-            &BTreeSet<DefinitionSite>,
-        ) -> crate::commands::Result<super::reread::Read>,
-    {
+    ) -> Wanted<'a> {
         let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
         for (site, offers) in &self.by_site {
             for (reader, offer) in offers.iter() {
@@ -1025,42 +1076,13 @@ impl Offers {
                 }
             }
         }
-        let at = |s: &Site| (s.file.path.clone(), s.lo, s.hi);
-        let (mut asked, mut wanted) = (Vec::new(), Vec::new());
+        let (mut asked, mut places) = (Vec::new(), Vec::new());
         for observer in selected {
             let Some(sites) = requests.remove(&observer.id) else { continue };
-            asked.push((observer, sites.iter().map(at).collect()));
-            wanted.push(sites);
+            asked.push((observer, sites.iter().map(Site::definition).collect()));
+            places.push(sites);
         }
-        let of = "definition sets, re-read";
-        slip_exec::progress::next(of);
-        slip_exec::progress::begin(&format!("{of} #"), asked.len(), "readers");
-        slip_exec::progress::note(|| {
-            let affected = affected.len();
-            let sites: usize = wanted.iter().map(BTreeSet::len).sum();
-            format!("for units that stay: {affected} readers affected, {sites} sites to look up")
-        });
-        let mut rechecked = Rechecked { keys: Vec::new() };
-        if asked.is_empty() {
-            return Ok(rechecked);
-        }
-        let mut read = ask(&asked)?;
-        for ((observer, places), sites) in asked.into_iter().zip(wanted) {
-            let (files, keys) = read(observer, &places)?;
-            let known = |s: &Site| files.iter().any(|f| f.path == s.file.path);
-            let keys = keys.and_then(|keys| {
-                let key = |s: &Site| keys.get(&at(s)).copied().filter(|_| known(s));
-                let all: Option<Vec<_>> = sites.iter().map(key).collect();
-                all.ok_or(RecheckFailure::Unavailable)
-            });
-            let keys = match keys {
-                Ok(keys) => keys.into_iter().map(Ok).collect(),
-                Err(why) => vec![Err(why); sites.len()],
-            };
-            let rows = sites.into_iter().zip(keys);
-            rechecked.keys.extend(rows.map(|(site, key)| (site, observer.id, key)));
-        }
-        Ok(rechecked)
+        Wanted { affected: affected.len(), asked, places }
     }
 
     /// All affected readers describe one movement, so their keys change together.
@@ -1326,6 +1348,94 @@ pub(super) mod tests {
         }
     }
 
+    /// Adds what reader `id` offers at the site of [`one_claim`], read from its bytes: one
+    /// text for each `(rung, text)`, all under the requirement `needs`.
+    fn give(
+        offers: &mut Offers,
+        id: u8,
+        (original, start, needs): (Stance, JudgeRung, Requirement),
+        texts: &[(JudgeRung, &[u8])],
+    ) -> Site {
+        use slip_refactor::relocate::requalify::{JudgeCandidate, PostReason};
+        let (mut shard, site) = one_claim(original);
+        shard.observer = Digest([id; 32]);
+        let candidates = texts.iter().map(|&(rung, text)| JudgeCandidate {
+            rung,
+            action: JudgeAction::Replace(text.to_vec()),
+            expected: ExpectedBinding { key: Digest([9; 32]), requirement: needs },
+            check: JudgeCertificate::Post(PostReason::UnrootedFull),
+        });
+        let offer = JudgeSite {
+            file: FileRef::clone(&site.file),
+            lo: site.lo,
+            hi: site.hi,
+            original,
+            start,
+            candidates: candidates.collect(),
+        };
+        offers.add(&shard, Digest([id + 100; 32]), &encode(&[offer], &[])).unwrap();
+        site
+    }
+
+    const EXPR: Requirement = Requirement::Role(slip_digest::spelling::Role::Expr);
+
+    /// WP-1024 ("What is held once"). Whatever the order in which the readers come, each is
+    /// asked with its own body. A site whose readers are equal once one is withheld still
+    /// names their body for each.
+    #[test]
+    fn wp1024_a_reader_keeps_its_body_in_any_order_of_arrival() {
+        let text = |id| -> &[u8] { [b"to::a", b"to::b", b"to::c"][usize::from(id) - 1] };
+        for order in [&[1, 3, 2][..], &[2, 1], &[3, 1, 2], &[3, 2, 1]] {
+            let mut offers = Offers::default();
+            for &id in order {
+                let what = (Stance::Refuse, JudgeRung::Full, EXPR);
+                let site = give(&mut offers, id, what, &[(JudgeRung::Full, text(id))]);
+                assert_eq!(offers.by_site.first_key_value().unwrap().0, &site);
+            }
+            let readings = offers.by_site.first_key_value().unwrap().1;
+            for &id in order {
+                let body = readings.get(&Digest([id; 32])).unwrap();
+                let own = JudgeAction::Replace(text(id).to_vec());
+                assert_eq!(body.candidates[0].action, own, "reader {id} of {order:?}");
+            }
+        }
+        let mut offers = Offers::default();
+        for (id, text) in [(1, b"to::a"), (2, b"to::b"), (3, b"to::a")] {
+            let what = (Stance::Refuse, JudgeRung::Full, EXPR);
+            give(&mut offers, id, what, &[(JudgeRung::Full, text)]);
+        }
+        offers.withhold(&BTreeSet::from([Digest([2; 32])]));
+        let left = &offers.by_site.first_key_value().unwrap().1.bodies;
+        assert!(matches!(left, Given::Each(each) if each.len() == 2 && each[0] == each[1]));
+        assert_eq!(offers.held().bodies, 1);
+    }
+
+    /// WP-1024 ("What is held once"). Two bodies are one only if all of them is equal: the
+    /// stance of the claim, the first rung, a candidate's rung and its requirement too.
+    #[test]
+    fn wp1024_one_different_field_makes_another_body() {
+        use JudgeRung::{Full, Rooted};
+        let base = (Stance::Refuse, Full, EXPR);
+        for (name, second, rung) in [
+            ("stance", (Stance::Replace, Full, EXPR), Rooted),
+            ("start", (Stance::Refuse, Rooted, EXPR), Rooted),
+            ("rung", base, Full),
+            ("requirement", (Stance::Refuse, Full, Requirement::DefinitionCandidates), Rooted),
+        ] {
+            let mut offers = Offers::default();
+            let site = give(&mut offers, 1, base, &[(Rooted, b"::to::x")]);
+            give(&mut offers, 2, second, &[(rung, b"::to::x")]);
+            for (id, (original, start, needs), rung) in [(1, base, Rooted), (2, second, rung)] {
+                let body = offers.by_site[&site].get(&Digest([id; 32])).unwrap();
+                let [candidate] = &body.candidates[..] else { panic!("{name}: {body:?}") };
+                let own = (body.original, body.start, candidate.rung);
+                assert_eq!(own, (original, start, rung), "{name}: reader {id}");
+                assert_eq!(candidate.expected.requirement, needs, "{name}: reader {id}");
+            }
+            assert_eq!(offers.held().bodies, 2, "{name}");
+        }
+    }
+
     /// WP-1024 ("What is held once"). That a place is an argument for a reader is no part
     /// of the body: the readers share one, and only the argument in a paste is left out.
     #[test]
@@ -1390,12 +1500,21 @@ pub(super) mod tests {
     /// list of them, also when a reader is withheld, and equal bodies of two sites are one.
     #[test]
     fn wp1024_sites_with_the_same_readers_hold_one_list() {
+        let keep = Candidate {
+            rung: JudgeRung::Keep,
+            action: JudgeAction::Keep,
+            expected: ExpectedBinding {
+                key: Digest([9; 32]),
+                requirement: Requirement::DefinitionCandidates,
+            },
+            certified: false,
+        };
         let body = |site: &Site| {
             Body::from(Offer {
                 site: site.clone(),
                 original: Stance::Refuse,
                 start: JudgeRung::Keep,
-                candidates: vec![],
+                candidates: vec![keep.clone(), keep.clone()],
             })
         };
         let (_, first) = one_claim(Stance::Refuse);
@@ -1417,8 +1536,27 @@ pub(super) mod tests {
         };
         assert_eq!(lists(&offers), (true, false, vec![1, 2, 3], vec![1, 2]));
         assert_eq!((offers.held().offers, offers.held().bodies), (8, 1));
+        // A row for each site, each list once, and the one body's two candidates.
+        let bytes = |offers: &Offers| (offers.held().row_bytes, offers.held().candidate_bytes);
+        let known =
+            |ids| (bytes_of::<Readings>(3) + bytes_of::<Digest>(ids), bytes_of::<Candidate>(2));
+        assert_eq!(bytes(&offers), known(3 + 2));
+        // Two sites that come to have the same readers keep a list each.
+        let mut same = offers.clone();
+        same.withhold(&BTreeSet::from([Digest([3; 32])]));
+        assert_eq!(lists(&same), (true, false, vec![1, 2], vec![1, 2]));
         offers.withhold(&BTreeSet::from([Digest([2; 32])]));
         assert_eq!(lists(&offers), (true, false, vec![1, 3], vec![1]));
+        assert_eq!(bytes(&offers), known(2 + 1));
+        // Where two readers offer different bodies, the row has a pointer for each of them.
+        let mut other = body(&sites[0]);
+        other.start = JudgeRung::Full;
+        let other = offers.bodies.share(other);
+        let readings = offers.by_site.get_mut(&sites[0]).unwrap();
+        readings.insert(Digest([3; 32]), other, &mut Change::default());
+        assert!(matches!(&readings.bodies, Given::Each(each) if each.len() == 2));
+        let (rows, candidates) = known(2 + 1);
+        assert_eq!(bytes(&offers), (rows + bytes_of::<Arc<Body>>(2), 2 * candidates));
     }
 
     #[test]
@@ -1638,6 +1776,27 @@ pub(super) mod tests {
         });
         let Err(crate::commands::Failure::Input(why)) = result else { panic!("it ends the run") };
         assert_eq!(why, "reader 2");
+    }
+
+    impl Offers {
+        /// `ask` gets every reader with its sites, and what it returns is asked for the
+        /// answers.
+        fn recheck_readers<R>(
+            &self,
+            selected: &[Observer],
+            affected: &BTreeSet<Digest>,
+            ask: impl FnOnce(&[Asked<'_>]) -> crate::commands::Result<R>,
+        ) -> crate::commands::Result<Rechecked>
+        where
+            R: FnMut(
+                &Observer,
+                &BTreeSet<DefinitionSite>,
+            ) -> crate::commands::Result<super::super::reread::Read>,
+        {
+            let wanted = self.wanted(selected, affected);
+            let read = ask(&wanted.asked)?;
+            wanted.answers(read)
+        }
     }
 
     /// Asks nobody before the answers are taken: each reader answers in its turn.

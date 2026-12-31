@@ -701,7 +701,7 @@ pub(super) fn body_rooted(
     if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
         return None;
     }
-    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = if ask.head {
         let (qualifiers, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
         let qualifiers = &qualifiers[..qualifiers.len() - 1];
@@ -729,7 +729,8 @@ pub(super) fn argument_offer(
     let form = Form::from(rung);
     let image = image_path(ask, Side::M, view).ok()?;
     let (lead, path) =
-        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?;
+        image_spelling(ask, form, !global && components.len() > 1, (view, &image.components))
+            .ok()?;
     let spelling = JudgeSpelling {
         spelling: Spelled::Replace(spelled(lead, path, anchor, if lead { 3 } else { 1 })),
         check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
@@ -781,9 +782,11 @@ pub(super) fn refused_spellings(
         // The rooted form of a tag's head is its full form ([`unrooted_head`]).
         let rooted = (!defines_tag(ask.unit.ast(), ask.terminal)).then_some(Form::FullRooted);
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
-            if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
+            if let Ok((lead, mut path)) =
+                image_spelling(ask, form, false, (view, &image.components))
+            {
                 let mut anchor = anchor.clone();
-                if names_nominee(ask, &image.components)
+                if names_nominee(ask, view, &image.components)
                     && take_nominee(&mut path, &mut anchor).is_err()
                 {
                     continue;
@@ -857,7 +860,8 @@ pub(super) fn dependent_callee(
     let bare = text.clone();
     let image = image_path(ask, side, view).ok()?;
     image.lookup.ok()?;
-    let (lead, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let (lead, path) =
+        image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = spelled(lead, path, anchor, 3);
     argument_writable(ask, &replacement).ok()?;
     Some((replacement, bare))
@@ -1180,8 +1184,8 @@ fn pieces_of(
                 (Ok(()), _) => None,
             };
             let (lead, mut path) =
-                image_spelling(ask, form, !unqualified && !global, &image.components)?;
-            if names_nominee(ask, &image.components) {
+                image_spelling(ask, form, !unqualified && !global, (view, &image.components))?;
+            if names_nominee(ask, view, &image.components) {
                 take_nominee(&mut path, &mut anchor)?;
             }
             (lead, path, post)
@@ -1253,15 +1257,19 @@ fn new_root_spelling(
     })
 }
 
-/// Whether the ask's view, whose path is `components`, is the namespace its anchor names, not
+/// Whether `view`, whose path is `components`, is the namespace the ask's anchor names, not
 /// the one that holds it: the target of a namespace alias, whose nominee can be the root
 /// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
-/// No alias names the global namespace: with that view the target is itself an alias, `L` in
-/// `namespace M = L;`, and the view holds it.
-fn names_nominee(ask: &Ask<'_>, components: &[ImageComponent]) -> bool {
+/// Where the target is itself an alias, `L` in `namespace M = L;`, and the view is not what `L`
+/// names, the view holds `L`, which keeps its name (WP-1036).
+fn names_nominee(ask: &Ask<'_>, view: DeclId, components: &[ImageComponent]) -> bool {
+    let ast = ask.unit.ast();
+    let anchor = ast.written_refs.get(ask.anchor);
+    let named = anchor.found.or(anchor.entity).and_then(|d| component_namespace(ast, d));
     !components.is_empty()
         && ask.anchor == ask.terminal
-        && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
+        && anchor.role == RefRole::NamespaceAlias
+        && named.is_none_or(|(ns, alias)| !alias || ns == ast.primary_context(view))
 }
 
 /// Splits the image `path` of a namespace that a target names ([`names_nominee`]): the last
@@ -1281,7 +1289,7 @@ fn image_spelling(
     ask: &Ask<'_>,
     form: Form,
     has_relative_leader: bool,
-    components: &[ImageComponent],
+    (view, components): (DeclId, &[ImageComponent]),
 ) -> Result<(bool, Vec<Vec<u8>>), Why> {
     let names: Vec<_> = components.iter().map(|c| c.text.clone()).collect();
     let (lead, dropped) = match form {
@@ -1296,7 +1304,7 @@ fn image_spelling(
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     // The anchor writes the last component of a nominee's own path.
-    let prefix = components.len() - usize::from(names_nominee(ask, components));
+    let prefix = components.len() - usize::from(names_nominee(ask, view, components));
     if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }

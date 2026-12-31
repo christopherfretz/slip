@@ -198,8 +198,8 @@ pub struct Admission {
 
 impl Admission {
     /// A controller for `observers` (in plan order, all pending).
-    /// `previous` is the peak resident size of each observer in the most
-    /// recent run record of the phase (§6 "Estimate", rule 1).
+    /// `previous` is the peak resident size to expect of each observer, from
+    /// earlier run records (§6 "Estimate", rules 1 and 2).
     pub fn new<S: BuildHasher>(
         config: Config,
         previous: &HashMap<Digest, u64, S>,
@@ -447,7 +447,7 @@ fn rss_cap(config: &Config) -> Option<u64> {
     (config.budget != 0).then(|| config.observer_memory.unwrap_or(config.budget))
 }
 
-/// §6 "Estimate": the previous peak of the observer times 1.25 (rounded
+/// §6 "Estimate": the expected peak of the observer times 1.25 (rounded
 /// down) when it is known and not 0, else `--estimate-base` plus
 /// `--estimate-per-byte` times the main file's size. Saturating.
 pub fn estimate<S: BuildHasher>(

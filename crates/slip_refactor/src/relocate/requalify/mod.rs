@@ -19,6 +19,8 @@ pub mod rejected;
 pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
+#[cfg(test)]
+pub(super) use s2_linkage::PREPARED;
 mod spell;
 pub(super) mod udir;
 pub mod world;
@@ -47,7 +49,7 @@ pub use judge::{
     PostReason,
 };
 pub use outcome::ReaderOutcome;
-pub use outcome_map::with_judged_move;
+pub use outcome_map::{NoMove, REFUSED_MOVE, with_judged_move};
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};

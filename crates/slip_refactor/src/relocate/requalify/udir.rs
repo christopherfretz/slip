@@ -1080,12 +1080,13 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let (file_cache, ns_cache) = caches;
     let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let fallback = fallback_set(basis)?;
-    let aliases = moved_aliases(unit, basis, file_cache, ns_cache)?;
+    let (aliases, split_aliases) = moved_aliases(unit, basis, file_cache, ns_cache)?;
     let fallen: HashSet<DeclId> = sites
         .iter()
         .filter(|(_, (file, off))| fallback.contains(file, *off))
         .map(|(&d, _)| d)
         .collect();
+    let kept: HashSet<DeclId> = fallen.union(&split_aliases).copied().collect();
     let withheld: AfterImage = unpaired
         .iter()
         .chain(&fallen)
@@ -1130,7 +1131,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             decisions,
             rooted,
             pair_paths,
-            fallen.clone(),
+            kept.clone(),
             bringer_holders.clone(),
             aliases.clone(),
             world.every_build,
