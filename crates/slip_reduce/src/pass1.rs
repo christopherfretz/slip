@@ -462,7 +462,9 @@ pub(crate) fn fold(
     // Judge-generated insertion proposals share the exact map's file
     // table and the usual insertion checks, without changing its basis id.
     if let Some(ladders) = ctx.shards.site_ladders() {
-        let directives = ladders.nominations.iter().filter_map(|(site, &reader)| {
+        let renamed =
+            ladders.renamed.iter().filter(|(site, _)| !ladders.nominations.contains_key(*site));
+        let directives = ladders.nominations.iter().chain(renamed).filter_map(|(site, &reader)| {
             (reader == shard.observer).then_some((site, slip_model::edits::tiers::T0))
         });
         for (site, tier) in ladders

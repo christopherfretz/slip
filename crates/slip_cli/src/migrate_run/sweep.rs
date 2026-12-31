@@ -472,19 +472,26 @@ pub(super) fn publishable(
     slots: usize,
     observers: usize,
 ) -> bool {
-    verdict.accepts() && whole(checked, verdict, slots, observers)
+    verdict.accepts() && whole(checked, verdict, slots, observers, |_| false)
 }
 
-/// The same but for what verify finds against single readers.
+/// The same but for what verify finds against single readers. `open` says of a slot whether
+/// its answer decides nothing.
 fn whole(
     checked: &MigrationReport,
     verdict: &publication::Verdict,
     slots: usize,
     observers: usize,
+    open: impl Fn(usize) -> bool,
 ) -> bool {
     use slip_verify::run::migration::MigrationReason;
+    let answered = |(n, a): (usize, &SiteAnswer)| match a {
+        SiteAnswer::Confirmed => true,
+        SiteAnswer::Refuted | SiteAnswer::Unobserved => open(n),
+        SiteAnswer::Blinded => false,
+    };
     checked.sites.len() == slots
-        && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
+        && checked.sites.iter().enumerate().all(answered)
         && verdict.whole()
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
