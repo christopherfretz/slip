@@ -193,10 +193,10 @@ fn many(name: &str, bad: usize, selected: usize, steps: &str) -> Ran {
 }
 
 /// §4: more than half of the units, and at least ten, end the run before anything is judged,
-/// whatever the steps file asks for.
+/// also with a line `rename` that was not done. That line is not said to be checked.
 #[test]
 fn wp1028_too_many_units_that_do_not_parse_end_the_run() {
-    let ran = many("above", 11, 20, "rename legacy::Older Old class\n");
+    let ran = many("above", 11, 20, "rename legacy::v19 other variable\n");
     assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{}", ran.said);
     assert!(!ran.root.join("rounds/conflicts.json").exists(), "{}", ran.said);
     assert!(!ran.root.join("final.patch").exists(), "{}", ran.said);
@@ -206,7 +206,8 @@ fn wp1028_too_many_units_that_do_not_parse_end_the_run() {
     let first = "  4 unit(s): use of undeclared identifier 'nowhere7' (at ";
     assert!(told[0].starts_with(first), "{told:?}");
     assert!(told[1].starts_with("  1 unit(s): "), "{told:?}");
-    for field in ["plan_gaps", "units_not_parsed"] {
+    assert!(!ran.said.contains("checked: rename"), "{}", ran.said);
+    for field in ["plan_gaps", "units_not_parsed", "renames_checked"] {
         assert!(get_field(&ran.summary, field).is_none(), "{}", ran.said);
     }
 }
@@ -271,8 +272,9 @@ fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
     let good = [("a.cpp", &*first), ("b.cpp", &*second), ("c.cpp", TAKEN), ("h.h", PLACED)];
     let header = format!("#include \"h.h\"\n{BROKEN}");
     let steps = "stay legacy::(anonymous namespace)::stay()\n";
-    let seen = |name: &str, main: &str| {
-        let ran = wp1028(name, steps, &[&[("m.cpp", main)][..], &good].concat(), DIGEST);
+    let plain = [("b.cpp", FINE), ("c.cpp", TAKEN)];
+    let seen = |name: &str, main: &str, steps: &str, good: &[(&str, &str)]| {
+        let ran = wp1028(name, steps, &[&[("m.cpp", main)][..], good].concat(), DIGEST);
         let list = ran.list();
         let root = ran.root.canonicalize().unwrap();
         let others = items(&list).iter().filter(|i| get_str(i, "class") != Some("plan"));
@@ -284,11 +286,18 @@ fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
         let assumed = line.split("assumptions=").nth(1).unwrap().to_owned();
         (others.collect::<Vec<_>>(), count(&list, "accepted"), assumed)
     };
-    let without = seen("placed-without", "int main() { return 0; }\n");
-    for (name, main) in [("alone", BROKEN), ("header", &*header)] {
-        let with = seen(&format!("placed-{name}"), main);
-        assert_eq!(with.0.join("\n"), without.0.join("\n"), "{name}: {} {}", with.2, without.2);
-        // The unit itself is the one reader more that accepts nothing.
-        assert_eq!(with.1 + 1, without.1, "{name}");
+    let fine = "int main() { return 0; }\n";
+    for (tag, steps, good, bad) in [
+        ("plain", "", &plain[..], &[("alone", BROKEN)][..]),
+        ("placed", steps, &good, &[("alone", BROKEN), ("header", &header)]),
+    ] {
+        let without = seen(&format!("{tag}-without"), fine, steps, good);
+        for (name, main) in bad {
+            let with = seen(&format!("{tag}-{name}"), main, steps, good);
+            let at = format!("{tag} {name}: {} {}", with.2, without.2);
+            assert_eq!(with.0.join("\n"), without.0.join("\n"), "{at}");
+            // The unit itself is the one reader more that accepts nothing.
+            assert_eq!(with.1 + 1, without.1, "{at}");
+        }
     }
 }

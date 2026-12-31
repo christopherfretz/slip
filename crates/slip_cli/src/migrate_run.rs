@@ -416,7 +416,7 @@ fn run_steps(
     let rule = MigrateRule::parse(from_str, to_str)
         .map_err(|e| Failure::Usage(format!("migrate run: {e}")))?;
 
-    let Steps { policy, renames, waivers, name_text } = {
+    let Steps { policy, mut renames, waivers, name_text } = {
         let steps = steps::parse(&given)?;
         let waives = !steps.waivers.is_empty() || steps.name_text.is_some();
         if !steps.renames.is_empty() || waives {
@@ -607,7 +607,10 @@ fn run_steps(
     lists_plan_gaps &= too_many.is_none();
 
     // Before any judgment: a rename that was not done would be one more cause.
-    if too_many.is_none() {
+    // With too many such units no line is checked, and none is said to be.
+    if too_many.is_some() {
+        renames.clear();
+    } else {
         declared.check(&renames, (selected.len(), factless.len()), &rule, a)?;
     }
 
