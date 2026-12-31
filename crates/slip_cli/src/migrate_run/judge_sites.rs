@@ -1313,6 +1313,59 @@ pub(super) mod tests {
 
     const T0: u64 = tiers::T0;
 
+    /// What each of these readers says of one name: whether its path is for later, and
+    /// where its call ends.
+    fn nexts(readers: &[(bool, u32)]) -> Offers {
+        let mut offers = Offers::default();
+        for &(late, end) in readers {
+            let rung = NextRung {
+                file: FileRef { path: b"/a.h".to_vec(), size: 90, content: Digest([1; 32]) },
+                lo: 10,
+                hi: 14,
+                text: if late { b"::a::swab".to_vec() } else { b"swab".to_vec() },
+                late,
+                call_end: Some(end),
+            };
+            let raw = encode(&[], &[rung]);
+            let Offers { files, pasted, next, .. } = &mut offers;
+            assert!(decode(&raw, files, pasted, next).unwrap().is_empty());
+        }
+        offers
+    }
+
+    /// WP-1038: two readers can parse one text in two ways. A callee whose call they end at
+    /// two places has no call, so no error is put on it for its place in one.
+    #[test]
+    fn wp1038_a_call_that_two_readers_end_at_two_places_is_none() {
+        let ends = |readers: &[(bool, u32)]| nexts(readers).calls().into_values().collect();
+        assert_eq!(ends(&[(false, 20), (false, 20)]), Vec::from([20]));
+        assert_eq!(ends(&[(false, 20), (false, 30)]), Vec::<u64>::new());
+        assert_eq!(ends(&[(false, 30), (false, 20)]), Vec::<u64>::new());
+    }
+
+    /// WP-1038: a name is before its path where every reader says so.
+    #[test]
+    fn wp1038_a_name_is_first_where_no_reader_has_its_path_first() {
+        use slip_reduce::ladder::{Base, Proposals, Rung};
+        for (readers, first) in [
+            (&[(true, 20), (true, 20)][..], true),
+            (&[(true, 20), (false, 20)], false),
+            (&[(false, 20)], false),
+        ] {
+            let offers = nexts(readers);
+            let names = offers.names_first();
+            assert_eq!(names.len(), usize::from(first), "{readers:?}");
+            let mut proposals = Proposals::default();
+            offers.propose(&mut proposals);
+            let rank = |at: &_| if names.contains(at) { 0 } else { u32::MAX };
+            let ladders = proposals.reduce(|at, _| Base { rank: rank(at), start: false });
+            for ladder in ladders.sites.values() {
+                assert_eq!(ladder.chosen() == &Rung::Base, first, "{readers:?}");
+                assert_eq!(ladder.goes_from_name(), first, "{readers:?}");
+            }
+        }
+    }
+
     /// WP-1024 ("What is held once"). Readers that offer the same hold one body, one
     /// path and one list, and every answer is that of a body for each.
     #[test]

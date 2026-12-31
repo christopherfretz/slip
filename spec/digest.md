@@ -2814,9 +2814,12 @@ no `RelaxedUnit` is emitted.
     byte 2 before the name and behind the site, and all else is in the site's form. The set of a
     `DeclRefExpr` with a path to a namespace, whose function is no template, no member and no
     specialization, is that function; its element has the class of an unrelated declaration. The
-    selections of the instantiations are not in `sel` but in the form, as `picks`: `rows`,
+    selections of the instantiations are in `sel` as for any other set, and in the form too, as
+    `picks`: `rows`,
     `H("slip.relaxed.call.v1", selection rows)`, and `sole`, whether the set is one such function
-    and each row selects it. A `DeclRefExpr` has no rows and is `sole`.
+    and each row selects it. A `DeclRefExpr` has no rows and is `sole`. Beside `relaxed` the unit has
+    `open` in memory: the same digest with no row in `sel` for its plain callees. It is `relaxed` in
+    a unit without one. `verify.md` §4 says which of the two a pair compares.
   - Any other form is no site: a name in parentheses, whose lookup is closed without a path, a
     member of a class, a member call, an operator. `Fact::Found` has no form.
 - **S6 exclusions (KG3).** No set site is admitted inside a lambda's

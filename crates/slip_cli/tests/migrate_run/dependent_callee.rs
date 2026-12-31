@@ -16,6 +16,8 @@ use slip_model::verdict::FindingKind;
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
 /// The judged pass in an open world, which a compiler judges.
 const OPEN: &[&str] = &["--judged-control"];
+/// The pass in which the records decide, and the compiler where they do not.
+const RECORDS: &[&str] = &["--judged-control", "--closed-world"];
 /// The pass in which the digest is asked first, and the compiler where it does not know.
 const FIRST: &[&str] = &["--judged-control", "--closed-world", "--outcome-digest", "first"];
 const CONVERTS: &str = "constexpr operator long() const { return 1000; }";
@@ -775,6 +777,65 @@ fn wp1038_a_plain_callee_that_only_the_argument_finds_keeps_its_name() {
             }
         }
     });
+}
+
+/// A class of `legacy`, so that the arguments of each call find what the definition finds. The
+/// function is one or has an overload, and is no template.
+const TAGS: [(&str, &str); 2] = [
+    (
+        "one",
+        "namespace legacy {\nstruct Tag { int n; };\ninline int swab(Tag t) { return t.n; }\n}\n",
+    ),
+    (
+        "overloads",
+        "namespace legacy {\nstruct Tag { int n; };\ninline int swab(Tag t) { return t.n; }\n\
+         inline int swab(int v) { return v; }\n}\n",
+    ),
+];
+
+/// WP-1038: both lookups found what each instantiation selected, so the bare name keeps it, and
+/// it is the first form and the published one. The calls in a type and in a requirement are in
+/// one unit with the others, and an image with two forms of them would not compare equal.
+#[test]
+fn wp1038_a_plain_callee_that_the_arguments_find_too_keeps_its_name() {
+    let typed = "template <class T> int rank(T v) { int a = swab(v); \
+                 using R = decltype(swab(v)); R r = swab(v); return a + r; }";
+    let required = "template <class T> int rank(T v) { int a = swab(v); \
+                    if constexpr (requires { swab(v); }) a += swab(v); return a; }";
+    let value = "legacy::proj::rank(legacy::Tag{3}) - 6";
+    for compiler in compilers() {
+        for (set, lib) in TAGS {
+            for (tag, text) in [("typed", typed), ("required", required)] {
+                for options in [ONE_PASS, RECORDS] {
+                    let by = (&compiler, "gnu++23");
+                    let tag = format!("plain-both-{tag}-{set}-{}", options.len());
+                    let ended = run(&tag, lib, &ranks(text, value), by, options);
+                    assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
+                    assert!(!ended.ran.patch.contains("::swab"), "{}", ended.ran.patch);
+                    moved(&ended.ran, by.0, by.1, [0; 2]);
+                }
+            }
+        }
+    }
+}
+
+/// WP-1038: the same, but the new namespace has a function that the bare name would find too.
+/// The judged image refuses the name, and its path is the next form.
+#[test]
+fn wp1038_a_name_that_the_image_refuses_gets_its_path() {
+    let value = "legacy::proj::rank(legacy::Tag{3}) - 3";
+    let text = "template <class T> int rank(T v) { return swab(v); }";
+    for compiler in compilers() {
+        for (set, lib) in TAGS {
+            let lib = format!(
+                "{lib}namespace acme {{ inline int swab(legacy::Tag t) {{ return t.n + 1; }} }}\n"
+            );
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-rival-{set}");
+            let ended = run(&tag, &lib, &ranks(text, value), by, ONE_PASS);
+            ended.writes("return ::legacy::swab(v);", 0);
+        }
+    }
 }
 
 /// WP-1038: one instantiation selected what the definition found and the other what its argument

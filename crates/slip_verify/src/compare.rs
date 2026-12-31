@@ -1517,9 +1517,7 @@ fn assertion_pair(
     }
     // Step 2r on the pair. What it accepts for one key is not accepted here:
     // the pair goes to the comparison of the compiled code all the same.
-    if [gone, new].iter().any(|k| alt_keys.binary_search(k).is_ok())
-        || !one_digest(pre_u, post_u)
-    {
+    if [gone, new].iter().any(|k| alt_keys.binary_search(k).is_ok()) || !one_digest(pre_u, post_u) {
         return Err(PairRefusal::Step);
     }
     let owned =

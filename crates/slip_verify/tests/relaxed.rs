@@ -2728,13 +2728,19 @@ fn compared_row(
     streams: (&[u8], &[u8]),
 ) -> Comparison {
     let class = GroupClass::Declared;
-    let before = group(class, b"/a.h", vec![u(1, 0x10)]);
-    let after = group(class, b"/a.h", vec![u(1, 0x11)]);
     let relaxed_pre = [relaxed_unit(class, 1, 0x10, streams.0, pre.to_vec())];
     let relaxed_post = [relaxed_unit(class, 1, 0x11, streams.1, post.to_vec())];
+    compared_units((&relaxed_pre, &relaxed_post))
+}
+
+/// The comparison of one declared unit, with these relaxed units.
+fn compared_units((pre, post): (&[RelaxedUnit], &[RelaxedUnit])) -> Comparison {
+    let class = GroupClass::Declared;
+    let before = group(class, b"/a.h", vec![u(1, 0x10)]);
+    let after = group(class, b"/a.h", vec![u(1, 0x11)]);
     let cx = RelaxedContext {
-        pre: &relaxed_pre,
-        post: &relaxed_post,
+        pre,
+        post,
         has_namespace_rule: true,
         pre_alternates: &[],
         namespace_rule_used: true,
@@ -2856,6 +2862,34 @@ fn wp1038_a_callee_is_marked_only_with_one_choice() {
         assert_eq!(row(&pre, &post), Vec::<Digest>::new(), "{pre:?} {post:?}");
         assert_eq!(row(&post, &pre), Vec::<Digest>::new(), "{post:?} {pre:?}");
     }
+}
+
+/// WP-1038: the rows of the plain callees are in the digest that a pair compares, unless a callee
+/// has a path in one image alone. So a bare name that selects another function there is refused by
+/// the digest, and [`wp1038_a_callee_is_marked_only_with_one_choice`] compares the rows else.
+#[test]
+fn wp1038_the_rows_of_a_bare_callee_are_in_the_digest() {
+    let one = [stayer(b"a", Some(0x51))];
+    let form = |path: bool, rows: u8| {
+        let picks = CallPicks { rows: d(rows), sole: true };
+        let call = CallForm { path, spelling: d(1 + u8::from(path)), picks };
+        RelaxedSite { call: Some(call), ..set_of(&one) }
+    };
+    let row = |post: RelaxedSite, open: u8| {
+        let class = GroupClass::Declared;
+        let unit = |dig, sites| {
+            let unit = relaxed_unit(class, 1, dig, b"sp", vec![sites]);
+            RelaxedUnit { relaxed: d(dig), open: d(open.min(dig)), ..unit }
+        };
+        let [pre, post] = [[unit(0x10, form(false, 3))], [unit(0x11, post)]];
+        compared_units((&pre, &post)).relaxed_stats
+    };
+    let marked = RelaxedStats { refused: 1, sets_only: 1, ..RelaxedStats::default() };
+    let digest = RelaxedStats { refused: 1, refused_digest: 1, ..RelaxedStats::default() };
+    assert_eq!(row(form(true, 4), 9), marked);
+    assert_eq!(row(form(false, 4), 9), digest);
+    // What is no row of a callee differs.
+    assert_eq!(row(form(true, 4), 0x20), digest);
 }
 
 /// WP-875: beside a set that only its classes refuse, a set that has to stay

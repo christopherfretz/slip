@@ -1708,6 +1708,35 @@ mod tests {
         assert_eq!(index.diagnostic(&error), Target::Edited(range(0)));
     }
 
+    /// WP-1038: an error at a callee that kept its name leads to the name if it has another form,
+    /// before the instantiation around it.
+    #[test]
+    fn wp1038_an_error_at_a_name_with_a_path_is_put_on_the_name() {
+        let (survey, image, mut ladders, movers) = fixture();
+        let error = diag(&[(Kind::Subject, 5), (Kind::Frame, 2)]);
+        let target = |ladders: &Ladders, error: &Diagnostic| {
+            Index::new(&survey, &image, ladders, &movers).diagnostic(error)
+        };
+        assert_eq!(target(&ladders, &error), Target::Edited(range(0)));
+        let name = |rank| {
+            let mut proposals = Proposals::default();
+            proposals.add(Proposal {
+                site: range(2),
+                rungs: vec![(3, Rung::replace(vec![Piece::Literal(b"::a::f".to_vec())]))],
+                subjects: vec![],
+                unit: vec![],
+            });
+            proposals.reduce(|_, _| Base { rank, start: true }).sites
+        };
+        ladders.sites.extend(name(0));
+        assert_eq!(target(&ladders, &error), Target::Unedited(range(2)));
+        let beside = diag(&[(Kind::Subject, 6), (Kind::Frame, 2)]);
+        assert_eq!(target(&ladders, &beside), Target::Edited(range(0)));
+        // The path was before the name, so nothing is left.
+        ladders.sites.extend(name(u32::MAX));
+        assert_eq!(target(&ladders, &error), Target::Edited(range(0)));
+    }
+
     /// WP-973 §4: only a declaration that differs, or that one image alone has, leads to the
     /// callees of its unit.
     #[test]
