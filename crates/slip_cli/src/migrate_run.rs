@@ -2008,6 +2008,7 @@ fn run_steps(
             if one_pass {
                 let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
                 fields.extend(sweep::unwritten::summary(last));
+                fields.extend(sweep::control::stopped(last));
             }
             if let Some(waived) = waived.and_then(waive::Accepted::json) {
                 fields.push(("waived".into(), waived));

@@ -69,6 +69,13 @@ const NO_STEP_FOR_UNPARSED: &str = "no step lifts a plan gap: fix the source by 
                                     the unit out of the compilation database, then run again; \
                                     if the code's own compiler accepts the unit, report the \
                                     item's words";
+/// The same for a reader without a verdict (WP-1072).
+const NO_STEP_FOR_NO_VERDICT: &str = "no step gives a reader its verdict: the other readers are \
+                                      judged without it, and nothing is published until it \
+                                      has one; run again, and report the item's words if it \
+                                      stays";
+/// Verify compared nothing for the reader of such a row.
+const NO_VERDICT: &str = "no_verdict";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -578,7 +585,7 @@ impl Row {
 
     /// The same for each reader and in each plan, as long as the text before the
     /// place is. But two commands can have one main file, and each that the plan was
-    /// made without is a cause of its own (WP-992).
+    /// made without is a cause of its own (WP-992), as is each without a verdict (WP-1072).
     fn id(&self) -> String {
         let mut row = Encoder::new();
         row.str(self.class.name()).str(&self.kind).bool(self.at.is_some());
@@ -598,7 +605,8 @@ impl Row {
         if let Some(at) = self.declared.as_ref().filter(|_| self.class != Class::Declaration) {
             at.encode(&mut row);
         }
-        if let Some(reader) = self.reader.as_ref().filter(|_| self.class == Class::Plan) {
+        let own = self.class == Class::Plan || self.kind == NO_VERDICT;
+        if let Some(reader) = self.reader.as_ref().filter(|_| own) {
             row.digest(reader);
         }
         let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
@@ -1490,8 +1498,13 @@ impl Judged<'_> {
         // Not what is around the reader: that is of the plan, and the class is in
         // the id.
         let nothing = row.at.is_none() && row.subjects.is_empty() && row.enclosing.is_empty();
-        if nothing || matches!(reason, "no_verdict" | "map_failed") {
+        if nothing || matches!(reason, NO_VERDICT | "map_failed") {
             row.class = Class::Unattributed;
+        }
+        if reason == NO_VERDICT {
+            row.message = self.root.without(&row.message);
+            let track = self.basis.tracks.iter().find(|t| t.observer == reader);
+            row.at = track.map(|t| At::File(self.root.shown(&t.main_path).to_vec()));
         }
         let refusal = self.m.verdict.emitted.get(&reader);
         if reason == "diagnostic" {
@@ -2204,13 +2217,17 @@ impl Judged<'_> {
         let tried = self.tried(item, texts);
         let held = self.held_by(item, texts);
         let class = item.row.class.name();
-        let resolutions = rules.of(&Cause {
-            id: &item.id,
-            class,
-            sides: self.sides(item, rules.names, told),
-            evidence: &evidence,
-            equal: item.equal,
-        });
+        let resolutions = if item.row.kind == NO_VERDICT {
+            Vec::new()
+        } else {
+            rules.of(&Cause {
+                id: &item.id,
+                class,
+                sides: self.sides(item, rules.names, told),
+                evidence: &evidence,
+                equal: item.equal,
+            })
+        };
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
@@ -2745,6 +2762,17 @@ fn own_text<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The field that says in words why the search stopped (WP-1072): of the list, of the
+/// control's report and of the summary.
+pub(super) const WHY: &str = "why_stopped";
+
+/// Say at the head of `list` why the search stopped.
+pub(super) fn say_why(list: &mut Value, why: Vec<(String, Value)>) {
+    let Value::Object(fields) = list else { return };
+    let at = fields.iter().position(|(key, _)| key == "classes").unwrap_or(fields.len());
+    fields.splice(at..at, why);
+}
+
 /// Write the list and the files of its steps, and say where the list is.
 pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) -> Result<Value> {
     let (given, policy) = (basis.given, basis.args.policy.as_deref());
@@ -2790,9 +2818,10 @@ struct Causes {
     unchecked: bool,
 }
 
-/// What an item of the class `plan` says in place of a step.
+/// What an item of the class `plan`, or of a reader without a verdict, says in place of a step.
 fn no_step(kind: &str) -> &'static str {
     match kind {
+        NO_VERDICT => NO_STEP_FOR_NO_VERDICT,
         "unit_not_parsed" => NO_STEP_FOR_UNPARSED,
         _ if kind.ends_with("lookup_unknown") => NO_STEP_FOR_LOOKUP,
         _ => NO_STEP,
@@ -2874,7 +2903,7 @@ fn report(
     }
     let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
     let _ = write!(out, "\nsaid: {}", item.row.message);
-    if item.row.class == Class::Plan {
+    if item.row.class == Class::Plan || item.row.kind == NO_VERDICT {
         let _ = write!(out, "\n{}", no_step(&item.row.kind));
         return out;
     }
@@ -2965,6 +2994,9 @@ fn words(list: &Value) -> String {
         counts(&classes),
         counts(&decided),
     );
+    if list.get(WHY).is_some() {
+        let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
+    }
     let left_out = of(list, "equal_uncertified");
     if left_out.get("rows").and_then(Value::as_u64).is_some_and(|rows| rows > 0) {
         let _ = writeln!(
@@ -3048,7 +3080,7 @@ fn words(list: &Value) -> String {
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();
         let room = LINES - lines.len();
         // The steps come before what is only near, and leave two lines at least.
-        let steps = if word(item, "class") == PLAN {
+        let steps = if word(item, "class") == PLAN || word(item, "kind") == NO_VERDICT {
             vec![no_step(&word(item, "kind")).to_owned()]
         } else {
             steps(item, room.saturating_sub(2))

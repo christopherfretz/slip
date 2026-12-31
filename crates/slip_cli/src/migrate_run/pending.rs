@@ -386,12 +386,20 @@ pub(super) fn judge(
     input: JudgeInput<'_>,
     no_pre_image: BTreeSet<Digest>,
     plan: (&super::FoldOutput, &[UnitTrack]),
+    judged_control: bool,
 ) -> Result<(MigrationReport, Verdict)> {
     let round = input.round;
     let groups = classify(store, lookup, report, image)?;
-    let checked = match &groups {
-        Some(g) => report.migration_verdicts_with_carry(input, &g.restored),
-        None => report.migration_verdicts(input),
+    let none = BTreeSet::new();
+    let restored = groups.as_ref().map_or(&none, |g| &g.restored);
+    let lost = report.migration_coverage().0;
+    // WP-1072: a reader without a verdict says nothing of the others. The ladder loop
+    // ends on such an image.
+    let heard = judged_control && !lost.is_empty() && lost.len() < report.migration_selected();
+    let checked = if heard {
+        report.migration_verdicts_heard(input, restored)
+    } else {
+        report.migration_verdicts_with_carry(input, restored)
     }
     .ok_or_else(|| Failure::Input("migration judge is missing its exact-image report".into()))?;
     let mut verdict =
@@ -402,6 +410,15 @@ pub(super) fn judge(
         verdict.carried = g.carried;
         verdict.issues.retain(|i| i.cause != "ownership_pending");
         verdict.issues.extend(g.issues);
+    } else if heard {
+        if let Some(g) = groups {
+            // Nothing is carried: that is for an image that can be published.
+            verdict.issues.retain(|i| i.cause != "ownership_pending");
+            verdict.issues.extend(g.issues);
+        }
+        // The one reader that could see such a name may be the one that is lost.
+        let unheard = report.migration_unheard();
+        verdict.issues.retain(|issue| !issue.unseen_by(&unheard, plan.1));
     }
     Ok((checked, verdict))
 }

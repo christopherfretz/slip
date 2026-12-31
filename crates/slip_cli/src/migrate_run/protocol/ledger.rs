@@ -9,7 +9,15 @@ pub enum Decision {
     Proposed,
     InTrial,
     Accepted,
-    Refuted { control: ImageId, readers: Readers },
+    /// Its trial passed and the image has it, but these readers, which its change can
+    /// reach, had no verdict there. A later judgment in which they have one confirms it.
+    Unconfirmed {
+        readers: Readers,
+    },
+    Refuted {
+        control: ImageId,
+        readers: Readers,
+    },
     Declined(&'static str),
     Withdrawn,
 }
@@ -30,6 +38,9 @@ pub struct Ledger {
     /// The refuted units that are one choice ([`Unit::whole`]).
     choices: BTreeSet<UnitId>,
     settled: BTreeSet<Delta>,
+    /// The deltas of [`Decision::Unconfirmed`]. They are not offered again before these
+    /// readers have a verdict: a second trial would say no more than the first.
+    unconfirmed: BTreeMap<Delta, Readers>,
     live: BTreeSet<Delta>,
     declined: BTreeSet<Delta>,
     withdrawals: Vec<Unit>,
@@ -41,6 +52,7 @@ impl Ledger {
     pub fn available(&self, delta: &Delta) -> bool {
         !matches!(delta, Delta::Insert { kind: "hard_pin", .. })
             && !self.settled.contains(delta)
+            && !self.unconfirmed.contains_key(delta)
             && !self.declined.contains(delta)
             && self.refuted.get(delta).is_none_or(|prior| prior.retry)
     }
@@ -110,9 +122,27 @@ impl Ledger {
         trial: &Judgment<E>,
         readers: Readers,
     ) {
+        self.keep_out(unit, files, trial, &readers);
+        self.record(std::slice::from_ref(unit), &Decision::Refuted { control, readers });
+    }
+
+    /// The trial of `unit` alone left `readers` without a verdict, and made no other
+    /// reader worse. That refutes nothing. It is tried again as a refuted unit is: once,
+    /// after a change of what these readers read.
+    pub(super) fn set_aside<E>(
+        &mut self,
+        unit: &Unit,
+        files: &Files,
+        trial: &Judgment<E>,
+        readers: &Readers,
+    ) {
+        self.keep_out(unit, files, trial, readers);
+        self.record(std::slice::from_ref(unit), &Decision::Declined(NO_VERDICT));
+    }
+
+    fn keep_out<E>(&mut self, unit: &Unit, files: &Files, trial: &Judgment<E>, readers: &Readers) {
         if unit.whole {
             self.choices.insert(unit.deltas.clone());
-            self.record(std::slice::from_ref(unit), &Decision::Refuted { control, readers });
             return;
         }
         let inputs = readers
@@ -126,7 +156,6 @@ impl Ledger {
             prior.inputs.clone_from(&inputs);
             prior.retry = false;
         }
-        self.record(std::slice::from_ref(unit), &Decision::Refuted { control, readers });
     }
 
     pub(super) fn commit<I, E>(
@@ -135,6 +164,8 @@ impl Ledger {
         units: &[Unit],
         next: &Judgment<E>,
         files: &Files,
+        // Those without a verdict in `next` that read what the units changed.
+        lost: &Readers,
     ) {
         self.declined.clear();
         for memory in self.refuted.values_mut() {
@@ -144,7 +175,16 @@ impl Ledger {
         let mut whole = control.accepted.clone();
         for unit in units {
             self.replace(&mut control.accepted, unit);
-            self.settled.extend(unit.deltas.iter().cloned());
+            let asked = unit.requesters.keys().filter(|id| is_lost(next, id));
+            let lost: Readers = lost.iter().chain(asked).copied().collect();
+            for delta in &unit.deltas {
+                if lost.is_empty() {
+                    self.unconfirmed.remove(delta);
+                    self.settled.insert(delta.clone());
+                } else if !self.settled.contains(delta) {
+                    self.unconfirmed.insert(delta.clone(), lost.clone());
+                }
+            }
             // Two units joined over a common part can write one site twice.
             let kept = last_writes(&unit.deltas);
             if only_withdraws(&kept) {
@@ -180,15 +220,47 @@ impl Ledger {
             }
             control.accepted.insert(kept);
         }
-        self.record(units, &Decision::Accepted);
+        let confirmed = self.confirm(next, &control.accepted);
+        for unit in units {
+            let decision = self.standing(&unit.deltas);
+            self.history.push((unit.deltas.clone(), decision));
+        }
+        for unit in confirmed {
+            self.history.push((unit, Decision::Accepted));
+        }
         // Only the result counts: no entry for what two units of this batch
         // made of a third in between.
         for gone in whole.difference(&control.accepted) {
             self.history.push((gone.clone(), Decision::Withdrawn));
         }
         for rest in control.accepted.difference(&whole) {
-            self.history.push((rest.clone(), Decision::Accepted));
+            self.history.push((rest.clone(), self.standing(rest)));
         }
+    }
+
+    /// What is known of a unit that the control has.
+    fn standing(&self, unit: &UnitId) -> Decision {
+        let readers = unit.iter().filter_map(|delta| self.unconfirmed.get(delta));
+        let readers: Readers = readers.flatten().copied().collect();
+        if readers.is_empty() { Decision::Accepted } else { Decision::Unconfirmed { readers } }
+    }
+
+    /// `next` has a verdict of readers that had none. What the control still has of what
+    /// waited for them is settled. What it no longer has was never confirmed, so it can be
+    /// offered again. Returns the units of `accepted` that are confirmed by this.
+    fn confirm<E>(&mut self, next: &Judgment<E>, accepted: &BTreeSet<UnitId>) -> Vec<UnitId> {
+        let mut heard = BTreeSet::new();
+        self.unconfirmed.retain(|delta, readers| {
+            readers.retain(|id| is_lost(next, id));
+            if readers.is_empty() {
+                heard.insert(delta.clone());
+            }
+            !readers.is_empty()
+        });
+        self.settled.extend(heard.intersection(&self.live).cloned());
+        let waits = |unit: &UnitId| unit.iter().any(|delta| self.unconfirmed.contains_key(delta));
+        let now = accepted.iter().filter(|unit| !unit.is_disjoint(&heard) && !waits(unit));
+        now.cloned().collect()
     }
 
     /// The control has the units of `prior` again and not those of `now`.
@@ -199,7 +271,7 @@ impl Ledger {
             self.history.push((gone.clone(), Decision::Withdrawn));
         }
         for back in prior.difference(now) {
-            self.history.push((back.clone(), Decision::Accepted));
+            self.history.push((back.clone(), self.standing(back)));
         }
     }
 
@@ -217,6 +289,14 @@ impl Ledger {
             }
         }
     }
+}
+
+/// Why a unit is declined whose trial left a reader without a verdict.
+const NO_VERDICT: &str = "no_verdict";
+
+/// Whether nothing answers for `reader` in `judgment`.
+fn is_lost<E>(judgment: &Judgment<E>, reader: &Digest) -> bool {
+    judgment.readers.get(reader).is_none_or(|answer| answer.lost)
 }
 
 /// Such a unit leaves nothing of its own in the image. True of an empty set.

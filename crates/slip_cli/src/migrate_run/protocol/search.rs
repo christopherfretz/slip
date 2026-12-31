@@ -329,7 +329,9 @@ impl<D: Driver> Search<'_, D> {
             self.out.states.push(State::Pass);
             generation.untargeted += self.observe(&judgment);
             let accepted = control.accepted.clone();
-            self.out.ledger.commit(control, batch, &judgment, self.driver.files(&image));
+            let files = self.driver.files(&image);
+            let lost = lost_by(&judgment, self.driver.files(&control.image), files);
+            self.out.ledger.commit(control, batch, &judgment, files, &lost);
             self.driver.settled(&mut image);
             let prior = replace(control, image, id, judgment);
             if self.before.is_none() && batch.iter().any(|unit| unit.whole) {
@@ -376,6 +378,14 @@ impl<D: Driver> Search<'_, D> {
         self.cache.insert(id, Rc::clone(answer));
         Ok(None)
     }
+}
+
+/// The readers without a verdict in `judgment` that read what differs between the images.
+fn lost_by<E>(judgment: &Judgment<E>, previous: &Files, current: &Files) -> Readers {
+    let lost = judgment.readers.iter().filter(|(_, reader)| reader.lost);
+    lost.filter(|(_, reader)| changed_input(&reader.inputs, previous, current))
+        .map(|(&id, _)| id)
+        .collect()
 }
 
 /// The readers that `new` rejects and `old` did not reject: accepted there, or
@@ -443,13 +453,24 @@ impl<D: Driver> Search<'_, D> {
     ) -> Result<(), D::Error> {
         let base = self.driver.files(&control.image);
         let full = self.driver.files(image);
+        let heard = |id: &Digest| !answer.readers[id].lost;
+        if !trial.regressed.iter().any(heard) {
+            // Nobody rejects the batch, and nobody confirms it (WP-1072).
+            if let [unit] = batch {
+                self.out.ledger.set_aside(unit, base, answer, &trial.regressed);
+            } else {
+                self.out.states.push(State::Bisect);
+                split(batch, trial, halves);
+            }
+            return Ok(());
+        }
         if batch.len() > 1 {
             let named = self.driver.refutes(answer, batch);
             let (refuted, rest): (Vec<_>, Vec<_>) =
                 batch.iter().cloned().partition(|unit| named.contains(&unit.deltas));
             if !refuted.is_empty() {
                 for unit in &refuted {
-                    let readers = trial.regressed.clone();
+                    let readers = trial.regressed.iter().copied().filter(heard).collect();
                     self.out.ledger.refute(unit, control.id, base, answer, readers);
                 }
                 let suspects: BTreeSet<_> = refuted.into_iter().map(|unit| unit.deltas).collect();
@@ -491,7 +512,7 @@ impl<D: Driver> Search<'_, D> {
             })?;
         }
         let mut charged = BTreeMap::<UnitId, Readers>::new();
-        for &reader in &trial.regressed {
+        for &reader in trial.regressed.iter().filter(|id| heard(id)) {
             let suspects = trial.suspects.entry(reader).or_default();
             if let Some(only) =
                 suspects.first().filter(|id| suspects.len() == 1 && matching[*id].contains(&reader))
