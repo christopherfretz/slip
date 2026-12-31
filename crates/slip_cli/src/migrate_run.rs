@@ -105,6 +105,7 @@ mod spelling_query;
 pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
+mod unparsed;
 mod waive;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -415,7 +416,7 @@ fn run_steps(
     let rule = MigrateRule::parse(from_str, to_str)
         .map_err(|e| Failure::Usage(format!("migrate run: {e}")))?;
 
-    let Steps { policy, renames, waivers, name_text } = {
+    let Steps { policy, mut renames, waivers, name_text } = {
         let steps = steps::parse(&given)?;
         let waives = !steps.waivers.is_empty() || steps.name_text.is_some();
         if !steps.renames.is_empty() || waives {
@@ -525,9 +526,10 @@ fn run_steps(
     let mut declared = renames::Declared::default();
     // WP-992: whether a unit without a plan is listed. Only a run that lists causes and
     // plans one pass has such units.
-    let lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
-    // WP-1007: the readers whose extract refused them, if they are listed.
-    let mut unread = 0usize;
+    let mut lists_plan_gaps = a.judged_control && !a.back_out && a.passes <= 1;
+    // WP-1007, WP-1028: the readers that the plan is made without, if they are listed.
+    let mut factless = BTreeSet::new();
+    let mut unparsed = unparsed::Unparsed::default();
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -552,7 +554,10 @@ fn run_steps(
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
-            unread += usize::from(lists_plan_gaps && slip_reduce::fold::refusal(&shard).is_some());
+            if lists_plan_gaps && let Some(why) = slip_reduce::fold::left_out(&shard) {
+                factless.insert(obs.id);
+                unparsed.observe(why.kind, &shard);
+            }
             if !renames.is_empty() {
                 declared.observe(&store, &ownership, &shard)?;
             }
@@ -563,7 +568,9 @@ fn run_steps(
                 ladder_survey.observe(&store, &shard)?;
             }
             track.pending_sites = pending::Survey::from_shard(&shard);
+            // WP-1028: a listed unit has no such record, and is asked for no evidence.
             if let Some(rows) = definitions.as_mut()
+                && !factless.contains(&obs.id)
                 && !shard
                     .made_by
                     .as_ref()
@@ -597,8 +604,19 @@ fn run_steps(
         read.add();
     }
 
+    // WP-1028: with so many units that did not parse nothing is listed, and the fold fails.
+    let too_many = unparsed.too_many(selected.len());
+    lists_plan_gaps &= too_many.is_none();
+
     // Before any judgment: a rename that was not done would be one more cause.
-    declared.check(&renames, (selected.len(), unread), &rule, a)?;
+    // With too many such units no line is checked, and none is said to be.
+    // Those units are asked for evidence after all, and have no macro definitions.
+    if too_many.is_some() {
+        renames.clear();
+        definitions = None;
+    } else {
+        declared.check(&renames, (selected.len(), factless.len()), &rule, a)?;
+    }
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
@@ -628,16 +646,23 @@ fn run_steps(
         if closure.gaps.len() > shown {
             let _ = writeln!(err, "  ... and {} more", closure.gaps.len() - shown);
         }
-        // WP-1007: what a refused unit reads is not recorded, and such a run publishes nothing.
-        if unread == 0 {
+        // WP-1007: what a unit without facts reads can be unrecorded, and such a run
+        // publishes nothing.
+        if factless.is_empty() {
             progress::failed(why);
             return Ok(status::USAGE);
         }
         progress::note(why);
     }
 
-    let round0_statuses: Vec<(&[u8], Status)> =
-        tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    // WP-1028: the units that the plan is made without give no placement evidence either.
+    let without = |id: &Digest| lists_plan_gaps && factless.contains(id);
+    let placed: Vec<_> = selected.iter().filter(|obs| !without(&obs.id)).cloned().collect();
+    let round0_statuses: Vec<(&[u8], Status)> = tracks
+        .iter()
+        .filter(|track| !without(&track.observer))
+        .map(|track| (track.main_path.as_slice(), track.round0_status))
+        .collect();
     let (excluded, peaks) = placement::excluded::survey(
         &store,
         &key,
@@ -671,7 +696,7 @@ fn run_steps(
                 Ok::<_, Failure>(shards)
             };
             fact_placement =
-                placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
+                placement_report.prepare(0, &sites, &placed, |round, dir, readers| {
                     begin_placements("survey", dir, readers);
                     survey(round, dir, readers).map(drop)
                 })?;
@@ -680,7 +705,7 @@ fn run_steps(
                 survey_round = 1 << 61;
                 progress::begin("survey, with placements", selected.len(), "units");
                 let expected = survey(survey_round, &sites, &selected)?;
-                placement_report.validate_plan(&sites, &selected, &fact_placement)?;
+                placement_report.validate_plan(&sites, &placed, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
                     placement_report.write_plan_hazards(&sites, out)
                 })?;
@@ -812,7 +837,7 @@ fn run_steps(
     };
     // WP-1007: whether a line of the steps file is about something that such a reader alone
     // may declare.
-    let mut steps_unchecked = unread > 0 && !renames.is_empty();
+    let mut steps_unchecked = !factless.is_empty() && !renames.is_empty();
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -884,6 +909,10 @@ fn run_steps(
                 progress::failed(|| e.to_string());
                 let reason = fold_kind(&e).to_owned();
                 let _ = writeln!(err, "slip: migrate run: {e}");
+                if let Some(why) = &too_many {
+                    progress::note(|| why.clone());
+                    let _ = writeln!(err, "slip: migrate run: {why}");
+                }
                 let rs = RoundSummary {
                     round,
                     stop_reason: "fold_error".to_owned(),
@@ -960,12 +989,12 @@ fn run_steps(
         for gap in &fold_out.plan_gaps {
             if !plan_gaps.iter().any(|old| old.what == gap.what) {
                 progress::note(|| format!("plan gap: {}", gap.words));
-                // What an extract said is printed already, with its reader.
-                if gap.kind != PlanGapKind::Observer {
+                // What was said of a reader is printed already, with it.
+                if !gap.kind.is_reader() {
                     let _ = writeln!(err, "slip: migrate run: {}", gap.words);
                 }
                 plan_gaps.push(gap.clone());
-                refused_surveys.extend((gap.kind == PlanGapKind::Observer).then_some(gap.what));
+                refused_surveys.extend(gap.kind.is_reader().then_some(gap.what));
             }
         }
 
@@ -1022,7 +1051,7 @@ fn run_steps(
         };
         let planned = (|| {
             let allowed =
-                placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
+                placement_report.prepare(round, &sites_dir, &placed, |probe, dir, readers| {
                     begin_placements("plan", dir, readers);
                     map(probe, dir, (false, false), readers).map(drop)
                 })?;
@@ -1032,7 +1061,7 @@ fn run_steps(
             progress::next("plan");
             progress::begin("plan #", selected.len(), "units");
             let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &selected)?;
-            placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
+            placement_report.validate_plan(&sites_dir, &placed, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
                     placement_report.write_plan_hazards(&sites_dir, out)
@@ -2790,6 +2819,11 @@ fn run_steps(
             }
             if !plan_gaps.is_empty() {
                 fields.push(("plan_gaps".into(), json_u64(plan_gaps.len() as u64)));
+                let unparsed = plan_gaps.iter().filter(|gap| gap.kind == PlanGapKind::Unparsed);
+                let unparsed = unparsed.count() as u64;
+                if unparsed != 0 {
+                    fields.push(("units_not_parsed".into(), json_u64(unparsed)));
+                }
             }
             // Of a refused unit no line is checked, and its item says so (WP-1007).
             if !renames.is_empty() && refused_surveys.is_empty() {
@@ -5277,7 +5311,9 @@ mod tests {
             words: String::new(),
             place: None,
         };
-        for kind in [PlanGapKind::Observer, PlanGapKind::Stayer, PlanGapKind::Mover] {
+        for kind in
+            [PlanGapKind::Observer, PlanGapKind::Unparsed, PlanGapKind::Stayer, PlanGapKind::Mover]
+        {
             assert!(!may_write(false, &[gap(kind)]), "{kind:?}");
         }
         assert!(may_write(false, &[]));

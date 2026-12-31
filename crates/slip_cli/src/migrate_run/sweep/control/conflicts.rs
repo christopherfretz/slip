@@ -21,7 +21,6 @@ use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
-use slip_reduce::fold::PlanGapKind;
 use slip_reduce::ladder::Piece;
 use slip_refactor::declared_twice::beside_namespace;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
@@ -59,6 +58,11 @@ const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
 const NO_STEP_FOR_LOOKUP: &str = "no step lifts a plan gap: qualify the name at the item's place \
                                   by hand, as in `::f(x)`, then run again; report it with the \
                                   item's words";
+/// The same for a unit that the front end did not parse (WP-1028).
+const NO_STEP_FOR_UNPARSED: &str = "no step lifts a plan gap: fix the source by hand, or take \
+                                    the unit out of the compilation database, then run again; \
+                                    if the code's own compiler accepts the unit, report the \
+                                    item's words";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -1524,7 +1528,7 @@ impl Judged<'_> {
                 None => gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec())),
             };
             row.message = self.root.without(&gap.words);
-            if gap.kind == PlanGapKind::Observer {
+            if gap.kind.is_reader() {
                 row.reader = self.refused().contains(&gap.what).then_some(gap.what);
                 rows.retain(|row| row.reader != Some(gap.what) || row.kind != "map_failed");
             } else {
@@ -2482,7 +2486,11 @@ struct Causes {
 
 /// What an item of the class `plan` says in place of a step.
 fn no_step(kind: &str) -> &'static str {
-    if kind.ends_with("lookup_unknown") { NO_STEP_FOR_LOOKUP } else { NO_STEP }
+    match kind {
+        "unit_not_parsed" => NO_STEP_FOR_UNPARSED,
+        _ if kind.ends_with("lookup_unknown") => NO_STEP_FOR_LOOKUP,
+        _ => NO_STEP,
+    }
 }
 
 /// Every finding of one reader.

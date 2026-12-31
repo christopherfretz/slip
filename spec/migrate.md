@@ -832,7 +832,8 @@ before a disjoint refusing opening.
 
 The U3 decision is per-file basis extension 24: the aliases of the file at
 the movers' view, `list<{ lo: uv, subjects: list<{ unit: digest, name: str }> }>`,
-strictly ascending by `lo`. An alias that is not listed keeps its text. A
+strictly ascending by `lo`. An alias that is not listed keeps its text, except
+where its target as written no longer finds the namespace (WP-1036, below). A
 listed one denotes the movers' view in the rows' walks: its target is a site
 like any other name, spelled toward the namespace it names, and a use through
 it whose referent moves is not touched. An entry's subject is the least
@@ -847,6 +848,34 @@ movers' view only if no part of its target stays. Its target is in its
 function's digest, which `verify.md` §4 step 5 R1 does not clear, and that
 target is another one where a dependency opens the new namespace too. Kept,
 the alias is the same, and each use that moves is written in full.
+
+**The target of an alias that is not listed (WP-1036).** It is written by the
+rule for the target of a block using-directive
+(`spec/landed/migrate/WP-343.md`, "A kept directive's target whose lookup
+moves"), at any scope: where the walk of the target meets a namespace under
+the root that the image does not declare on the walk's side, the target is
+spelled toward the one side that declares its nominee. `namespace V = vend;`
+in a block that moves becomes `namespace V = ::legacy::vend;` when
+`legacy::vend` stays, and in a function that stays `namespace V = inst;`
+becomes `namespace V = ::acme::proj::inst;` when `legacy::proj::inst` moves. The
+alias then denotes that side in the walks of the names through it, so those
+names and an alias of the alias keep their text. A nominee that both sides
+declare, or neither, is not written: `alias_dead`. A target that is itself an
+alias, and that the walk no longer finds, is dead as written, and so is each
+name through it (RQ-20). The judge's candidates for it are paths of the
+namespace that holds that alias, which keeps its name: `namespace V = L;`
+becomes `namespace V = legacy::L;`. A target whose every component is found on
+its side keeps its text. The facts are Kiln's
+`ns-alias` row of the target and the routes of its components.
+
+One line can name two namespaces: `namespace L = in;` in a file that is
+included in `legacy` and in `legacy::sub`, each with an `in`. No spelling is
+right for both readers. Per-file basis extension 43 is the aliases whose
+readers recorded two targets, with the re-declarations of each in the file,
+`list<uv>` of their `lo`, strictly ascending and never empty; each reader keeps
+the text of such an alias. A reader that names a namespace outside the root
+records no target, so it is not counted here: the image's check refuses a
+spelling that is wrong for it.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
@@ -1812,7 +1841,9 @@ pluggable `FoldRule` implementations.
    naming each such observer and its first error; `09` §3.1). A run that only
    lists its causes goes on without an observer that the extract refused,
    whatever the reason, and publishes nothing (WP-992 and WP-1007,
-   `spec/landed/migrate/WP-1007.md`). A missing shard
+   `spec/landed/migrate/WP-1007.md`). It does the same without an observer that
+   the front end did not parse or whose command line it refused, unless these
+   are too many (WP-1028, `spec/landed/migrate/WP-1028.md`). A missing shard
    or a shard lacking `facts` is an error (`MissingObserver`); a missing
    observer is never folded as "saw nothing".
 2. The engine records the observer set `observers` (sorted) and accumulates
@@ -3577,8 +3608,10 @@ runs, in order, stopping at the first failure:
 `--placement-assumptions` for its complete compilation database. Placement
 assumptions are enabled only when the plan is closed-world, has at least one
 observer, every observer is selected, every observer's round-0 survey status is
-`Ok`, and no excluded database entry leaves the placement population incomplete
-under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
+`Ok` (but for one that a plan is made without, WP-1028,
+`spec/landed/migrate/WP-1028.md`), and no excluded database entry leaves the
+placement population incomplete under the per-entry predicate
+(`excluded_entry_makes_population_incomplete`).
 For each excluded command, a survey worker asks Kiln to preprocess it
 without parsing. A missing, refused, cut or incomplete record leaves the
 population incomplete for the entire run. This includes an unresolved skipped
@@ -3664,7 +3697,8 @@ admitted it only on A5 or A6 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
 database is the configuration set (the closed-world opt-in, every command
-selected and parsed), C2 every command answered (no answer, a record gap,
+selected and parsed, but for one that a plan is made without: WP-1028,
+`spec/landed/migrate/WP-1028.md`), C2 every command answered (no answer, a record gap,
 an ambiguous buffer, precompiled input or changed content is a refusal,
 never "not live"), C3 only Kiln's liveness decides which commands carry the
 obligation, and C4 every command in which the position is live in some
@@ -4149,7 +4183,7 @@ Class A's third source adds nothing to its second on a parsed unit: Kiln
 "`r.how == Adl` implies `S` has `ADL`" (the whole sentence: "For a row `r` of
 an entry with set `S`, in a specialization without errors: `r.how == Adl`
 implies `S` has `ADL` and `r` is not from `S`"; a unit with errors fails its
-parse, `ObserverErrors`, before any survey); a `SpecRef` is recorded only for
+parse and has no facts, §4.1, so it gives no rows); a `SpecRef` is recorded only for
 a `DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup
 is not argument-dependent; and every dependent call whose lookup may be
 argument-dependent has a set, flagged `ADL` (§18.12.2: an unqualified
