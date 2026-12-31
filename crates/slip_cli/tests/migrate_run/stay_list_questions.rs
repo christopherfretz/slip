@@ -128,6 +128,23 @@ fn wp1037_a_name_that_loses_its_using_enum_is_refused() {
     }
 }
 
+/// §1. Known limit: the image is right and is refused. `acme` has an `a` of its own, and the
+/// `using enum` stays. The front end takes it along and finds two `a` in `acme`.
+#[test]
+fn wp1037_limit_a_using_enum_that_stays_collides_in_the_target() {
+    let source = "namespace acme { int a() { return 9; } }\n\
+                  namespace legacy { enum class E { a = 4 }; }\n// apart\n// apart\n\
+                  namespace legacy { using enum E; int f() { return 0; } }\n\
+                  int main() { return static_cast<int>(legacy::a) + legacy::f(); }\n";
+    let image =
+        source.replace("legacy { enum", "acme { enum").replace("enum E;", "enum ::acme::E;");
+    let root = test_root("stay-list-right-image");
+    fs::write(root.join("a.cpp"), image).unwrap();
+    let returned = clang_runs_standard("c++20", &root.join("a.cpp"), &root.join("program"), None);
+    assert_eq!(returned, 4, "the image that is refused");
+    assert_eq!(refuses("collides", "stay legacy::f\n", source, ""), ["digest_unknown"]);
+}
+
 /// §1. An `asm` in the namespace names the symbol of a function that moves. The image does
 /// not link, and it is the text that refuses it.
 #[test]
