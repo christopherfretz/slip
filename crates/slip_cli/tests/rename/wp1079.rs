@@ -23,6 +23,7 @@ const MAIN: &str = "int main() { return static_cast<int>(clang::@::make()->name.
 const DIRECTIVE: &str = "a directive names it";
 const MACRO: &str = "a macro has the name";
 const WRITTEN: &str = "a feature test asks for a token of the rename";
+const UNTOLD: &str = "the preprocessing record does not say what became of the name";
 
 /// `head` before the program, with the namespace called `name`.
 fn text(head: &str, name: &str) -> String {
@@ -174,4 +175,50 @@ fn wp1079_an_operand_that_the_rename_writes_is_refused() {
     let end = end_of("written", head);
     end.unreleased();
     assert_eq!(end.condition("records"), ["fails", WRITTEN, "format_clang"], "{:?}", end.out);
+}
+
+/// §3, a limit: a macro makes the name of the test.
+#[test]
+fn limit_wp1079_an_operand_of_a_test_whose_name_a_macro_makes() {
+    let head = format!("#define H __has_attribute\n{}", asks("H(format)"));
+    refused("named", &head, DIRECTIVE, "format");
+}
+
+/// §3, a limit: a macro makes the operand of a test that is written in the
+/// argument of another macro.
+#[test]
+fn limit_wp1079_a_made_operand_of_a_test_in_an_argument() {
+    let made = asks("W(__has_attribute(ATTR))");
+    let head = format!("#define W(x) x\n#define ATTR format\n{made}");
+    refused("argument", &head, UNTOLD, "format");
+}
+
+/// §5, a limit: the front end defines every feature test of its list, whatever
+/// compiler the database names, so it never reads the fallback below, and the
+/// operand is no use of the name for it. A compiler without `__has_feature` reads
+/// the fallback, where the operand is the namespace: it does not build what is
+/// written here. This pins today's answer and runs no compiler.
+#[test]
+fn limit_other_compiler_wp1079_a_fallback_for_a_feature_test() {
+    let text = |name: &str| {
+        "#include <cstdio>\n#include <memory>\n#include <string>\n\
+         #ifndef __has_feature\n#define __has_feature(x) clang::x::on\n#endif\n\
+         namespace clang { namespace @ {\n\
+         struct Style { std::string name = \"abc\"; };\n\
+         inline std::unique_ptr<Style> make() { return std::make_unique<Style>(); }\n\
+         inline constexpr int on = 7;\n} }\nnamespace llvm {}\n\
+         int main() { std::printf(\"%d %d\", \
+         static_cast<int>(clang::@::make()->name.size()), \
+         static_cast<int>(__has_feature(format))); }\n"
+            .replace('@', name)
+    };
+    let source = text("format");
+    let files = [("src/a.cpp", source.as_str())];
+    let run = Run { name: "wp1079-other-compiler", std: STD, files: &files, ..Run::default() };
+    let end = Run { rename: TO, more: KIND, ..run }.end();
+    end.released();
+    end.written();
+    assert_eq!(end.t.read("src/a.cpp"), text("format_clang"));
+    assert_eq!(feature_tests(end.row()), 1, "{:?}", end.out);
+    assert!(end.out.has_line("  operand of a feature test: 1"), "{:?}", end.out);
 }

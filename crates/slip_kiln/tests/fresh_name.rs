@@ -821,6 +821,23 @@ fn wp1079_another_operand_of_a_builtin_still_fails() {
     assert_eq!(f.feature_test, 0, "{f:#?}");
 }
 
+/// The same, with the name carried there by a macro: the record names the
+/// directive, and `__has_embed` is a query but no feature test.
+#[test]
+fn wp1079_a_macro_in_a_parameter_of_has_embed() {
+    let text = "#define M A\n#if __has_embed(\"e.bin\" if_empty(M))\n#endif\n";
+    let f = named(&[("inc/e.bin", "x"), ("t.cpp", text)], "A", "B", &Extra::default());
+    fails(&f.records, "a directive names it", "A", (1, 11));
+}
+
+/// A macro is an operand only between the test's name and its `)`: one before
+/// the name is what the directive reads.
+#[test]
+fn wp1079_a_macro_before_a_feature_test() {
+    let f = of("#define M A\n#if M || __has_attribute(unused)\n#endif\n");
+    fails(&f.records, "a directive names it", "A", (1, 11));
+}
+
 /// A token that the rename wrote makes the test another question.
 #[test]
 fn wp1079_an_operand_that_the_rename_wrote() {
@@ -845,4 +862,23 @@ fn limit_wp1079_an_operand_that_still_fails() {
     let text = "#define CAT(x, y) x##y\n#if __has_attribute(CAT(A, 1))\n#endif\n";
     let f = named(&[("t.cpp", text)], "A1", "B", &Extra::default());
     fails(&f.records, "a macro pastes the name", "A1", (2, 21));
+}
+
+/// A macro makes the test's name: the record names the directive that has the
+/// operand, not the test.
+#[test]
+fn limit_wp1079_an_operand_of_a_test_whose_name_a_macro_makes() {
+    let f = of("#define H __has_attribute\n#if H(A)\n#endif\n");
+    fails(&f.records, "a directive names it", "A", (2, 7));
+    assert_eq!(f.feature_test, 0, "{f:#?}");
+}
+
+/// A macro makes the operand of a test that is written in the argument of
+/// another macro: the record has no fate for the word.
+#[test]
+fn limit_wp1079_a_made_operand_of_a_test_in_an_argument() {
+    let untold = "the preprocessing record does not say what became of the name";
+    let f = of("#define W(x) x\n#define ATTR A\n#if W(__has_attribute(ATTR))\n#endif\n");
+    fails(&f.records, untold, "A", (2, 14));
+    assert_eq!(f.feature_test, 0, "{f:#?}");
 }
