@@ -147,7 +147,7 @@ fn wp1037_limit_a_using_enum_that_stays_collides_in_the_target() {
     fs::write(root.join("a.cpp"), image).unwrap();
     let returned = clang_runs_standard("c++20", &root.join("a.cpp"), &root.join("program"), None);
     assert_eq!(returned, 4, "the image that is refused");
-    assert_eq!(refuses("collides", "stay legacy::f\n", source, ""), ["digest_unknown"]);
+    assert_eq!(refuses("collides", "stay legacy::f\n", source, ""), ["digest_unknown a.cpp:5"]);
 }
 
 /// §1. An `asm` in the namespace names the symbol of a function that moves. The image does

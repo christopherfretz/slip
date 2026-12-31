@@ -51,6 +51,23 @@ impl OutcomeDigest {
             rows: Vec::new(),
         }
     }
+
+    /// The same of a reader whose move the front end refuses (WP-1047): `declarations`
+    /// are what the refusal names. Each is a live row that is unknown for `why`.
+    pub fn refused(why: &str, declarations: Vec<OutcomeRow>) -> Self {
+        let mut said = Self::unknown(why);
+        said.rows = declarations;
+        said.rows.truncate(LISTED_MAX);
+        for row in &mut said.rows {
+            (row.verdict, row.components) = (RowVerdict::Unknown, Components::default());
+            row.reason.clone_from(&said.reason);
+            said.live.add(RowVerdict::Unknown);
+        }
+        if !said.rows.is_empty() {
+            said.reasons.push((said.reason.clone(), said.live.unknown));
+        }
+        said
+    }
 }
 
 /// The verdict on a unit.
