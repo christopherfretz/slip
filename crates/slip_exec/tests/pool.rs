@@ -1301,18 +1301,20 @@ fn s6_map_after_a_verify() {
 }
 
 /// §6 "Estimate" rule 1: under a budget, a map after a verify whose peaks would each
-/// fill half of it runs as wide as its jobs. The newest map record has one unit.
+/// fill half of it runs as wide as its jobs, on any number of cores. The newest map
+/// record has one unit.
 #[test]
 fn s6_map_after_a_verify_is_not_narrow() {
     let dir = scratch("map-after-verify-width");
-    let obs = observers(&["sleep:200"; 8]);
+    let obs = observers(&["sleep:1000"; 8]);
     let store = open(&dir);
     let verify: Vec<_> = obs.iter().map(|o| (o, GIB)).collect();
     publish_peaks(&store, PLAN, Phase::Verify, 1, &verify);
     publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 300 * MIB)]);
     let sampler = FakeSampler::new(Mode::Constant(MIB));
     let opts = options(8, config(2048 * MIB, None));
-    let r = run_bounded(store, &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    let pool = Pool::none().with_jobs(8);
+    let r = run_bounded(store, &obs, &fake_worker(1), &opts, &pool, &sampler);
     assert_eq!(r.result.unwrap().run.run.workers_max, 8);
 }
 
