@@ -2335,6 +2335,7 @@ fn s2_1_rename_relative_to_in_another_case() {
     }
     assert!(t.path("SRC/main.cpp").exists(), "the tree does not fold");
     t.db(&["src/main.cpp"]);
+    t.leave_out();
     let plan = t.plan("store");
     let out = t.slip(&[
         "rename",
