@@ -2549,7 +2549,6 @@ const WP343_DEP: &str = "#pragma once\nnamespace legacy {\n\
 const WP343_OWN: &str =
     "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n}\n";
 
-/// The report verified every selected observer.
 /// The run publishes, the front end reads the image, and the patch has each of `written`.
 /// The digest of a reader can have decided over its records, so those are not read here.
 fn wp343_published(tag: &str, files: &[(&str, &str)], tus: &[&str], written: &[&str]) {
@@ -2564,6 +2563,7 @@ fn wp343_published(tag: &str, files: &[(&str, &str)], tus: &[&str], written: &[&
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), tus, &patch);
 }
 
+/// The report verified every selected observer.
 fn wp343_verified(tag: &str, report: &Value, patch: &str) {
     let observers = get_field(report, "observers").unwrap();
     assert_eq!(get_str(report, "verdict"), Some("verified"), "{tag}: {report:?}\n{patch}");
