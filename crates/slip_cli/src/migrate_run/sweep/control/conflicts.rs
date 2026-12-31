@@ -1740,9 +1740,9 @@ impl Judged<'_> {
             row.subjects = clash.keys().map(|wanted| wanted.unit).collect();
             row.clash = Some(site.clone());
             let mut said = Encoder::new();
-            wants.iter().for_each(|want| {
+            for want in &wants {
                 said.str(want);
-            });
+            }
             row.evidence = said.into_bytes();
             let needs = clash.iter().filter(|(wanted, _)| wanted.edits);
             let needs: BTreeSet<_> = needs.flat_map(|(_, readers)| readers).collect();
