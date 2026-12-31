@@ -15,8 +15,7 @@ use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 /// The one pass, which the outcome digest judges.
-const ENGINE: [&str; 5] =
-    ["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"];
+const ENGINE: [&str; 5] = ["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"];
 /// The same search without the digest, for `--records-only`.
 const JUDGED: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
