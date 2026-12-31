@@ -3002,3 +3002,19 @@ fn wp1005_section_62_round_trips_and_is_critical() {
     let alone = Shard { edits: None, ..with(vec![line(sample())]) };
     refused(&alone, "with no edits section");
 }
+
+#[test]
+fn wp1055_a_spelling_is_split_before_its_last_identifier() {
+    for (text, path, name) in [
+        ("::a::f", "::a::", "f"),
+        ("f", "", "f"),
+        ("a::~B2", "a::~", "B2"),
+        ("a::b$\u{e9}", "a::", "b$\u{e9}"),
+        ("a::operator+", "a::operator+", ""),
+        ("a::12", "a::12", ""),
+        ("", "", ""),
+    ] {
+        let split = slip_model::edits::split_name(text.into());
+        assert_eq!(split, (path.into(), name.into()), "{text}");
+    }
+}

@@ -1888,8 +1888,9 @@ fn anchor_token(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         // this reader saw, and the set can differ by reader. Its anchor is
         // written unkeyed; the digest comparison of the using-declaration and
         // of every use through it carries what the set denotes
-        // (spec/migrate.md §11.5). A macro body's anchor keeps its key: its
-        // landings combine by key into one edit of the body.
+        // (spec/migrate.md §11.5). A macro body's anchor keeps its key: where
+        // its landings have different ones, they combine into one edit without a key
+        // (WP-1055).
         let overload_set = ask.tier != Tier::MacroBody && names_overload_set(ast, r);
         let key = key.filter(|_| !overload_set);
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();

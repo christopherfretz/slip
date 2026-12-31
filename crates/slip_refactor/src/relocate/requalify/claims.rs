@@ -1290,7 +1290,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // where a set of overloads is split, no name finds all of it.
                     if let (Some(Err(_)), Some(_), Stance::Replace { pieces, .. }) =
                         (&rooted, body, &stance)
-                        && spell::text_of(pieces).is_some_and(|text| text.starts_with(b"::"))
                     {
                         unasked = Some(pieces.clone());
                     }
@@ -1479,7 +1478,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             };
             let reads = site_reads.get(site);
             if builder.judged && (stage != Stage::T1 || disagree(landings, reads, stage)) {
-                let wants = landings.iter().filter_map(|l| reading_of(unit, keys, l));
+                // The text of a refused edit can be one that is not rooted. Another
+                // reader's can differ from it in that alone, so it is told only where
+                // this reader has a clash itself.
+                let kept = landings.iter().any(|l| l.keeps);
+                let told = |l: &&Landing| {
+                    let text = l.unasked.as_deref().and_then(spell::text_of);
+                    let refuses = matches!(l.want, Want::Claim(Stance::Refuse { .. }));
+                    kept || !refuses || text.is_some_and(|text| text.starts_with(b"::"))
+                };
+                let wants = landings.iter().filter(told).filter_map(|l| reading_of(unit, keys, l));
                 let (file, lo, hi) = *site;
                 readings.extend(wants.map(|(unit, name, text, edits)| {
                     let (lo, hi) = (lo.into(), hi.into());

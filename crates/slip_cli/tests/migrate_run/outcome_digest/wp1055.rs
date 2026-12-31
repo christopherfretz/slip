@@ -159,6 +159,17 @@ int main() { return AS(int (*)(int))(1) + AS(int (*)(long))(1L) - 3; }\n";
     equal("body-type", main, &[("m.h", PICK)], edit);
 }
 
+/// §1: the whole name is an argument that is also made a string.
+#[test]
+fn wp1055_two_overloads_of_a_name_in_a_string_are_one_edit() {
+    let twice = "#define TWO(name) check(#name, name(1) + name(1L))
+int check(const char *text, int value) { return text[0] ? value : -1; }\n";
+    let main =
+        format!("#include \"m.h\"\n{twice}int main() {{ return TWO(::legacy::m::pick) - 3; }}\n");
+    let edit = "+int main() { return TWO(::acme::m::pick) - 3; }\n";
+    equal("string", &main, &[("m.h", PICK)], edit);
+}
+
 /// §1: the whole name is an argument that the macro uses twice.
 #[test]
 fn wp1055_two_overloads_of_a_name_in_an_argument_are_one_edit() {
@@ -279,6 +290,30 @@ int main() { TYPE t{1}; return t.v + other() - 3; }\n";
 int other() { TYPE t{2}; return t; }\n";
     let more = [("c.h", header), ("b.cpp", other)];
     equal("alias", main, &more, "+#define TYPE ::acme::T\n");
+}
+
+/// §1: a call in a header function, in a string too, that is another function for each unit.
+#[test]
+fn wp1055_two_units_of_a_call_in_a_header_function_are_one_edit() {
+    let header = "#pragma once
+namespace acme { struct There {}; }
+int check(const char *text, int value);
+#define EXPECT(V) check(#V, V)
+namespace legacy {
+#ifdef ALT
+inline int take(long) { return 4; }
+#else
+inline int take(int) { return 3; }
+#endif
+}
+static inline int all() { return EXPECT(::legacy::take(1)); }\n";
+    let main = "#include \"t.h\"
+int other();
+int check(const char *text, int value) { return text[0] ? value : -1; }
+int main() { return all() + other() - 7; }\n";
+    let other = "#define ALT\n#include \"t.h\"\nint other() { return all(); }\n";
+    let edit = "+static inline int all() { return EXPECT(::acme::take(1)); }\n";
+    equal("header-function", main, &[("t.h", header), ("b.cpp", other)], edit);
 }
 
 /// §1: the counterpart. The edit is one, and in the image an expansion calls what the
@@ -416,6 +451,56 @@ int other() { return CALL(pick, 1L); }\n";
     let step = "stay legacy::pick(int)";
     clash(&run, &Clash { at: "c.h:3:23", texts, readers: [1, 1, 2], step });
 }
+
+/// §2: the whole name is in the body, and one of its two overloads stays.
+#[test]
+fn wp1055_an_overload_of_a_name_in_the_body_that_stays_is_a_list_item() {
+    let main = format!("{BODY}int main() {{ return CALL(1) + CALL(1L) - 3; }}\n");
+    let policy = "stay legacy::pick(long)\n";
+    let run = Run { tag: "wp1055-body-stays", dep: "", main: &main, policy, more: &[] };
+    clash(&run, &Clash { at: "m.cpp:6:17", readers: [1, 0, 1], ..PICK_STAYS });
+}
+
+/// §2: as above, for a name that is not rooted and for one behind a second macro.
+#[test]
+fn wp1055_more_names_in_a_body_of_which_one_stays_are_list_items() {
+    let two = "int main() { return CALL(1) + CALL(1L) - 3; }\n";
+    let policy = "stay legacy::pick(long)\n";
+    let not_rooted = BODY.replace("::legacy::pick(x)", "legacy::pick(x)");
+    let texts =
+        [("legacy::pick(int)", "acme::pick", true), ("legacy::pick(long)", "legacy::pick", false)];
+    let run = Run {
+        tag: "wp1055-body-not-rooted",
+        dep: "",
+        main: &(not_rooted + two),
+        policy,
+        more: &[],
+    };
+    clash(&run, &Clash { at: "m.cpp:6:17", texts, readers: [1, 0, 1], ..PICK_STAYS });
+    let behind = BODY.replace("CALL(x)", "INNER(x)") + "#define CALL(x) INNER(x)\n" + two;
+    let run = Run { tag: "wp1055-body-behind", dep: "", main: &behind, policy, more: &[] };
+    clash(&run, &Clash { at: "m.cpp:6:18", readers: [1, 0, 1], ..PICK_STAYS });
+}
+
+/// §2: the same for two units. The one whose name stays is accepted.
+#[test]
+fn wp1055_two_units_that_need_different_text_in_the_body_are_a_list_item() {
+    let more = [("c.h", CALLS_PICK), ("b.cpp", CALLS_LONG)];
+    let policy = "stay legacy::pick(long)\n";
+    let run = Run { tag: "wp1055-body-units-stay", dep: "", main: CALLS_INT, policy, more: &more };
+    clash(&run, &Clash { at: "c.h:3:17", readers: [1, 1, 2], ..PICK_STAYS });
+}
+
+/// `CALL` in [`BODY`] and in [`CALLS_PICK`], where `pick(long)` stays.
+const PICK_STAYS: Clash<'_> = Clash {
+    at: "",
+    texts: [
+        ("legacy::pick(int)", "::acme::pick", true),
+        ("legacy::pick(long)", "::legacy::pick", false),
+    ],
+    readers: [0; 3],
+    step: "stay legacy::pick(int)",
+};
 
 /// §2: the whole name is in an argument that the macro uses twice.
 #[test]

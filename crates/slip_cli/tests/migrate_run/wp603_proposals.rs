@@ -2302,10 +2302,17 @@ int g(int x){switch(x){CASE(keep) return 1;} return 0;}
         let stays = ["refuted_name: llvm::Intrinsic::ID"];
         answered(&run.root, &run.summary, &first.each_ref().map(|s| &**s), "refusal_free", &stays);
         let lines = [
-            "using namespace llvm; namespace mason { } using namespace ::mason;",
-            "namespace mason { int spare; }",
+            "--- h.h",
+            "+++ h.h",
+            "-using namespace llvm;",
+            "+using namespace llvm; namespace mason { } using namespace ::mason;",
+            "--- m.cpp",
+            "+++ m.cpp",
+            "-namespace llvm { int spare; }",
+            "+namespace mason { int spare; }",
         ];
-        assert_eq!(added(&run.patch), lines, "{tag}");
+        let changed = run.patch.lines().filter(|line| line.starts_with(['-', '+']));
+        assert_eq!(changed.collect::<Vec<_>>(), lines, "{tag}");
         // Every reader accepts the image, and each program returns 0.
         verified(&run, 0);
         same_value(standard, &run.root, &run.summary, 0);
