@@ -59,7 +59,7 @@ pub(super) fn given(args: &[OsString]) -> Vec<OsString> {
     if BY_DIGEST.get() && !has("--outcome-digest") && !has("--records-only") {
         let at = args.iter().position(|arg| arg == ONE_PASS[0]);
         if let Some(at) = at {
-            args.splice(at + 1..at + 1, ONE_PASS[1..].iter().map(OsString::from));
+            args.splice(at..=at, ONE_PASS.iter().map(OsString::from));
         }
     }
     let at = args.windows(ONE_PASS.len()).position(|words| words == ONE_PASS);
