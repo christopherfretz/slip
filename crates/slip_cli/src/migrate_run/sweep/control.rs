@@ -135,15 +135,29 @@ impl protocol::Driver for Engine<'_, '_> {
             return Ok(None);
         }
         let image = self.prepare_like(None, Some(&c.judgment.evidence.frame))?.ok();
-        self.late.image = image.as_ref().map(|image| image.id);
-        if let Some(id) = self.late.image {
-            self.front_end.projected(id, &self.p.ladders);
-        }
+        self.projected(image.as_ref());
         Ok(image)
+    }
+
+    fn project_each(
+        &mut self,
+        c: &Control,
+        units: &[Unit],
+        each: &mut dyn FnMut(&Self, usize, Option<Prepared>),
+    ) -> Result<()> {
+        self.prepare_each(&c.judgment.evidence.frame, units, each)
     }
 }
 
 impl Engine<'_, '_> {
+    /// Takes note of the image that the projection has now, if one can hold it.
+    fn projected(&mut self, image: Option<&Prepared>) {
+        self.late.image = image.map(|image| image.id);
+        if let Some(id) = self.late.image {
+            self.front_end.projected(id, &self.p.ladders);
+        }
+    }
+
     /// Search from the image of the first edit set, if there is one.
     fn start(
         &mut self,

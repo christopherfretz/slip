@@ -6,6 +6,9 @@
 //! Beside that store lie one request, the sites of each reader and what each
 //! reader answered. A reader without an answer there is read by the run itself
 //! (`spec/landed/migrate/WP-1015.md`).
+//!
+//! WP-1048: one parse of a reader answers for several movements, and what it said
+//! is [`Held`] for the next image that asks the same.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,7 @@ use std::time::Instant;
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::store::{Access, Store};
+use slip_model::hash::tagged_digest;
 use slip_model::migrate::MigrateRule;
 use slip_model::wire::{self, Decoder, Encoder};
 use slip_model::{Digest, FileRef, Observer, Phase, RunRecord, Shard, Status};
@@ -24,9 +28,12 @@ use slip_refactor::relocate::requalify::recheck::{
 };
 
 use super::judge::Basis;
-use super::judge_sites::{Asked, DefinitionKeys, checked_keys};
+use super::judge_sites::{DefinitionKeys, checked_keys};
 use super::placement::publish_file;
 use crate::commands::{self, Failure, Result};
+
+mod held;
+pub(super) use held::{Answered, Held, Question, ask};
 
 const REQUEST: &str = "request";
 const SITES: &str = "sites";
@@ -41,7 +48,8 @@ struct Request {
     /// The run's store, which has the readers' map shards.
     store: PathBuf,
     plan: Digest,
-    live: BTreeSet<Digest>,
+    /// What moves, for each movement that a reader is asked about.
+    movements: Vec<BTreeSet<Digest>>,
     /// The files of the banked image that a later pass reads.
     overlay: Vec<(Vec<u8>, Arc<[u8]>)>,
 }
@@ -50,9 +58,9 @@ impl Request {
     fn encode(&self) -> Vec<u8> {
         let mut e = Encoder::new();
         e.bytes(self.store.as_os_str().as_encoded_bytes()).digest(&self.plan);
-        e.count(self.live.len());
-        for key in &self.live {
-            e.digest(key);
+        e.count(self.movements.len());
+        for live in &self.movements {
+            encode_keys(&mut e, live);
         }
         e.count(self.overlay.len());
         for (path, bytes) in &self.overlay {
@@ -65,14 +73,50 @@ impl Request {
         let mut d = Decoder::new(bytes);
         let store = PathBuf::from(crate::args::os_from_bytes(d.bytes()?));
         let plan = d.digest()?;
-        let live = (0..d.count()?).map(|_| d.digest()).collect::<std::result::Result<_, _>>()?;
+        let mut movements = Vec::new();
+        for _ in 0..d.count()? {
+            let live = (0..d.count()?).map(|_| d.digest());
+            movements.push(live.collect::<std::result::Result<_, _>>()?);
+        }
         let mut overlay = Vec::new();
         for _ in 0..d.count()? {
             overlay.push((d.bytes()?.to_vec(), Arc::from(d.bytes()?)));
         }
         d.finish()?;
-        Ok(Self { store, plan, live, overlay })
+        Ok(Self { store, plan, movements, overlay })
     }
+}
+
+fn encode_keys(e: &mut Encoder, keys: &BTreeSet<Digest>) {
+    e.count(keys.len());
+    for key in keys {
+        e.digest(key);
+    }
+}
+
+/// One question to a reader: the number of the movement in the request, and the sites.
+type Part = (usize, BTreeSet<DefinitionSite>);
+
+fn encode_parts(parts: &[Part]) -> Vec<u8> {
+    let mut e = Encoder::new();
+    e.count(parts.len());
+    for (movement, sites) in parts {
+        e.count(*movement).bytes(&encode_sites(sites));
+    }
+    e.into_bytes()
+}
+
+fn decode_parts(bytes: &[u8]) -> std::result::Result<Vec<Part>, String> {
+    let said = |e: wire::Error| e.to_string();
+    let mut d = Decoder::new(bytes);
+    let mut parts = Vec::new();
+    for _ in 0..d.count().map_err(said)? {
+        // Not a count of what follows, so it is read as a number.
+        let movement = usize::try_from(d.uv().map_err(said)?).map_err(|e| e.to_string())?;
+        parts.push((movement, decode_sites(d.bytes().map_err(said)?)?));
+    }
+    d.finish().map_err(said)?;
+    Ok(parts)
 }
 
 /// The sites, each path once.
@@ -105,20 +149,29 @@ fn decode_sites(bytes: &[u8]) -> std::result::Result<BTreeSet<DefinitionSite>, S
     Ok(sites)
 }
 
-/// An answer has one key or none for each site, in their order. `Err` is what
-/// ends the run.
-fn encode_answer(
-    answer: &std::result::Result<Read, String>,
-    sites: &BTreeSet<DefinitionSite>,
-) -> Vec<u8> {
+/// What one parse of a reader answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Answer {
+    /// Of the files that it read ([`inputs_id`]), if it parsed and they are those that
+    /// its map read.
+    inputs: Option<Digest>,
+    /// For each question in its order, as [`encode_read`] writes it.
+    parts: Vec<Vec<u8>>,
+}
+
+/// The paths and the bytes of what a reader read.
+fn inputs_id(inputs: &[FileRef]) -> Digest {
     let mut e = Encoder::new();
-    let (files, keys) = match answer {
-        Ok(read) => read,
-        Err(why) => {
-            e.u8(0).str(why);
-            return e.into_bytes();
-        }
-    };
+    e.count(inputs.len());
+    for file in inputs {
+        e.bytes(&file.path).uv(file.size).digest(&file.content);
+    }
+    tagged_digest("slip.reread.inputs.v1", e.as_bytes())
+}
+
+/// One key or none for each site, in their order.
+fn encode_read((files, keys): &Read, sites: &BTreeSet<DefinitionSite>) -> Vec<u8> {
+    let mut e = Encoder::new();
     e.u8(match keys {
         Ok(_) => 1,
         Err(RecheckFailure::Unavailable) => 2,
@@ -146,18 +199,13 @@ fn encode_answer(
     e.into_bytes()
 }
 
-fn decode_answer(
+fn decode_read(
     bytes: &[u8],
     sites: &BTreeSet<DefinitionSite>,
-) -> std::result::Result<std::result::Result<Read, String>, wire::Error> {
+) -> std::result::Result<Read, wire::Error> {
     let mut d = Decoder::new(bytes);
     let at = d.offset();
     let tag = d.u8()?;
-    if tag == 0 {
-        let why = d.str()?.to_owned();
-        d.finish()?;
-        return Ok(Err(why));
-    }
     let mut files = Vec::new();
     for _ in 0..d.count()? {
         files.push(FileRef { path: d.bytes()?.to_vec(), size: d.uv()?, content: d.digest()? });
@@ -177,7 +225,52 @@ fn decode_answer(
         _ => return Err(wire::Error::new(wire::ErrorKind::Malformed, at, "unknown answer tag")),
     };
     d.finish()?;
-    Ok(Ok((files, keys)))
+    Ok((files, keys))
+}
+
+/// `Err` is what ends the run.
+fn encode_answer(answer: &std::result::Result<Answer, String>) -> Vec<u8> {
+    let mut e = Encoder::new();
+    match answer {
+        Err(why) => {
+            e.u8(0).str(why);
+        }
+        Ok(Answer { inputs, parts }) => {
+            e.u8(1).bool(inputs.is_some());
+            if let Some(inputs) = inputs {
+                e.digest(inputs);
+            }
+            for part in parts {
+                e.bytes(part);
+            }
+        }
+    }
+    e.into_bytes()
+}
+
+/// An answer that does not fit the questions is none.
+fn decode_answer(
+    bytes: &[u8],
+    asked: &[Part],
+) -> std::result::Result<std::result::Result<Answer, String>, wire::Error> {
+    let mut d = Decoder::new(bytes);
+    let at = d.offset();
+    let answer = match d.u8()? {
+        0 => Err(d.str()?.to_owned()),
+        1 => {
+            let inputs = if d.bool()? { Some(d.digest()?) } else { None };
+            let mut parts = Vec::with_capacity(asked.len());
+            for (_, sites) in asked {
+                let part = d.bytes()?;
+                decode_read(part, sites).map(drop)?;
+                parts.push(part.to_vec());
+            }
+            Ok(Answer { inputs, parts })
+        }
+        _ => return Err(wire::Error::new(wire::ErrorKind::Malformed, at, "unknown answer tag")),
+    };
+    d.finish()?;
+    Ok(answer)
 }
 
 /// The line of a failure, as the command would print it.
@@ -236,19 +329,19 @@ impl Rereader {
             self.request = Some((request, store));
         }
         let (request, store) = self.request.as_ref().expect("read above");
-        let sites = decode_sites(&read(self.dir.join(SITES).join(&name))?)
+        let parts = decode_parts(&read(self.dir.join(SITES).join(&name))?)
             .map_err(|e| format!("the sites to read again: {e}"))?;
-        let (shard, answer) = match read_again(request, store, &self.rule, observer, round, &sites)
+        let (shard, answer) = match read_again(request, store, &self.rule, observer, round, &parts)
         {
             Ok((shard, answer)) => (Ok(shard), Ok(answer)),
             Err(why) => (Err(why.clone()), Err(why)),
         };
-        publish_file(&answers, &name, encode_answer(&answer, &sites))?;
+        publish_file(&answers, &name, encode_answer(&answer))?;
         shard
     }
 }
 
-/// One parse, and the keys of `sites` in the movement of the request. They count
+/// One parse, and for each part the keys of its sites in its movement. They count
 /// only on the inputs that the map read.
 fn read_again(
     request: &Request,
@@ -256,8 +349,11 @@ fn read_again(
     rule: &MigrateRule,
     observer: &Observer,
     round: u64,
-    sites: &BTreeSet<DefinitionSite>,
-) -> std::result::Result<(Shard, Read), String> {
+    parts: &[Part],
+) -> std::result::Result<(Shard, Answer), String> {
+    let movements = parts.iter().map(|(n, _)| request.movements.get(*n));
+    let movements: Vec<_> =
+        movements.collect::<Option<_>>().ok_or("the request has no such movement")?;
     let mut parse = slip_kiln::ParseOptions::default();
     parse.written = true;
     parse.pp_record = true;
@@ -265,9 +361,12 @@ fn read_again(
     let entries: Vec<_> =
         request.overlay.iter().map(|(path, bytes)| (path.as_slice(), Arc::clone(bytes))).collect();
     parse.overlay = &entries;
-    let (mut shard, answer) =
+    let (shard, answer) =
         slip_kiln::parse_observer_with(observer, Phase::Map, round, parse, |unit| {
-            recheck::recheck_definitions(unit, rule, &request.live, sites)
+            let asked = movements.iter().zip(parts);
+            let keys = asked
+                .map(|(live, (_, sites))| recheck::recheck_definitions(unit, rule, live, sites));
+            keys.collect::<Vec<_>>()
         })?;
     let original = store
         .read_shard(&request.plan, Phase::Map, round, &observer.id)
@@ -275,17 +374,22 @@ fn read_again(
         .map(|bytes| Shard::from_bytes(&bytes))
         .transpose()
         .map_err(|e| e.to_string())?;
-    let keys = checked_keys(
-        shard.outcome.status,
-        shard.inputs.as_deref(),
-        original.as_ref().and_then(|s| s.inputs.as_deref()),
-        answer,
-    );
-    // The answer has what the run needs of them.
-    let mut files = shard.inputs.take().unwrap_or_default();
-    let named: BTreeSet<_> = sites.iter().map(|(path, _, _)| path).collect();
-    files.retain(|file| named.contains(&file.path));
-    Ok((shard, (files, keys)))
+    let original = original.as_ref().and_then(|s| s.inputs.as_deref());
+    let inputs = shard.inputs.as_deref();
+    let mut keys = answer.map(Vec::into_iter);
+    let read = |(_, sites): &Part| {
+        let key = keys.as_mut().and_then(Iterator::next);
+        let keys = checked_keys(shard.outcome.status, inputs, original, key);
+        // The answer has what the run needs of them.
+        let named: BTreeSet<_> = sites.iter().map(|(path, _, _)| path).collect();
+        let files = inputs.unwrap_or_default().iter().filter(|f| named.contains(&f.path));
+        encode_read(&(files.cloned().collect(), keys), sites)
+    };
+    let parts = parts.iter().map(read).collect();
+    // A parse that ended early may have met a limit, which the next one need not.
+    let whole = shard.outcome.status == Status::Ok && inputs == original;
+    let inputs = inputs.filter(|_| whole).map(inputs_id);
+    Ok((shard, Answer { inputs, parts }))
 }
 
 // ---------------------------------------------------------------------------
@@ -293,7 +397,7 @@ fn read_again(
 
 /// What the readers answered, on disk until this is dropped, and what it takes to
 /// read one that did not.
-pub(super) struct Answers<'a> {
+struct Answers<'a> {
     dir: PathBuf,
     request: Request,
     /// The run's store, as in `request`.
@@ -315,30 +419,29 @@ impl Answers<'_> {
     /// What `observer` answered. That no answer can be had from a worker says
     /// nothing of the reader, so it is then read here, as every reader was before
     /// there were workers for it, and `err` gets a line with the cause.
-    pub(super) fn of(
+    fn of(
         &self,
         observer: &Observer,
-        sites: &BTreeSet<DefinitionSite>,
+        parts: &[Part],
         err: &mut dyn Write,
-    ) -> Result<Read> {
+    ) -> std::result::Result<Answer, String> {
         let path = self.dir.join(ANSWERS).join(observer.id.to_string());
         let answer = match std::fs::read(&path) {
-            Ok(bytes) => decode_answer(&bytes, sites).map_err(|e| format!("its answer: {e}")),
+            Ok(bytes) => decode_answer(&bytes, parts).map_err(|e| format!("its answer: {e}")),
             Err(e) => Err(match self.lost.get(&observer.id) {
                 Some(why) => why.clone(),
                 None => format!("its answer: {e}"),
             }),
         };
         let why = match answer {
-            Ok(answer) => return answer.map_err(Failure::Input),
+            Ok(answer) => return answer,
             Err(why) => why,
         };
         let _ = write!(err, "slip: definition sets: read in this process: ");
         let _ = err.write_all(&observer.main.path);
         let _ = writeln!(err, ": {why}");
-        read_again(&self.request, self.store, self.rule, observer, self.round, sites)
-            .map(|(_, read)| read)
-            .map_err(Failure::Input)
+        read_again(&self.request, self.store, self.rule, observer, self.round, parts)
+            .map(|(_, answer)| answer)
     }
 }
 
@@ -347,12 +450,12 @@ fn io_failure(path: &Path, e: &std::io::Error) -> Failure {
 }
 
 /// Reads every reader of `asked` once, as many at once as the run's `-j`, its job
-/// slots and its memory budget allow.
-pub(super) fn run<'a>(
+/// slots and its memory budget allow. The parts name `movements` by their number.
+fn run<'a>(
     basis: &Basis<'a>,
     rule: &'a MigrateRule,
-    live: &BTreeSet<Digest>,
-    asked: &[Asked<'_>],
+    movements: Vec<BTreeSet<Digest>>,
+    asked: &[(&Observer, Vec<Part>)],
     err: &mut dyn Write,
 ) -> Result<Answers<'a>> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -365,7 +468,7 @@ pub(super) fn run<'a>(
         request: Request {
             store: basis.store.root().to_path_buf(),
             plan: basis.plan_id,
-            live: live.clone(),
+            movements,
             overlay: overlay
                 .unwrap_or_default()
                 .into_iter()
@@ -384,9 +487,9 @@ pub(super) fn run<'a>(
     }
     publish_file(dir, REQUEST, answers.request.encode()).map_err(Failure::Input)?;
     let mut readers = Vec::with_capacity(asked.len());
-    for (observer, sites) in asked {
+    for (observer, parts) in asked {
         let path = dir.join(SITES).join(observer.id.to_string());
-        std::fs::write(&path, encode_sites(sites)).map_err(|e| io_failure(&path, &e))?;
+        std::fs::write(&path, encode_parts(parts)).map_err(|e| io_failure(&path, &e))?;
         readers.push((*observer).clone());
     }
 
@@ -492,17 +595,25 @@ mod tests {
         let request = Request {
             store: PathBuf::from("/s"),
             plan: Digest([1; 32]),
-            live: BTreeSet::from([Digest([2; 32]), Digest([3; 32])]),
+            movements: vec![
+                BTreeSet::from([Digest([2; 32]), Digest([3; 32])]),
+                BTreeSet::new(),
+                BTreeSet::from([Digest([3; 32])]),
+            ],
             overlay: vec![(b"/a.h".to_vec(), Arc::from(&b"int a;"[..]))],
         };
         let bytes = request.encode();
         let read = Request::decode(&bytes).unwrap();
         assert_eq!((read.store, read.plan), (request.store, request.plan));
-        assert_eq!((read.live, read.overlay), (request.live, request.overlay));
+        assert_eq!((read.movements, read.overlay), (request.movements, request.overlay));
         assert!(Request::decode(&bytes[..bytes.len() - 1]).is_err());
         assert_eq!(decode_sites(&encode_sites(&sites())), Ok(sites()));
         assert_eq!(decode_sites(&encode_sites(&BTreeSet::new())), Ok(BTreeSet::new()));
         assert!(decode_sites(&[1]).is_err());
+        let parts = vec![(7, sites()), (0, BTreeSet::new()), (7, BTreeSet::new())];
+        let bytes = encode_parts(&parts);
+        assert_eq!(decode_parts(&bytes), Ok(parts));
+        assert!(decode_parts(&bytes[..bytes.len() - 1]).is_err());
     }
 
     /// Each kind of answer, and a site without a key among those with one.
@@ -511,17 +622,29 @@ mod tests {
         let sites = sites();
         let file = FileRef { path: b"/a.h".to_vec(), size: 9, content: Digest([4; 32]) };
         let some = sites.iter().skip(1).map(|s| (s.clone(), Digest([5; 32]))).collect();
+        let mut parts = Vec::new();
         for keys in
             [Ok(some), Err(RecheckFailure::Unavailable), Err(RecheckFailure::Unit(Digest([6; 32])))]
         {
-            let answer = Ok((vec![file.clone()], keys));
-            let bytes = encode_answer(&answer, &sites);
-            assert_eq!(decode_answer(&bytes, &sites).unwrap(), answer);
-            assert!(decode_answer(&bytes[..bytes.len() - 1], &sites).is_err());
+            let read = (vec![file.clone()], keys);
+            let bytes = encode_read(&read, &sites);
+            assert_eq!(decode_read(&bytes, &sites).unwrap(), read);
+            assert!(decode_read(&bytes[..bytes.len() - 1], &sites).is_err());
+            parts.push(bytes);
+        }
+        assert!(decode_read(&[9, 0], &sites).is_err());
+        let asked = [0, 1, 2].map(|n| (n, sites.clone()));
+        for inputs in [None, Some(Digest([8; 32]))] {
+            let answer = Ok(Answer { inputs, parts: parts.clone() });
+            let bytes = encode_answer(&answer);
+            assert_eq!(decode_answer(&bytes, &asked).unwrap(), answer);
+            assert!(decode_answer(&bytes[..bytes.len() - 1], &asked).is_err());
+            // It has an answer to each question and to no other.
+            assert!(decode_answer(&bytes, &asked[..2]).is_err());
         }
         let ends = Err("m.cpp: why".to_owned());
-        assert_eq!(decode_answer(&encode_answer(&ends, &sites), &sites).unwrap(), ends);
-        assert!(decode_answer(&[9, 0], &sites).is_err());
+        assert_eq!(decode_answer(&encode_answer(&ends), &asked).unwrap(), ends);
+        assert!(decode_answer(&[9, 0], &asked).is_err());
     }
 
     const TEXT: &[u8] = b"namespace legacy { template<class T> int pick(T t) { return int(t); } }
@@ -578,12 +701,17 @@ template<class T> int f(T t) { return legacy::pick(t); }
                 std::fs::create_dir_all(dir.join(part)).unwrap();
             }
             let overlay = overlay.iter().map(|(p, b)| (p.to_vec(), Arc::from(*b))).collect();
-            let live = BTreeSet::new();
-            let request = Request { store: store.root().to_path_buf(), plan: PLAN, live, overlay };
+            let movements = vec![BTreeSet::new()];
+            let store_dir = store.root().to_path_buf();
+            let request = Request { store: store_dir, plan: PLAN, movements, overlay };
             publish_file(&dir, REQUEST, request.encode()).unwrap();
             let id = self.reader.id.to_string();
-            publish_file(&dir.join(SITES), &id, encode_sites(&self.sites)).unwrap();
+            publish_file(&dir.join(SITES), &id, encode_parts(&self.parts())).unwrap();
             Answers { dir, request, store, rule: &self.rule, round: 1, lost: BTreeMap::new() }
+        }
+
+        fn parts(&self) -> [Part; 1] {
+            [(0, self.sites.clone())]
         }
 
         fn worker(&self, answers: &Answers<'_>) -> Rereader {
@@ -593,7 +721,8 @@ template<class T> int f(T t) { return legacy::pick(t); }
         /// The answer for `t.cpp`, and what the run says of it.
         fn of(&self, answers: &Answers<'_>) -> (std::result::Result<Read, String>, String) {
             let mut said = Vec::new();
-            let read = answers.of(&self.reader, &self.sites, &mut said).map_err(line);
+            let answer = answers.of(&self.reader, &self.parts(), &mut said);
+            let read = answer.map(|a| decode_read(&a.parts[0], &self.sites).unwrap());
             (read, String::from_utf8(said).unwrap())
         }
     }
@@ -662,14 +791,15 @@ template<class T> int f(T t) { return legacy::pick(t); }
                 let gone = Request {
                     store: step.scratch.join("gone"),
                     plan: PLAN,
-                    live: BTreeSet::new(),
+                    movements: vec![BTreeSet::new()],
                     overlay: Vec::new(),
                 };
                 publish_file(&dir, REQUEST, gone.encode()).unwrap();
             }
             let cause = match case {
                 "torn" => {
-                    let bytes = encode_answer(&want, &step.sites);
+                    let read = encode_read(want.as_ref().unwrap(), &step.sites);
+                    let bytes = encode_answer(&Ok(Answer { inputs: None, parts: vec![read] }));
                     let torn = bytes[..bytes.len() - 1].to_vec();
                     publish_file(&dir.join(ANSWERS), &id, torn).unwrap();
                     "its answer: ".to_owned()

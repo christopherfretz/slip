@@ -181,6 +181,21 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         units: &[Unit],
     ) -> Result<Option<Self::Image>, Self::Error>;
+    /// [`Driver::project`] for each of `units` alone. `each` gets the number of the unit
+    /// and its image, in the order of `units`, and no image has to live longer. A driver
+    /// that does this at once gives the same images and the same first error (WP-1048).
+    fn project_each(
+        &mut self,
+        control: &Control<Self::Image, Self::Evidence>,
+        units: &[Unit],
+        each: &mut dyn FnMut(&Self, usize, Option<Self::Image>),
+    ) -> Result<(), Self::Error> {
+        for (n, unit) in units.iter().enumerate() {
+            let image = self.project(control, std::slice::from_ref(unit))?;
+            each(self, n, image);
+        }
+        Ok(())
+    }
     /// Return only the additional repairs for a useful but refuted unit. The
     /// two are then tried as one unit, also on an unchanged control. This is
     /// the one way back for a refuted unit before a file of its readers
