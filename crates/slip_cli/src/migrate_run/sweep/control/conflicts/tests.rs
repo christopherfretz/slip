@@ -458,6 +458,24 @@ fn wp945_a_reason_without_a_reader_is_an_item() {
     });
 }
 
+/// A place that waits for a reader without a verdict is no item of its own, also where that
+/// reader's item is one that hides nothing, as that of a plan gap.
+#[test]
+fn wp1083_a_place_that_waits_for_a_lost_reader_is_no_item() {
+    let mut p = projection();
+    p.checked_slots.insert(at(10), SiteAnswer::Unobserved);
+    let kinds = |m: &Measured| {
+        with(m, &Physical::default(), &p, |judged| {
+            let rows = judged.others(&[], false, false);
+            rows.into_iter().map(|row| row.kind).collect::<Vec<_>>()
+        })
+    };
+    let heard = measured(&p, &[], &[]);
+    assert_eq!(kinds(&heard), ["slot"]);
+    let lost = Measured { unheard: [at(10)].into(), ..measured(&p, &[], &[]) };
+    assert_eq!(kinds(&lost), ["not_publishable"]);
+}
+
 /// A split is about the unit that it splits.
 #[test]
 fn wp945_a_split_unit_is_the_subject() {
@@ -1172,7 +1190,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
                 Ok(())
             }
             Ok(Applied::Refused(..)) => Err("a cause has no line".into()),
-            Ok(Applied::Wrong(_, why)) => Err(why),
+            Ok(Applied::Wrong(_, why, _)) => Err(why),
             Err(other) => panic!("another failure: {other:?}"),
         }
     })
@@ -1262,7 +1280,7 @@ fn overruled(change: impl FnOnce(&mut Refused)) -> std::result::Result<Vec<Strin
                 (true, over)
             }
             Applied::Refused(_, over, _) => (false, over),
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         };
         assert_eq!((published, over.accepted.len()), (over.is(READER), usize::from(published)));
         let rows = |rows: &BTreeSet<second::Refusing>| {
@@ -1363,7 +1381,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
                 assert!(over.refused.is_empty(), "{:?}", over.refused);
                 false
             }
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         })
     };
     let spelled = Components::SPELLED_TEXT;
@@ -1416,7 +1434,7 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
         with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
             Applied::Accepted(waived, _) => waived.readers() == BTreeSet::from([READER]),
             Applied::Refused(_, _, by_rule) => !by_rule.is_empty(),
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         })
     };
     assert!(accepted(emitted));
@@ -1548,7 +1566,7 @@ fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
                 assert!(by_rule.is_empty());
                 None
             }
-            Applied::Wrong(_, why) => panic!("{why}"),
+            Applied::Wrong(_, why, _) => panic!("{why}"),
         })
     };
     let finding = |m: &mut Measured| {

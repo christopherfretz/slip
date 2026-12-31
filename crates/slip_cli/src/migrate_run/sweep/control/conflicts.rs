@@ -2027,6 +2027,18 @@ impl Judged<'_> {
         item.subjects.iter().chain(item.met.keys()).chain(around).map(side).collect()
     }
 
+    /// Whether an item of no reader is about a place that only readers without a verdict
+    /// read: nobody saw what is there, so no step comes from it (WP-1083).
+    fn unheard(&self, item: &Item) -> bool {
+        let at = item.row.at.as_ref();
+        let at = at.filter(|_| item.readers.is_empty() && item.row.class == Class::Proof);
+        let Some(At::Offset(path, _)) = at else { return false };
+        let (path, verdict) = (self.root.whole(path), &self.m.verdict);
+        let lost = |id| verdict.missing.contains(id) || verdict.no_pre_image.contains(id);
+        let mut readers = self.basis.tracks.iter().filter(|t| t.inputs.contains(&path)).peekable();
+        readers.peek().is_some() && readers.all(|t| lost(&t.observer))
+    }
+
     /// The spellings that the search judged at the place of an item, or at the callee where the
     /// place is in the arguments of a dependent call (WP-1038).
     fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
@@ -2235,7 +2247,7 @@ impl Judged<'_> {
             evidence: &evidence,
             equal: item.equal,
         };
-        let stuck = item.row.kind == NO_VERDICT;
+        let stuck = item.row.kind == NO_VERDICT || self.unheard(item);
         let resolutions = if stuck { Vec::new() } else { rules.of(&cause) };
         let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
@@ -2655,7 +2667,9 @@ impl Judged<'_> {
                     Applied::Accepted(accepted.beside(causes.by_rule), causes.over)
                 }
                 Ok(waive::Decision::Some(waived)) => self.left(causes, &waived)?,
-                Err(why) => Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why),
+                Err(why) => {
+                    Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why, causes.refused)
+                }
             },
         )
     }
@@ -2672,8 +2686,8 @@ pub(super) enum Applied {
     Accepted(waive::Accepted, Overruled),
     /// A refused reader is left. With those that the digest accepts all the same.
     Refused(Listed, Overruled, waive::Accepted),
-    /// A line cannot be applied, and why.
-    Wrong(Listed, String),
+    /// A line cannot be applied, and why. With the readers that are refused.
+    Wrong(Listed, String, BTreeSet<Digest>),
 }
 
 /// How many items of a list have each word of the front end: one with two words is

@@ -1,6 +1,6 @@
 use super::super::super::publication_tests;
 use super::super::tests::{
-    READER, UNIT, ended, held, measured, projection, read, with_engine_over,
+    READER, UNIT, at, ended, held, measured, projection, read, with_engine_over,
 };
 use super::*;
 use crate::migrate_run::judge::tests::with_basis;
@@ -132,4 +132,53 @@ fn wp1045_a_finding_of_a_directive_excuses_nothing_beside_it() {
     assert!(overruled(vec![gone(), new()], None));
     assert!(!overruled(vec![gone(), new(), other()], None), "another finding");
     assert!(!overruled(vec![gone(), new()], Some("binding")), "a row of another kind");
+}
+
+/// WP-1072: a place that waits only for a reader without a verdict refuses no other reader
+/// that has no key there. One that nothing decided for another reason does.
+#[test]
+fn wp1083_a_place_that_waits_for_a_lost_reader_refuses_no_other_reader() {
+    let file = Arc::new(slip_model::FileRef {
+        path: b"/m.h".to_vec(),
+        size: 40,
+        content: Digest([4; 32]),
+    });
+    let choices = [0, 10].map(|lo| judge_sites::Site { file: file.clone(), lo, hi: lo + 3 });
+    let slots = choices.each_ref().map(judge_sites::Site::physical);
+    let readers = [Digest([7; 32]), Digest([8; 32])];
+    let why = RecheckFailure::Unavailable;
+    let of = |n: usize| (choices[n].clone(), BTreeMap::from([(readers[n], why)]));
+    let unkeyed = BTreeMap::from([0, 1].map(of));
+    let answers = [SiteAnswer::Unobserved; 2];
+    let refused = |unheard: &[Site]| {
+        let unheard = unheard.iter().cloned().collect();
+        unread(&unkeyed, &choices, (&slots, &answers), &unheard).into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(refused(&[]), readers);
+    assert_eq!(refused(&slots[..1]), readers[1..]);
+    assert_eq!(refused(&slots), []);
+}
+
+/// WP-1072: a finding at a place is of its name only if the readers do not confirm the name.
+/// The gate does not take a place as confirmed that a lost reader reads, although those with
+/// a verdict do. The name is as little at fault there as at one that it does.
+#[test]
+fn wp1083_a_finding_where_a_lost_reader_reads_is_not_of_the_name() {
+    let misnamed = |why, unheard: &[Site]| {
+        let mut p = projection();
+        p.checked_slots.insert(at(10), SiteAnswer::Unobserved);
+        with_basis("wp1083-misnamed", |basis| {
+            let declare: &Declare<'_> = &|_, _| panic!("no image is built");
+            with_engine_over(basis, &[], p, declare, |engine| {
+                let (failures, none) = (BTreeMap::from([(at(10), why)]), Requests::new());
+                let unheard = unheard.iter().cloned().collect();
+                engine.misnamed(&failures, &unheard, &none, &Rows::default())
+            })
+        })
+    };
+    let itself = BTreeSet::from([at(10)]);
+    assert_eq!(misnamed("finding", &[]), itself);
+    assert_eq!(misnamed("finding", &[at(10)]), BTreeSet::new());
+    // An error at the name is of the name, whoever reads it.
+    assert_eq!(misnamed("diagnostic", &[at(10)]), itself);
 }
