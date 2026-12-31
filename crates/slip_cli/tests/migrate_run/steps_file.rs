@@ -2,6 +2,7 @@
 //! run checks and the refusals of the judge that someone accepts.
 //!
 //! No line accepts a reader whose compiled code no judge found equal in the run.
+use super::conflict_list::record_kinds;
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
 use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value, wrapper};
 use super::one_pass::{ONE_PASS, by_compiler};
@@ -124,7 +125,10 @@ fn text<'a>(item: &'a Value, key: &str) -> &'a str {
 
 /// The line that accepts `item`, with the first digits of its evidence.
 fn line(word: &str, item: &Value, reason: &str) -> String {
-    format!("{word} {} {} \"{reason}\"\n", text(item, "id"), &text(item, "evidence")[..8])
+    // That of an item of the digest is with the digest's rows.
+    let evidence = get_field(item, "evidence").unwrap();
+    let id = evidence.as_str().or_else(|| get_str(evidence, "id")).unwrap();
+    format!("{word} {} {} \"{reason}\"\n", text(item, "id"), &id[..8])
 }
 
 /// Verify cannot decide the row of `main`, which is equal in both images, and
@@ -177,8 +181,7 @@ fn differing<'a>(root: &'a Path, standard: &'a str) -> Program<'a> {
 /// The lines that accept every item. None can name the item of the digest, which has no
 /// evidence.
 fn all(word: &str, items: &[Value]) -> String {
-    let named = items.iter().filter(|item| text(item, "kind") != "digest_different");
-    named.map(|item| line(word, item, "equal code, reviewed")).collect()
+    items.iter().map(|item| line(word, item, "equal code, reviewed")).collect()
 }
 
 fn states(items: &[Value]) -> Vec<&str> {
@@ -259,8 +262,9 @@ fn wp952_a_row_that_differs_is_accepted_by_no_line() {
         let program = differing(&root, standard);
         let items = program.refused("");
         let kinds: Vec<_> = items.iter().map(|i| text(i, "kind")).collect();
-        assert_eq!(kinds, ["DerivedChanged", "digest_different"], "{items:?}");
-        assert!(get_str(&items[1], "evidence").is_none(), "{items:?}");
+        assert_eq!(kinds, ["digest_different"], "{items:?}");
+        assert_eq!(record_kinds(&items[0]), ["DerivedChanged"], "{items:?}");
+        assert!(get_str(&items[0], "evidence").is_none(), "{items:?}");
         program.fails(&all("waive", &items), NOT_COMPARED);
         let sources = || ["m.cpp", "asks.h"].map(|f| fs::read(root.join("src").join(f)).unwrap());
         let before = sources();

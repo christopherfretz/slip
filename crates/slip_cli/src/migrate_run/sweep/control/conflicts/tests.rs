@@ -239,6 +239,7 @@ fn with<R>(
             root: Root::default(),
             accepted: false,
             for_texts: &[],
+            digest_judges: false,
             spaces: OnceCell::new(),
             equal_by: &|_| None,
             tried: &Tried::new(),
@@ -1011,6 +1012,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 front_end: None,
                 accepted: false,
                 for_texts: &[],
+                digest_judges: false,
                 spaces: OnceCell::new(),
             };
             let causes = judged.causes(&[], Default::default()).unwrap();
@@ -1142,6 +1144,7 @@ fn with_refused<R>(
             front_end: None,
             accepted: false,
             for_texts: &[],
+            digest_judges: false,
             spaces: OnceCell::new(),
         };
         test(&judged, of.stop)

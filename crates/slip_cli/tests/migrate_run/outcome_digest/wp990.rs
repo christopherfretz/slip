@@ -7,7 +7,8 @@ use super::super::plan_gaps::UNPLACED;
 use super::super::wp463_ladders;
 use super::wp979::{PARTS, overruled};
 use super::wp982::{
-    LINE, MODES, Run, STANDARDS, first_line, items as all_items, published, spelled, told,
+    LINE, MODES, Run, STANDARDS, explained, first_line, items as all_items, published,
+    refused_beside, spelled, told,
 };
 use super::*;
 
@@ -265,7 +266,7 @@ fn wp990_other_code_beside_findings_stays_refused() {
             for program in PROGRAMS {
                 for of in MODES {
                     let ended = program.run(standard, (tag, says), mode(of));
-                    let items = all_items(&ended);
+                    let items = explained(&ended);
                     for kind in more {
                         assert!(items.contains(&["proof", kind]), "{tag}: {items:?}");
                     }
@@ -334,7 +335,7 @@ namespace legacy { struct V { int n; }; int other() { return SIZE(legacy::V); } 
             for of in MODES {
                 let of = Of { more: &[("n.cpp", other)], ..mode(of) };
                 let ended = program.run(standard, LITERAL, of);
-                assert_eq!(all_items(&ended), [["proof", "Changed"]], "{}", ended.out);
+                refused_beside(&ended, of.mode, &["Changed"]);
                 let list = ended.conflicts.as_ref().unwrap();
                 let readers = get_field(&rows(list, "items")[0], "readers").unwrap();
                 assert!(get_str(readers, "witness").unwrap().ends_with("n.cpp"), "{readers:?}");

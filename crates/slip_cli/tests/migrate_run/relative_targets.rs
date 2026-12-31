@@ -2,7 +2,7 @@
 //! relative to its block, in one pass that the digest judges. `spec/migrate.md` has the rules, in
 //! the U3 and the U1 decision. Where no text is right for every reader of a directive, the run
 //! publishes nothing and the list has each text with the readers that refused it.
-use super::conflict_list::{at, items, readers, strings, what};
+use super::conflict_list::{at, items, readers, records, strings, what};
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
@@ -193,8 +193,13 @@ fn left_of(
     let of = |item: &&Value| get_str(item, "after").is_none();
     let first: Vec<_> = items(&list).iter().filter(of).collect();
     let [item] = first[..] else { panic!("{name}: {list:?}") };
-    assert_eq!(what(item)[..2], [class, kind], "{name}: {item:?}");
-    assert_eq!(at(item), ("u.h", 4, 17), "{name}: {item:?}");
+    // Where the digest refuses the reader, the finding is in its item (WP-1084).
+    let of_digest = what(item)[1] == "digest_different";
+    let of_records = records(item).iter().find(|r| get_str(r, "kind") == Some(kind));
+    let found = if of_digest { of_records } else { Some(item) };
+    let found = found.unwrap_or_else(|| panic!("{name}: {item:?}"));
+    assert_eq!((what(item)[0], get_str(found, "kind")), (class, Some(kind)), "{name}: {item:?}");
+    assert_eq!(at(found), ("u.h", 4, 17), "{name}: {item:?}");
     assert_eq!(short(readers(item)), [reader], "{name}: {item:?}");
     let tried: Vec<_> = rows(item, "tried")
         .iter()
