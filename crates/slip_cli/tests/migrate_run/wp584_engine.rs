@@ -134,8 +134,8 @@ fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
 }
 
 /// The same site, but `b.cpp` also reads a header that has a better match in
-/// the new namespace. The image would build and return 19. No mode publishes
-/// it, and the engine rejects that reader.
+/// the new namespace. The image would build and return 19. Neither mode
+/// publishes it, and the engine rejects that reader.
 #[test]
 fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() {
     let _back_out = back_out::back_out();
@@ -143,7 +143,7 @@ fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() 
     let other = "#include \"dep/d.h\"\n#include \"h.h\"\nint g() { return CALL(1.0f); }\n";
     let extra = [("h.h", TWO_OVERLOADS), ("dep/d.h", dep), ("b.cpp", other)];
     for standard in ["c++20", "c++23"] {
-        for mode in [&[][..], LADDERS, JUDGED] {
+        for mode in [LADDERS, JUDGED] {
             let tag = format!("wp584-other-overload-{standard}{}", mode.concat());
             if mode != JUDGED {
                 let run = migrate_at(standard, &tag, CALLS_INT, &extra, "", mode, None);
@@ -449,7 +449,7 @@ fn no_image(
     (root, summary)
 }
 
-/// Runs the control. `gen.inc`, if there is one, is made anew by the build.
+/// Runs the control. `gen.inc`, if there is one, is made by the build and read-only.
 fn generated_image(
     rounds: &str,
     tag: &str,
@@ -459,9 +459,9 @@ fn generated_image(
 ) -> (case_scratch::Scratch, Value) {
     let root = test_root(tag);
     let generated = root.join("src/gen.inc");
-    let rebuilt = ["--judged-control", "--rebuilt", generated.to_str().unwrap()];
+    let read_only = ["--judged-control", "--readonly", generated.to_str().unwrap()];
     let has = extra.iter().any(|(path, _)| *path == "gen.inc");
-    let options = if has { &rebuilt[..] } else { JUDGED };
+    let options = if has { &read_only[..] } else { JUDGED };
     let summary = run_with_standard(&root, rounds, main, policy, extra, options, "c++23");
     (root, summary)
 }
@@ -537,14 +537,15 @@ B sub::f(C &c) { A a; return B(); }
 fn wp584_what_a_generated_file_with_two_directives_names_stays() {
     let _back_out = back_out::back_out();
     let first = [
-        "m.cpp: diagnostic: unknown type name 'A'",
+        "m.cpp: diagnostic: unknown type name 'A' x2",
         "m.cpp: diagnostic: unknown type name 'B'",
         "m.cpp: diagnostic: unknown type name 'C' x2",
         "m.cpp: diagnostic: use of undeclared identifier 'A'",
-        "m.cpp: diagnostic: use of undeclared identifier 'sub'",
+        "m.cpp: diagnostic: use of undeclared identifier 'B'",
     ];
-    let kept = "refuted_name: legacy::A; refuted_name: legacy::B; refuted_name: legacy::C; \
-                refuted_name: legacy::sub::f(legacy::C &)";
+    // `sub::f` is not in the list: the file declares it, so it stays from the start.
+    let kept = "diagnostic: unknown type name 'A': all that m.cpp reads: \
+                legacy::A; legacy::B; legacy::C";
     let policy = "stay legacy::spare\n";
     let header = "namespace acme { int x; }
 namespace legacy { int spare(){return 2;} }

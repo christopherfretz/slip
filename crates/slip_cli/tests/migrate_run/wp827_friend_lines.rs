@@ -468,16 +468,15 @@ const ONLY_LINE: Program<'static> = Program {
     value: 7,
 };
 
-/// No judge decides in an ordinary run, or with the site ladders alone, so the switch has
-/// no effect there: the facts and the patch are those without it.
+/// No judge decides with the site ladders alone, so the switch has no effect there: the
+/// facts and the patch are those without it.
 #[test]
-fn wp827_an_ordinary_run_takes_a_class_that_only_a_friend_line_declares() {
-    for (name, options) in [("ordinary", &[][..]), ("site-ladders", &["--site-ladders"])] {
-        let (same_store, [off, on]) = off_and_on(&Program { name, ..ONLY_LINE }, options);
-        assert!(off.contains("+namespace acme { class A { friend class W;"), "{name}: {off}");
-        assert_eq!(on, off, "{name}");
-        assert!(same_store, "{name}: the switch changed the store");
-    }
+fn wp827_a_ladder_run_takes_a_class_that_only_a_friend_line_declares() {
+    let name = "site-ladders";
+    let (same_store, [off, on]) = off_and_on(&Program { name, ..ONLY_LINE }, &["--site-ladders"]);
+    assert!(off.contains("+namespace acme { class A { friend class W;"), "{off}");
+    assert_eq!(on, off);
+    assert!(same_store, "the switch changed the store");
 }
 
 /// The same program with the judged control: the switch reaches the facts, and the patch is

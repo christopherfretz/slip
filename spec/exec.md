@@ -795,8 +795,7 @@ The four optional fields carry what a job needs beyond its observer:
   (`spec/verify.md` §9, `binding`).
 - `files`, for a map job that writes owned lists (`spec/model.md` §8.10,
   WP-172): the content id of a blob in the job's store holding an encoded
-  `Ownership` record (`spec/edits.md` §2.1, always in version 3 form with
-  `owned`, `readonly`, `rebuilt`).
+  `Ownership` record (`spec/edits.md` §2.1: `owned`, then `readonly`).
 
 A map job with a `post`, a map job with both `files` and a `transform`, a
 verify job with a `transform`, a verify job with `files`, and a verify job
@@ -1338,7 +1337,7 @@ pub fn exit_interrupted() -> !;
 ```
 slip plan  --db [<name>=]<compile_commands.json>…  [--store <dir>] [-j <n>]
 slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
-           [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+           [--owned <path>]… [--readonly <path>]…
            [--store <dir>] [-j <n>] [--only <substring>]… [--limit <n>]
            [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
            [--estimate-base <size>] [--estimate-per-byte <n>]
@@ -1350,7 +1349,7 @@ slip verify --plan <id or file> [--round <n>] [--declared <file>]
            [--estimate-base <size>] [--estimate-per-byte <n>]
            [--worker-jobs <n>] [--worker-stack <size>]
 slip declare --plan <id or file> --from <file> --out <file>
-           [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+           [--owned <path>]… [--readonly <path>]…
            [--root <dir>]… [--post <dir>]… [--store <dir>] [--only <substring>]… [--limit <n>]
 slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
@@ -1358,12 +1357,12 @@ slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
             [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
             | --transform <file.cpp> [--transform-arg <option>]… [--indivisible])
-           --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
+           --owned <path>… [--readonly <path>]…
            [the store, selection, memory, timeout and worker options of `parse`]
 slip rename (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace] | --renames <file>)
            [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
            (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
-           --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
+           --owned <path>… [--readonly <path>]…
            [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
            [--report <file>]
            [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
@@ -1486,11 +1485,11 @@ observers of a plan: each `ok` shard carries the observer's `digests`.
   and the phase runs over nothing:
   `slip: warning: the selection keeps none of the plan's <n> observer(s); the phase runs over nothing`.
 
-- `--owned <path>…`, `--readonly <path>…`, `--rebuilt <path>…` (WP-172):
+- `--owned <path>…`, `--readonly <path>…` (WP-172):
   parsed, canonicalised to real paths, sorted and checked by the same
-  function as `slip declare` (§8.8; `--readonly` or `--rebuilt` without
+  function as `slip declare` (§8.8; `--readonly` without
   `--owned` is a usage error). When `--owned` is given, `parse` encodes the
-  `Ownership` record in version 3 form, publishes it as a blob via
+  `Ownership` record, publishes it as a blob via
   `Store::publish_blob`, and passes its id in `Job.files` to every map job
   so each `ok` shard carries section 43 (`owned_lists`, `spec/model.md`
   §8.10). Without `--owned`, nothing changes: no blob is published and no
@@ -1644,12 +1643,12 @@ instances of the rows above, and 2, 70 and a signal are as above.
   status 3 (`slip: parse: <error>` for the latter). An ownership or
   declaration `files` entry that does not exist or is not spelled as on
   disk (`spec/edits.md` §2.1) is
-  `slip: <container>: ownership: the <owned|readonly|rebuilt> entry <entry> is not spelled as on disk (<spelling>)`,
+  `slip: <container>: ownership: the <owned|readonly> entry <entry> is not spelled as on disk (<spelling>)`,
   or `... does not exist`, before the first job; `<container>` is the
   record's path in the store, the declaration file given, or
   `the request` for `map` and `rename`. Every command that parses
   (`parse`, `verify`, `declare`, `units`, `toolchain`, `map`, `rename`,
-  `check`, `migrate survey`, `migrate run`) exits 3 before opening the
+  `check`, `migrate run`) exits 3 before opening the
   store, with empty standard output and
   `slip: <var> is set: Slip does not parse under a Kiln check it does not model`,
   whenever a Kiln check switch Slip does not model
@@ -1906,7 +1905,7 @@ as a `DECL` container to `--out`.
   selection must keep at least one observer and at most 64 (an input
   error otherwise, naming the number): every selected observer is parsed
   here, in this process, one after another.
-- `--owned`, `--readonly` and `--rebuilt` (each repeats) are the run's files
+- `--owned` and `--readonly` (each repeats) are the run's files
   (`spec/verify.md` §2.1, `spec/edits.md` §2.1): each entry is made a
   real path (its symbolic links resolved) and the lists are sorted with
   no two equal, as `map` and `rename` make them (§10.1 step 2 of
@@ -1914,12 +1913,9 @@ as a `DECL` container to `--out`.
   no `--owned` is a usage error, `slip: a relocate line needs the run's
   files: --owned`, given after the text is read and before anything else
   (the store, the plan, a parse); there is no default. `--readonly`
-  or `--rebuilt` without `--owned` is a usage error. An entry that does
-  not exist, one given in two of the lists once resolved (`<path>: given
-  as --owned and as --rebuilt`), and `--rebuilt /` are input errors
-  (`edits.md` §10.1). A `--rebuilt` entry that covers no file a selected
-  pre-image read is warned of: `slip: warning: declare: --rebuilt <real
-  path> covers no file of the selected observers` (WP-118).
+  without `--owned` is a usage error. An entry that does not exist and one
+  given in both lists once resolved (`<path>: given as --owned and as
+  --readonly`) are input errors (`edits.md` §10.1).
   Without a `relocate` line the options may be left out; given, they are
   checked and not written. The container's `files` are these lists when
   it has a rule, and none otherwise (`spec/verify.md` §2, rule 6).

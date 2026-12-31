@@ -1,4 +1,4 @@
-//! The round-0 reuse key of `slip migrate survey` (`spec/migrate.md` §10; design 254r2
+//! The round-0 reuse key of `slip migrate run` (`spec/migrate.md` §10; design 254r2
 //! §1.2 to §1.4, WP-254 fix round 3, class D).
 //!
 //! A shard carries its own key, written by its producer in the same atomic publish:
@@ -8,7 +8,7 @@
 //! file, epoch or override.
 //!
 //! - [`valid`] is the reuse rule R, the only reuse check.
-//! - [`KeyedShards`] is the read gate: the fold and the census open a shard only when the
+//! - [`KeyedShards`] is the read gate: the fold opens a shard only when the
 //!   content id of the bytes at its address is the one this run accepted.
 
 use std::collections::{HashMap, HashSet};
@@ -389,7 +389,7 @@ pub(crate) enum MapGateError {
 /// observer's last `shard` in this run's `record`, if the bytes at its address are those
 /// bytes and they pass R's conditions 1 and 3 to 5. A shard that is not `ok` carries no
 /// facts (nothing of it is reused): it is accepted on its content id and condition 1, so
-/// the census still names its status.
+/// the fold still names its status.
 ///
 /// # Errors
 ///
@@ -624,7 +624,6 @@ pub(crate) mod tests {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,
@@ -767,7 +766,7 @@ pub(crate) mod tests {
     /// Design 254r2 §1.4: after a map, a shard of this run whose `made_by.tool` is not
     /// the coordinator's is an error for the whole run, not a stale observer. A shard of
     /// this run with no `made_by` (an unreadable image) is no shard; a `failed` shard is
-    /// accepted on its id (the census names it), and an observer whose last attempt
+    /// accepted on its id (the fold names it), and an observer whose last attempt
     /// wrote nothing is no shard.
     #[test]
     fn survey_map_with_other_worker_binary_is_an_error() {

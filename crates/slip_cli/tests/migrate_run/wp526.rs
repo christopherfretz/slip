@@ -53,7 +53,7 @@ fn output_with(
 /// Migrates `files`, verifies the image when there is one, and runs the
 /// program before and after. The two print the same but for the moved name.
 fn migrated(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, Value) {
-    migrated_as(tag, files, tus, "c++20")
+    migrated_as(tag, files, tus, "c++20", &[])
 }
 
 fn migrated_as(
@@ -61,15 +61,23 @@ fn migrated_as(
     files: &[(&str, &str)],
     tus: &[&str],
     standard: &str,
+    options: &[&str],
 ) -> (String, Value, Value) {
     let root = test_root(tag);
-    let run = wp343_run_in(&root, tag, files, tus, false, None, &[], standard, &|_, _| ());
+    let run = wp343_run_in(&root, tag, files, tus, false, options, standard, &|_, _| ());
     let before = output(&root, tus, standard, None);
     let after = output(&root, tus, standard, Some(&root.join("vfs.json")));
     let moved = run.0.contains("acme::S(\"123\")");
     let want = if moved { before.replace("legacy::S", "acme::S") } else { before };
     assert_eq!(after, want, "{tag}");
     run
+}
+
+/// The causes for which nothing of `files` is published.
+fn refused(root: &Path, files: &[(&str, &str)], tus: &[&str]) -> Vec<String> {
+    let rounds = root.join("rounds");
+    let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    causes_of(root, &wp343_migrate(root, "c++20", files, tus, &options))
 }
 
 /// The names in the report's list of unwitnessed patterns.
@@ -160,8 +168,8 @@ fn wp526_forwarded_argument_moves() {
 #[test]
 fn wp526_lost_move_lambda_in_a_pattern() {
     let text = source("auto f = [] { return @; }; return f();", USE);
-    let (patch, _, summary) =
-        migrated("wp526-lambda", &[("a.h", HEADER), ("a.cpp", &text)], &["a.cpp"]);
+    let files = [("a.h", HEADER), ("a.cpp", text.as_str())];
+    let (patch, _, summary) = migrated_as("wp526-lambda", &files, &["a.cpp"], "c++20", &[ORDINARY]);
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{patch}");
     assert!(!patch.contains("acme::S"), "{patch}");
 }
@@ -221,7 +229,7 @@ int main() { HashStdString<Little>().TestBody(); HashStdString<Big>().TestBody()
     ];
     for standard in ["c++20", "c++23"] {
         let tag = format!("wp526-typed-test-{standard}");
-        let (patch, report, summary) = migrated_as(&tag, &files, &["a.cpp"], standard);
+        let (patch, report, summary) = migrated_as(&tag, &files, &["a.cpp"], standard, &[]);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{patch}");
         assert!(patch.contains("hashWithBuilder<HE>(acme::S(\"123\"))"), "{patch}");
         wp343_verified(&tag, &report, &patch);
@@ -242,7 +250,7 @@ int main() { HashStdString<Little>().TestBody(); HashStdString<Big>().TestBody()
 
 /// One expansion, written in a header, read by two units. Each unit judges
 /// what it instantiates: the one whose call reads the array's bound refuses
-/// the edit, so no unit gets it.
+/// the edit, so nothing is published.
 #[test]
 fn wp526_two_readers_of_one_expansion() {
     let header = |second: &str| {
@@ -272,10 +280,15 @@ fn wp526_two_readers_of_one_expansion() {
             ),
             ("b.cpp", "#include \"t.h\"\nint other() { return P<long>().run(); }\n"),
         ];
-        let (patch, _, summary) = migrated(tag, &files, &["a.cpp", "b.cpp"]);
-        let stop = if moved { "refusal_free" } else { "base_verified" };
-        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}\n{patch}");
-        assert_eq!(patch.contains("acme::S(\"123\")"), moved, "{tag}\n{patch}");
+        let tus = ["a.cpp", "b.cpp"];
+        if !moved {
+            let causes = refused(&test_root(tag), &files, &tus);
+            assert_eq!(causes, ["Changed t.h:9", "DerivedChanged t.h:9"], "{tag}");
+            continue;
+        }
+        let (patch, _, summary) = migrated(tag, &files, &tus);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}\n{patch}");
+        assert!(patch.contains("acme::S(\"123\")"), "{tag}\n{patch}");
     }
 }
 
@@ -389,7 +402,7 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         let root = test_root(tag);
         fs::create_dir_all(root.join("ext")).unwrap();
         fs::write(root.join("ext/b.cpp"), &b).unwrap();
-        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}\n{patch}");
         let tus = ["a.cpp", "../ext/b.cpp"];
         assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
@@ -411,15 +424,12 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         let tus = ["a.cpp", "b.cpp"];
         let tag = &format!("{tag}-in");
         let root = test_root(tag);
-        let (patch, _, summary) = wp343_run_at(&root, tag, &files, &tus, false, None);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}\n{patch}");
-        assert!(!patch.contains("acme::S"), "{tag}\n{patch}");
-        assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
         assert_eq!(
-            output(&root, &tus, "c++20", Some(&root.join("vfs.json"))),
-            before,
-            "{tag}\n{patch}"
+            refused(&root, &files, &tus),
+            ["Changed t.h:7", "DerivedChanged t.h:7"],
+            "{tag}"
         );
+        assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
     }
 }
 
@@ -458,7 +468,7 @@ int main() { printf("%d %d\n", a(), P<q::Q>().run()); }
     let header = header_with("");
     let a = "#include \"t.h\"\nint a() { return P<int>().run(); }\n";
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     let tus = ["a.cpp", "../ext/b.cpp"];
     assert_eq!(output(&root, &tus, "c++20", None), "7 24\n");
     assert_eq!(output(&root, &tus, "c++20", Some(&root.join("vfs.json"))), "7 22\n", "{patch}");
@@ -490,7 +500,7 @@ int main() { printf("%d\n", P<long>().run()); }
 #endif
 "#;
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     let vfs = root.join("vfs.json");
     let run = |vfs| output_with(&root, &["a.cpp"], "c++20", &["-DEXT"], vfs);
     assert_eq!((run(None).as_str(), run(Some(&vfs)).as_str()), ("24\n", "22\n"), "{patch}");
@@ -508,7 +518,7 @@ fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
     let header = header_with("");
     let a = "#include \"t.h\"\nint a() { return 0; }\n";
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
     assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
     let closed = closed_world_report(&root);
@@ -535,26 +545,17 @@ int main() { printf("%d\n", P<q::Q>().run()); }
     let header = header_with("");
     let a = "#include \"t.h\"\nint a() { return P<int>().run(); }\n";
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a), ("sub/e.cpp", outside)];
-    for closed in [false, true] {
-        let tag = &format!("stringized-unobserved-{closed}");
+    for placed in [false, true] {
+        let tag = &format!("stringized-unobserved-{placed}");
         let root = test_root(tag);
         let sub = root.join("src/sub");
         fs::create_dir_all(&sub).unwrap();
         let mut options = vec!["--unobserved", sub.to_str().unwrap()];
-        if closed {
-            options.extend(["--closed-world", "--placement-assumptions"]);
+        if placed {
+            options.push("--placement-assumptions");
         }
-        let (patch, report, summary) = wp343_run_in(
-            &root,
-            tag,
-            &files,
-            &["a.cpp"],
-            false,
-            None,
-            &options,
-            "c++20",
-            &|_, _| (),
-        );
+        let (patch, report, summary) =
+            wp343_run_in(&root, tag, &files, &["a.cpp"], false, &options, "c++20", &|_, _| ());
         assert_eq!(get_u64(&summary, "unobserved_count"), Some(1), "{summary:?}");
         let tus = ["sub/e.cpp"];
         assert_eq!(output(&root, &tus, "c++20", None), "24\n");
@@ -579,6 +580,7 @@ int main() { printf("%d\n", P<q::Q>().run()); }
     ] {
         args.extend([flag.into(), path.into_os_string()]);
     }
+    args.extend(one_pass(&[]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 2, "{out}\n{err}");
     assert!(err.contains("closure_gap:") && err.contains("e.cpp"), "{err}");

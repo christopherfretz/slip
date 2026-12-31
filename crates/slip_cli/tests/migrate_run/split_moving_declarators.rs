@@ -50,6 +50,7 @@ fn run_with_policy_and_verify(
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    args.extend(one_pass(&[]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
@@ -104,7 +105,7 @@ fn run_with_policy_and_verify(
 }
 
 #[test]
-fn yaml_traits_refused_macro_openings_defer_and_move_io_declarators() {
+fn yaml_traits_macro_openings_and_io_declarators_move() {
     const HEADER: &str = "#pragma once
 #include \"dep/base.h\"
 namespace legacy {
@@ -153,21 +154,14 @@ int main() {
         "",
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert!(rounds.len() >= 2, "expected multi-round deferral: {summary:?}");
-    assert!(
-        get_u64(&rounds[0], "lookup_retries").is_some_and(|n| n >= 6),
-        "all 6 IO declarators defer in round 1: {summary:?}"
-    );
-    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    // Every IO declarator moved to acme::yaml::IO (value-return uses unrooted).
+    // Every IO declarator moved to acme::yaml::IO.
     assert!(patch.contains("+namespace acme {"), "{patch}");
-    assert!(patch.contains("+::acme::yaml::IO::IO(int x)"), "{patch}");
-    assert!(patch.contains("+::acme::yaml::IO::~IO()"), "{patch}");
-    assert!(patch.contains("+void ::acme::yaml::IO::set(int x)"), "{patch}");
-    assert!(patch.contains("+::acme::yaml::Node *::acme::yaml::IO::get()"), "{patch}");
-    assert!(patch.contains("+::acme::yaml::Node acme::yaml::IO::val()"), "{patch}");
-    assert!(patch.contains("+int ::acme::yaml::IO::count = 0;"), "{patch}");
+    assert!(patch.contains("+acme::yaml::IO::IO(int x)"), "{patch}");
+    assert!(patch.contains("+acme::yaml::IO::~IO()"), "{patch}");
+    assert!(patch.contains("+void acme::yaml::IO::set(int x)"), "{patch}");
+    assert!(patch.contains("+acme::yaml::Node *acme::yaml::IO::get()"), "{patch}");
+    assert!(patch.contains("+acme::yaml::Node acme::yaml::IO::val()"), "{patch}");
+    assert!(patch.contains("+int acme::yaml::IO::count = 0;"), "{patch}");
     wp343_verified("yaml-macro-defer", &report, &patch);
 }
 
@@ -227,8 +221,6 @@ int main() {
         "stay legacy::yaml::Stayer\nstay legacy::cl::stayer\n",
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
     // Moving declarators move to acme::...
     assert!(patch.contains("+::acme::yaml::IO::IO(int x)"), "{patch}");
     assert!(patch.contains("+::acme::yaml::IO::~IO()"), "{patch}");
@@ -293,9 +285,9 @@ int main() {
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     // Moving IO moves; read-only Fixed stays in legacy.
-    assert!(patch.contains("+int ::acme::yaml::IO::set(int x)"), "{patch}");
-    assert!(patch.contains("+::legacy::yaml::Fixed::Fixed()"), "{patch}");
-    assert!(patch.contains("+int ::legacy::yaml::Fixed::run()"), "{patch}");
+    assert!(patch.contains("+int acme::yaml::IO::set(int x)"), "{patch}");
+    assert!(patch.contains("+legacy::yaml::Fixed::Fixed()"), "{patch}");
+    assert!(patch.contains("+int legacy::yaml::Fixed::run()"), "{patch}");
     assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");
     wp343_verified("ro-control", &report, &patch);
 }
@@ -358,7 +350,7 @@ int main() { yaml::IO io; io.set(1); return 0; }
 }
 
 #[test]
-fn member_specialization_fails_closed_without_blocking_unrelated_io_movers() {
+fn member_specialization_moves_beside_unrelated_io_movers() {
     const HEADER: &str = "#pragma once
 #include \"dep/base.h\"
 namespace legacy {
@@ -399,18 +391,16 @@ int main() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     // Kiln WP-5273 certifies out-of-line member spellings of explicit
     // specializations, so both IO::set and ScalarTraits<int>::output move cleanly.
-    assert!(patch.contains("+int ::acme::yaml::IO::set(int x)"), "{patch}");
-    assert!(patch.contains("+int ::acme::traits::ScalarTraits<int>::output(int x)"), "{patch}");
+    assert!(patch.contains("+int acme::yaml::IO::set(int x)"), "{patch}");
+    assert!(patch.contains("+int acme::traits::ScalarTraits<int>::output(int x)"), "{patch}");
     wp343_verified("member-spec-fail-closed", &report, &patch);
 }
 
 #[test]
-fn retained_declarator_behind_refused_opening_certifies_cleanly() {
-    // A retained (Side::S) declarator behind a refused macro opening has no
-    // exact-site proof in the first round, and a new leading `::` before its
-    // declarator-id could continue the type's nested-name (WP-252: on both
-    // sides). It is deferred as `DeclaratorPlacementUnknown`, then certified
-    // by Kiln once the opening settles, cleanly under Clang and strict Verify.
+fn retained_declarator_beside_a_macro_opening_certifies_cleanly() {
+    // A retained (Side::S) declarator beside a macro opening that moves. A new
+    // leading `::` before its declarator-id could continue the type's
+    // nested-name (WP-252: on both sides), so none is written.
     const RO: &str = "#pragma once
 namespace legacy {
 namespace yaml {
@@ -444,12 +434,7 @@ int main() { ::legacy::yaml::Fixed f; return (f.run() == 5 && ::legacy::yaml::ok
         "",
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1), "{summary:?}");
-    let deferred = get_field(&rounds[0], "block_refusals").unwrap();
-    assert_eq!(get_u64(deferred, "declarator_placement_unknown"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(patch.contains("+int ::legacy::yaml::Fixed::run()"), "{patch}");
+    assert!(patch.contains("+int legacy::yaml::Fixed::run()"), "{patch}");
     assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");
     wp343_verified("retained-behind-refused-opening", &report, &patch);
 }
@@ -543,14 +528,12 @@ int main() {
 }
 
 #[test]
-fn split_session_projection_refusal_pins_moving_declarator_dpu() {
+fn moving_declarator_beside_a_follower_with_a_nominee_on_both_sides() {
     // Paired `using namespace legacy;` plus a follower `using namespace sys;`
     // whose nominee exists on both sides causes `retained::session` to return
     // `Some(Err(DirectiveNomination))` even though `api.h`'s opening of
-    // `legacy::yaml` is unwrapped (`in_place_openings` is `Some`).
-    // `exact_declarator_spelling` must fail closed with
-    // `declarator_placement_unknown` rather than falling through to Kiln's
-    // in-place query (which ignores the paired directives).
+    // `legacy::yaml` is unwrapped (`in_place_openings` is `Some`). The follower
+    // is written from the root and `IO::set` with its new owner.
     const RO_H: &str = "#pragma once
 namespace legacy {
 namespace sys { namespace inner { inline int stays() { return 2; } } }
@@ -587,13 +570,8 @@ int use_unrelated() { return legacy::unrelated_mover(); }
         "",
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert!(rounds.len() >= 2, "round 1 must pin IO via DPU: {summary:?}");
-    let r1_sites = get_field(&rounds[0], "sites_by_reason").unwrap();
-    assert!(
-        get_u64(r1_sites, "declarator_placement_unknown").is_some_and(|n| n >= 1),
-        "expected round-1 declarator_placement_unknown refusal: {summary:?}"
-    );
-    assert!(patch.contains("acme::unrelated_mover()"), "unrelated TU still moves:\n{patch}");
+    assert!(patch.contains("+void acme::yaml::IO::set(int x)"), "{patch}");
+    assert!(patch.contains("+using namespace ::legacy::sys::inner;"), "{patch}");
+    assert!(patch.contains("acme::unrelated_mover()"), "{patch}");
     wp343_verified("split-projection-refusal-dpu", &report, &patch);
 }

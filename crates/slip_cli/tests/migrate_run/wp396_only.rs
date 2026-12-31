@@ -44,7 +44,7 @@ struct Ran {
     err: String,
 }
 
-fn migrate(case: &str) -> Ran {
+fn migrate(case: &str, pass: &[&str]) -> Ran {
     let root = test_root(&format!("wp396-{case}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -70,14 +70,15 @@ fn migrate(case: &str) -> Ran {
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    args.extend(one_pass(pass));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     Ran { root, code, err: format!("{out}\n{err}") }
 }
 
 /// The fixture's verified run: post-images, programs, verify and the units
 /// the stay explanation of the last round lists as `<reason>\t<arm>\t<name>`.
-fn verified(case: &str) -> Vec<String> {
-    let ran = migrate(case);
+fn verified_by(case: &str, pass: &[&str]) -> Vec<String> {
+    let ran = migrate(case, pass);
     let root = &ran.root;
     assert_eq!(ran.code, 0, "{case}: {}", ran.err);
     let src = root.join("src");
@@ -147,8 +148,13 @@ fn verified(case: &str) -> Vec<String> {
     stays
 }
 
+/// [`verified_by`] the one pass.
+fn verified(case: &str) -> Vec<String> {
+    verified_by(case, &[])
+}
+
 fn input_error(case: &str, line: &str) {
-    let ran = migrate(case);
+    let ran = migrate(case, &[]);
     assert_ne!(ran.code, 0, "{case}: {}", ran.err);
     assert!(
         ran.err.lines().any(|l| l == format!("slip: migrate run: {line}")),
@@ -205,10 +211,13 @@ fn wp396_only_wildcard_inline_segment_written() {
 }
 
 /// TU-local units outside the allow-list (an unnamed namespace in each of
-/// two translation units, an internal-linkage function) stay.
+/// two translation units, an internal-linkage function) stay. The compiler judges the
+/// images: the outcome digest decides nothing while a unit stays in an unnamed
+/// namespace.
 #[test]
 fn wp396_only_tu_local_units_stay() {
-    let stays = verified("only-tu-local-units-stay");
+    let compiled = ["--judged-control", "--closed-world"];
+    let stays = verified_by("only-tu-local-units-stay", &compiled);
     assert_eq!(
         stays,
         [

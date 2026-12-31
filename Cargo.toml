@@ -111,7 +111,7 @@ debug-assertions = false
 overflow-checks = false
 
 # WP-206: optimise dependencies (Kiln, hashbrown) in tests while workspace crates
-# stay at opt-level = 0, but for the exception below, so debug_assert!, overflow
+# stay at opt-level = 0, but for the exceptions below, so debug_assert!, overflow
 # checks and debugging are unchanged.
 [profile.dev.package."*"]
 opt-level = 1
@@ -121,3 +121,9 @@ opt-level = 1
 # tests start `slip` many times. The debug assertions and overflow checks stay on.
 [profile.dev.package.slip_model]
 opt-level = 3
+
+# WP-1029: the tests of `slip migrate run` spend most of their CPU time in this
+# crate, which digests every translation unit of every image. The debug
+# assertions and overflow checks stay on.
+[profile.dev.package.slip_digest]
+opt-level = 1

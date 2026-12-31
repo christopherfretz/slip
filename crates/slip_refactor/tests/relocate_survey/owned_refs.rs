@@ -63,7 +63,6 @@ fn wp331_owned_refs_keeps_the_first_namespace_witness_at_the_use() {
             ),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     let witness = unit(&survey, 0, "witness.h", "legacy::detail::first()");
     for file in ["directive.h", "alias.h"] {
@@ -119,7 +118,6 @@ fn wp333_owned_refs_uses_only_certified_order_for_macro_namespace_witnesses() {
                 ("main.cpp", "#include \"api.h\"\n#include \"mac.h\"\n#include \"use.h\"\n"),
             ],
             &[("main.cpp", &[])],
-            false,
         );
         read_kiln(&survey, |unit| {
             let ast = unit.ast();
@@ -365,7 +363,6 @@ fn macro_witness_survey(name: &str, macros: &str, uses: &str) -> SurveyFixture {
             ("main.cpp", "#include \"api.h\"\n#include \"mac.h\"\n#include \"use.h\"\n"),
         ],
         &[("main.cpp", &[])],
-        false,
     )
 }
 
@@ -396,7 +393,6 @@ fn wp331_owned_refs_files_macro_body_and_argument_at_spelling_and_expansion() {
             ),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     let body = unit(&survey, 0, "api.h", "legacy::in_body()");
     let argument = unit(&survey, 0, "api.h", "legacy::in_argument()");
@@ -437,7 +433,6 @@ fn wp331_owned_refs_uses_local_unit_ids_and_counts_kind_29_bytes() {
             ("use.h", "inline int run() { return legacy::f(); }\n"),
         ],
         &[("a.cpp", &[]), ("b.cpp", &[])],
-        false,
     );
     let mut ids = BTreeSet::new();
     for (i, file) in ["a.cpp", "b.cpp"].into_iter().enumerate() {
@@ -479,7 +474,6 @@ fn wp331_owned_refs_marks_a_spec_miss_without_a_named_unit() {
             ("main.cpp", "#include \"api.h\"\nint u = f<A>(nullptr);\n"),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     super::check_clang_syntax(survey.tree.root(), "main.cpp", &[]);
     read_kiln(&survey, |unit| {
@@ -512,7 +506,6 @@ fn wp336_owned_refs_complete_failed_deduction_has_no_spec_miss() {
             ("main.cpp", "#include \"api.h\"\nint run() { return size(1); }\n"),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     super::check_clang_syntax(survey.tree.root(), "main.cpp", &[]);
     read_kiln(&survey, |unit| {
@@ -563,7 +556,6 @@ fn wp333_owned_refs_marks_inexact_written_operator_names() {
                 ("main.cpp", "#include \"api.h\"\n#include \"use.h\"\n"),
             ],
             &[("main.cpp", &[])],
-            false,
         );
         read_kiln(&survey, |unit| {
             let ast = unit.ast();
@@ -606,7 +598,6 @@ fn wp331_owned_refs_keeps_dependent_candidates_and_the_using_shadow_owner() {
             ("main.cpp", "#include \"api.h\"\n#include \"dependent.h\"\n#include \"shadow.h\"\n"),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     let mut candidates = vec![
         unit(&survey, 0, "api.h", "legacy::choose(int)"),
@@ -640,7 +631,6 @@ fn wp331_owned_refs_keeps_every_overload_named_by_each_using_declarator() {
             ),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     let mut overloads = vec![
         unit(&survey, 0, "api.h", "legacy::f(int)"),
@@ -696,7 +686,6 @@ int legacy::run() {
             ("main.cpp", "#include \"api.h\"\n#include \"use.h\"\n"),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     let roles = read_kiln(&survey, |unit| {
         unit.ast().written_refs.iter().map(|(_, row)| row.role).collect::<Vec<_>>()
@@ -738,7 +727,6 @@ fn wp580_owned_refs_of_a_using_enum_is_the_enumeration() {
             ),
         ],
         &[("main.cpp", &[])],
-        false,
     );
     let enumeration = unit(&survey, 0, "api.h", "legacy::E");
     for file in ["direct.h", "through.h"] {

@@ -33,7 +33,7 @@ fn read(src: &str, std: &str, amend: impl FnOnce(&mut Ast)) -> Read {
         let input = slip_digest::Input { ast, sm: p.sm, subject_path: &path, inclusions: None };
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let owned = vec![b"/src".to_vec()];
-        let ownership = Ownership { owned, readonly: Vec::new(), rebuilt: Vec::new() };
+        let ownership = Ownership { owned, readonly: Vec::new() };
         let mut keys = Keys::new(&input);
         let mut ns = NsCache::new(&rule);
         let mut files = FileCache::new(&ownership, &path);
@@ -208,7 +208,7 @@ inline int a() {{ return touch(d::F{{}}); }}"
                 };
                 let rule = MigrateRule::parse("legacy", "acme").unwrap();
                 let owned = vec![b"/src".to_vec()];
-                let ownership = Ownership { owned, readonly: Vec::new(), rebuilt: Vec::new() };
+                let ownership = Ownership { owned, readonly: Vec::new() };
                 let mut keys = Keys::new(&input);
                 let mut ns = NsCache::new(&rule);
                 let mut files = FileCache::new(&ownership, &path);

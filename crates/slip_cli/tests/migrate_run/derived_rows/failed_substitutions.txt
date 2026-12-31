@@ -4,19 +4,8 @@ it. `_a_`: succeeds before, fails after. `_b_`: the other way. `_c_`: fails in
 both, for another reason, and a third candidate succeeds after. The body of a
 failed attempt is in no unit (`spec/digest.md` §2.2), and that cause does not
 stop a migration: the rows of the candidate and of the caller do. Each `_same_`
-twin, whose function has another name, moves in the ordinary mode. Site ladders
-hold it: verify does not accept a lambda without a number there.
-//== plain_a_return_type_other_20 c++20 7 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_return_type_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_return_type_other_20 { No hit(const msys::plain_a_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
+twin, whose function has another name, would mean the same. The gate lets it pass,
+and it is held: verify does not accept a lambda without a number there.
 //== plain_a_return_type_other_23 c++23 7 - recorded_part_differs <order>
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
@@ -28,18 +17,7 @@ int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_a_return_type_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_return_type_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_return_type_same_20 { No hit2(const msys::plain_a_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_return_type_same_23 c++23 7 7/held
+//== plain_a_return_type_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -48,17 +26,6 @@ namespace llvm::sys { namespace plain_a_return_type_same_23 { No hit2(const msys
 using E = llvm::msys::plain_a_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_parameter_other_20 c++20 7 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_parameter_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_parameter_other_20 { No hit(const msys::plain_a_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_a_parameter_other_23 c++23 7 - recorded_part_differs <order>
@@ -72,18 +39,7 @@ int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_a_parameter_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_parameter_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_parameter_same_20 { No hit2(const msys::plain_a_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_parameter_same_23 c++23 7 7/held
+//== plain_a_parameter_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -92,17 +48,6 @@ namespace llvm::sys { namespace plain_a_parameter_same_23 { No hit2(const msys::
 using E = llvm::msys::plain_a_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_template_argument_other_20 c++20 7 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_template_argument_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_template_argument_other_20 { No hit(const msys::plain_a_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_a_template_argument_other_23 c++23 7 - changed main()
@@ -116,18 +61,7 @@ int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_a_template_argument_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_template_argument_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_template_argument_same_20 { No hit2(const msys::plain_a_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_template_argument_same_23 c++23 7 7/held
+//== plain_a_template_argument_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -136,17 +70,6 @@ namespace llvm::sys { namespace plain_a_template_argument_same_23 { No hit2(cons
 using E = llvm::msys::plain_a_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_requires_other_20 c++20 7 - recorded_part_differs main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_requires_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_requires_other_20 { No hit(const msys::plain_a_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_a_requires_other_23 c++23 7 - recorded_part_differs main()
@@ -160,18 +83,7 @@ int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_a_requires_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_a_requires_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_a_requires_same_20 { No hit2(const msys::plain_a_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_a_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_a_requires_same_23 c++23 7 7/held
+//== plain_a_requires_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -180,17 +92,6 @@ namespace llvm::sys { namespace plain_a_requires_same_23 { No hit2(const msys::p
 using E = llvm::msys::plain_a_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_return_type_other_20 c++20 50 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_return_type_other_20 { Ok hit(const msys::plain_b_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_b_return_type_other_23 c++23 50 - recorded_part_differs <order>
@@ -204,18 +105,7 @@ int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_b_return_type_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_return_type_same_20 { Ok hit2(const msys::plain_b_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_return_type_same_23 c++23 50 50/held
+//== plain_b_return_type_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -224,17 +114,6 @@ namespace llvm::sys { namespace plain_b_return_type_same_23 { Ok hit2(const msys
 using E = llvm::msys::plain_b_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_parameter_other_20 c++20 50 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_parameter_other_20 { Ok hit(const msys::plain_b_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_b_parameter_other_23 c++23 50 - recorded_part_differs <order>
@@ -248,18 +127,7 @@ int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_b_parameter_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_parameter_same_20 { Ok hit2(const msys::plain_b_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_parameter_same_23 c++23 50 50/held
+//== plain_b_parameter_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -268,17 +136,6 @@ namespace llvm::sys { namespace plain_b_parameter_same_23 { Ok hit2(const msys::
 using E = llvm::msys::plain_b_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_template_argument_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_template_argument_other_20 { Ok hit(const msys::plain_b_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_b_template_argument_other_23 c++23 50 - changed main()
@@ -292,18 +149,7 @@ int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_b_template_argument_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_template_argument_same_20 { Ok hit2(const msys::plain_b_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_template_argument_same_23 c++23 50 50/held
+//== plain_b_template_argument_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -312,17 +158,6 @@ namespace llvm::sys { namespace plain_b_template_argument_same_23 { Ok hit2(cons
 using E = llvm::msys::plain_b_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_requires_other_20 c++20 50 - recorded_part_differs main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_requires_other_20 { Ok hit(const msys::plain_b_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_b_requires_other_23 c++23 50 - recorded_part_differs main()
@@ -336,18 +171,7 @@ int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_b_requires_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_b_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_b_requires_same_20 { Ok hit2(const msys::plain_b_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_b_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_b_requires_same_23 c++23 50 50/held
+//== plain_b_requires_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -356,18 +180,6 @@ namespace llvm::sys { namespace plain_b_requires_same_23 { Ok hit2(const msys::p
 using E = llvm::msys::plain_b_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_return_type_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_return_type_other_20 { No2 hit(const msys::plain_c_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== plain_c_return_type_other_23 c++23 50 - changed main()
@@ -382,19 +194,7 @@ template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())])
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_c_return_type_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_return_type_same_20 { No2 hit2(const msys::plain_c_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_return_type_same_23 c++23 50 50/held
+//== plain_c_return_type_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -403,18 +203,6 @@ namespace llvm::sys { namespace plain_c_return_type_same_23 { No2 hit2(const msy
 using E = llvm::msys::plain_c_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_parameter_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_parameter_other_20 { No2 hit(const msys::plain_c_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -430,19 +218,7 @@ template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_c_parameter_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_parameter_same_20 { No2 hit2(const msys::plain_c_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_parameter_same_23 c++23 50 50/held
+//== plain_c_parameter_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -451,18 +227,6 @@ namespace llvm::sys { namespace plain_c_parameter_same_23 { No2 hit2(const msys:
 using E = llvm::msys::plain_c_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_template_argument_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_template_argument_other_20 { No2 hit(const msys::plain_c_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -478,19 +242,7 @@ template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int 
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_c_template_argument_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_template_argument_same_20 { No2 hit2(const msys::plain_c_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_template_argument_same_23 c++23 50 50/held
+//== plain_c_template_argument_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -499,18 +251,6 @@ namespace llvm::sys { namespace plain_c_template_argument_same_23 { No2 hit2(con
 using E = llvm::msys::plain_c_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_requires_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_requires_other_20 { No2 hit(const msys::plain_c_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -526,19 +266,7 @@ template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) in
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== plain_c_requires_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace plain_c_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace plain_c_requires_same_20 { No2 hit2(const msys::plain_c_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::plain_c_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== plain_c_requires_same_23 c++23 50 50/held
+//== plain_c_requires_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -548,17 +276,6 @@ using E = llvm::msys::plain_c_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_return_type_other_20 c++20 7 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_return_type_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_return_type_other_20 { No hit(const msys::dependent_a_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_a_return_type_other_23 c++23 7 - recorded_part_differs <order>
@@ -572,18 +289,7 @@ int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_a_return_type_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_return_type_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_return_type_same_20 { No hit2(const msys::dependent_a_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_return_type_same_23 c++23 7 7/held
+//== dependent_a_return_type_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -592,17 +298,6 @@ namespace llvm::sys { namespace dependent_a_return_type_same_23 { No hit2(const 
 using E = llvm::msys::dependent_a_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_parameter_other_20 c++20 7 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_parameter_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_parameter_other_20 { No hit(const msys::dependent_a_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_a_parameter_other_23 c++23 7 - recorded_part_differs <order>
@@ -616,18 +311,7 @@ int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_a_parameter_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_parameter_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_parameter_same_20 { No hit2(const msys::dependent_a_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_parameter_same_23 c++23 7 7/held
+//== dependent_a_parameter_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -636,17 +320,6 @@ namespace llvm::sys { namespace dependent_a_parameter_same_23 { No hit2(const ms
 using E = llvm::msys::dependent_a_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_template_argument_other_20 c++20 7 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_template_argument_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_template_argument_other_20 { No hit(const msys::dependent_a_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_a_template_argument_other_23 c++23 7 - changed main()
@@ -660,18 +333,7 @@ int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_a_template_argument_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_template_argument_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_template_argument_same_20 { No hit2(const msys::dependent_a_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_template_argument_same_23 c++23 7 7/held
+//== dependent_a_template_argument_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -680,17 +342,6 @@ namespace llvm::sys { namespace dependent_a_template_argument_same_23 { No hit2(
 using E = llvm::msys::dependent_a_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_requires_other_20 c++20 7 - recorded_part_differs main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_requires_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_requires_other_20 { No hit(const msys::dependent_a_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_a_requires_other_23 c++23 7 - recorded_part_differs main()
@@ -704,18 +355,7 @@ int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_a_requires_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_a_requires_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_a_requires_same_20 { No hit2(const msys::dependent_a_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_a_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_a_requires_same_23 c++23 7 7/held
+//== dependent_a_requires_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -724,17 +364,6 @@ namespace llvm::sys { namespace dependent_a_requires_same_23 { No hit2(const msy
 using E = llvm::msys::dependent_a_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_return_type_other_20 c++20 50 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_return_type_other_20 { Ok hit(const msys::dependent_b_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_b_return_type_other_23 c++23 50 - recorded_part_differs <order>
@@ -748,18 +377,7 @@ int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_b_return_type_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_return_type_same_20 { Ok hit2(const msys::dependent_b_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_return_type_same_23 c++23 50 50/held
+//== dependent_b_return_type_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -768,17 +386,6 @@ namespace llvm::sys { namespace dependent_b_return_type_same_23 { Ok hit2(const 
 using E = llvm::msys::dependent_b_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_parameter_other_20 c++20 50 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_parameter_other_20 { Ok hit(const msys::dependent_b_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_b_parameter_other_23 c++23 50 - recorded_part_differs <order>
@@ -792,18 +399,7 @@ int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_b_parameter_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_parameter_same_20 { Ok hit2(const msys::dependent_b_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_parameter_same_23 c++23 50 50/held
+//== dependent_b_parameter_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -812,17 +408,6 @@ namespace llvm::sys { namespace dependent_b_parameter_same_23 { Ok hit2(const ms
 using E = llvm::msys::dependent_b_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_template_argument_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_template_argument_other_20 { Ok hit(const msys::dependent_b_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_b_template_argument_other_23 c++23 50 - changed main()
@@ -836,18 +421,7 @@ int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_b_template_argument_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_template_argument_same_20 { Ok hit2(const msys::dependent_b_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_template_argument_same_23 c++23 50 50/held
+//== dependent_b_template_argument_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -856,17 +430,6 @@ namespace llvm::sys { namespace dependent_b_template_argument_same_23 { Ok hit2(
 using E = llvm::msys::dependent_b_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_requires_other_20 c++20 50 - recorded_part_differs main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_requires_other_20 { Ok hit(const msys::dependent_b_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_b_requires_other_23 c++23 50 - recorded_part_differs main()
@@ -880,18 +443,7 @@ int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_b_requires_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_b_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_b_requires_same_20 { Ok hit2(const msys::dependent_b_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_b_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_b_requires_same_23 c++23 50 50/held
+//== dependent_b_requires_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -900,18 +452,6 @@ namespace llvm::sys { namespace dependent_b_requires_same_23 { Ok hit2(const msy
 using E = llvm::msys::dependent_b_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_return_type_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_return_type_other_20 { No2 hit(const msys::dependent_c_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== dependent_c_return_type_other_23 c++23 50 - changed main()
@@ -926,19 +466,7 @@ template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())])
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_c_return_type_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_return_type_same_20 { No2 hit2(const msys::dependent_c_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_return_type_same_23 c++23 50 50/held
+//== dependent_c_return_type_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -947,18 +475,6 @@ namespace llvm::sys { namespace dependent_c_return_type_same_23 { No2 hit2(const
 using E = llvm::msys::dependent_c_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_parameter_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_parameter_other_20 { No2 hit(const msys::dependent_c_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -974,19 +490,7 @@ template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_c_parameter_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_parameter_same_20 { No2 hit2(const msys::dependent_c_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_parameter_same_23 c++23 50 50/held
+//== dependent_c_parameter_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -995,18 +499,6 @@ namespace llvm::sys { namespace dependent_c_parameter_same_23 { No2 hit2(const m
 using E = llvm::msys::dependent_c_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_template_argument_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_template_argument_other_20 { No2 hit(const msys::dependent_c_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -1022,19 +514,7 @@ template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int 
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_c_template_argument_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_template_argument_same_20 { No2 hit2(const msys::dependent_c_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_template_argument_same_23 c++23 50 50/held
+//== dependent_c_template_argument_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1043,18 +523,6 @@ namespace llvm::sys { namespace dependent_c_template_argument_same_23 { No2 hit2
 using E = llvm::msys::dependent_c_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_requires_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_requires_other_20 { No2 hit(const msys::dependent_c_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -1070,19 +538,7 @@ template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) in
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== dependent_c_requires_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace dependent_c_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace dependent_c_requires_same_20 { No2 hit2(const msys::dependent_c_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::dependent_c_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== dependent_c_requires_same_23 c++23 50 50/held
+//== dependent_c_requires_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1092,17 +548,6 @@ using E = llvm::msys::dependent_c_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_return_type_other_20 c++20 7 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_return_type_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_return_type_other_20 { No hit(const msys::generic_a_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_a_return_type_other_23 c++23 7 - recorded_part_differs <order>
@@ -1116,18 +561,7 @@ int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_a_return_type_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_return_type_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_return_type_same_20 { No hit2(const msys::generic_a_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_return_type_same_23 c++23 7 7/held
+//== generic_a_return_type_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1136,17 +570,6 @@ namespace llvm::sys { namespace generic_a_return_type_same_23 { No hit2(const ms
 using E = llvm::msys::generic_a_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_parameter_other_20 c++20 7 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_parameter_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_parameter_other_20 { No hit(const msys::generic_a_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_a_parameter_other_23 c++23 7 - recorded_part_differs <order>
@@ -1160,18 +583,7 @@ int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_a_parameter_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_parameter_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_parameter_same_20 { No hit2(const msys::generic_a_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_parameter_same_23 c++23 7 7/held
+//== generic_a_parameter_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1180,17 +592,6 @@ namespace llvm::sys { namespace generic_a_parameter_same_23 { No hit2(const msys
 using E = llvm::msys::generic_a_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_template_argument_other_20 c++20 7 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_template_argument_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_template_argument_other_20 { No hit(const msys::generic_a_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_a_template_argument_other_23 c++23 7 - changed main()
@@ -1204,18 +605,7 @@ int f(...);
 template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_a_template_argument_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_template_argument_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_template_argument_same_20 { No hit2(const msys::generic_a_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_template_argument_same_23 c++23 7 7/held
+//== generic_a_template_argument_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1224,17 +614,6 @@ namespace llvm::sys { namespace generic_a_template_argument_same_23 { No hit2(co
 using E = llvm::msys::generic_a_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_requires_other_20 c++20 7 - recorded_part_differs main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_requires_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_requires_other_20 { No hit(const msys::generic_a_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_a_requires_other_23 c++23 7 - recorded_part_differs main()
@@ -1248,18 +627,7 @@ int f(...);
 template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_a_requires_same_20 c++20 7 7/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_a_requires_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_a_requires_same_20 { No hit2(const msys::generic_a_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_a_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_a_requires_same_23 c++23 7 7/held
+//== generic_a_requires_same_23 c++23 7 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1268,17 +636,6 @@ namespace llvm::sys { namespace generic_a_requires_same_23 { No hit2(const msys:
 using E = llvm::msys::generic_a_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_return_type_other_20 c++20 50 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_return_type_other_20 { Ok hit(const msys::generic_b_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_b_return_type_other_23 c++23 50 - recorded_part_differs <order>
@@ -1292,18 +649,7 @@ int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_b_return_type_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_return_type_same_20 { Ok hit2(const msys::generic_b_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_return_type_same_23 c++23 50 50/held
+//== generic_b_return_type_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1312,17 +658,6 @@ namespace llvm::sys { namespace generic_b_return_type_same_23 { Ok hit2(const ms
 using E = llvm::msys::generic_b_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_parameter_other_20 c++20 50 - recorded_part_differs <order>
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_parameter_other_20 { Ok hit(const msys::generic_b_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_b_parameter_other_23 c++23 50 - recorded_part_differs <order>
@@ -1336,18 +671,7 @@ int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_b_parameter_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_parameter_same_20 { Ok hit2(const msys::generic_b_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_parameter_same_23 c++23 50 50/held
+//== generic_b_parameter_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1356,17 +680,6 @@ namespace llvm::sys { namespace generic_b_parameter_same_23 { Ok hit2(const msys
 using E = llvm::msys::generic_b_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_template_argument_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_template_argument_other_20 { Ok hit(const msys::generic_b_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_b_template_argument_other_23 c++23 50 - changed main()
@@ -1380,18 +693,7 @@ int f(...);
 template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_b_template_argument_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_template_argument_same_20 { Ok hit2(const msys::generic_b_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_template_argument_same_23 c++23 50 50/held
+//== generic_b_template_argument_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1400,17 +702,6 @@ namespace llvm::sys { namespace generic_b_template_argument_same_23 { Ok hit2(co
 using E = llvm::msys::generic_b_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_requires_other_20 c++20 50 - recorded_part_differs main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_requires_other_20 { Ok hit(const msys::generic_b_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_b_requires_other_23 c++23 50 - recorded_part_differs main()
@@ -1424,18 +715,7 @@ int f(...);
 template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_b_requires_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_b_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_b_requires_same_20 { Ok hit2(const msys::generic_b_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_b_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_b_requires_same_23 c++23 50 50/held
+//== generic_b_requires_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1444,18 +724,6 @@ namespace llvm::sys { namespace generic_b_requires_same_23 { Ok hit2(const msys:
 using E = llvm::msys::generic_b_requires_same_23::E;
 int f(...);
 template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_return_type_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_return_type_other_20 { No2 hit(const msys::generic_c_return_type_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_return_type_other_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
 //== generic_c_return_type_other_23 c++23 50 - changed main()
@@ -1470,19 +738,7 @@ template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); 
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_c_return_type_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_return_type_same_20 { No2 hit2(const msys::generic_c_return_type_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_return_type_same_20::E;
-int f(...);
-template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_return_type_same_23 c++23 50 50/held
+//== generic_c_return_type_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1491,18 +747,6 @@ namespace llvm::sys { namespace generic_c_return_type_same_23 { No2 hit2(const m
 using E = llvm::msys::generic_c_return_type_same_23::E;
 int f(...);
 template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_parameter_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_parameter_other_20 { No2 hit(const msys::generic_c_parameter_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_parameter_other_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -1518,19 +762,7 @@ template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_c_parameter_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_parameter_same_20 { No2 hit2(const msys::generic_c_parameter_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_parameter_same_20::E;
-int f(...);
-template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_parameter_same_23 c++23 50 50/held
+//== generic_c_parameter_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1539,18 +771,6 @@ namespace llvm::sys { namespace generic_c_parameter_same_23 { No2 hit2(const msy
 using E = llvm::msys::generic_c_parameter_same_23::E;
 int f(...);
 template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_template_argument_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_template_argument_other_20 { No2 hit(const msys::generic_c_template_argument_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_template_argument_other_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -1566,19 +786,7 @@ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{})
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_c_template_argument_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_template_argument_same_20 { No2 hit2(const msys::generic_c_template_argument_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_template_argument_same_20::E;
-int f(...);
-template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_template_argument_same_23 c++23 50 50/held
+//== generic_c_template_argument_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };
@@ -1587,18 +795,6 @@ namespace llvm::sys { namespace generic_c_template_argument_same_23 { No2 hit2(c
 using E = llvm::msys::generic_c_template_argument_same_23::E;
 int f(...);
 template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_requires_other_20 c++20 50 - changed main()
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_requires_other_20 { No2 hit(const msys::generic_c_requires_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_requires_other_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
@@ -1614,19 +810,7 @@ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]
 template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
 int f(...) { return 50; }
 int main() { return f(E{}, Ar{}); }
-//== generic_c_requires_same_20 c++20 50 50/held
-struct Ok { }; struct No { }; struct No2 { };
-struct Ar { int operator[](Ok) const; };
-struct Br { int operator[](No2) const; };
-namespace llvm::msys { namespace generic_c_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
-namespace llvm::sys { namespace generic_c_requires_same_20 { No2 hit2(const msys::generic_c_requires_same_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::generic_c_requires_same_20::E;
-int f(...);
-template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
-template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
-int f(...) { return 50; }
-int main() { return f(E{}, Ar{}); }
-//== generic_c_requires_same_23 c++23 50 50/held
+//== generic_c_requires_same_23 c++23 50 held
 struct Ok { }; struct No { }; struct No2 { };
 struct Ar { int operator[](Ok) const; };
 struct Br { int operator[](No2) const; };

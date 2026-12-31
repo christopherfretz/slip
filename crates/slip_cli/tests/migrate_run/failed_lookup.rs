@@ -4,13 +4,15 @@
 //! reason of each refusal (`verify/failed_lookup.rs`).
 //!
 //! Both modes publish nothing of a program that verify refuses, wrong or right.
-//! The ordinary mode is asked where a program's value changes with every
-//! compiler, and where it publishes a wrong image.
+//! The one pass is asked of the programs with a failed operand.
 //! No result depends on the standard. Each program runs at C++20, and one of
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
-use super::failed_lookup_programs::{self as programs, BY_OUTCOME, Program, UNRESOLVED, VERIFIED};
+use super::failed_lookup_programs::{
+    self as programs, BY_OUTCOME, Program, ROW, UNRESOLVED, VERIFIED,
+};
+use super::lost_calls::{one_pass_changes_the_value_with_gcc, one_pass_refuses};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
@@ -18,23 +20,22 @@ use super::wp636_stays::lost;
 use super::*;
 
 type Mode = (&'static str, &'static [&'static str]);
-const MODES: [Mode; 3] =
-    [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"]), ("ordinary", &[])];
+const MODES: [Mode; 2] = [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"])];
 
 /// Asks the engine and the ladders at C++20, and of the first program at C++17
 /// and C++23 too.
 fn check(family: &str, programs: &[Program]) {
-    check_at("c++20", &MODES[..2], family, programs);
+    check_at("c++20", family, programs);
     for standard in ["c++17", "c++23"] {
-        check_at(standard, &MODES[..2], family, &programs[..1]);
+        check_at(standard, family, &programs[..1]);
     }
 }
 
 /// Migrates each program in each mode. A program that verify refuses is left
 /// as it is, and of the others the images have the values of the moved one.
-fn check_at(standard: &str, modes: &[Mode], family: &str, programs: &[Program]) {
+fn check_at(standard: &str, family: &str, programs: &[Program]) {
     for p in programs {
-        for &(mode, options) in modes {
+        for (mode, options) in MODES {
             let at = format!("failed-lookup-{family}-{}-{mode}-{standard}", p.name);
             let root = test_root(&at);
             let main = p.main.replace("HEADER", "dep/dep.h");
@@ -89,11 +90,42 @@ fn a_function_declared_behind_the_use_is_not_published_however_it_is_declared() 
     check("ways", &programs::ways_into_the_namespace());
 }
 
-/// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
+/// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50. The one pass
+/// publishes the two with a constraint, which the next test has, and no other.
 #[test]
 fn a_function_behind_a_failed_operand_is_not_published() {
-    let _back_out = back_out::back_out();
-    check("operand", &programs::behind_a_failed_operand());
+    let mut programs = programs::behind_a_failed_operand();
+    let back_out = back_out::back_out();
+    check("operand", &programs);
+    drop(back_out);
+    programs.retain(|p| p.said != UNRESOLVED);
+    assert_eq!(programs.len(), 14);
+    let others = ["c++17", "c++23"].map(|standard| (standard, &programs[0]));
+    for (standard, p) in programs.iter().map(|p| ("c++20", p)).chain(others) {
+        let at = format!("failed-lookup-operand-{}-one-pass-{standard}", p.name);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        let causes = one_pass_refuses(&at, standard, &main, ("dep/dep.h", &p.dep));
+        let kind = if p.said == ROW { "DerivedChanged" } else { "DerivedIndeterminate" };
+        let [cause] = &causes[..] else { panic!("{at}: {causes:?}") };
+        assert!(cause.starts_with(&format!("{kind} dep/dep.h:")), "{at}: {cause}");
+    }
+}
+
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1018.md` §3). An operand
+/// of the constraint names something undeclared, and `hit` is behind it. GCC looks
+/// `hit` up all the same and finds the destination's: 7 before and 50 after. Clang
+/// 19, and so the front end, does not, and gives 7 for both.
+#[test]
+fn limit_other_compiler_a_function_behind_a_failed_operand_of_a_constraint_is_published() {
+    let mut programs = programs::behind_a_failed_operand();
+    programs.retain(|p| p.said == UNRESOLVED);
+    let names: Vec<_> = programs.iter().map(|p| &*p.name).collect();
+    assert_eq!(names, ["requires_clause", "concept"]);
+    for p in &programs {
+        let tag = format!("failed-lookup-limit-{}", p.name);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        one_pass_changes_the_value_with_gcc(&tag, &p.dep, &main, None);
+    }
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
@@ -131,7 +163,7 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
     check("source", &programs::the_namespace_the_class_leaves());
 }
 
-/// KNOWN WRONG, a stated limit (`spec/verify.md` §4): every mode publishes
+/// KNOWN WRONG, a stated limit (`spec/verify.md` §4): both modes publish
 /// 8 of the 17 WRONG images, 4 of them accepted by outcome only. Clang 19 keeps
 /// 7. GCC 13 and GCC 14 change the value.
 ///
@@ -145,8 +177,7 @@ fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
         programs::known_wrong().into_iter().partition(|p| HELD.contains(&&*p.name));
     assert_eq!((held.len(), programs.len()), (9, 8));
     check("known-wrong", &programs);
-    check_at("c++20", &MODES[2..], "known-wrong", &programs);
-    check_at("c++20", &MODES, "known-wrong", &held);
+    check_at("c++20", "known-wrong", &held);
 }
 
 /// The programs of [`programs::known_wrong`] that verify refuses since Kiln WP-5745.
@@ -174,8 +205,8 @@ const HELD: [&str; 9] = [
 /// `closed` gets each run of the engine in a closed world, where the compiled code
 /// decides about the row (WP-799).
 fn unrelated_function(name: &str, closed: impl Fn(&str, &Path, &str, &Value)) {
-    let [engine, ladders, ordinary] = MODES;
-    let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40"), (ordinary, "")];
+    let [engine, ladders] = MODES;
+    let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40")];
     let mut p = programs::known_wrong().into_iter().find(|p| p.name == name).unwrap();
     let line =
         |l: &str| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() };
@@ -193,9 +224,7 @@ fn unrelated_function(name: &str, closed: impl Fn(&str, &Path, &str, &Value)) {
         for ((mode, options), rounds) in runs {
             let (at, root, summary) = run(mode, options, rounds);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            let why =
-                if mode == "ordinary" { "verify_rejected" } else { "finding: DerivedChanged" };
-            assert_eq!(lost(&at, &summary, &patch), [why], "{at}");
+            assert_eq!(lost(&at, &summary, &patch), ["finding: DerivedChanged"], "{at}");
         }
         let (at, root, summary) = run("closed", &["--judged-control", "--closed-world"], "40");
         closed(&at, &root, standard, &summary);
@@ -240,27 +269,14 @@ fn wp907_known_loss_an_unrelated_function_in_the_destination() {
 #[test]
 fn a_trial_with_a_side_effect_is_not_published() {
     let _back_out = back_out::back_out();
-    check_at("c++20", &MODES, "trial", &programs::a_trial_with_a_side_effect());
+    check_at("c++20", "trial", &programs::a_trial_with_a_side_effect());
 }
 
 /// Every compiler would go from 7 to 9.
 #[test]
 fn a_check_that_flips_with_every_compiler_is_not_published() {
     let _back_out = back_out::back_out();
-    check_at("c++20", &MODES, "flips", &programs::declared_before_the_use());
-}
-
-/// KNOWN WRONG, a stated limit (`spec/verify.md` §4): the ordinary mode
-/// publishes them, not verified. Clang 19 keeps 7. GCC 13 and GCC 14 go from 7
-/// to 50. An operand of the constraint names something undeclared, so the row is
-/// indeterminate and no finding decides.
-#[test]
-fn known_wrong_the_ordinary_mode_publishes_a_check_that_verify_cannot_decide() {
-    let mut programs = programs::behind_a_failed_operand();
-    programs.retain(|p| p.said == UNRESOLVED);
-    assert_eq!(programs.len(), 2);
-    let accepted: Vec<_> = programs.into_iter().map(|p| Program { said: VERIFIED, ..p }).collect();
-    check_at("c++20", &MODES[2..], "undecided", &accepted);
+    check_at("c++20", "flips", &programs::declared_before_the_use());
 }
 
 /// Right images that are not published, a stated limit (`spec/verify.md` §8).

@@ -913,16 +913,6 @@ fn relocated_name(
     k: &Key,
     facts: &Facts,
 ) -> Result<Name, LineError> {
-    if k.kind != KeyKind::Namespace && facts.c_linkage_rebuilt.contains(&id) {
-        return Err(error(
-            n,
-            ErrorKind::DependencyEntity,
-            format!(
-                "`{}` is a dependency entity: it has C language linkage and is declared in a rebuilt file (a C-linkage declaration in a rebuilt file lies in a read-only file): no rule renames it",
-                entity.text
-            ),
-        ));
-    }
     if k.kind != KeyKind::Namespace && facts.dependency.contains(&id) {
         return Err(error(
             n,
@@ -1240,16 +1230,6 @@ fn resolve_existing(
             n,
             ErrorKind::Refused,
             format!("an unnamed namespace (`{}`) cannot be listed whole in `existing`", e.text),
-        ));
-    }
-    if facts.c_linkage_rebuilt.contains(&first.id) {
-        return Err(error(
-            n,
-            ErrorKind::DependencyEntity,
-            format!(
-                "`{}` is a dependency entity: it has C language linkage and is declared in a rebuilt file (a C-linkage declaration in a rebuilt file lies in a read-only file): it needs no `existing` line",
-                e.text
-            ),
         ));
     }
     if k.kind != KeyKind::Namespace && facts.dependency.contains(&first.id) {
@@ -2134,14 +2114,6 @@ fn warn_uncovered(files: &Ownership, read: &BTreeSet<Vec<u8>>, err: &mut dyn Wri
             let _ = writeln!(err, " covers no file the selected observers' pre-images read");
         }
     }
-    // WP-118 R7.3: the same for a `--rebuilt` entry.
-    for entry in &files.rebuilt {
-        if !read.iter().any(|p| slip_model::transform::covers(entry, p)) {
-            let _ = write!(err, "slip: warning: declare: --rebuilt ");
-            let _ = err.write_all(entry);
-            let _ = writeln!(err, " covers no file of the selected observers");
-        }
-    }
 }
 
 #[allow(
@@ -2181,7 +2153,7 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
     if a.owned.is_empty() && lines.iter().any(|(_, l)| matches!(l, Line::Relocate { .. })) {
         return Err(Failure::Usage("a relocate line needs the run's files: --owned".to_owned()));
     }
-    let files = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?;
+    let files = commands::ownership(&a.owned, &a.readonly)?;
     let run = InProcess::open_with_overlay(
         "declare", &a.plan, &a.image, a.overlay, &a.store, &a.only, a.limit,
     )?;
