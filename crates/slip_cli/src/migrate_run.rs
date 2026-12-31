@@ -972,8 +972,8 @@ fn run_steps(
         let beside = |id: Digest, kind: &str| sites_dir.join(format!("{id}.{kind}"));
         let unread =
             |path: &Path, e: std::io::Error| Failure::Input(format!("{}: {e}", path.display()));
-        // A reader's plan, on whichever thread is free.
-        let decode = |at: usize| -> Result<Option<ReaderPlan>> {
+        // A reader's plan, on whichever thread is free. `alone`: no other thread is.
+        let decode = |at: usize, alone: bool| -> Result<Option<ReaderPlan>> {
             let id = selected[at].id;
             let bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &id)
@@ -981,7 +981,7 @@ fn run_steps(
             let Some((shard, shard_id)) = UnitTrack::decode_plan_shard(id, round, bytes)? else {
                 return Ok(None);
             };
-            let mut plan = ReaderPlan { shard, sites: Vec::new(), offers: None };
+            let mut plan = ReaderPlan { shard, sites: Vec::new(), offers: Offered::None };
             if refused_surveys.contains(&id) || plan.shard.outcome.status != Status::Ok {
                 return Ok(Some(plan));
             }
@@ -990,9 +990,11 @@ fn run_steps(
             (plan.sites, _) = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
             let path = beside(id, "judge");
             match fs::read(&path) {
+                Ok(raw) if alone => plan.offers = Offered::Raw(shard_id, raw),
                 Ok(raw) => {
-                    let offers = plan.offers.insert(judge_sites::Offers::default());
+                    let mut offers = judge_sites::Offers::default();
                     offers.add(&plan.shard, shard_id, &raw).map_err(Failure::Input)?;
+                    plan.offers = Offered::Read(Box::new(offers));
                 }
                 // This reader remains in the input set but offers no rung.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1028,6 +1030,9 @@ fn run_steps(
                     )));
                 }
                 planned += 1;
+                if let Offered::Raw(id, raw) = &*offered {
+                    offers.add(shard, *id, raw).map_err(Failure::Input)?;
+                }
                 let (table, mut swept) = (&mut fold_out.physical, Ok(()));
                 let mut sweep = || -> Result<()> {
                     pass.observe(shard, sites);
@@ -1048,7 +1053,7 @@ fn run_steps(
                     apart,
                     [
                         Box::new(|| {
-                            if let Some(offered) = &*offered {
+                            if let Offered::Read(offered) = &*offered {
                                 offers.absorb(offered);
                             }
                         }),
@@ -1134,6 +1139,7 @@ fn run_steps(
             // The four tables have a thread each, while this one waits.
             let apart = threads > 5;
             let readers = if apart { threads - 3 } else { threads };
+            let decode = |at| decode(at, readers == 1);
             ordered::in_order(readers, selected.len(), decode, |at, plan| join(at, plan, apart))
         })?;
         progress::note(|| format!("{} offers", offers.offered_readings()));
@@ -3200,7 +3206,15 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
 struct ReaderPlan {
     shard: Shard,
     sites: Vec<SiteProposal>,
-    offers: Option<judge_sites::Offers>,
+    offers: Offered,
+}
+
+/// A reader's offers. A table of its own is work for another thread than the one that
+/// joins it. Where there is no other, the bytes go into the joined table at once.
+enum Offered {
+    None,
+    Raw(Digest, Vec<u8>),
+    Read(Box<judge_sites::Offers>),
 }
 
 fn record_proposals(
