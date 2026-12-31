@@ -91,7 +91,8 @@ pub struct HeadAnchor {
     /// tokens of its paste chain (also when the right operand of a paste of
     /// two was empty, WP-897), in the head's definition, from Kiln's
     /// `PpRecord::origin` and `PpRecord::body_tokens` (KM-5). `None` for a
-    /// qualifier in file text: it is read once, so it has no head obligation.
+    /// qualifier in file text: no macro expansion shares it, so it has no head
+    /// obligation.
     pub carrier_hi: Option<u32>,
 }
 

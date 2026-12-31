@@ -3486,13 +3486,15 @@ legacy::E<int> legacy::f() { return {1}; } }
     /// has no exact-site proof for a head, so the head of a function or
     /// variable declarator refuses `declarator_placement_unknown`. (A head
     /// site in a replacement list is also refused by the tier-2 declarative
-    /// guard before it is spelled; this is the spelling's own rule.)
+    /// guard before it is spelled; this is the spelling's own rule.) A head in
+    /// file text is no such site: it is proposed, and the judge decides (WP-1034).
     #[test]
     fn wp252_declarator_head_is_never_rooted() {
         with_name(GLUED, "legacy::f", "legacy", "acme", |ask, keys, view| {
             let (file, lo, _) = ask.site;
             ask.site = (file, lo, lo + 6);
             ask.head = true;
+            ask.tier = Tier::MacroBody;
             for side in [Side::M, Side::S] {
                 for rung in [Rung::Full, Rung::Written, Rung::Reroot] {
                     let head = spell(ask, keys, rung, side, view);

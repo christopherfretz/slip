@@ -288,6 +288,18 @@ fn wp1034_a_qualifier_gives_way_to_the_whole_name() {
     }
 }
 
+/// A wider range that a reader only observes has no write, so it is no whole name that the
+/// qualifier gives way to.
+#[test]
+fn wp1034_a_wider_place_without_a_write_takes_no_place() {
+    let mut p = Proposals::default();
+    p.add(offer(&site(1, 4), 0, b"::a", 1));
+    p.observe(site(1, 9), &[key(2)], Reason::None);
+    p.join_qualifiers();
+    let ls = p.reduce(terminal);
+    assert_ne!(ls.sites[&site(1, 4)].chosen(), &Rung::Base);
+}
+
 #[test]
 fn wp462_unit_starts_at_first_write_despite_base_rank_or_start_request() {
     let (a, b) = (site(1, 2), site(5, 6));

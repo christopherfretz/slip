@@ -3766,6 +3766,61 @@ fn rq_macro_last_name_keeps_the_written_form() {
     assert_eq!(line.count(), 1, "{:#?}", s.claims());
 }
 
+/// WP-1034 §1: the edit of a qualifier has the rung that the edit of the whole name has before a
+/// last name of the file: 1 for the written form and for a renamed root, 3 for the full path.
+#[test]
+fn rq_macro_last_name_has_the_rung_of_its_form() {
+    let lib = "#define LAST value\nnamespace legacy { namespace dep { inline int value = 1; } }\n";
+    for (i, (root, written, rungs)) in [
+        // `legacy::dep` stays: the written form, with no leading `::` and with one.
+        ("using namespace dep; inline int m() { return 1; } } namespace {", "legacy::", [1, 0]),
+        ("using namespace dep; inline int m() { return 1; } } namespace {", "::legacy::", [1, 0]),
+        // `legacy::proj` moves: its root is renamed.
+        ("namespace proj { inline int value = 1; }", "legacy::proj::", [1, 0]),
+        // `dep` is not found from `acme`: the full path.
+        ("", "dep::", [0, 1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for last in ["LAST", "value"] {
+            let main = format!(
+                "#include \"dep/vend.h\"\nnamespace legacy {{ {root}\ninline int a() {{ return {written}{last}; }} }}\n"
+            );
+            let files = [("dep/vend.h", lib), ("a.cpp", &main[..])];
+            let s = one(&format!("rq-macro-last-rung-{i}-{last}"), &files, Some("dep"), "");
+            let got = [1, 3].map(|rung| {
+                s.claim_counters().get(&format!("m4.rq.edits.rung{rung}")).copied().unwrap_or(0)
+            });
+            assert_eq!(got, rungs, "{written}{last}: {}", dump(&s));
+        }
+    }
+}
+
+/// WP-1034 §1: before a template-id whose name a macro spells the site is the qualifier too. The
+/// row then has no place of the template-id's name (`Row::template_id`, WP-973): that is the
+/// macro's use, and the claim's bytes are the qualifier's.
+#[test]
+fn rq_macro_last_name_of_a_template_id() {
+    let lib = "namespace legacy { namespace vend { template <class A> long make(long v) { return v; } } }\n#define MAKE make\n";
+    let main = "#include \"dep/vend.h\"\nnamespace legacy { namespace proj {\ntemplate <class T> long a(T v) { return vend::MAKE<int>(v); }\ninline long b() { return vend::MAKE<int>(1); }\ninline long c() { return vend::make<int>(1); }\n} }\n";
+    let files = [("dep/vend.h", lib), ("a.cpp", main)];
+    let s = one("rq-macro-last-template-id", &files, Some("dep"), "");
+    let d = dump(&s);
+    for line in [3, 4] {
+        let row = s.row(line, "<macro>");
+        assert_eq!((row.class, row.site), (RowClass::N, true), "{d}");
+        assert!(!row.template_id, "{line}: {d}");
+    }
+    let row = s.row(5, "vend::make");
+    assert!(row.site && row.template_id, "{d}");
+    // Without the judge the dependent call is refused, at the qualifier.
+    let heads = s.claims().iter().filter(|c| c.file == "a.cpp" && c.text == "vend");
+    let heads: Vec<_> = heads.map(|c| (c.stance, &c.image[..])).collect();
+    let want = [(Stance::Refuse, ""), (Stance::Replace, "::legacy::vend")];
+    assert_eq!(heads, want, "{:#?}", s.claims());
+}
+
 /// WP-1034 §2: no site when the `::` is not the file's (`vend LAST` with
 /// `#define LAST ::other_id`, or `vend COLONS ALIAS_ID`), when another invocation stands before
 /// it, when a macro spells the qualifier, and when the whole name is in the argument of a macro.
