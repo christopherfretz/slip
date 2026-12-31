@@ -1155,6 +1155,9 @@ pub(super) struct Report {
     /// The keys of the cuts in `hazards`, each once, with its number there.
     hazard_keys: BTreeMap<Digest, u32>,
     hazard_cost: HazardCost,
+    /// The cuts that the last check asked every command about, those of the
+    /// second check included (the count line of `note_answers`).
+    cuts_asked: usize,
 }
 
 impl Report {
@@ -1320,7 +1323,8 @@ impl Report {
         let begun = Instant::now();
         let readers = Readers::new(&checked, observers);
         let observed = self.close_observed(&discovered, &checked, observers, &cuts, &readers);
-        note_answers(cut_set.len() + more, &checked, begun.elapsed());
+        self.cuts_asked = cut_set.len() + more;
+        note_answers(self.cuts_asked, &checked, begun.elapsed());
         let groups =
             self.close_groups(&discovered, &checked, observers, &cuts, &observed, &readers);
         let closed = Closed {
@@ -2202,10 +2206,21 @@ mod tests {
             ]),
         ];
         let none = vec![Hazards::new(), Hazards::new()];
-        let report =
-            rounds_as_before("wp1025-changing", &[first.clone(), second, none.clone(), first]);
+        let report = rounds_as_before(
+            "wp1025-changing",
+            &[first.clone(), second, none.clone(), first.clone()],
+        );
         assert_eq!(report.hazards["kept"].cuts.len(), 3);
         assert_eq!(report.hazard_keys.len(), 5);
+        // The line has the last round's cuts and bytes, and the keys of the run.
+        let bytes: usize = first.iter().map(|found| encode_hazards(found).len()).sum();
+        let line = report.hazard_cost().unwrap();
+        let want = format!(" 3 distinct; 5 keys held; {bytes} bytes read in 2 files; ");
+        assert!(line.contains(&want), "{line}");
+        // A plan without assumptions reads no shard and has no line.
+        let mut after = report.clone();
+        after.validate_plan(Path::new("unused"), &[], &Prepared::default()).unwrap();
+        assert_eq!(after.hazard_cost(), None);
         let report = rounds_as_before("wp1025-none", &[none]);
         assert_eq!(report.hazard_cost(), None);
     }
@@ -2287,6 +2302,32 @@ mod tests {
         for end in 0..good.len() {
             assert!(read(good[..end].to_vec()).is_err(), "{end}");
         }
+    }
+
+    /// `spec/landed/migrate/WP-1025.md` §3: a shard with its records or a record's
+    /// instances out of order, or with a byte after the last record, is refused.
+    #[test]
+    fn wp1025_shard_order_and_tail_are_refused() {
+        let good = encode_hazards(&Hazards::from([
+            ("a".to_owned(), waived(&[1], &["x", "y"])),
+            ("b".to_owned(), waived(&[1], &["x"])),
+        ]));
+        let read = |bytes: &[u8]| decode_hazards(bytes, |_| Ok(()), |_, _, _| Ok(()));
+        assert_eq!(read(&good), Ok(()));
+        let swap = |from: &[u8], to: &[u8]| {
+            let at = good.windows(from.len()).position(|w| w == from).unwrap();
+            let mut bad = good.clone();
+            bad[at..at + from.len()].copy_from_slice(to);
+            bad
+        };
+        let invalid = Err("invalid placement hazard records".to_owned());
+        assert_eq!(read(&swap(b"\x01a", b"\x01c")), invalid, "record order");
+        assert_eq!(read(&swap(b"\x01a", b"\x01b")), invalid, "a record twice");
+        assert_eq!(read(&swap(b"\x01x\x01y", b"\x01y\x01x")), invalid, "instance order");
+        assert_eq!(read(&swap(b"\x01x\x01y", b"\x01x\x01x")), invalid, "an instance twice");
+        let mut long = good.clone();
+        long.push(0);
+        assert!(read(&long).is_err(), "trailing byte");
     }
 
     fn dummy_arm() -> Arm {
@@ -2826,6 +2867,9 @@ mod tests {
             }
             Ok(())
         });
+        if prepared.is_ok() {
+            assert_eq!(report.cuts_asked, 4);
+        }
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(Failure::Input(why)) => return why,
