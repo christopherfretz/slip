@@ -1812,7 +1812,9 @@ pluggable `FoldRule` implementations.
    naming each such observer and its first error; `09` §3.1). A run that only
    lists its causes goes on without an observer that the extract refused,
    whatever the reason, and publishes nothing (WP-992 and WP-1007,
-   `spec/landed/migrate/WP-1007.md`). A missing shard
+   `spec/landed/migrate/WP-1007.md`). It does the same without an observer that
+   the front end did not parse or whose command line it refused, unless these
+   are too many (WP-1028, `spec/landed/migrate/WP-1028.md`). A missing shard
    or a shard lacking `facts` is an error (`MissingObserver`); a missing
    observer is never folded as "saw nothing".
 2. The engine records the observer set `observers` (sorted) and accumulates
@@ -3577,8 +3579,10 @@ runs, in order, stopping at the first failure:
 `--placement-assumptions` for its complete compilation database. Placement
 assumptions are enabled only when the plan is closed-world, has at least one
 observer, every observer is selected, every observer's round-0 survey status is
-`Ok`, and no excluded database entry leaves the placement population incomplete
-under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
+`Ok` (but for one that a plan is made without, WP-1028,
+`spec/landed/migrate/WP-1028.md`), and no excluded database entry leaves the
+placement population incomplete under the per-entry predicate
+(`excluded_entry_makes_population_incomplete`).
 For each excluded command, a survey worker asks Kiln to preprocess it
 without parsing. A missing, refused, cut or incomplete record leaves the
 population incomplete for the entire run. This includes an unresolved skipped
@@ -3664,7 +3668,8 @@ admitted it only on A5 or A6 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
 database is the configuration set (the closed-world opt-in, every command
-selected and parsed), C2 every command answered (no answer, a record gap,
+selected and parsed, but for one that a plan is made without: WP-1028,
+`spec/landed/migrate/WP-1028.md`), C2 every command answered (no answer, a record gap,
 an ambiguous buffer, precompiled input or changed content is a refusal,
 never "not live"), C3 only Kiln's liveness decides which commands carry the
 obligation, and C4 every command in which the position is live in some
@@ -4149,7 +4154,7 @@ Class A's third source adds nothing to its second on a parsed unit: Kiln
 "`r.how == Adl` implies `S` has `ADL`" (the whole sentence: "For a row `r` of
 an entry with set `S`, in a specialization without errors: `r.how == Adl`
 implies `S` has `ADL` and `r` is not from `S`"; a unit with errors fails its
-parse, `ObserverErrors`, before any survey); a `SpecRef` is recorded only for
+parse and has no facts, §4.1, so it gives no rows); a `SpecRef` is recorded only for
 a `DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup
 is not argument-dependent; and every dependent call whose lookup may be
 argument-dependent has a set, flagged `ADL` (§18.12.2: an unqualified
