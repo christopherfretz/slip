@@ -1,0 +1,2246 @@
+From c7081e53853f4f23f94220e499d320f89982814a Mon Sep 17 00:00:00 2001
+From: slip-implementer-300
+ <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 12:15:35 -0500
+Subject: [PATCH] slip rename: clang::TargetOptions is called
+ TargetOptions_clang
+
+---
+ .../clang/include/clang/Driver/Options.inc    |  4 +-
+ src/clang/include/clang/Basic/TargetInfo.h    |  6 +--
+ src/clang/include/clang/Basic/TargetOptions.h |  2 +-
+ src/clang/include/clang/CodeGen/BackendUtil.h |  4 +-
+ src/clang/include/clang/Frontend/ASTUnit.h    |  2 +-
+ .../include/clang/Frontend/CompilerInstance.h |  4 +-
+ .../clang/Frontend/CompilerInvocation.h       | 10 ++--
+ .../include/clang/Serialization/ASTReader.h   | 10 ++--
+ src/clang/lib/Basic/Targets.cpp               |  4 +-
+ src/clang/lib/Basic/Targets.h                 |  2 +-
+ src/clang/lib/Basic/Targets/AArch64.cpp       | 16 +++----
+ src/clang/lib/Basic/Targets/AArch64.h         | 16 +++----
+ src/clang/lib/Basic/Targets/AMDGPU.cpp        |  2 +-
+ src/clang/lib/Basic/Targets/AMDGPU.h          |  2 +-
+ src/clang/lib/Basic/Targets/ARC.h             |  2 +-
+ src/clang/lib/Basic/Targets/ARM.cpp           | 20 ++++----
+ src/clang/lib/Basic/Targets/ARM.h             | 20 ++++----
+ src/clang/lib/Basic/Targets/AVR.h             |  2 +-
+ src/clang/lib/Basic/Targets/BPF.h             |  2 +-
+ src/clang/lib/Basic/Targets/CSKY.h            |  2 +-
+ src/clang/lib/Basic/Targets/DirectX.h         |  2 +-
+ src/clang/lib/Basic/Targets/Hexagon.h         |  2 +-
+ src/clang/lib/Basic/Targets/Lanai.h           |  2 +-
+ src/clang/lib/Basic/Targets/Le64.h            |  2 +-
+ src/clang/lib/Basic/Targets/LoongArch.h       |  6 +--
+ src/clang/lib/Basic/Targets/M68k.cpp          |  2 +-
+ src/clang/lib/Basic/Targets/M68k.h            |  4 +-
+ src/clang/lib/Basic/Targets/MSP430.h          |  2 +-
+ src/clang/lib/Basic/Targets/Mips.h            |  2 +-
+ src/clang/lib/Basic/Targets/NVPTX.cpp         |  2 +-
+ src/clang/lib/Basic/Targets/NVPTX.h           |  2 +-
+ src/clang/lib/Basic/Targets/OSTargets.h       | 40 ++++++++--------
+ src/clang/lib/Basic/Targets/PNaCl.h           |  4 +-
+ src/clang/lib/Basic/Targets/PPC.h             |  6 +--
+ src/clang/lib/Basic/Targets/RISCV.h           |  6 +--
+ src/clang/lib/Basic/Targets/SPIR.h            | 18 ++++----
+ src/clang/lib/Basic/Targets/Sparc.h           |  8 ++--
+ src/clang/lib/Basic/Targets/SystemZ.h         |  2 +-
+ src/clang/lib/Basic/Targets/TCE.h             |  4 +-
+ src/clang/lib/Basic/Targets/VE.h              |  2 +-
+ src/clang/lib/Basic/Targets/WebAssembly.h     |  6 +--
+ src/clang/lib/Basic/Targets/X86.h             | 46 +++++++++----------
+ src/clang/lib/Basic/Targets/XCore.h           |  2 +-
+ src/clang/lib/CodeGen/BackendConsumer.h       |  6 +--
+ src/clang/lib/CodeGen/BackendUtil.cpp         | 10 ++--
+ src/clang/lib/CodeGen/CGCall.cpp              |  4 +-
+ src/clang/lib/CodeGen/CGCall.h                |  4 +-
+ src/clang/lib/CodeGen/CGGPUBuiltin.cpp        |  2 +-
+ src/clang/lib/CodeGen/CodeGenAction.cpp       |  6 +--
+ src/clang/lib/CodeGen/CodeGenModule.cpp       |  2 +-
+ .../ObjectFilePCHContainerOperations.cpp      |  2 +-
+ src/clang/lib/Frontend/ASTUnit.cpp            |  8 ++--
+ src/clang/lib/Frontend/CompilerInstance.cpp   |  2 +-
+ src/clang/lib/Frontend/CompilerInvocation.cpp | 14 +++---
+ src/clang/lib/Frontend/FrontendActions.cpp    |  2 +-
+ src/clang/lib/Parse/ParseStmtAsm.cpp          |  2 +-
+ src/clang/lib/Serialization/ASTReader.cpp     | 20 ++++----
+ src/clang/lib/Serialization/ASTWriter.cpp     |  2 +-
+ src/clang/tools/driver/cc1_main.cpp           |  2 +-
+ .../Analysis/MacroExpansionContextTest.cpp    |  4 +-
+ .../unittests/Basic/SourceManagerTest.cpp     |  4 +-
+ src/clang/unittests/CodeGen/TestCompiler.h    |  2 +-
+ src/clang/unittests/Lex/HeaderSearchTest.cpp  |  4 +-
+ src/clang/unittests/Lex/LexerTest.cpp         |  4 +-
+ .../unittests/Lex/ModuleDeclStateTest.cpp     |  4 +-
+ src/clang/unittests/Lex/PPCallbacksTest.cpp   |  4 +-
+ .../Lex/PPConditionalDirectiveRecordTest.cpp  |  4 +-
+ .../Lex/PPDependencyDirectivesTest.cpp        |  4 +-
+ .../unittests/Lex/PPMemoryAllocationsTest.cpp |  4 +-
+ 69 files changed, 215 insertions(+), 215 deletions(-)
+
+diff --git a/build/tools/clang/include/clang/Driver/Options.inc b/build/tools/clang/include/clang/Driver/Options.inc
+index a6d9ead1..740375c1 100644
+--- a/build/tools/clang/include/clang/Driver/Options.inc
++++ b/build/tools/clang/include/clang/Driver/Options.inc
+@@ -5663,7 +5663,7 @@ TARGET_OPTION_WITH_MARSHALLING(prefix_1, "-fno-cuda-short-ptr", fno_cuda_short_p
+ #endif // TARGET_OPTION_WITH_MARSHALLING
+ #ifdef TARGET_OPTION_WITH_MARSHALLING
+ TARGET_OPTION_WITH_MARSHALLING(prefix_1, "-mprintf-kind=", mprintf_kind_EQ, Joined, m_Group, INVALID, nullptr, 0, DefaultVis | CC1Option | DefaultVis | CLOption, 0,
+-       "Specify the printf lowering scheme (AMDGPU only), allowed values are \"hostcall\"(printing happens during kernel execution, this scheme relies on hostcalls which require system to support pcie atomics) and \"buffered\"(printing happens after all kernel threads exit, this uses a printf buffer and does not rely on pcie atomic support)", (std::array<std::pair<std::array<unsigned, 2>, const char*>, 1>{{ std::make_pair(std::array<unsigned, 2>{{0, 0}}, nullptr) }}), nullptr, "hostcall,buffered", true, 0, TargetOpts->AMDGPUPrintfKindVal, TargetOptions::AMDGPUPrintfKind::Hostcall, false, TargetOptions::AMDGPUPrintfKind::Hostcall, normalizeSimpleEnum, denormalizeSimpleEnum, mergeForwardValue, extractForwardValue, 2)
++       "Specify the printf lowering scheme (AMDGPU only), allowed values are \"hostcall\"(printing happens during kernel execution, this scheme relies on hostcalls which require system to support pcie atomics) and \"buffered\"(printing happens after all kernel threads exit, this uses a printf buffer and does not rely on pcie atomic support)", (std::array<std::pair<std::array<unsigned, 2>, const char*>, 1>{{ std::make_pair(std::array<unsigned, 2>{{0, 0}}, nullptr) }}), nullptr, "hostcall,buffered", true, 0, TargetOpts->AMDGPUPrintfKindVal, TargetOptions_clang::AMDGPUPrintfKind::Hostcall, false, TargetOptions_clang::AMDGPUPrintfKind::Hostcall, normalizeSimpleEnum, denormalizeSimpleEnum, mergeForwardValue, extractForwardValue, 2)
+ #endif // TARGET_OPTION_WITH_MARSHALLING
+ #ifdef LANG_OPTION_WITH_MARSHALLING
+ LANG_OPTION_WITH_MARSHALLING(prefix_3, "--hipstdpar", hipstdpar, Flag, hip_Group, INVALID, nullptr, 0, DefaultVis | CC1Option | DefaultVis | CLOption, 0,
+@@ -9124,7 +9124,7 @@ static const SimpleEnumValue complex_range_EQValueTable[] = {
+ static const SimpleEnumValue fgpu_default_stream_EQValueTable[] = {
+ {"legacy",static_cast<unsigned>(LangOptions::GPUDefaultStreamKind::Legacy)},{"per-thread",static_cast<unsigned>(LangOptions::GPUDefaultStreamKind::PerThread)},};
+ static const SimpleEnumValue mprintf_kind_EQValueTable[] = {
+-{"hostcall",static_cast<unsigned>(TargetOptions::AMDGPUPrintfKind::Hostcall)},{"buffered",static_cast<unsigned>(TargetOptions::AMDGPUPrintfKind::Buffered)},};
++{"hostcall",static_cast<unsigned>(TargetOptions_clang::AMDGPUPrintfKind::Hostcall)},{"buffered",static_cast<unsigned>(TargetOptions_clang::AMDGPUPrintfKind::Buffered)},};
+ static const SimpleEnumValue fstrict_flex_arrays_EQValueTable[] = {
+ {"0",static_cast<unsigned>(LangOptions::StrictFlexArraysLevelKind::Default)},{"1",static_cast<unsigned>(LangOptions::StrictFlexArraysLevelKind::OneZeroOrIncomplete)},{"2",static_cast<unsigned>(LangOptions::StrictFlexArraysLevelKind::ZeroOrIncomplete)},{"3",static_cast<unsigned>(LangOptions::StrictFlexArraysLevelKind::IncompleteOnly)},};
+ static const SimpleEnumValue fembed_bitcode_EQValueTable[] = {
+diff --git a/src/clang/include/clang/Basic/TargetInfo.h b/src/clang/include/clang/Basic/TargetInfo.h
+index 09195302..98f1f027 100644
+--- a/src/clang/include/clang/Basic/TargetInfo.h
++++ b/src/clang/include/clang/Basic/TargetInfo.h
+@@ -216,7 +216,7 @@ enum OpenCLTypeKind : uint8_t {
+ ///
+ class TargetInfo : public TransferrableTargetInfo,
+                    public RefCountedBase<TargetInfo> {
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   llvm::Triple Triple;
+ protected:
+   // Target values set by the ctor of the actual target implementation.  Default
+@@ -304,12 +304,12 @@ public:
+   /// what the backend expects.
+   static TargetInfo *
+   CreateTargetInfo(DiagnosticsEngine &Diags,
+-                   const std::shared_ptr<TargetOptions> &Opts);
++                   const std::shared_ptr<TargetOptions_clang> &Opts);
+ 
+   virtual ~TargetInfo();
+ 
+   /// Retrieve the target options.
+-  TargetOptions &getTargetOpts() const {
++  TargetOptions_clang &getTargetOpts() const {
+     assert(TargetOpts && "Missing target options");
+     return *TargetOpts;
+   }
+diff --git a/src/clang/include/clang/Basic/TargetOptions.h b/src/clang/include/clang/Basic/TargetOptions.h
+index 2049f03b..25179968 100644
+--- a/src/clang/include/clang/Basic/TargetOptions.h
++++ b/src/clang/include/clang/Basic/TargetOptions.h
+@@ -23,7 +23,7 @@
+ namespace clang {
+ 
+ /// Options for controlling the target.
+-class TargetOptions {
++class TargetOptions_clang {
+ public:
+   /// The name of the target triple to compile for.
+   std::string Triple;
+diff --git a/src/clang/include/clang/CodeGen/BackendUtil.h b/src/clang/include/clang/CodeGen/BackendUtil.h
+index fc8ed4f0..1368a0c5 100644
+--- a/src/clang/include/clang/CodeGen/BackendUtil.h
++++ b/src/clang/include/clang/CodeGen/BackendUtil.h
+@@ -28,7 +28,7 @@ namespace clang {
+   class DiagnosticsEngine;
+   class HeaderSearchOptions;
+   class CodeGenOptions;
+-  class TargetOptions;
++  class TargetOptions_clang;
+   class LangOptions;
+   class BackendConsumer;
+ 
+@@ -43,7 +43,7 @@ namespace clang {
+ 
+   void EmitBackendOutput(DiagnosticsEngine &Diags, const HeaderSearchOptions &,
+                          const CodeGenOptions &CGOpts,
+-                         const TargetOptions &TOpts, const LangOptions &LOpts,
++                         const TargetOptions_clang &TOpts, const LangOptions &LOpts,
+                          StringRef TDesc, llvm::Module *M, BackendAction Action,
+                          llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS,
+                          std::unique_ptr<raw_pwrite_stream> OS,
+diff --git a/src/clang/include/clang/Frontend/ASTUnit.h b/src/clang/include/clang/Frontend/ASTUnit.h
+index 08084489..0324620e 100644
+--- a/src/clang/include/clang/Frontend/ASTUnit.h
++++ b/src/clang/include/clang/Frontend/ASTUnit.h
+@@ -115,7 +115,7 @@ private:
+   IntrusiveRefCntPtr<TargetInfo>          Target;
+   std::shared_ptr<Preprocessor>           PP;
+   IntrusiveRefCntPtr<ASTContext>          Ctx;
+-  std::shared_ptr<TargetOptions>          TargetOpts;
++  std::shared_ptr<TargetOptions_clang>          TargetOpts;
+   std::shared_ptr<HeaderSearchOptions>    HSOpts;
+   std::shared_ptr<PreprocessorOptions>    PPOpts;
+   IntrusiveRefCntPtr<ASTReader> Reader;
+diff --git a/src/clang/include/clang/Frontend/CompilerInstance.h b/src/clang/include/clang/Frontend/CompilerInstance.h
+index 34646542..ba7373b3 100644
+--- a/src/clang/include/clang/Frontend/CompilerInstance.h
++++ b/src/clang/include/clang/Frontend/CompilerInstance.h
+@@ -350,10 +350,10 @@ public:
+     return Invocation->getPreprocessorOutputOpts();
+   }
+ 
+-  TargetOptions &getTargetOpts() {
++  TargetOptions_clang &getTargetOpts() {
+     return Invocation->getTargetOpts();
+   }
+-  const TargetOptions &getTargetOpts() const {
++  const TargetOptions_clang &getTargetOpts() const {
+     return Invocation->getTargetOpts();
+   }
+ 
+diff --git a/src/clang/include/clang/Frontend/CompilerInvocation.h b/src/clang/include/clang/Frontend/CompilerInvocation.h
+index 9daa0a1e..46974f9d 100644
+--- a/src/clang/include/clang/Frontend/CompilerInvocation.h
++++ b/src/clang/include/clang/Frontend/CompilerInvocation.h
+@@ -49,7 +49,7 @@ namespace clang {
+ class DiagnosticsEngine;
+ class HeaderSearchOptions;
+ class PreprocessorOptions;
+-class TargetOptions;
++class TargetOptions_clang;
+ 
+ // This lets us create the DiagnosticsEngine with a properly-filled-out
+ // DiagnosticOptions instance.
+@@ -77,7 +77,7 @@ protected:
+   std::shared_ptr<LangOptions> LangOpts;
+ 
+   /// Options controlling the target.
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+ 
+   /// Options controlling the diagnostic engine.
+   IntrusiveRefCntPtr<DiagnosticOptions> DiagnosticOpts;
+@@ -129,7 +129,7 @@ public:
+   /// Const getters.
+   /// @{
+   const LangOptions &getLangOpts() const { return *LangOpts; }
+-  const TargetOptions &getTargetOpts() const { return *TargetOpts; }
++  const TargetOptions_clang &getTargetOpts() const { return *TargetOpts; }
+   const DiagnosticOptions &getDiagnosticOpts() const { return *DiagnosticOpts; }
+   const HeaderSearchOptions &getHeaderSearchOpts() const { return *HSOpts; }
+   const PreprocessorOptions &getPreprocessorOpts() const { return *PPOpts; }
+@@ -247,7 +247,7 @@ public:
+   /// Mutable getters.
+   /// @{
+   LangOptions &getLangOpts() { return *LangOpts; }
+-  TargetOptions &getTargetOpts() { return *TargetOpts; }
++  TargetOptions_clang &getTargetOpts() { return *TargetOpts; }
+   DiagnosticOptions &getDiagnosticOpts() { return *DiagnosticOpts; }
+   HeaderSearchOptions &getHeaderSearchOpts() { return *HSOpts; }
+   PreprocessorOptions &getPreprocessorOpts() { return *PPOpts; }
+@@ -384,7 +384,7 @@ public:
+   /// Mutable getters.
+   /// @{
+   LangOptions &getMutLangOpts();
+-  TargetOptions &getMutTargetOpts();
++  TargetOptions_clang &getMutTargetOpts();
+   DiagnosticOptions &getMutDiagnosticOpts();
+   HeaderSearchOptions &getMutHeaderSearchOpts();
+   PreprocessorOptions &getMutPreprocessorOpts();
+diff --git a/src/clang/include/clang/Serialization/ASTReader.h b/src/clang/include/clang/Serialization/ASTReader.h
+index 671520a3..abc396ec 100644
+--- a/src/clang/include/clang/Serialization/ASTReader.h
++++ b/src/clang/include/clang/Serialization/ASTReader.h
+@@ -99,7 +99,7 @@ class Sema;
+ class SourceManager;
+ class Stmt;
+ class SwitchCase;
+-class TargetOptions;
++class TargetOptions_clang;
+ class Token;
+ class TypedefNameDecl;
+ class ValueDecl;
+@@ -139,7 +139,7 @@ public:
+   ///
+   /// \returns true to indicate the target options are invalid, or false
+   /// otherwise.
+-  virtual bool ReadTargetOptions(const TargetOptions &TargetOpts, bool Complain,
++  virtual bool ReadTargetOptions(const TargetOptions_clang &TargetOpts, bool Complain,
+                                  bool AllowCompatibleDifferences) {
+     return false;
+   }
+@@ -264,7 +264,7 @@ public:
+   void ReadModuleMapFile(StringRef ModuleMapPath) override;
+   bool ReadLanguageOptions(const LangOptions &LangOpts, bool Complain,
+                            bool AllowCompatibleDifferences) override;
+-  bool ReadTargetOptions(const TargetOptions &TargetOpts, bool Complain,
++  bool ReadTargetOptions(const TargetOptions_clang &TargetOpts, bool Complain,
+                          bool AllowCompatibleDifferences) override;
+   bool ReadDiagnosticOptions(IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts,
+                              bool Complain) override;
+@@ -301,7 +301,7 @@ public:
+ 
+   bool ReadLanguageOptions(const LangOptions &LangOpts, bool Complain,
+                            bool AllowCompatibleDifferences) override;
+-  bool ReadTargetOptions(const TargetOptions &TargetOpts, bool Complain,
++  bool ReadTargetOptions(const TargetOptions_clang &TargetOpts, bool Complain,
+                          bool AllowCompatibleDifferences) override;
+   bool ReadDiagnosticOptions(IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts,
+                              bool Complain) override;
+@@ -1806,7 +1806,7 @@ public:
+                                   const InMemoryModuleCache &ModuleCache,
+                                   const PCHContainerReader &PCHContainerRdr,
+                                   const LangOptions &LangOpts,
+-                                  const TargetOptions &TargetOpts,
++                                  const TargetOptions_clang &TargetOpts,
+                                   const PreprocessorOptions &PPOpts,
+                                   StringRef ExistingModuleCachePath,
+                                   bool RequireStrictOptionMatches = false);
+diff --git a/src/clang/lib/Basic/Targets.cpp b/src/clang/lib/Basic/Targets.cpp
+index 29133f9e..e448dc5c 100644
+--- a/src/clang/lib/Basic/Targets.cpp
++++ b/src/clang/lib/Basic/Targets.cpp
+@@ -110,7 +110,7 @@ void addCygMingDefines(const LangOptions &Opts, MacroBuilder &Builder) {
+ //===----------------------------------------------------------------------===//
+ 
+ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+-                                           const TargetOptions &Opts) {
++                                           const TargetOptions_clang &Opts) {
+   llvm::Triple::OSType os = Triple.getOS();
+ 
+   switch (Triple.getArch()) {
+@@ -762,7 +762,7 @@ using namespace clang::targets;
+ /// options.
+ TargetInfo *
+ TargetInfo::CreateTargetInfo(DiagnosticsEngine &Diags,
+-                             const std::shared_ptr<TargetOptions> &Opts) {
++                             const std::shared_ptr<TargetOptions_clang> &Opts) {
+   llvm::Triple Triple(llvm::Triple::normalize(Opts->Triple));
+ 
+   // Construct the target
+diff --git a/src/clang/lib/Basic/Targets.h b/src/clang/lib/Basic/Targets.h
+index b4d2486b..ca618a02 100644
+--- a/src/clang/lib/Basic/Targets.h
++++ b/src/clang/lib/Basic/Targets.h
+@@ -25,7 +25,7 @@ namespace targets {
+ 
+ LLVM_LIBRARY_VISIBILITY
+ std::unique_ptr<clang::TargetInfo>
+-AllocateTarget(const llvm::Triple &Triple, const clang::TargetOptions &Opts);
++AllocateTarget(const llvm::Triple &Triple, const clang::TargetOptions_clang &Opts);
+ 
+ /// DefineStd - Define a macro name and standard variants.  For example if
+ /// MacroName is "unix", then this will define "__unix", "__unix__", and "unix"
+diff --git a/src/clang/lib/Basic/Targets/AArch64.cpp b/src/clang/lib/Basic/Targets/AArch64.cpp
+index 26e95c16..b8340ed7 100644
+--- a/src/clang/lib/Basic/Targets/AArch64.cpp
++++ b/src/clang/lib/Basic/Targets/AArch64.cpp
+@@ -130,7 +130,7 @@ void AArch64TargetInfo::setArchFeatures() {
+ }
+ 
+ AArch64TargetInfo::AArch64TargetInfo(const llvm::Triple &Triple,
+-                                     const TargetOptions &Opts)
++                                     const TargetOptions_clang &Opts)
+     : TargetInfo(Triple), ABI("aapcs") {
+   if (getTriple().isOSOpenBSD()) {
+     Int64Type = SignedLongLong;
+@@ -1510,7 +1510,7 @@ bool AArch64TargetInfo::validatePointerAuthKey(
+ bool AArch64TargetInfo::hasInt128Type() const { return true; }
+ 
+ AArch64leTargetInfo::AArch64leTargetInfo(const llvm::Triple &Triple,
+-                                         const TargetOptions &Opts)
++                                         const TargetOptions_clang &Opts)
+     : AArch64TargetInfo(Triple, Opts) {}
+ 
+ void AArch64leTargetInfo::setDataLayout() {
+@@ -1530,7 +1530,7 @@ void AArch64leTargetInfo::getTargetDefines(const LangOptions &Opts,
+ }
+ 
+ AArch64beTargetInfo::AArch64beTargetInfo(const llvm::Triple &Triple,
+-                                         const TargetOptions &Opts)
++                                         const TargetOptions_clang &Opts)
+     : AArch64TargetInfo(Triple, Opts) {}
+ 
+ void AArch64beTargetInfo::getTargetDefines(const LangOptions &Opts,
+@@ -1547,7 +1547,7 @@ void AArch64beTargetInfo::setDataLayout() {
+ }
+ 
+ WindowsARM64TargetInfo::WindowsARM64TargetInfo(const llvm::Triple &Triple,
+-                                               const TargetOptions &Opts)
++                                               const TargetOptions_clang &Opts)
+     : WindowsTargetInfo<AArch64leTargetInfo>(Triple, Opts), Triple(Triple) {
+ 
+   // This is an LLP64 platform.
+@@ -1602,7 +1602,7 @@ WindowsARM64TargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+ }
+ 
+ MicrosoftARM64TargetInfo::MicrosoftARM64TargetInfo(const llvm::Triple &Triple,
+-                                                   const TargetOptions &Opts)
++                                                   const TargetOptions_clang &Opts)
+     : WindowsARM64TargetInfo(Triple, Opts) {
+   TheCXXABI.set(TargetCXXABI::Microsoft);
+ }
+@@ -1644,13 +1644,13 @@ unsigned MicrosoftARM64TargetInfo::getMinGlobalAlign(uint64_t TypeSize,
+ }
+ 
+ MinGWARM64TargetInfo::MinGWARM64TargetInfo(const llvm::Triple &Triple,
+-                                           const TargetOptions &Opts)
++                                           const TargetOptions_clang &Opts)
+     : WindowsARM64TargetInfo(Triple, Opts) {
+   TheCXXABI.set(TargetCXXABI::GenericAArch64);
+ }
+ 
+ DarwinAArch64TargetInfo::DarwinAArch64TargetInfo(const llvm::Triple &Triple,
+-                                                 const TargetOptions &Opts)
++                                                 const TargetOptions_clang &Opts)
+     : DarwinTargetInfo<AArch64leTargetInfo>(Triple, Opts) {
+   Int64Type = SignedLongLong;
+   if (getTriple().isArch32Bit())
+@@ -1699,7 +1699,7 @@ DarwinAArch64TargetInfo::getBuiltinVaListKind() const {
+ 
+ // 64-bit RenderScript is aarch64
+ RenderScript64TargetInfo::RenderScript64TargetInfo(const llvm::Triple &Triple,
+-                                                   const TargetOptions &Opts)
++                                                   const TargetOptions_clang &Opts)
+     : AArch64leTargetInfo(llvm::Triple("aarch64", Triple.getVendorName(),
+                                        Triple.getOSName(),
+                                        Triple.getEnvironmentName()),
+diff --git a/src/clang/lib/Basic/Targets/AArch64.h b/src/clang/lib/Basic/Targets/AArch64.h
+index 42728f44..4cee9ed4 100644
+--- a/src/clang/lib/Basic/Targets/AArch64.h
++++ b/src/clang/lib/Basic/Targets/AArch64.h
+@@ -96,7 +96,7 @@ class LLVM_LIBRARY_VISIBILITY AArch64TargetInfo : public TargetInfo {
+   std::string ABI;
+ 
+ public:
+-  AArch64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  AArch64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   StringRef getABI() const override;
+   bool setABI(const std::string &Name) override;
+@@ -209,7 +209,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY AArch64leTargetInfo : public AArch64TargetInfo {
+ public:
+-  AArch64leTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  AArch64leTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                             MacroBuilder &Builder) const override;
+@@ -223,7 +223,7 @@ class LLVM_LIBRARY_VISIBILITY WindowsARM64TargetInfo
+ 
+ public:
+   WindowsARM64TargetInfo(const llvm::Triple &Triple,
+-                         const TargetOptions &Opts);
++                         const TargetOptions_clang &Opts);
+ 
+   void setDataLayout() override;
+ 
+@@ -237,7 +237,7 @@ class LLVM_LIBRARY_VISIBILITY MicrosoftARM64TargetInfo
+     : public WindowsARM64TargetInfo {
+ public:
+   MicrosoftARM64TargetInfo(const llvm::Triple &Triple,
+-                           const TargetOptions &Opts);
++                           const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+@@ -252,12 +252,12 @@ public:
+ class LLVM_LIBRARY_VISIBILITY MinGWARM64TargetInfo
+     : public WindowsARM64TargetInfo {
+ public:
+-  MinGWARM64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  MinGWARM64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ };
+ 
+ class LLVM_LIBRARY_VISIBILITY AArch64beTargetInfo : public AArch64TargetInfo {
+ public:
+-  AArch64beTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  AArch64beTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+ 
+@@ -268,7 +268,7 @@ private:
+ class LLVM_LIBRARY_VISIBILITY DarwinAArch64TargetInfo
+     : public DarwinTargetInfo<AArch64leTargetInfo> {
+ public:
+-  DarwinAArch64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  DarwinAArch64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   BuiltinVaListKind getBuiltinVaListKind() const override;
+ 
+@@ -282,7 +282,7 @@ class LLVM_LIBRARY_VISIBILITY RenderScript64TargetInfo
+     : public AArch64leTargetInfo {
+ public:
+   RenderScript64TargetInfo(const llvm::Triple &Triple,
+-                           const TargetOptions &Opts);
++                           const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+diff --git a/src/clang/lib/Basic/Targets/AMDGPU.cpp b/src/clang/lib/Basic/Targets/AMDGPU.cpp
+index 3b748d02..8cb7924b 100644
+--- a/src/clang/lib/Basic/Targets/AMDGPU.cpp
++++ b/src/clang/lib/Basic/Targets/AMDGPU.cpp
+@@ -215,7 +215,7 @@ void AMDGPUTargetInfo::setAddressSpaceMap(bool DefaultIsPrivate) {
+ }
+ 
+ AMDGPUTargetInfo::AMDGPUTargetInfo(const llvm::Triple &Triple,
+-                                   const TargetOptions &Opts)
++                                   const TargetOptions_clang &Opts)
+     : TargetInfo(Triple),
+       GPUKind(isAMDGCN(Triple) ?
+               llvm::AMDGPU::parseArchAMDGCN(Opts.CPU) :
+diff --git a/src/clang/lib/Basic/Targets/AMDGPU.h b/src/clang/lib/Basic/Targets/AMDGPU.h
+index 1d6fadfc..fbca87fd 100644
+--- a/src/clang/lib/Basic/Targets/AMDGPU.h
++++ b/src/clang/lib/Basic/Targets/AMDGPU.h
+@@ -89,7 +89,7 @@ class LLVM_LIBRARY_VISIBILITY AMDGPUTargetInfo final : public TargetInfo {
+   }
+ 
+ public:
+-  AMDGPUTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  AMDGPUTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   void setAddressSpaceMap(bool DefaultIsPrivate);
+ 
+diff --git a/src/clang/lib/Basic/Targets/ARC.h b/src/clang/lib/Basic/Targets/ARC.h
+index fcbfdd6e..c3f3804b 100644
+--- a/src/clang/lib/Basic/Targets/ARC.h
++++ b/src/clang/lib/Basic/Targets/ARC.h
+@@ -23,7 +23,7 @@ namespace targets {
+ 
+ class LLVM_LIBRARY_VISIBILITY ARCTargetInfo : public TargetInfo {
+ public:
+-  ARCTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  ARCTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     NoAsmVariants = true;
+     LongLongAlign = 32;
+diff --git a/src/clang/lib/Basic/Targets/ARM.cpp b/src/clang/lib/Basic/Targets/ARM.cpp
+index f0e3b8a4..1b34e1d3 100644
+--- a/src/clang/lib/Basic/Targets/ARM.cpp
++++ b/src/clang/lib/Basic/Targets/ARM.cpp
+@@ -253,7 +253,7 @@ StringRef ARMTargetInfo::getCPUProfile() const {
+ }
+ 
+ ARMTargetInfo::ARMTargetInfo(const llvm::Triple &Triple,
+-                             const TargetOptions &Opts)
++                             const TargetOptions_clang &Opts)
+     : TargetInfo(Triple), FPMath(FP_Default), IsAAPCS(true), LDREX(0),
+       HW_FP(0) {
+   bool IsFreeBSD = Triple.isOSFreeBSD();
+@@ -1347,7 +1347,7 @@ int ARMTargetInfo::getEHDataRegisterNumber(unsigned RegNo) const {
+ bool ARMTargetInfo::hasSjLjLowering() const { return true; }
+ 
+ ARMleTargetInfo::ARMleTargetInfo(const llvm::Triple &Triple,
+-                                 const TargetOptions &Opts)
++                                 const TargetOptions_clang &Opts)
+     : ARMTargetInfo(Triple, Opts) {}
+ 
+ void ARMleTargetInfo::getTargetDefines(const LangOptions &Opts,
+@@ -1357,7 +1357,7 @@ void ARMleTargetInfo::getTargetDefines(const LangOptions &Opts,
+ }
+ 
+ ARMbeTargetInfo::ARMbeTargetInfo(const llvm::Triple &Triple,
+-                                 const TargetOptions &Opts)
++                                 const TargetOptions_clang &Opts)
+     : ARMTargetInfo(Triple, Opts) {}
+ 
+ void ARMbeTargetInfo::getTargetDefines(const LangOptions &Opts,
+@@ -1368,7 +1368,7 @@ void ARMbeTargetInfo::getTargetDefines(const LangOptions &Opts,
+ }
+ 
+ WindowsARMTargetInfo::WindowsARMTargetInfo(const llvm::Triple &Triple,
+-                                           const TargetOptions &Opts)
++                                           const TargetOptions_clang &Opts)
+     : WindowsTargetInfo<ARMleTargetInfo>(Triple, Opts), Triple(Triple) {
+ }
+ 
+@@ -1417,7 +1417,7 @@ WindowsARMTargetInfo::checkCallingConvention(CallingConv_clang CC) const {
+ 
+ // Windows ARM + Itanium C++ ABI Target
+ ItaniumWindowsARMleTargetInfo::ItaniumWindowsARMleTargetInfo(
+-    const llvm::Triple &Triple, const TargetOptions &Opts)
++    const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+     : WindowsARMTargetInfo(Triple, Opts) {
+   TheCXXABI.set(TargetCXXABI::GenericARM);
+ }
+@@ -1432,7 +1432,7 @@ void ItaniumWindowsARMleTargetInfo::getTargetDefines(
+ 
+ // Windows ARM, MS (C++) ABI
+ MicrosoftARMleTargetInfo::MicrosoftARMleTargetInfo(const llvm::Triple &Triple,
+-                                                   const TargetOptions &Opts)
++                                                   const TargetOptions_clang &Opts)
+     : WindowsARMTargetInfo(Triple, Opts) {
+   TheCXXABI.set(TargetCXXABI::Microsoft);
+ }
+@@ -1444,7 +1444,7 @@ void MicrosoftARMleTargetInfo::getTargetDefines(const LangOptions &Opts,
+ }
+ 
+ MinGWARMTargetInfo::MinGWARMTargetInfo(const llvm::Triple &Triple,
+-                                       const TargetOptions &Opts)
++                                       const TargetOptions_clang &Opts)
+     : WindowsARMTargetInfo(Triple, Opts) {
+   TheCXXABI.set(TargetCXXABI::GenericARM);
+ }
+@@ -1456,7 +1456,7 @@ void MinGWARMTargetInfo::getTargetDefines(const LangOptions &Opts,
+ }
+ 
+ CygwinARMTargetInfo::CygwinARMTargetInfo(const llvm::Triple &Triple,
+-                                         const TargetOptions &Opts)
++                                         const TargetOptions_clang &Opts)
+     : ARMleTargetInfo(Triple, Opts) {
+   this->WCharType = TargetInfo::UnsignedShort;
+   TLSSupported = false;
+@@ -1476,7 +1476,7 @@ void CygwinARMTargetInfo::getTargetDefines(const LangOptions &Opts,
+ }
+ 
+ DarwinARMTargetInfo::DarwinARMTargetInfo(const llvm::Triple &Triple,
+-                                         const TargetOptions &Opts)
++                                         const TargetOptions_clang &Opts)
+     : DarwinTargetInfo<ARMleTargetInfo>(Triple, Opts) {
+   HasAlignMac68kSupport = true;
+   if (Triple.isWatchABI()) {
+@@ -1496,7 +1496,7 @@ void DarwinARMTargetInfo::getOSDefines(const LangOptions &Opts,
+ }
+ 
+ RenderScript32TargetInfo::RenderScript32TargetInfo(const llvm::Triple &Triple,
+-                                                   const TargetOptions &Opts)
++                                                   const TargetOptions_clang &Opts)
+     : ARMleTargetInfo(llvm::Triple("armv7", Triple.getVendorName(),
+                                    Triple.getOSName(),
+                                    Triple.getEnvironmentName()),
+diff --git a/src/clang/lib/Basic/Targets/ARM.h b/src/clang/lib/Basic/Targets/ARM.h
+index 8e24f55a..a8f726db 100644
+--- a/src/clang/lib/Basic/Targets/ARM.h
++++ b/src/clang/lib/Basic/Targets/ARM.h
+@@ -147,7 +147,7 @@ class LLVM_LIBRARY_VISIBILITY ARMTargetInfo : public TargetInfo {
+   StringRef getCPUProfile() const;
+ 
+ public:
+-  ARMTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  ARMTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   StringRef getABI() const override;
+   bool setABI(const std::string &Name) override;
+@@ -233,14 +233,14 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY ARMleTargetInfo : public ARMTargetInfo {
+ public:
+-  ARMleTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  ARMleTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+ };
+ 
+ class LLVM_LIBRARY_VISIBILITY ARMbeTargetInfo : public ARMTargetInfo {
+ public:
+-  ARMbeTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  ARMbeTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+ };
+@@ -250,7 +250,7 @@ class LLVM_LIBRARY_VISIBILITY WindowsARMTargetInfo
+   const llvm::Triple Triple;
+ 
+ public:
+-  WindowsARMTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  WindowsARMTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   void getVisualStudioDefines(const LangOptions &Opts,
+                               MacroBuilder &Builder) const;
+@@ -265,7 +265,7 @@ class LLVM_LIBRARY_VISIBILITY ItaniumWindowsARMleTargetInfo
+     : public WindowsARMTargetInfo {
+ public:
+   ItaniumWindowsARMleTargetInfo(const llvm::Triple &Triple,
+-                                const TargetOptions &Opts);
++                                const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+@@ -276,7 +276,7 @@ class LLVM_LIBRARY_VISIBILITY MicrosoftARMleTargetInfo
+     : public WindowsARMTargetInfo {
+ public:
+   MicrosoftARMleTargetInfo(const llvm::Triple &Triple,
+-                           const TargetOptions &Opts);
++                           const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+@@ -285,7 +285,7 @@ public:
+ // ARM MinGW target
+ class LLVM_LIBRARY_VISIBILITY MinGWARMTargetInfo : public WindowsARMTargetInfo {
+ public:
+-  MinGWARMTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  MinGWARMTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+@@ -294,7 +294,7 @@ public:
+ // ARM Cygwin target
+ class LLVM_LIBRARY_VISIBILITY CygwinARMTargetInfo : public ARMleTargetInfo {
+ public:
+-  CygwinARMTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  CygwinARMTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+@@ -307,7 +307,7 @@ protected:
+                     MacroBuilder &Builder) const override;
+ 
+ public:
+-  DarwinARMTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts);
++  DarwinARMTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts);
+ };
+ 
+ // 32-bit RenderScript is armv7 with width and align of 'long' set to 8-bytes
+@@ -315,7 +315,7 @@ class LLVM_LIBRARY_VISIBILITY RenderScript32TargetInfo
+     : public ARMleTargetInfo {
+ public:
+   RenderScript32TargetInfo(const llvm::Triple &Triple,
+-                           const TargetOptions &Opts);
++                           const TargetOptions_clang &Opts);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+diff --git a/src/clang/lib/Basic/Targets/AVR.h b/src/clang/lib/Basic/Targets/AVR.h
+index feeb04f3..f7d6cdf8 100644
+--- a/src/clang/lib/Basic/Targets/AVR.h
++++ b/src/clang/lib/Basic/Targets/AVR.h
+@@ -24,7 +24,7 @@ namespace targets {
+ // AVR Target
+ class LLVM_LIBRARY_VISIBILITY AVRTargetInfo : public TargetInfo {
+ public:
+-  AVRTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  AVRTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     TLSSupported = false;
+     PointerWidth = 16;
+diff --git a/src/clang/lib/Basic/Targets/BPF.h b/src/clang/lib/Basic/Targets/BPF.h
+index 3173bfcf..25cdd2bf 100644
+--- a/src/clang/lib/Basic/Targets/BPF.h
++++ b/src/clang/lib/Basic/Targets/BPF.h
+@@ -25,7 +25,7 @@ class LLVM_LIBRARY_VISIBILITY BPFTargetInfo : public TargetInfo {
+   bool HasAlu32 = false;
+ 
+ public:
+-  BPFTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  BPFTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     LongWidth = LongAlign = PointerWidth = PointerAlign = 64;
+     SizeType = UnsignedLong;
+diff --git a/src/clang/lib/Basic/Targets/CSKY.h b/src/clang/lib/Basic/Targets/CSKY.h
+index 94d4eeb9..d785b9ee 100644
+--- a/src/clang/lib/Basic/Targets/CSKY.h
++++ b/src/clang/lib/Basic/Targets/CSKY.h
+@@ -38,7 +38,7 @@ protected:
+   bool is3E3R1 = false;
+ 
+ public:
+-  CSKYTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  CSKYTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : TargetInfo(Triple) {
+     NoAsmVariants = true;
+     LongLongAlign = 32;
+diff --git a/src/clang/lib/Basic/Targets/DirectX.h b/src/clang/lib/Basic/Targets/DirectX.h
+index a084e282..62cad1c0 100644
+--- a/src/clang/lib/Basic/Targets/DirectX.h
++++ b/src/clang/lib/Basic/Targets/DirectX.h
+@@ -49,7 +49,7 @@ static const unsigned DirectXAddrSpaceMap[] = {
+ 
+ class LLVM_LIBRARY_VISIBILITY DirectXTargetInfo : public TargetInfo {
+ public:
+-  DirectXTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  DirectXTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     TLSSupported = false;
+     VLASupported = false;
+diff --git a/src/clang/lib/Basic/Targets/Hexagon.h b/src/clang/lib/Basic/Targets/Hexagon.h
+index 7f053ab7..65f5ad51 100644
+--- a/src/clang/lib/Basic/Targets/Hexagon.h
++++ b/src/clang/lib/Basic/Targets/Hexagon.h
+@@ -36,7 +36,7 @@ class LLVM_LIBRARY_VISIBILITY HexagonTargetInfo : public TargetInfo {
+   bool UseLongCalls = false;
+ 
+ public:
+-  HexagonTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  HexagonTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     // Specify the vector alignment explicitly. For v512x1, the calculated
+     // alignment would be 512*alignment(i1), which is 512 bytes, instead of
+diff --git a/src/clang/lib/Basic/Targets/Lanai.h b/src/clang/lib/Basic/Targets/Lanai.h
+index 144cbc7d..ab377eda 100644
+--- a/src/clang/lib/Basic/Targets/Lanai.h
++++ b/src/clang/lib/Basic/Targets/Lanai.h
+@@ -33,7 +33,7 @@ class LLVM_LIBRARY_VISIBILITY LanaiTargetInfo : public TargetInfo {
+   static const char *const GCCRegNames[];
+ 
+ public:
+-  LanaiTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  LanaiTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     // Description string has to be kept in sync with backend.
+     resetDataLayout("E"        // Big endian
+diff --git a/src/clang/lib/Basic/Targets/Le64.h b/src/clang/lib/Basic/Targets/Le64.h
+index 45f6a4e9..9b296471 100644
+--- a/src/clang/lib/Basic/Targets/Le64.h
++++ b/src/clang/lib/Basic/Targets/Le64.h
+@@ -24,7 +24,7 @@ namespace targets {
+ class LLVM_LIBRARY_VISIBILITY Le64TargetInfo : public TargetInfo {
+ 
+ public:
+-  Le64TargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  Le64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     NoAsmVariants = true;
+     LongWidth = LongAlign = PointerWidth = PointerAlign = 64;
+diff --git a/src/clang/lib/Basic/Targets/LoongArch.h b/src/clang/lib/Basic/Targets/LoongArch.h
+index c668ca7e..a794d4e8 100644
+--- a/src/clang/lib/Basic/Targets/LoongArch.h
++++ b/src/clang/lib/Basic/Targets/LoongArch.h
+@@ -32,7 +32,7 @@ protected:
+   bool HasFeatureFrecipe;
+ 
+ public:
+-  LoongArchTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  LoongArchTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     HasFeatureD = false;
+     HasFeatureF = false;
+@@ -105,7 +105,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY LoongArch32TargetInfo
+     : public LoongArchTargetInfo {
+ public:
+-  LoongArch32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  LoongArch32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : LoongArchTargetInfo(Triple, Opts) {
+     IntPtrType = SignedInt;
+     PtrDiffType = SignedInt;
+@@ -130,7 +130,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY LoongArch64TargetInfo
+     : public LoongArchTargetInfo {
+ public:
+-  LoongArch64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  LoongArch64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : LoongArchTargetInfo(Triple, Opts) {
+     LongWidth = LongAlign = PointerWidth = PointerAlign = 64;
+     IntMaxType = Int64Type = SignedLong;
+diff --git a/src/clang/lib/Basic/Targets/M68k.cpp b/src/clang/lib/Basic/Targets/M68k.cpp
+index 06884b9c..1ce3ef83 100644
+--- a/src/clang/lib/Basic/Targets/M68k.cpp
++++ b/src/clang/lib/Basic/Targets/M68k.cpp
+@@ -27,7 +27,7 @@ namespace clang {
+ namespace targets {
+ 
+ M68kTargetInfo::M68kTargetInfo(const llvm::Triple &Triple,
+-                               const TargetOptions &Opts)
++                               const TargetOptions_clang &Opts)
+     : TargetInfo(Triple), TargetOpts(Opts) {
+ 
+   std::string Layout;
+diff --git a/src/clang/lib/Basic/Targets/M68k.h b/src/clang/lib/Basic/Targets/M68k.h
+index 23f9c7aa..87e2e03f 100644
+--- a/src/clang/lib/Basic/Targets/M68k.h
++++ b/src/clang/lib/Basic/Targets/M68k.h
+@@ -37,10 +37,10 @@ class LLVM_LIBRARY_VISIBILITY M68kTargetInfo : public TargetInfo {
+     CK_68060
+   } CPU = CK_Unknown;
+ 
+-  const TargetOptions &TargetOpts;
++  const TargetOptions_clang &TargetOpts;
+ 
+ public:
+-  M68kTargetInfo(const llvm::Triple &Triple, const TargetOptions &);
++  M68kTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+                         MacroBuilder &Builder) const override;
+diff --git a/src/clang/lib/Basic/Targets/MSP430.h b/src/clang/lib/Basic/Targets/MSP430.h
+index 25639b8c..b13f4640 100644
+--- a/src/clang/lib/Basic/Targets/MSP430.h
++++ b/src/clang/lib/Basic/Targets/MSP430.h
+@@ -25,7 +25,7 @@ class LLVM_LIBRARY_VISIBILITY MSP430TargetInfo : public TargetInfo {
+   static const char *const GCCRegNames[];
+ 
+ public:
+-  MSP430TargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  MSP430TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     TLSSupported = false;
+     IntWidth = 16;
+diff --git a/src/clang/lib/Basic/Targets/Mips.h b/src/clang/lib/Basic/Targets/Mips.h
+index b6f11024..ef795ff7 100644
+--- a/src/clang/lib/Basic/Targets/Mips.h
++++ b/src/clang/lib/Basic/Targets/Mips.h
+@@ -60,7 +60,7 @@ protected:
+   std::string ABI;
+ 
+ public:
+-  MipsTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  MipsTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple), IsMips16(false), IsMicromips(false),
+         IsNan2008(false), IsAbs2008(false), IsSingleFloat(false),
+         IsNoABICalls(false), CanUseBSDABICalls(false), FloatABI(HardFloat),
+diff --git a/src/clang/lib/Basic/Targets/NVPTX.cpp b/src/clang/lib/Basic/Targets/NVPTX.cpp
+index 43b653dc..26b082a2 100644
+--- a/src/clang/lib/Basic/Targets/NVPTX.cpp
++++ b/src/clang/lib/Basic/Targets/NVPTX.cpp
+@@ -33,7 +33,7 @@ static constexpr Builtin::Info BuiltinInfo[] = {
+ const char *const NVPTXTargetInfo::GCCRegNames[] = {"r0"};
+ 
+ NVPTXTargetInfo::NVPTXTargetInfo(const llvm::Triple &Triple,
+-                                 const TargetOptions &Opts,
++                                 const TargetOptions_clang &Opts,
+                                  unsigned TargetPointerWidth)
+     : TargetInfo(Triple) {
+   assert((TargetPointerWidth == 32 || TargetPointerWidth == 64) &&
+diff --git a/src/clang/lib/Basic/Targets/NVPTX.h b/src/clang/lib/Basic/Targets/NVPTX.h
+index cca144e5..1df6323e 100644
+--- a/src/clang/lib/Basic/Targets/NVPTX.h
++++ b/src/clang/lib/Basic/Targets/NVPTX.h
+@@ -67,7 +67,7 @@ class LLVM_LIBRARY_VISIBILITY NVPTXTargetInfo : public TargetInfo {
+   std::unique_ptr<TargetInfo> HostTarget;
+ 
+ public:
+-  NVPTXTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts,
++  NVPTXTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts,
+                   unsigned TargetPointerWidth);
+ 
+   void getTargetDefines(const LangOptions &Opts,
+diff --git a/src/clang/lib/Basic/Targets/OSTargets.h b/src/clang/lib/Basic/Targets/OSTargets.h
+index 7e95adb7..480b22a4 100644
+--- a/src/clang/lib/Basic/Targets/OSTargets.h
++++ b/src/clang/lib/Basic/Targets/OSTargets.h
+@@ -24,7 +24,7 @@ protected:
+                             MacroBuilder &Builder) const = 0;
+ 
+ public:
+-  OSTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OSTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : TgtInfo(Triple, Opts) {}
+ 
+   void getTargetDefines(const LangOptions &Opts,
+@@ -48,7 +48,7 @@ protected:
+   }
+ 
+ public:
+-  DarwinTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  DarwinTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     // By default, no TLS, and we list permitted architecture/OS
+     // combinations.
+@@ -155,7 +155,7 @@ protected:
+   }
+ 
+ public:
+-  DragonFlyBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  DragonFlyBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     switch (Triple.getArch()) {
+     default:
+@@ -207,7 +207,7 @@ protected:
+   }
+ 
+ public:
+-  FreeBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  FreeBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     switch (Triple.getArch()) {
+     case llvm::Triple::x86:
+@@ -270,7 +270,7 @@ protected:
+   }
+ 
+ public:
+-  HaikuTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  HaikuTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->SizeType = TargetInfo::UnsignedLong;
+     this->IntPtrType = TargetInfo::SignedLong;
+@@ -344,7 +344,7 @@ protected:
+   }
+ 
+ public:
+-  LinuxTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  LinuxTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WIntType = TargetInfo::UnsignedInt;
+ 
+@@ -389,7 +389,7 @@ protected:
+   }
+ 
+ public:
+-  NetBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  NetBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->MCountName = "__mcount";
+     switch (Triple.getArch()) {
+@@ -423,7 +423,7 @@ protected:
+   }
+ 
+ public:
+-  OpenBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OpenBSDTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WCharType = this->WIntType = this->SignedInt;
+     this->IntMaxType = TargetInfo::SignedLongLong;
+@@ -466,7 +466,7 @@ protected:
+   }
+ 
+ public:
+-  PS3PPUTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  PS3PPUTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->LongWidth = this->LongAlign = 32;
+     this->PointerWidth = this->PointerAlign = 32;
+@@ -493,7 +493,7 @@ protected:
+   }
+ 
+ public:
+-  PSOSTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  PSOSTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WCharType = TargetInfo::UnsignedShort;
+ 
+@@ -566,7 +566,7 @@ protected:
+   }
+ 
+ public:
+-  RTEMSTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  RTEMSTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     switch (Triple.getArch()) {
+     default:
+@@ -620,7 +620,7 @@ protected:
+   }
+ 
+ public:
+-  SolarisTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SolarisTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     if (this->PointerWidth == 64) {
+       this->WCharType = this->WIntType = this->SignedInt;
+@@ -707,7 +707,7 @@ protected:
+   }
+ 
+ public:
+-  AIXTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  AIXTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->MCountName = "__mcount";
+     this->TheCXXABI.set(TargetCXXABI::XL);
+@@ -766,7 +766,7 @@ protected:
+   }
+ 
+ public:
+-  ZOSTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  ZOSTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WCharType = TargetInfo::UnsignedInt;
+     this->MaxAlignedAttribute = 128;
+@@ -795,7 +795,7 @@ protected:
+   }
+ 
+ public:
+-  WindowsTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  WindowsTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WCharType = TargetInfo::UnsignedShort;
+     this->WIntType = TargetInfo::UnsignedShort;
+@@ -817,7 +817,7 @@ protected:
+   }
+ 
+ public:
+-  NaClTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  NaClTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->LongAlign = 32;
+     this->LongWidth = 32;
+@@ -870,7 +870,7 @@ protected:
+   }
+ 
+ public:
+-  FuchsiaTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  FuchsiaTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WIntType = TargetInfo::UnsignedInt;
+     this->MCountName = "__mcount";
+@@ -897,7 +897,7 @@ protected:
+ 
+ public:
+   explicit WebAssemblyOSTargetInfo(const llvm::Triple &Triple,
+-                                   const TargetOptions &Opts)
++                                   const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->MCountName = "__mcount";
+     this->TheCXXABI.set(TargetCXXABI::WebAssembly);
+@@ -934,7 +934,7 @@ class LLVM_LIBRARY_VISIBILITY EmscriptenTargetInfo
+ 
+ public:
+   explicit EmscriptenTargetInfo(const llvm::Triple &Triple,
+-                                const TargetOptions &Opts)
++                                const TargetOptions_clang &Opts)
+       : WebAssemblyOSTargetInfo<Target>(Triple, Opts) {
+     // Keeping the alignment of long double to 8 bytes even though its size is
+     // 16 bytes allows emscripten to have an 8-byte-aligned max_align_t which
+@@ -986,7 +986,7 @@ protected:
+   }
+ 
+ public:
+-  OHOSTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OHOSTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OSTargetInfo<Target>(Triple, Opts) {
+     this->WIntType = TargetInfo::UnsignedInt;
+ 
+diff --git a/src/clang/lib/Basic/Targets/PNaCl.h b/src/clang/lib/Basic/Targets/PNaCl.h
+index 595c4d83..a26ae65b 100644
+--- a/src/clang/lib/Basic/Targets/PNaCl.h
++++ b/src/clang/lib/Basic/Targets/PNaCl.h
+@@ -24,7 +24,7 @@ namespace targets {
+ 
+ class LLVM_LIBRARY_VISIBILITY PNaClTargetInfo : public TargetInfo {
+ public:
+-  PNaClTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  PNaClTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : TargetInfo(Triple) {
+     this->LongAlign = 32;
+     this->LongWidth = 32;
+@@ -77,7 +77,7 @@ public:
+ // We attempt to use PNaCl (le32) frontend and Mips32EL backend.
+ class LLVM_LIBRARY_VISIBILITY NaClMips32TargetInfo : public MipsTargetInfo {
+ public:
+-  NaClMips32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  NaClMips32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : MipsTargetInfo(Triple, Opts) {}
+ 
+   BuiltinVaListKind getBuiltinVaListKind() const override {
+diff --git a/src/clang/lib/Basic/Targets/PPC.h b/src/clang/lib/Basic/Targets/PPC.h
+index 76f640d1..7d4b2ddd 100644
+--- a/src/clang/lib/Basic/Targets/PPC.h
++++ b/src/clang/lib/Basic/Targets/PPC.h
+@@ -89,7 +89,7 @@ protected:
+   std::string ABI;
+ 
+ public:
+-  PPCTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  PPCTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     SuitableAlign = 128;
+     LongDoubleWidth = LongDoubleAlign = 128;
+@@ -398,7 +398,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY PPC32TargetInfo : public PPCTargetInfo {
+ public:
+-  PPC32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  PPC32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : PPCTargetInfo(Triple, Opts) {
+     if (Triple.isOSAIX())
+       resetDataLayout("E-m:a-p:32:32-Fi32-i64:64-n32");
+@@ -451,7 +451,7 @@ public:
+ // TargetInfo for little endian.
+ class LLVM_LIBRARY_VISIBILITY PPC64TargetInfo : public PPCTargetInfo {
+ public:
+-  PPC64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  PPC64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : PPCTargetInfo(Triple, Opts) {
+     LongWidth = LongAlign = PointerWidth = PointerAlign = 64;
+     IntMaxType = SignedLong;
+diff --git a/src/clang/lib/Basic/Targets/RISCV.h b/src/clang/lib/Basic/Targets/RISCV.h
+index 0aeb25b6..c004ded4 100644
+--- a/src/clang/lib/Basic/Targets/RISCV.h
++++ b/src/clang/lib/Basic/Targets/RISCV.h
+@@ -34,7 +34,7 @@ private:
+   bool HasExperimental = false;
+ 
+ public:
+-  RISCVTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  RISCVTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     BFloat16Width = 16;
+     BFloat16Align = 16;
+@@ -129,7 +129,7 @@ public:
+ };
+ class LLVM_LIBRARY_VISIBILITY RISCV32TargetInfo : public RISCVTargetInfo {
+ public:
+-  RISCV32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  RISCV32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : RISCVTargetInfo(Triple, Opts) {
+     IntPtrType = SignedInt;
+     PtrDiffType = SignedInt;
+@@ -160,7 +160,7 @@ public:
+ };
+ class LLVM_LIBRARY_VISIBILITY RISCV64TargetInfo : public RISCVTargetInfo {
+ public:
+-  RISCV64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  RISCV64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : RISCVTargetInfo(Triple, Opts) {
+     LongWidth = LongAlign = PointerWidth = PointerAlign = 64;
+     IntMaxType = Int64Type = SignedLong;
+diff --git a/src/clang/lib/Basic/Targets/SPIR.h b/src/clang/lib/Basic/Targets/SPIR.h
+index 2f1d93fc..bc795718 100644
+--- a/src/clang/lib/Basic/Targets/SPIR.h
++++ b/src/clang/lib/Basic/Targets/SPIR.h
+@@ -90,7 +90,7 @@ class LLVM_LIBRARY_VISIBILITY BaseSPIRTargetInfo : public TargetInfo {
+   std::unique_ptr<TargetInfo> HostTarget;
+ 
+ protected:
+-  BaseSPIRTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  BaseSPIRTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : TargetInfo(Triple) {
+     assert((Triple.isSPIR() || Triple.isSPIRV()) &&
+            "Invalid architecture for SPIR or SPIR-V.");
+@@ -230,7 +230,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY SPIRTargetInfo : public BaseSPIRTargetInfo {
+ public:
+-  SPIRTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIRTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : BaseSPIRTargetInfo(Triple, Opts) {
+     assert(Triple.isSPIR() && "Invalid architecture for SPIR.");
+     assert(getTriple().getOS() == llvm::Triple::UnknownOS &&
+@@ -251,7 +251,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY SPIR32TargetInfo : public SPIRTargetInfo {
+ public:
+-  SPIR32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIR32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : SPIRTargetInfo(Triple, Opts) {
+     assert(Triple.getArch() == llvm::Triple::spir &&
+            "Invalid architecture for 32-bit SPIR.");
+@@ -268,7 +268,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY SPIR64TargetInfo : public SPIRTargetInfo {
+ public:
+-  SPIR64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIR64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : SPIRTargetInfo(Triple, Opts) {
+     assert(Triple.getArch() == llvm::Triple::spir64 &&
+            "Invalid architecture for 64-bit SPIR.");
+@@ -285,7 +285,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY BaseSPIRVTargetInfo : public BaseSPIRTargetInfo {
+ public:
+-  BaseSPIRVTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  BaseSPIRVTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : BaseSPIRTargetInfo(Triple, Opts) {
+     assert(Triple.isSPIRV() && "Invalid architecture for SPIR-V.");
+   }
+@@ -300,7 +300,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY SPIRVTargetInfo : public BaseSPIRVTargetInfo {
+ public:
+-  SPIRVTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIRVTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : BaseSPIRVTargetInfo(Triple, Opts) {
+     assert(Triple.getArch() == llvm::Triple::spirv &&
+            "Invalid architecture for Logical SPIR-V.");
+@@ -324,7 +324,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY SPIRV32TargetInfo : public BaseSPIRVTargetInfo {
+ public:
+-  SPIRV32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIRV32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : BaseSPIRVTargetInfo(Triple, Opts) {
+     assert(Triple.getArch() == llvm::Triple::spirv32 &&
+            "Invalid architecture for 32-bit SPIR-V.");
+@@ -345,7 +345,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY SPIRV64TargetInfo : public BaseSPIRVTargetInfo {
+ public:
+-  SPIRV64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIRV64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : BaseSPIRVTargetInfo(Triple, Opts) {
+     assert(Triple.getArch() == llvm::Triple::spirv64 &&
+            "Invalid architecture for 64-bit SPIR-V.");
+@@ -367,7 +367,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY SPIRV64AMDGCNTargetInfo final
+     : public BaseSPIRVTargetInfo {
+ public:
+-  SPIRV64AMDGCNTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SPIRV64AMDGCNTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : BaseSPIRVTargetInfo(Triple, Opts) {
+     assert(Triple.getArch() == llvm::Triple::spirv64 &&
+            "Invalid architecture for 64-bit AMDGCN SPIR-V.");
+diff --git a/src/clang/lib/Basic/Targets/Sparc.h b/src/clang/lib/Basic/Targets/Sparc.h
+index 3357bee3..a07c036f 100644
+--- a/src/clang/lib/Basic/Targets/Sparc.h
++++ b/src/clang/lib/Basic/Targets/Sparc.h
+@@ -25,7 +25,7 @@ class LLVM_LIBRARY_VISIBILITY SparcTargetInfo : public TargetInfo {
+   bool SoftFloat;
+ 
+ public:
+-  SparcTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  SparcTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple), SoftFloat(false) {}
+ 
+   int getEHDataRegisterNumber(unsigned RegNo) const override {
+@@ -149,7 +149,7 @@ public:
+ // SPARC v8 is the 32-bit mode selected by Triple::sparc.
+ class LLVM_LIBRARY_VISIBILITY SparcV8TargetInfo : public SparcTargetInfo {
+ public:
+-  SparcV8TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SparcV8TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : SparcTargetInfo(Triple, Opts) {
+     resetDataLayout("E-m:e-p:32:32-i64:64-f128:64-n32-S64");
+     // NetBSD / OpenBSD use long (same as llvm default); everyone else uses int.
+@@ -186,7 +186,7 @@ public:
+ // SPARCV8el is the 32-bit little-endian mode selected by Triple::sparcel.
+ class LLVM_LIBRARY_VISIBILITY SparcV8elTargetInfo : public SparcV8TargetInfo {
+ public:
+-  SparcV8elTargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SparcV8elTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : SparcV8TargetInfo(Triple, Opts) {
+     resetDataLayout("e-m:e-p:32:32-i64:64-f128:64-n32-S64");
+   }
+@@ -195,7 +195,7 @@ public:
+ // SPARC v9 is the 64-bit mode selected by Triple::sparcv9.
+ class LLVM_LIBRARY_VISIBILITY SparcV9TargetInfo : public SparcTargetInfo {
+ public:
+-  SparcV9TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  SparcV9TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : SparcTargetInfo(Triple, Opts) {
+     // FIXME: Support Sparc quad-precision long double?
+     resetDataLayout("E-m:e-i64:64-n32:64-S128");
+diff --git a/src/clang/lib/Basic/Targets/SystemZ.h b/src/clang/lib/Basic/Targets/SystemZ.h
+index 34914d0d..8e8863c2 100644
+--- a/src/clang/lib/Basic/Targets/SystemZ.h
++++ b/src/clang/lib/Basic/Targets/SystemZ.h
+@@ -32,7 +32,7 @@ class LLVM_LIBRARY_VISIBILITY SystemZTargetInfo : public TargetInfo {
+   bool UnalignedSymbols;
+ 
+ public:
+-  SystemZTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  SystemZTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple), CPU("z10"), ISARevision(8),
+         HasTransactionalExecution(false), HasVector(false), SoftFloat(false),
+         UnalignedSymbols(false) {
+diff --git a/src/clang/lib/Basic/Targets/TCE.h b/src/clang/lib/Basic/Targets/TCE.h
+index dcf684fe..7a1b23b0 100644
+--- a/src/clang/lib/Basic/Targets/TCE.h
++++ b/src/clang/lib/Basic/Targets/TCE.h
+@@ -58,7 +58,7 @@ static const unsigned TCEOpenCLAddrSpaceMap[] = {
+ 
+ class LLVM_LIBRARY_VISIBILITY TCETargetInfo : public TargetInfo {
+ public:
+-  TCETargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  TCETargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     TLSSupported = false;
+     IntWidth = 32;
+@@ -121,7 +121,7 @@ public:
+ 
+ class LLVM_LIBRARY_VISIBILITY TCELETargetInfo : public TCETargetInfo {
+ public:
+-  TCELETargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  TCELETargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : TCETargetInfo(Triple, Opts) {
+     BigEndian = false;
+ 
+diff --git a/src/clang/lib/Basic/Targets/VE.h b/src/clang/lib/Basic/Targets/VE.h
+index b6f6c8cd..f1969b0c 100644
+--- a/src/clang/lib/Basic/Targets/VE.h
++++ b/src/clang/lib/Basic/Targets/VE.h
+@@ -24,7 +24,7 @@ namespace targets {
+ class LLVM_LIBRARY_VISIBILITY VETargetInfo : public TargetInfo {
+ 
+ public:
+-  VETargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  VETargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     NoAsmVariants = true;
+     LongDoubleWidth = 128;
+diff --git a/src/clang/lib/Basic/Targets/WebAssembly.h b/src/clang/lib/Basic/Targets/WebAssembly.h
+index 3c8f30fd..a2f51170 100644
+--- a/src/clang/lib/Basic/Targets/WebAssembly.h
++++ b/src/clang/lib/Basic/Targets/WebAssembly.h
+@@ -69,7 +69,7 @@ class LLVM_LIBRARY_VISIBILITY WebAssemblyTargetInfo : public TargetInfo {
+   std::string ABI;
+ 
+ public:
+-  explicit WebAssemblyTargetInfo(const llvm::Triple &T, const TargetOptions &)
++  explicit WebAssemblyTargetInfo(const llvm::Triple &T, const TargetOptions_clang &)
+       : TargetInfo(T) {
+     AddrSpaceMap = &WebAssemblyAddrSpaceMap;
+     NoAsmVariants = true;
+@@ -178,7 +178,7 @@ class LLVM_LIBRARY_VISIBILITY WebAssembly32TargetInfo
+     : public WebAssemblyTargetInfo {
+ public:
+   explicit WebAssembly32TargetInfo(const llvm::Triple &T,
+-                                   const TargetOptions &Opts)
++                                   const TargetOptions_clang &Opts)
+       : WebAssemblyTargetInfo(T, Opts) {
+     if (T.isOSEmscripten())
+       resetDataLayout("e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-f128:64-n32:64-"
+@@ -197,7 +197,7 @@ class LLVM_LIBRARY_VISIBILITY WebAssembly64TargetInfo
+     : public WebAssemblyTargetInfo {
+ public:
+   explicit WebAssembly64TargetInfo(const llvm::Triple &T,
+-                                   const TargetOptions &Opts)
++                                   const TargetOptions_clang &Opts)
+       : WebAssemblyTargetInfo(T, Opts) {
+     LongAlign = LongWidth = 64;
+     PointerAlign = PointerWidth = 64;
+diff --git a/src/clang/lib/Basic/Targets/X86.h b/src/clang/lib/Basic/Targets/X86.h
+index 1653ba82..aead728e 100644
+--- a/src/clang/lib/Basic/Targets/X86.h
++++ b/src/clang/lib/Basic/Targets/X86.h
+@@ -177,7 +177,7 @@ protected:
+   enum FPMathKind { FP_Default, FP_SSE, FP_387 } FPMath = FP_Default;
+ 
+ public:
+-  X86TargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  X86TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     BFloat16Width = BFloat16Align = 16;
+     BFloat16Format = &llvm::APFloat::BFloat();
+@@ -434,7 +434,7 @@ public:
+ // X86-32 generic target
+ class LLVM_LIBRARY_VISIBILITY X86_32TargetInfo : public X86TargetInfo {
+ public:
+-  X86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  X86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : X86TargetInfo(Triple, Opts) {
+     DoubleAlign = LongLongAlign = 32;
+     LongDoubleWidth = 96;
+@@ -511,14 +511,14 @@ public:
+ class LLVM_LIBRARY_VISIBILITY NetBSDI386TargetInfo
+     : public NetBSDTargetInfo<X86_32TargetInfo> {
+ public:
+-  NetBSDI386TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  NetBSDI386TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : NetBSDTargetInfo<X86_32TargetInfo>(Triple, Opts) {}
+ };
+ 
+ class LLVM_LIBRARY_VISIBILITY OpenBSDI386TargetInfo
+     : public OpenBSDTargetInfo<X86_32TargetInfo> {
+ public:
+-  OpenBSDI386TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OpenBSDI386TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OpenBSDTargetInfo<X86_32TargetInfo>(Triple, Opts) {
+     SizeType = UnsignedLong;
+     IntPtrType = SignedLong;
+@@ -529,7 +529,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY DarwinI386TargetInfo
+     : public DarwinTargetInfo<X86_32TargetInfo> {
+ public:
+-  DarwinI386TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  DarwinI386TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : DarwinTargetInfo<X86_32TargetInfo>(Triple, Opts) {
+     LongDoubleWidth = 128;
+     LongDoubleAlign = 128;
+@@ -563,7 +563,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY WindowsX86_32TargetInfo
+     : public WindowsTargetInfo<X86_32TargetInfo> {
+ public:
+-  WindowsX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  WindowsX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : WindowsTargetInfo<X86_32TargetInfo>(Triple, Opts) {
+     DoubleAlign = LongLongAlign = 64;
+     bool IsWinCOFF =
+@@ -582,7 +582,7 @@ class LLVM_LIBRARY_VISIBILITY MicrosoftX86_32TargetInfo
+     : public WindowsX86_32TargetInfo {
+ public:
+   MicrosoftX86_32TargetInfo(const llvm::Triple &Triple,
+-                            const TargetOptions &Opts)
++                            const TargetOptions_clang &Opts)
+       : WindowsX86_32TargetInfo(Triple, Opts) {
+     LongDoubleWidth = LongDoubleAlign = 64;
+     LongDoubleFormat = &llvm::APFloat::IEEEdouble();
+@@ -602,7 +602,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY MinGWX86_32TargetInfo
+     : public WindowsX86_32TargetInfo {
+ public:
+-  MinGWX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  MinGWX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : WindowsX86_32TargetInfo(Triple, Opts) {
+     HasFloat128 = true;
+   }
+@@ -617,7 +617,7 @@ public:
+ // x86-32 Cygwin target
+ class LLVM_LIBRARY_VISIBILITY CygwinX86_32TargetInfo : public X86_32TargetInfo {
+ public:
+-  CygwinX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  CygwinX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : X86_32TargetInfo(Triple, Opts) {
+     this->WCharType = TargetInfo::UnsignedShort;
+     DoubleAlign = LongLongAlign = 64;
+@@ -643,7 +643,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY HaikuX86_32TargetInfo
+     : public HaikuTargetInfo<X86_32TargetInfo> {
+ public:
+-  HaikuX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  HaikuX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : HaikuTargetInfo<X86_32TargetInfo>(Triple, Opts) {}
+ 
+   void getTargetDefines(const LangOptions &Opts,
+@@ -656,7 +656,7 @@ public:
+ // X86-32 MCU target
+ class LLVM_LIBRARY_VISIBILITY MCUX86_32TargetInfo : public X86_32TargetInfo {
+ public:
+-  MCUX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  MCUX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : X86_32TargetInfo(Triple, Opts) {
+     LongDoubleWidth = 64;
+     DefaultAlignForAttributeAligned = 32;
+@@ -684,7 +684,7 @@ public:
+ // x86-32 RTEMS target
+ class LLVM_LIBRARY_VISIBILITY RTEMSX86_32TargetInfo : public X86_32TargetInfo {
+ public:
+-  RTEMSX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  RTEMSX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : X86_32TargetInfo(Triple, Opts) {
+     SizeType = UnsignedLong;
+     IntPtrType = SignedLong;
+@@ -702,7 +702,7 @@ public:
+ // x86-64 generic target
+ class LLVM_LIBRARY_VISIBILITY X86_64TargetInfo : public X86TargetInfo {
+ public:
+-  X86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  X86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : X86TargetInfo(Triple, Opts) {
+     const bool IsX32 = getTriple().isX32();
+     bool IsWinCOFF =
+@@ -816,7 +816,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY WindowsX86_64TargetInfo
+     : public WindowsTargetInfo<X86_64TargetInfo> {
+ public:
+-  WindowsX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  WindowsX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : WindowsTargetInfo<X86_64TargetInfo>(Triple, Opts) {
+     LongWidth = LongAlign = 32;
+     DoubleAlign = LongLongAlign = 64;
+@@ -860,7 +860,7 @@ class LLVM_LIBRARY_VISIBILITY MicrosoftX86_64TargetInfo
+     : public WindowsX86_64TargetInfo {
+ public:
+   MicrosoftX86_64TargetInfo(const llvm::Triple &Triple,
+-                            const TargetOptions &Opts)
++                            const TargetOptions_clang &Opts)
+       : WindowsX86_64TargetInfo(Triple, Opts) {
+     LongDoubleWidth = LongDoubleAlign = 64;
+     LongDoubleFormat = &llvm::APFloat::IEEEdouble();
+@@ -883,7 +883,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY MinGWX86_64TargetInfo
+     : public WindowsX86_64TargetInfo {
+ public:
+-  MinGWX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  MinGWX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : WindowsX86_64TargetInfo(Triple, Opts) {
+     // Mingw64 rounds long double size and alignment up to 16 bytes, but sticks
+     // with x86 FP ops. Weird.
+@@ -896,7 +896,7 @@ public:
+ // x86-64 Cygwin target
+ class LLVM_LIBRARY_VISIBILITY CygwinX86_64TargetInfo : public X86_64TargetInfo {
+ public:
+-  CygwinX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  CygwinX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : X86_64TargetInfo(Triple, Opts) {
+     this->WCharType = TargetInfo::UnsignedShort;
+     TLSSupported = false;
+@@ -918,7 +918,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY DarwinX86_64TargetInfo
+     : public DarwinTargetInfo<X86_64TargetInfo> {
+ public:
+-  DarwinX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  DarwinX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : DarwinTargetInfo<X86_64TargetInfo>(Triple, Opts) {
+     Int64Type = SignedLongLong;
+     // The 64-bit iOS simulator uses the builtin bool type for Objective-C.
+@@ -945,7 +945,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY OpenBSDX86_64TargetInfo
+     : public OpenBSDTargetInfo<X86_64TargetInfo> {
+ public:
+-  OpenBSDX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OpenBSDX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OpenBSDTargetInfo<X86_64TargetInfo>(Triple, Opts) {
+     IntMaxType = SignedLongLong;
+     Int64Type = SignedLongLong;
+@@ -956,7 +956,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY AndroidX86_32TargetInfo
+     : public LinuxTargetInfo<X86_32TargetInfo> {
+ public:
+-  AndroidX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  AndroidX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : LinuxTargetInfo<X86_32TargetInfo>(Triple, Opts) {
+     SuitableAlign = 32;
+     LongDoubleWidth = 64;
+@@ -968,7 +968,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY AndroidX86_64TargetInfo
+     : public LinuxTargetInfo<X86_64TargetInfo> {
+ public:
+-  AndroidX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  AndroidX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : LinuxTargetInfo<X86_64TargetInfo>(Triple, Opts) {
+     LongDoubleFormat = &llvm::APFloat::IEEEquad();
+   }
+@@ -978,7 +978,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY OHOSX86_32TargetInfo
+     : public OHOSTargetInfo<X86_32TargetInfo> {
+ public:
+-  OHOSX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OHOSX86_32TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OHOSTargetInfo<X86_32TargetInfo>(Triple, Opts) {
+     SuitableAlign = 32;
+     LongDoubleWidth = 64;
+@@ -990,7 +990,7 @@ public:
+ class LLVM_LIBRARY_VISIBILITY OHOSX86_64TargetInfo
+     : public OHOSTargetInfo<X86_64TargetInfo> {
+ public:
+-  OHOSX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions &Opts)
++  OHOSX86_64TargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &Opts)
+       : OHOSTargetInfo<X86_64TargetInfo>(Triple, Opts) {
+     LongDoubleFormat = &llvm::APFloat::IEEEquad();
+   }
+diff --git a/src/clang/lib/Basic/Targets/XCore.h b/src/clang/lib/Basic/Targets/XCore.h
+index a58d3e8a..2b69b587 100644
+--- a/src/clang/lib/Basic/Targets/XCore.h
++++ b/src/clang/lib/Basic/Targets/XCore.h
+@@ -24,7 +24,7 @@ namespace targets {
+ class LLVM_LIBRARY_VISIBILITY XCoreTargetInfo : public TargetInfo {
+ 
+ public:
+-  XCoreTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
++  XCoreTargetInfo(const llvm::Triple &Triple, const TargetOptions_clang &)
+       : TargetInfo(Triple) {
+     NoAsmVariants = true;
+     LongLongAlign = 32;
+diff --git a/src/clang/lib/CodeGen/BackendConsumer.h b/src/clang/lib/CodeGen/BackendConsumer.h
+index a023d29c..6ad95c65 100644
+--- a/src/clang/lib/CodeGen/BackendConsumer.h
++++ b/src/clang/lib/CodeGen/BackendConsumer.h
+@@ -32,7 +32,7 @@ class BackendConsumer : public ASTConsumer {
+   BackendAction Action;
+   const HeaderSearchOptions &HeaderSearchOpts;
+   const CodeGenOptions &CodeGenOpts;
+-  const TargetOptions &TargetOpts;
++  const TargetOptions_clang &TargetOpts;
+   const LangOptions &LangOpts;
+   std::unique_ptr<raw_pwrite_stream> AsmOutStream;
+   ASTContext *Context;
+@@ -74,7 +74,7 @@ public:
+                   const HeaderSearchOptions &HeaderSearchOpts,
+                   const PreprocessorOptions &PPOpts,
+                   const CodeGenOptions &CodeGenOpts,
+-                  const TargetOptions &TargetOpts, const LangOptions &LangOpts,
++                  const TargetOptions_clang &TargetOpts, const LangOptions &LangOpts,
+                   const std::string &InFile,
+                   SmallVector<LinkModule, 4> LinkModules,
+                   std::unique_ptr<raw_pwrite_stream> OS, llvm::LLVMContext &C,
+@@ -88,7 +88,7 @@ public:
+                   const HeaderSearchOptions &HeaderSearchOpts,
+                   const PreprocessorOptions &PPOpts,
+                   const CodeGenOptions &CodeGenOpts,
+-                  const TargetOptions &TargetOpts, const LangOptions &LangOpts,
++                  const TargetOptions_clang &TargetOpts, const LangOptions &LangOpts,
+                   llvm::Module *Module, SmallVector<LinkModule, 4> LinkModules,
+                   llvm::LLVMContext &C,
+                   CoverageSourceInfo *CoverageInfo = nullptr);
+diff --git a/src/clang/lib/CodeGen/BackendUtil.cpp b/src/clang/lib/CodeGen/BackendUtil.cpp
+index e765bbf6..4a69fa14 100644
+--- a/src/clang/lib/CodeGen/BackendUtil.cpp
++++ b/src/clang/lib/CodeGen/BackendUtil.cpp
+@@ -135,7 +135,7 @@ class EmitAssemblyHelper {
+   DiagnosticsEngine &Diags;
+   const HeaderSearchOptions &HSOpts;
+   const CodeGenOptions &CodeGenOpts;
+-  const clang::TargetOptions &TargetOpts;
++  const clang::TargetOptions_clang &TargetOpts;
+   const LangOptions &LangOpts;
+   llvm::Module *TheModule;
+   IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS;
+@@ -209,7 +209,7 @@ public:
+   EmitAssemblyHelper(DiagnosticsEngine &_Diags,
+                      const HeaderSearchOptions &HeaderSearchOpts,
+                      const CodeGenOptions &CGOpts,
+-                     const clang::TargetOptions &TOpts,
++                     const clang::TargetOptions_clang &TOpts,
+                      const LangOptions &LOpts, llvm::Module *M,
+                      IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS)
+       : Diags(_Diags), HSOpts(HeaderSearchOpts), CodeGenOpts(CGOpts),
+@@ -324,7 +324,7 @@ static bool actionRequiresCodeGen(BackendAction Action) {
+ static bool initTargetOptions(DiagnosticsEngine &Diags,
+                               llvm::TargetOptions &Options,
+                               const CodeGenOptions &CodeGenOpts,
+-                              const clang::TargetOptions &TargetOpts,
++                              const clang::TargetOptions_clang &TargetOpts,
+                               const LangOptions &LangOpts,
+                               const HeaderSearchOptions &HSOpts) {
+   switch (LangOpts.getThreadModel()) {
+@@ -1188,7 +1188,7 @@ void EmitAssemblyHelper::EmitAssembly(BackendAction Action,
+ static void runThinLTOBackend(
+     DiagnosticsEngine &Diags, ModuleSummaryIndex *CombinedIndex,
+     llvm::Module *M, const HeaderSearchOptions &HeaderOpts,
+-    const CodeGenOptions &CGOpts, const clang::TargetOptions &TOpts,
++    const CodeGenOptions &CGOpts, const clang::TargetOptions_clang &TOpts,
+     const LangOptions &LOpts, std::unique_ptr<raw_pwrite_stream> OS,
+     std::string SampleProfile, std::string ProfileRemapping,
+     BackendAction Action) {
+@@ -1292,7 +1292,7 @@ static void runThinLTOBackend(
+ 
+ void clang::EmitBackendOutput(
+     DiagnosticsEngine &Diags, const HeaderSearchOptions &HeaderOpts,
+-    const CodeGenOptions &CGOpts, const clang::TargetOptions &TOpts,
++    const CodeGenOptions &CGOpts, const clang::TargetOptions_clang &TOpts,
+     const LangOptions &LOpts, StringRef TDesc, llvm::Module *M,
+     BackendAction Action, IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS,
+     std::unique_ptr<raw_pwrite_stream> OS, BackendConsumer *BC) {
+diff --git a/src/clang/lib/CodeGen/CGCall.cpp b/src/clang/lib/CodeGen/CGCall.cpp
+index 77064f52..a1320f26 100644
+--- a/src/clang/lib/CodeGen/CGCall.cpp
++++ b/src/clang/lib/CodeGen/CGCall.cpp
+@@ -2017,7 +2017,7 @@ static void getTrivialDefaultFunctionAttributes(
+ static void
+ overrideFunctionFeaturesWithTargetFeatures(llvm::AttrBuilder &FuncAttr,
+                                            const llvm::Function &F,
+-                                           const TargetOptions &TargetOpts) {
++                                           const TargetOptions_clang &TargetOpts) {
+   auto FFeatures = F.getFnAttribute("target-features");
+ 
+   llvm::StringSet<> MergedNames;
+@@ -2048,7 +2048,7 @@ overrideFunctionFeaturesWithTargetFeatures(llvm::AttrBuilder &FuncAttr,
+ 
+ void CodeGen::mergeDefaultFunctionDefinitionAttributes(
+     llvm::Function &F, const CodeGenOptions &CodeGenOpts,
+-    const LangOptions &LangOpts, const TargetOptions &TargetOpts,
++    const LangOptions &LangOpts, const TargetOptions_clang &TargetOpts,
+     bool WillInternalize) {
+ 
+   llvm::AttrBuilder FuncAttrs(F.getContext());
+diff --git a/src/clang/lib/CodeGen/CGCall.h b/src/clang/lib/CodeGen/CGCall.h
+index 412b44a8..a64554d2 100644
+--- a/src/clang/lib/CodeGen/CGCall.h
++++ b/src/clang/lib/CodeGen/CGCall.h
+@@ -32,7 +32,7 @@ class Value;
+ namespace clang {
+ class Decl;
+ class FunctionDecl;
+-class TargetOptions;
++class TargetOptions_clang;
+ class VarDecl;
+ 
+ namespace CodeGen {
+@@ -416,7 +416,7 @@ public:
+ void mergeDefaultFunctionDefinitionAttributes(llvm::Function &F,
+                                               const CodeGenOptions &CodeGenOpts,
+                                               const LangOptions &LangOpts,
+-                                              const TargetOptions &TargetOpts,
++                                              const TargetOptions_clang &TargetOpts,
+                                               bool WillInternalize);
+ 
+ enum class FnInfoOpts {
+diff --git a/src/clang/lib/CodeGen/CGGPUBuiltin.cpp b/src/clang/lib/CodeGen/CGGPUBuiltin.cpp
+index b2340732..6585efe5 100644
+--- a/src/clang/lib/CodeGen/CGGPUBuiltin.cpp
++++ b/src/clang/lib/CodeGen/CGGPUBuiltin.cpp
+@@ -208,7 +208,7 @@ RValue CodeGenFunction::EmitAMDGPUDevicePrintfCallExpr(const CallExpr *E) {
+   IRB.SetCurrentDebugLocation(Builder.getCurrentDebugLocation());
+ 
+   bool isBuffered = (CGM.getTarget().getTargetOpts().AMDGPUPrintfKindVal ==
+-                     clang::TargetOptions::AMDGPUPrintfKind::Buffered);
++                     clang::TargetOptions_clang::AMDGPUPrintfKind::Buffered);
+   auto Printf = llvm::emitAMDGPUPrintfCall(IRB, Args, isBuffered);
+   Builder.SetInsertPoint(IRB.GetInsertBlock(), IRB.GetInsertPoint());
+   return RValue::get(Printf);
+diff --git a/src/clang/lib/CodeGen/CodeGenAction.cpp b/src/clang/lib/CodeGen/CodeGenAction.cpp
+index e87226e6..182d18fe 100644
+--- a/src/clang/lib/CodeGen/CodeGenAction.cpp
++++ b/src/clang/lib/CodeGen/CodeGenAction.cpp
+@@ -113,7 +113,7 @@ BackendConsumer::BackendConsumer(
+     IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS,
+     const HeaderSearchOptions &HeaderSearchOpts,
+     const PreprocessorOptions &PPOpts, const CodeGenOptions &CodeGenOpts,
+-    const TargetOptions &TargetOpts, const LangOptions &LangOpts,
++    const TargetOptions_clang &TargetOpts, const LangOptions &LangOpts,
+     const std::string &InFile, SmallVector<LinkModule, 4> LinkModules,
+     std::unique_ptr<raw_pwrite_stream> OS, LLVMContext &C,
+     CoverageSourceInfo *CoverageInfo)
+@@ -138,7 +138,7 @@ BackendConsumer::BackendConsumer(
+     IntrusiveRefCntPtr<llvm::vfs::FileSystem> VFS,
+     const HeaderSearchOptions &HeaderSearchOpts,
+     const PreprocessorOptions &PPOpts, const CodeGenOptions &CodeGenOpts,
+-    const TargetOptions &TargetOpts, const LangOptions &LangOpts,
++    const TargetOptions_clang &TargetOpts, const LangOptions &LangOpts,
+     llvm::Module *Module, SmallVector<LinkModule, 4> LinkModules,
+     LLVMContext &C, CoverageSourceInfo *CoverageInfo)
+     : Diags(Diags), Action(Action), HeaderSearchOpts(HeaderSearchOpts),
+@@ -1165,7 +1165,7 @@ void CodeGenAction::ExecuteAction() {
+   if (!TheModule)
+     return;
+ 
+-  const TargetOptions &TargetOpts = CI.getTargetOpts();
++  const TargetOptions_clang &TargetOpts = CI.getTargetOpts();
+   if (TheModule->getTargetTriple() != TargetOpts.Triple) {
+     Diagnostics.Report(SourceLocation(), diag::warn_fe_override_module)
+         << TargetOpts.Triple;
+diff --git a/src/clang/lib/CodeGen/CodeGenModule.cpp b/src/clang/lib/CodeGen/CodeGenModule.cpp
+index 2a5d5f90..f744e77c 100644
+--- a/src/clang/lib/CodeGen/CodeGenModule.cpp
++++ b/src/clang/lib/CodeGen/CodeGenModule.cpp
+@@ -927,7 +927,7 @@ void CodeGenModule::Release() {
+     if (LangOpts.HIP) {
+       auto *MDStr = llvm::MDString::get(
+           getLLVMContext(), (getTarget().getTargetOpts().AMDGPUPrintfKindVal ==
+-                             TargetOptions::AMDGPUPrintfKind::Hostcall)
++                             TargetOptions_clang::AMDGPUPrintfKind::Hostcall)
+                                 ? "hostcall"
+                                 : "buffered");
+       getModule().addModuleFlag(llvm::Module::Error, "amdgpu_printf_kind",
+diff --git a/src/clang/lib/CodeGen/ObjectFilePCHContainerOperations.cpp b/src/clang/lib/CodeGen/ObjectFilePCHContainerOperations.cpp
+index ee543e40..17b4e68d 100644
+--- a/src/clang/lib/CodeGen/ObjectFilePCHContainerOperations.cpp
++++ b/src/clang/lib/CodeGen/ObjectFilePCHContainerOperations.cpp
+@@ -49,7 +49,7 @@ class PCHContainerGenerator : public ASTConsumer {
+   const HeaderSearchOptions &HeaderSearchOpts;
+   const PreprocessorOptions &PreprocessorOpts;
+   CodeGenOptions CodeGenOpts;
+-  const TargetOptions TargetOpts;
++  const TargetOptions_clang TargetOpts;
+   LangOptions LangOpts;
+   std::unique_ptr<llvm::LLVMContext> VMContext;
+   std::unique_ptr<llvm::Module> M;
+diff --git a/src/clang/lib/Frontend/ASTUnit.cpp b/src/clang/lib/Frontend/ASTUnit.cpp
+index 67d4c07d..836d4eb7 100644
+--- a/src/clang/lib/Frontend/ASTUnit.cpp
++++ b/src/clang/lib/Frontend/ASTUnit.cpp
+@@ -520,7 +520,7 @@ class ASTInfoCollector : public ASTReaderListener {
+   HeaderSearchOptions &HSOpts;
+   PreprocessorOptions &PPOpts;
+   LangOptions &LangOpt;
+-  std::shared_ptr<TargetOptions> &TargetOpts;
++  std::shared_ptr<TargetOptions_clang> &TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> &Target;
+   unsigned &Counter;
+   bool InitializedLanguage = false;
+@@ -530,7 +530,7 @@ public:
+   ASTInfoCollector(Preprocessor &PP, ASTContext *Context,
+                    HeaderSearchOptions &HSOpts, PreprocessorOptions &PPOpts,
+                    LangOptions &LangOpt,
+-                   std::shared_ptr<TargetOptions> &TargetOpts,
++                   std::shared_ptr<TargetOptions_clang> &TargetOpts,
+                    IntrusiveRefCntPtr<TargetInfo> &Target, unsigned &Counter)
+       : PP(PP), Context(Context), HSOpts(HSOpts), PPOpts(PPOpts),
+         LangOpt(LangOpt), TargetOpts(TargetOpts), Target(Target),
+@@ -603,13 +603,13 @@ public:
+     return false;
+   }
+ 
+-  bool ReadTargetOptions(const TargetOptions &TargetOpts, bool Complain,
++  bool ReadTargetOptions(const TargetOptions_clang &TargetOpts, bool Complain,
+                          bool AllowCompatibleDifferences) override {
+     // If we've already initialized the target, don't do it again.
+     if (Target)
+       return false;
+ 
+-    this->TargetOpts = std::make_shared<TargetOptions>(TargetOpts);
++    this->TargetOpts = std::make_shared<TargetOptions_clang>(TargetOpts);
+     Target =
+         TargetInfo::CreateTargetInfo(PP.getDiagnostics(), this->TargetOpts);
+ 
+diff --git a/src/clang/lib/Frontend/CompilerInstance.cpp b/src/clang/lib/Frontend/CompilerInstance.cpp
+index 6242b5a7..df6d29da 100644
+--- a/src/clang/lib/Frontend/CompilerInstance.cpp
++++ b/src/clang/lib/Frontend/CompilerInstance.cpp
+@@ -117,7 +117,7 @@ bool CompilerInstance::createTarget() {
+       (getLangOpts().CUDA || getLangOpts().OpenMPIsTargetDevice ||
+        getLangOpts().SYCLIsDevice) &&
+       !getFrontendOpts().AuxTriple.empty()) {
+-    auto TO = std::make_shared<TargetOptions>();
++    auto TO = std::make_shared<TargetOptions_clang>();
+     TO->Triple = llvm::Triple::normalize(getFrontendOpts().AuxTriple);
+     if (getFrontendOpts().AuxTargetCPU)
+       TO->CPU = *getFrontendOpts().AuxTargetCPU;
+diff --git a/src/clang/lib/Frontend/CompilerInvocation.cpp b/src/clang/lib/Frontend/CompilerInvocation.cpp
+index 028fdb2c..6dbf5092 100644
+--- a/src/clang/lib/Frontend/CompilerInvocation.cpp
++++ b/src/clang/lib/Frontend/CompilerInvocation.cpp
+@@ -138,7 +138,7 @@ llvm::IntrusiveRefCntPtr<T> makeIntrusiveRefCntCopy(const T &X) {
+ 
+ CompilerInvocationBase::CompilerInvocationBase()
+     : LangOpts(std::make_shared<LangOptions>()),
+-      TargetOpts(std::make_shared<TargetOptions>()),
++      TargetOpts(std::make_shared<TargetOptions_clang>()),
+       DiagnosticOpts(llvm::makeIntrusiveRefCnt<DiagnosticOptions>()),
+       HSOpts(std::make_shared<HeaderSearchOptions>()),
+       PPOpts(std::make_shared<PreprocessorOptions>()),
+@@ -222,7 +222,7 @@ LangOptions &CowCompilerInvocation::getMutLangOpts() {
+   return ensureOwned(LangOpts);
+ }
+ 
+-TargetOptions &CowCompilerInvocation::getMutTargetOpts() {
++TargetOptions_clang &CowCompilerInvocation::getMutTargetOpts() {
+   return ensureOwned(TargetOpts);
+ }
+ 
+@@ -573,7 +573,7 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
+ 
+   LangOptions &LangOpts = Invocation.getLangOpts();
+   CodeGenOptions &CodeGenOpts = Invocation.getCodeGenOpts();
+-  TargetOptions &TargetOpts = Invocation.getTargetOpts();
++  TargetOptions_clang &TargetOpts = Invocation.getTargetOpts();
+   FrontendOptions &FrontendOpts = Invocation.getFrontendOpts();
+   CodeGenOpts.XRayInstrumentFunctions = LangOpts.XRayInstrument;
+   CodeGenOpts.XRayAlwaysEmitCustomEvents = LangOpts.XRayAlwaysEmitCustomEvents;
+@@ -4722,9 +4722,9 @@ static bool ParsePreprocessorOutputArgs(PreprocessorOutputOptions &Opts,
+   return Diags.getNumErrors() == NumErrorsBefore;
+ }
+ 
+-static void GenerateTargetArgs(const TargetOptions &Opts,
++static void GenerateTargetArgs(const TargetOptions_clang &Opts,
+                                ArgumentConsumer Consumer) {
+-  const TargetOptions *TargetOpts = &Opts;
++  const TargetOptions_clang *TargetOpts = &Opts;
+ #define TARGET_OPTION_WITH_MARSHALLING(...)                                    \
+   GENERATE_OPTION_WITH_MARSHALLING(Consumer, __VA_ARGS__)
+ #include "clang/Driver/Options.inc"
+@@ -4738,11 +4738,11 @@ static void GenerateTargetArgs(const TargetOptions &Opts,
+                 Opts.DarwinTargetVariantSDKVersion.getAsString());
+ }
+ 
+-static bool ParseTargetArgs(TargetOptions &Opts, ArgList &Args,
++static bool ParseTargetArgs(TargetOptions_clang &Opts, ArgList &Args,
+                             DiagnosticsEngine &Diags) {
+   unsigned NumErrorsBefore = Diags.getNumErrors();
+ 
+-  TargetOptions *TargetOpts = &Opts;
++  TargetOptions_clang *TargetOpts = &Opts;
+ 
+ #define TARGET_OPTION_WITH_MARSHALLING(...)                                    \
+   PARSE_OPTION_WITH_MARSHALLING(Args, Diags, __VA_ARGS__)
+diff --git a/src/clang/lib/Frontend/FrontendActions.cpp b/src/clang/lib/Frontend/FrontendActions.cpp
+index e70210d5..806e8b1a 100644
+--- a/src/clang/lib/Frontend/FrontendActions.cpp
++++ b/src/clang/lib/Frontend/FrontendActions.cpp
+@@ -645,7 +645,7 @@ namespace {
+       return false;
+     }
+ 
+-    bool ReadTargetOptions(const TargetOptions &TargetOpts, bool Complain,
++    bool ReadTargetOptions(const TargetOptions_clang &TargetOpts, bool Complain,
+                            bool AllowCompatibleDifferences) override {
+       Out.indent(2) << "Target options:\n";
+       Out.indent(4) << "  Triple: " << TargetOpts.Triple << "\n";
+diff --git a/src/clang/lib/Parse/ParseStmtAsm.cpp b/src/clang/lib/Parse/ParseStmtAsm.cpp
+index 04c3a870..031416b1 100644
+--- a/src/clang/lib/Parse/ParseStmtAsm.cpp
++++ b/src/clang/lib/Parse/ParseStmtAsm.cpp
+@@ -561,7 +561,7 @@ StmtResult Parser::ParseMicrosoftAsmStatement(SourceLocation AsmLoc) {
+   if (buildMSAsmString(PP, AsmLoc, AsmToks, TokOffsets, AsmString))
+     return StmtError();
+ 
+-  const TargetOptions &TO = Actions.Context.getTargetInfo().getTargetOpts();
++  const TargetOptions_clang &TO = Actions.Context.getTargetInfo().getTargetOpts();
+   std::string FeaturesStr =
+       llvm::join(TO.Features.begin(), TO.Features.end(), ",");
+ 
+diff --git a/src/clang/lib/Serialization/ASTReader.cpp b/src/clang/lib/Serialization/ASTReader.cpp
+index 29aec144..5cded503 100644
+--- a/src/clang/lib/Serialization/ASTReader.cpp
++++ b/src/clang/lib/Serialization/ASTReader.cpp
+@@ -182,7 +182,7 @@ ChainedASTReaderListener::ReadLanguageOptions(const LangOptions &LangOpts,
+ }
+ 
+ bool ChainedASTReaderListener::ReadTargetOptions(
+-    const TargetOptions &TargetOpts, bool Complain,
++    const TargetOptions_clang &TargetOpts, bool Complain,
+     bool AllowCompatibleDifferences) {
+   return First->ReadTargetOptions(TargetOpts, Complain,
+                                   AllowCompatibleDifferences) ||
+@@ -386,8 +386,8 @@ static bool checkLanguageOptions(const LangOptions &LangOpts,
+ /// \param Diags If non-NULL, diagnostics will be emitted via this engine.
+ ///
+ /// \returns true if the target options mis-match, false otherwise.
+-static bool checkTargetOptions(const TargetOptions &TargetOpts,
+-                               const TargetOptions &ExistingTargetOpts,
++static bool checkTargetOptions(const TargetOptions_clang &TargetOpts,
++                               const TargetOptions_clang &ExistingTargetOpts,
+                                DiagnosticsEngine *Diags,
+                                bool AllowCompatibleDifferences = true) {
+ #define CHECK_TARGET_OPT(Field, Name)                             \
+@@ -458,10 +458,10 @@ PCHValidator::ReadLanguageOptions(const LangOptions &LangOpts,
+                               AllowCompatibleDifferences);
+ }
+ 
+-bool PCHValidator::ReadTargetOptions(const TargetOptions &TargetOpts,
++bool PCHValidator::ReadTargetOptions(const TargetOptions_clang &TargetOpts,
+                                      bool Complain,
+                                      bool AllowCompatibleDifferences) {
+-  const TargetOptions &ExistingTargetOpts = PP.getTargetInfo().getTargetOpts();
++  const TargetOptions_clang &ExistingTargetOpts = PP.getTargetInfo().getTargetOpts();
+   return checkTargetOptions(TargetOpts, ExistingTargetOpts,
+                             Complain ? &Reader.Diags : nullptr,
+                             AllowCompatibleDifferences);
+@@ -5348,7 +5348,7 @@ namespace {
+ 
+   class SimplePCHValidator : public ASTReaderListener {
+     const LangOptions &ExistingLangOpts;
+-    const TargetOptions &ExistingTargetOpts;
++    const TargetOptions_clang &ExistingTargetOpts;
+     const PreprocessorOptions &ExistingPPOpts;
+     std::string ExistingModuleCachePath;
+     FileManager &FileMgr;
+@@ -5356,7 +5356,7 @@ namespace {
+ 
+   public:
+     SimplePCHValidator(const LangOptions &ExistingLangOpts,
+-                       const TargetOptions &ExistingTargetOpts,
++                       const TargetOptions_clang &ExistingTargetOpts,
+                        const PreprocessorOptions &ExistingPPOpts,
+                        StringRef ExistingModuleCachePath, FileManager &FileMgr,
+                        bool StrictOptionMatches)
+@@ -5372,7 +5372,7 @@ namespace {
+                                   AllowCompatibleDifferences);
+     }
+ 
+-    bool ReadTargetOptions(const TargetOptions &TargetOpts, bool Complain,
++    bool ReadTargetOptions(const TargetOptions_clang &TargetOpts, bool Complain,
+                            bool AllowCompatibleDifferences) override {
+       return checkTargetOptions(ExistingTargetOpts, TargetOpts, nullptr,
+                                 AllowCompatibleDifferences);
+@@ -5697,7 +5697,7 @@ bool ASTReader::isAcceptableASTFile(StringRef Filename, FileManager &FileMgr,
+                                     const InMemoryModuleCache &ModuleCache,
+                                     const PCHContainerReader &PCHContainerRdr,
+                                     const LangOptions &LangOpts,
+-                                    const TargetOptions &TargetOpts,
++                                    const TargetOptions_clang &TargetOpts,
+                                     const PreprocessorOptions &PPOpts,
+                                     StringRef ExistingModuleCachePath,
+                                     bool RequireStrictOptionMatches) {
+@@ -6071,7 +6071,7 @@ bool ASTReader::ParseTargetOptions(const RecordData &Record, bool Complain,
+                                    ASTReaderListener &Listener,
+                                    bool AllowCompatibleDifferences) {
+   unsigned Idx = 0;
+-  TargetOptions TargetOpts;
++  TargetOptions_clang TargetOpts;
+   TargetOpts.Triple = ReadString(Record, Idx);
+   TargetOpts.CPU = ReadString(Record, Idx);
+   TargetOpts.TuneCPU = ReadString(Record, Idx);
+diff --git a/src/clang/lib/Serialization/ASTWriter.cpp b/src/clang/lib/Serialization/ASTWriter.cpp
+index cb63dec9..9d323aa4 100644
+--- a/src/clang/lib/Serialization/ASTWriter.cpp
++++ b/src/clang/lib/Serialization/ASTWriter.cpp
+@@ -1585,7 +1585,7 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, ASTContext &Context,
+   // Target options.
+   Record.clear();
+   const TargetInfo &Target = Context.getTargetInfo();
+-  const TargetOptions &TargetOpts = Target.getTargetOpts();
++  const TargetOptions_clang &TargetOpts = Target.getTargetOpts();
+   AddString(TargetOpts.Triple, Record);
+   AddString(TargetOpts.CPU, Record);
+   AddString(TargetOpts.TuneCPU, Record);
+diff --git a/src/clang/tools/driver/cc1_main.cpp b/src/clang/tools/driver/cc1_main.cpp
+index f5e5fad3..512f34f3 100644
+--- a/src/clang/tools/driver/cc1_main.cpp
++++ b/src/clang/tools/driver/cc1_main.cpp
+@@ -162,7 +162,7 @@ static int PrintSupportedExtensions(std::string TargetStr) {
+   return 0;
+ }
+ 
+-static int PrintEnabledExtensions(const TargetOptions& TargetOpts) {
++static int PrintEnabledExtensions(const TargetOptions_clang& TargetOpts) {
+   std::string Error;
+   const llvm::Target *TheTarget =
+       llvm::TargetRegistry::lookupTarget(TargetOpts.Triple, Error);
+diff --git a/src/clang/unittests/Analysis/MacroExpansionContextTest.cpp b/src/clang/unittests/Analysis/MacroExpansionContextTest.cpp
+index 54b209e7..3472b2f2 100644
+--- a/src/clang/unittests/Analysis/MacroExpansionContextTest.cpp
++++ b/src/clang/unittests/Analysis/MacroExpansionContextTest.cpp
+@@ -37,7 +37,7 @@ protected:
+         FileMgr(FileSystemOptions(), InMemoryFileSystem),
+         DiagID(new DiagnosticIDs()), DiagOpts(new DiagnosticOptions()),
+         Diags(DiagID, DiagOpts.get(), new IgnoringDiagConsumer()),
+-        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions()) {
++        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions_clang()) {
+     TargetOpts->Triple = "x86_64-pc-linux-unknown";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+     LangOpts.CPlusPlus20 = 1; // For __VA_OPT__
+@@ -50,7 +50,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+ 
+   std::unique_ptr<MacroExpansionContext>
+diff --git a/src/clang/unittests/Basic/SourceManagerTest.cpp b/src/clang/unittests/Basic/SourceManagerTest.cpp
+index 45840f51..61e452c9 100644
+--- a/src/clang/unittests/Basic/SourceManagerTest.cpp
++++ b/src/clang/unittests/Basic/SourceManagerTest.cpp
+@@ -43,7 +43,7 @@ protected:
+       DiagID(new DiagnosticIDs()),
+       Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+       SourceMgr(Diags, FileMgr),
+-      TargetOpts(new TargetOptions) {
++      TargetOpts(new TargetOptions_clang) {
+     TargetOpts->Triple = "x86_64-apple-darwin11.1.0";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+   }
+@@ -54,7 +54,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+ };
+ 
+diff --git a/src/clang/unittests/CodeGen/TestCompiler.h b/src/clang/unittests/CodeGen/TestCompiler.h
+index 891489cb..ae30f4d9 100644
+--- a/src/clang/unittests/CodeGen/TestCompiler.h
++++ b/src/clang/unittests/CodeGen/TestCompiler.h
+@@ -45,7 +45,7 @@ struct TestCompiler {
+     compiler.getTargetOpts().Triple = Tr.getTriple();
+     compiler.setTarget(clang::TargetInfo::CreateTargetInfo(
+         compiler.getDiagnostics(),
+-        std::make_shared<clang::TargetOptions>(compiler.getTargetOpts())));
++        std::make_shared<clang::TargetOptions_clang>(compiler.getTargetOpts())));
+ 
+     const clang::TargetInfo &TInfo = compiler.getTarget();
+     PtrSize = TInfo.getPointerWidth(clang::LangAS::Default) / 8;
+diff --git a/src/clang/unittests/Lex/HeaderSearchTest.cpp b/src/clang/unittests/Lex/HeaderSearchTest.cpp
+index b0375d59..1ae4666d 100644
+--- a/src/clang/unittests/Lex/HeaderSearchTest.cpp
++++ b/src/clang/unittests/Lex/HeaderSearchTest.cpp
+@@ -32,7 +32,7 @@ protected:
+       : VFS(new llvm::vfs::InMemoryFileSystem), FileMgr(FileMgrOpts, VFS),
+         DiagID(new DiagnosticIDs()),
+         Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+-        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions),
++        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions_clang),
+         Search(std::make_shared<HeaderSearchOptions>(), SourceMgr, Diags,
+                LangOpts, Target.get()) {
+     TargetOpts->Triple = "x86_64-apple-darwin11.1.0";
+@@ -87,7 +87,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+   HeaderSearch Search;
+   std::unique_ptr<HeaderMap> HMap;
+diff --git a/src/clang/unittests/Lex/LexerTest.cpp b/src/clang/unittests/Lex/LexerTest.cpp
+index 47aa2c13..b3f3a16c 100644
+--- a/src/clang/unittests/Lex/LexerTest.cpp
++++ b/src/clang/unittests/Lex/LexerTest.cpp
+@@ -45,7 +45,7 @@ protected:
+       DiagID(new DiagnosticIDs()),
+       Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+       SourceMgr(Diags, FileMgr),
+-      TargetOpts(new TargetOptions)
++      TargetOpts(new TargetOptions_clang)
+   {
+     TargetOpts->Triple = "x86_64-apple-darwin11.1.0";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+@@ -107,7 +107,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+   std::unique_ptr<Preprocessor> PP;
+ };
+diff --git a/src/clang/unittests/Lex/ModuleDeclStateTest.cpp b/src/clang/unittests/Lex/ModuleDeclStateTest.cpp
+index 15306ba2..3608a383 100644
+--- a/src/clang/unittests/Lex/ModuleDeclStateTest.cpp
++++ b/src/clang/unittests/Lex/ModuleDeclStateTest.cpp
+@@ -56,7 +56,7 @@ protected:
+   ModuleDeclStateTest()
+       : FileMgr(FileMgrOpts), DiagID(new DiagnosticIDs()),
+         Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+-        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions) {
++        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions_clang) {
+     TargetOpts->Triple = "x86_64-unknown-linux-gnu";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+   }
+@@ -98,7 +98,7 @@ protected:
+   IntrusiveRefCntPtr<DiagnosticIDs> DiagID;
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+   LangOptions LangOpts;
+   TrivialModuleLoader ModLoader;
+diff --git a/src/clang/unittests/Lex/PPCallbacksTest.cpp b/src/clang/unittests/Lex/PPCallbacksTest.cpp
+index f3cdb1df..c7ef3325 100644
+--- a/src/clang/unittests/Lex/PPCallbacksTest.cpp
++++ b/src/clang/unittests/Lex/PPCallbacksTest.cpp
+@@ -137,7 +137,7 @@ protected:
+         FileMgr(FileSystemOptions(), InMemoryFileSystem),
+         DiagID(new DiagnosticIDs()), DiagOpts(new DiagnosticOptions()),
+         Diags(DiagID, DiagOpts.get(), new IgnoringDiagConsumer()),
+-        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions()) {
++        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions_clang()) {
+     TargetOpts->Triple = "x86_64-apple-darwin11.1.0";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+   }
+@@ -149,7 +149,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+ 
+   // Register a header path as a known file and add its location
+diff --git a/src/clang/unittests/Lex/PPConditionalDirectiveRecordTest.cpp b/src/clang/unittests/Lex/PPConditionalDirectiveRecordTest.cpp
+index 84c4cc3a..ab9a0142 100644
+--- a/src/clang/unittests/Lex/PPConditionalDirectiveRecordTest.cpp
++++ b/src/clang/unittests/Lex/PPConditionalDirectiveRecordTest.cpp
+@@ -33,7 +33,7 @@ protected:
+       DiagID(new DiagnosticIDs()),
+       Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+       SourceMgr(Diags, FileMgr),
+-      TargetOpts(new TargetOptions)
++      TargetOpts(new TargetOptions_clang)
+   {
+     TargetOpts->Triple = "x86_64-apple-darwin11.1.0";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+@@ -45,7 +45,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+ };
+ 
+diff --git a/src/clang/unittests/Lex/PPDependencyDirectivesTest.cpp b/src/clang/unittests/Lex/PPDependencyDirectivesTest.cpp
+index 6ff87f72..56ba25c6 100644
+--- a/src/clang/unittests/Lex/PPDependencyDirectivesTest.cpp
++++ b/src/clang/unittests/Lex/PPDependencyDirectivesTest.cpp
+@@ -33,7 +33,7 @@ protected:
+   PPDependencyDirectivesTest()
+       : FileMgr(FileMgrOpts), DiagID(new DiagnosticIDs()),
+         Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+-        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions) {
++        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions_clang) {
+     TargetOpts->Triple = "x86_64-apple-macos12";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+   }
+@@ -44,7 +44,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+ };
+ 
+diff --git a/src/clang/unittests/Lex/PPMemoryAllocationsTest.cpp b/src/clang/unittests/Lex/PPMemoryAllocationsTest.cpp
+index f7fb097b..b632d5b6 100644
+--- a/src/clang/unittests/Lex/PPMemoryAllocationsTest.cpp
++++ b/src/clang/unittests/Lex/PPMemoryAllocationsTest.cpp
+@@ -29,7 +29,7 @@ protected:
+   PPMemoryAllocationsTest()
+       : FileMgr(FileMgrOpts), DiagID(new DiagnosticIDs()),
+         Diags(DiagID, new DiagnosticOptions, new IgnoringDiagConsumer()),
+-        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions) {
++        SourceMgr(Diags, FileMgr), TargetOpts(new TargetOptions_clang) {
+     TargetOpts->Triple = "x86_64-apple-darwin11.1.0";
+     Target = TargetInfo::CreateTargetInfo(Diags, TargetOpts);
+   }
+@@ -40,7 +40,7 @@ protected:
+   DiagnosticsEngine Diags;
+   SourceManager SourceMgr;
+   LangOptions LangOpts;
+-  std::shared_ptr<TargetOptions> TargetOpts;
++  std::shared_ptr<TargetOptions_clang> TargetOpts;
+   IntrusiveRefCntPtr<TargetInfo> Target;
+ };
+ 
