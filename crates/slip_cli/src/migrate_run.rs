@@ -48,7 +48,7 @@ use slip_reduce::ordered;
 use slip_refactor::relocate::harness::require_harness_gate;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
-use crate::args::{MigrateRunArgs, PlanSource};
+use crate::args::{DigestUse, MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
     DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
@@ -87,6 +87,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 }
 pub(crate) mod command_files;
 mod outside;
+pub(crate) mod readings;
 mod repairs;
 pub(crate) mod reread;
 mod second;
@@ -958,6 +959,9 @@ fn run_steps(
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut placement_assumptions = BTreeMap::new();
         let mut pass = sweep::Sweep::new(std::mem::take(&mut ladder_survey));
+        if a.outcome_digest != DigestUse::Off {
+            pass.judge_by_outcome();
+        }
         pass.turn_aliases(&fold_out)?;
         let mut offers = judge_sites::Offers::default();
         let mut unwritten = census::Unwritten::default();
@@ -1042,6 +1046,10 @@ fn run_steps(
                         let raw = fs::read(&path).map_err(|e| unread(&path, e))?;
                         let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
                         pass.refused_names(&raw).map_err(failed)?;
+                        let path = beside(obs.id, "readings");
+                        let raw = fs::read(&path).map_err(|e| unread(&path, e))?;
+                        let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
+                        pass.readings.add(obs.id, &raw).map_err(failed)?;
                     }
                     Ok(())
                 };

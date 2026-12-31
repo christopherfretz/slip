@@ -3,11 +3,13 @@
 //! cause refused are one item. It is made of what the judge recorded: no message
 //! is read, and nothing here changes a verdict or what is published.
 use super::holds::{Place, RowId, original};
+use super::proposals::Form;
 use super::unwritten::Holding;
 use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
+use crate::migrate_run::readings::Wanted;
 use crate::migrate_run::second::{
     Decided, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass, TextRows,
     digest_row_json,
@@ -18,7 +20,7 @@ use crate::verify_diagnostics::{Diagnostic, Kind};
 use slip_kiln::diagnostics::Declared;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
-use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
+use slip_model::migrate::{ClassWaiver, MigrateRule, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
@@ -72,6 +74,9 @@ const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
 /// makes from names (`spec/landed/migrate/WP-963.md`).
 const NAME_TEXT: &str = "change/name_text";
+/// The kind of the item for a place of a macro where two readings want different text
+/// (`spec/landed/migrate/WP-1055.md`).
+const READ_TWO_WAYS: &str = "place_read_two_ways";
 /// How many lines an item has in the text at most.
 const LINES: usize = 12;
 
@@ -335,6 +340,12 @@ pub(super) struct Found {
     name: String,
 }
 
+impl Found {
+    pub fn is_at(&self, site: &Site) -> bool {
+        covers(site, &self.path, self.at)
+    }
+}
+
 pub(super) fn found(report: &Report, image: &Overlay) -> Vec<Found> {
     let mut out = Vec::new();
     for (index, readers) in report.migration_refuted_bindings() {
@@ -490,6 +501,8 @@ struct Row {
     declared: Option<At>,
     /// The use of the macro that has the place in its body.
     used: Option<At>,
+    /// Of a directive that names another namespace: those that it names in the source.
+    nominees: BTreeSet<String>,
     /// The key of a subject with no path but that in the root, where it has one.
     local: BTreeMap<Digest, Digest>,
     /// An entity that the plan may not list, with what the reason says of it.
@@ -514,6 +527,9 @@ struct Row {
     equal: bool,
     /// What a waiver has to know of it. None if it is no finding with a digest.
     record: Option<waive::Row>,
+    /// The place whose readings want different text. All else that its reader says
+    /// comes after it.
+    clash: Option<Site>,
 }
 
 impl Row {
@@ -533,6 +549,7 @@ impl Row {
             near: BTreeSet::new(),
             declared: None,
             used: None,
+            nominees: BTreeSet::new(),
             local: BTreeMap::new(),
             told: None,
             said: None,
@@ -545,6 +562,7 @@ impl Row {
             holders: None,
             equal: false,
             record: None,
+            clash: None,
         }
     }
 
@@ -712,15 +730,18 @@ fn add_silent(rows: &mut Vec<Row>, refused: &BTreeSet<Digest>, unread: &dyn Fn(&
 /// Neither the order of the rows nor the reader they come from decides anything.
 fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
     let mut of = BTreeMap::<Digest, usize>::new();
-    let mut roots = BTreeMap::<Digest, (usize, String)>::new();
+    let mut roots = BTreeMap::<Digest, (Option<usize>, String)>::new();
+    let mut not_parsed = BTreeSet::new();
     let rows: Vec<_> = rows.into_iter().map(|row| (row.id(), row)).collect();
     for (id, row) in &rows {
         let Some(reader) = row.reader else { continue };
         *of.entry(reader).or_default() += 1;
-        if let Some(number) = row.error {
-            let first = roots.entry(reader).or_insert_with(|| (number, id.clone()));
-            if number < first.0 {
-                *first = (number, id.clone());
+        not_parsed.extend(row.error.map(|_| reader));
+        if row.error.is_some() || row.clash.is_some() {
+            // A clash has no number, so it is before each error.
+            let first = roots.entry(reader).or_insert_with(|| (row.error, id.clone()));
+            if row.error < first.0 {
+                *first = (row.error, id.clone());
             }
         }
     }
@@ -738,11 +759,13 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             };
             rows.sort_by_cached_key(of_reader);
             let root = |row: &Row| row.reader.and_then(|r| roots.get(&r)).map(|(_, id)| id);
-            let is_root = rows.iter().any(|row| root(row).is_none_or(|root| *root == id));
+            let is_root =
+                |row: &Row| row.clash.is_some() || root(row).is_none_or(|root| *root == id);
+            let is_root = rows.iter().any(is_root);
             let after = if is_root { None } else { root(&rows[0]).cloned() };
             let mut item = Item {
                 after,
-                not_parsed: rows.iter().any(|row| root(row).is_some()),
+                not_parsed: rows.iter().any(|r| r.reader.is_some_and(|r| not_parsed.contains(&r))),
                 readers: rows.iter().filter_map(|row| row.reader).collect(),
                 witness: rows[0].reader,
                 row: rows[0].clone(),
@@ -781,12 +804,17 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             item
         })
         .collect();
+    in_order(&mut items);
+    items
+}
+
+/// The roots first, and the most readers.
+fn in_order(items: &mut [Item]) {
     items.sort_by(|a, b| {
         let key = |i: &Item| (i.after.is_some(), Reverse(i.readers.len()), i.row.class);
         let place = |i: &Item| (i.row.at.clone(), i.id.clone());
         key(a).cmp(&key(b)).then_with(|| place(a).cmp(&place(b)))
     });
-    items
 }
 
 /// The files before the edits and in the image, each read once.
@@ -896,37 +924,136 @@ impl<'a> Index<'a> {
     }
 }
 
+/// The kind of an item at a using-directive that names another namespace in the image.
+const DIRECTIVE: &str = "using_directive";
+
 /// The spellings that the search judged at each place where one was refuted, in
-/// that order, with the kinds of the rows that name the place.
-pub(super) type Tried = BTreeMap<Site, Vec<(Rung, BTreeSet<String>)>>;
+/// that order. That of a directive has its companion.
+pub(super) type Tried = BTreeMap<Site, Vec<(Form, Refuted)>>;
+
+/// The kinds of the rows that name the place of a spelling, and the readers that have one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Refuted {
+    kinds: BTreeSet<String>,
+    readers: BTreeSet<Digest>,
+}
+
+impl Refuted {
+    /// The first of the readers by name.
+    fn first(&self, name: &dyn Fn(&Digest) -> String) -> Vec<String> {
+        let mut names: Vec<_> = self.readers.iter().map(name).collect();
+        names.sort();
+        names.truncate(NAMED);
+        names
+    }
+
+    /// The entry of `tried` for the text `spelling`.
+    fn json(self, spelling: String, name: &dyn Fn(&Digest) -> String) -> Value {
+        let first = self.first(name).into_iter().map(Value::Str).collect();
+        let readers = json_obj(vec![
+            ("count", json_u64(self.readers.len() as u64)),
+            ("first", Value::Array(first)),
+        ]);
+        json_obj(vec![
+            ("spelling", Value::Str(spelling)),
+            ("refuted_by", Value::Array(self.kinds.into_iter().map(Value::Str).collect())),
+            ("readers", readers),
+        ])
+    }
+}
+
+/// An image that differs from the one before it in what a directive says (WP-1045).
+pub(super) struct Turned {
+    forms: BTreeMap<Site, Form>,
+    /// The kinds of the rows of each reader that it refuses.
+    kinds: BTreeMap<Digest, BTreeSet<String>>,
+}
+
+impl Turned {
+    pub fn new(forms: BTreeMap<Site, Form>) -> Self {
+        Self { forms, kinds: BTreeMap::new() }
+    }
+
+    pub fn says(&mut self, m: &Measured) {
+        for (reader, kind) in m.rows.kinds().filter(|(id, _)| !m.overruled.contains(id)) {
+            self.kinds.entry(Digest(reader)).or_default().insert(kind.into());
+        }
+    }
+}
+
+/// Take the directives whose step alone lost a reader. Such a step is undone, and what the
+/// reader says is at the names that it no longer finds, not at the directive.
+pub(super) fn lost(
+    tried: &mut Tried,
+    turned: &BTreeMap<protocol::Digest, Turned>,
+    steps: &BTreeMap<Delta, (Site, Rung)>,
+    generations: &[protocol::Generation],
+) {
+    for trial in generations.iter().flat_map(|generation| &generation.trials) {
+        let Some(image) = trial.image.and_then(|id| turned.get(&id.overlay)) else { continue };
+        for (reader, unit) in &trial.exact {
+            let reader = Digest(*reader);
+            for (at, _) in unit.iter().filter_map(|delta| steps.get(delta)) {
+                let Some(form) = image.forms.get(at) else { continue };
+                let kinds = image.kinds.get(&reader).cloned().unwrap_or_default();
+                add_refuted(tried, at, form, Refuted { kinds, readers: BTreeSet::from([reader]) });
+            }
+        }
+    }
+}
+
+fn add_refuted(tried: &mut Tried, at: &Site, form: &Form, mut by: Refuted) {
+    let forms = tried.entry(at.clone()).or_default();
+    match forms.iter_mut().find(|(other, _)| other == form) {
+        Some((_, all)) => {
+            all.kinds.append(&mut by.kinds);
+            all.readers.append(&mut by.readers);
+        }
+        None => forms.push((form.clone(), by)),
+    }
+}
 
 /// Take what one judged image refutes.
-pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
+pub(super) fn refuted(tried: &mut Tried, m: &Measured, table: &Physical) {
     let sites: BTreeSet<_> = m.failures.iter().chain(m.requests.keys()).collect();
     if sites.is_empty() {
         return;
     }
-    let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at)).collect();
+    let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at, f.reader)).collect();
     for at in sites {
         let Some(ladder) = m.frame.sites.get(at) else { continue };
-        let mut kinds = BTreeSet::new();
+        let mut by = Refuted::default();
         for (reader, asked) in m.requests.get(at).into_iter().flatten() {
+            // Its digest accepts the text (WP-1045).
+            if m.overruled.contains(reader) {
+                continue;
+            }
+            by.readers.insert(Digest(*reader));
             for row in asked {
-                kinds.extend(m.rows.kind(*reader, *row).map(ToOwned::to_owned));
+                by.kinds.extend(m.rows.kind(*reader, *row).map(ToOwned::to_owned));
             }
         }
         let (path, lo, hi, _) = coordinates(at);
-        if found.range((path, lo)..=(path, hi)).any(|(_, offset)| covers(at, path, *offset)) {
-            kinds.insert("denotes_other".into());
+        for (file, offset, reader) in found.range((path, lo, Digest([0; 32]))..) {
+            // The files after this one have places in the range too.
+            if *file != path || *offset > hi {
+                break;
+            }
+            if covers(at, path, *offset) {
+                by.kinds.insert("denotes_other".into());
+                by.readers.insert(*reader);
+            }
         }
-        if kinds.is_empty() {
-            kinds.insert("not_confirmed".into());
+        if by.kinds.is_empty() {
+            // A directive has no binding answer: the readers that name it accept it (WP-1045).
+            let answers = m.failures.contains(at) && !directive(table, at);
+            if m.requests.contains_key(at) && !answers {
+                continue;
+            }
+            by.kinds.insert("not_confirmed".into());
         }
-        let rungs = tried.entry(at.clone()).or_default();
-        match rungs.iter_mut().find(|(rung, _)| rung == ladder.chosen()) {
-            Some((_, all)) => all.append(&mut kinds),
-            None => rungs.push((ladder.chosen().clone(), kinds)),
-        }
+        let form = proposals::form(table, |at| m.frame.sites.get(at), at);
+        add_refuted(tried, at, &form.unwrap_or_else(|| (ladder.chosen().clone(), None)), by);
     }
 }
 
@@ -1319,6 +1446,13 @@ impl Judged<'_> {
             row.used = about.used.as_ref().map(|(path, lo)| self.at(path, *lo));
             place = about.instead.clone().or(place);
         }
+        if let Some((name, nominees)) = place.as_ref().and_then(|at| self.turns(reason, at, sites))
+        {
+            // That the old nomination is gone and that the new one is there is one cause.
+            row.kind = DIRECTIVE.into();
+            row.nominees = nominees;
+            place = place.map(|(path, _)| (path, name));
+        }
         let line = about.and_then(|about| about.line.as_ref());
         if let Some((path, lo)) = &place {
             row.at = Some(self.at(path, *lo));
@@ -1379,6 +1513,63 @@ impl Judged<'_> {
             row.near.extend(near);
         }
         row
+    }
+
+    /// Where a finding at `at` is of a directive whose name is one of `sites`: the place of the
+    /// name, and the namespaces that the readers find by it in the source.
+    fn turns(
+        &self,
+        reason: &str,
+        (path, lo): &(Vec<u8>, u64),
+        sites: &[&Site],
+    ) -> Option<(u64, BTreeSet<String>)> {
+        let at = proposals::name_of_directive(self.table, path, *lo);
+        let at = at.filter(|at| reason == "finding" && sites.contains(&at))?;
+        let name = coordinates(&at).1;
+        let paths = self.p.survey.directives.get(&(path.clone(), *lo));
+        let nominees = paths.into_iter().flatten().map(|path| MigrateRule::format_path(path));
+        Some((name, nominees.collect()))
+    }
+
+    /// The namespaces that have these entities, by their names.
+    fn spaces_of(&self, subjects: &BTreeSet<Digest>) -> BTreeSet<String> {
+        let names = subjects.iter().filter_map(|key| self.name(key));
+        names
+            .filter_map(|name| {
+                let path = name.split(['(', '<']).next()?;
+                Some(path.rsplit_once("::")?.0.to_owned())
+            })
+            .collect()
+    }
+
+    /// An entity that a reader finds in another way because a directive names another
+    /// namespace is no cause of its own: its item comes after that of the directive. The
+    /// readers, the file and the namespace of the entity say so.
+    fn after_directives(&self, items: &mut [Item]) {
+        let mut roots = Vec::new();
+        for item in items.iter().filter(|item| item.row.kind == DIRECTIVE) {
+            if let Some(At::Offset(path, lo)) = &item.row.at {
+                let nominees = item.row.nominees.clone();
+                roots.push((path.clone(), *lo, item.readers.clone(), nominees, item.id.clone()));
+            }
+        }
+        for item in items.iter_mut() {
+            let Some(At::Offset(file, at)) = &item.row.at else { continue };
+            if item.row.class != Class::Proof || item.not_parsed || item.row.kind == DIRECTIVE {
+                continue;
+            }
+            let spaces = self.spaces_of(&item.subjects);
+            let root = roots.iter().find(|(path, lo, readers, nominees, _)| {
+                path == file
+                    && lo < at
+                    && item.readers.is_subset(readers)
+                    && !nominees.is_disjoint(&spaces)
+            });
+            if let Some((.., id)) = root {
+                item.after = Some(id.clone());
+            }
+        }
+        in_order(items);
     }
 
     /// What the outcome digest says of the reader of `row`: its rows are evidence,
@@ -1710,6 +1901,73 @@ impl Judged<'_> {
         gaps.collect()
     }
 
+    /// A row for each reader of `refused` that needs an edit at a place which keeps its
+    /// text, because another reading of the place wants other text (WP-1055).
+    fn clashes(&self, refused: &BTreeSet<Digest>) -> Vec<Row> {
+        let mut texts = self.texts();
+        let mut out = Vec::new();
+        for (site, clash) in &self.p.clashes {
+            let (path, lo, ..) = coordinates(site);
+            let mut wants = Vec::new();
+            for wanted in clash.keys() {
+                let text = wanted.text.as_deref().map(|text| String::from_utf8_lossy(text).into());
+                let text: Option<String> = text.or_else(|| texts.spelling(site, &Rung::Base));
+                wants.push(format!("{} needs `{}`", wanted.name, text.as_deref().unwrap_or("?")));
+            }
+            wants.sort();
+            wants.dedup();
+            let mut row = Row::new(None, Class::Spelling, READ_TWO_WAYS);
+            row.at = Some(self.at(path, lo));
+            row.message = format!(
+                "one place of a macro is read as entities that need different text, so it keeps \
+                 its own: {}",
+                wants.join("; ")
+            );
+            row.subjects = clash.keys().map(|wanted| wanted.unit).collect();
+            row.clash = Some(site.clone());
+            let mut said = Encoder::new();
+            for want in &wants {
+                said.str(want);
+            }
+            row.evidence = said.into_bytes();
+            let needs = clash.iter().filter(|(wanted, _)| wanted.edits);
+            let needs: BTreeSet<_> = needs.flat_map(|(_, readers)| readers).collect();
+            for reader in needs.into_iter().filter(|reader| refused.contains(reader)) {
+                // One row can tell of one entity.
+                for wanted in clash.keys() {
+                    let told = Told { name: wanted.name.clone(), ..Told::default() };
+                    let told = Some((wanted.unit, told));
+                    out.push(Row { reader: Some(*reader), told, ..row.clone() });
+                }
+            }
+        }
+        out
+    }
+
+    /// The texts that the readings of an item's place want, and how many readers have each.
+    fn texts_wanted(
+        &self,
+        item: &Item,
+        texts: &mut Texts<'_>,
+    ) -> Option<Vec<(&'static str, Value)>> {
+        let site = item.row.clash.as_ref()?;
+        let clash = self.p.clashes.get(site)?;
+        let readers: BTreeSet<_> = clash.values().flatten().collect();
+        let one = |(wanted, readers): (&Wanted, &BTreeSet<Digest>)| {
+            let own = || texts.spelling(site, &Rung::Base);
+            let written = wanted.text.as_deref();
+            let written = written.map(|text| String::from_utf8_lossy(text).into_owned());
+            json_obj(vec![
+                ("entity", Value::Str(wanted.name.clone())),
+                ("text", or_null(written.or_else(own).as_deref())),
+                ("edit", Value::Bool(wanted.edits)),
+                ("readers", json_u64(readers.len() as u64)),
+            ])
+        };
+        let wanted = Value::Array(clash.iter().map(one).collect());
+        Some(vec![("read_by", json_u64(readers.len() as u64)), ("texts", wanted)])
+    }
+
     fn kind(&self, key: &Digest) -> Option<KeyKind> {
         let resident = || self.table.resident(key).map(|(kind, _)| kind);
         let space = || self.space(key).map(|_| KeyKind::Namespace);
@@ -1747,7 +2005,7 @@ impl Judged<'_> {
 
     /// The spellings that the search judged at the place of an item, or at the callee where the
     /// place is in the arguments of a dependent call (WP-1038).
-    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
+    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Refuted)> {
         let at = item.row.at.as_ref().filter(|_| item.row.class != Class::Plan);
         let Some(At::Offset(path, lo)) = at else { return Vec::new() };
         let path = self.root.whole(path);
@@ -1758,10 +2016,13 @@ impl Judged<'_> {
             let callee = self.p.survey.call_around(&path, *lo);
             judged.extend(callee.and_then(|at| self.tried.get_key_value(at)));
         }
-        for (at, rungs) in judged {
-            for (rung, kinds) in rungs {
-                let text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
-                out.push((text, kinds.iter().cloned().collect()));
+        for (at, forms) in judged {
+            for ((rung, companion), by) in forms {
+                let mut text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
+                if let Some(more) = companion.as_ref().and_then(|rung| texts.spelling(at, rung)) {
+                    text = format!("{text}; {}", more.trim().trim_end_matches(';'));
+                }
+                out.push((text, by.clone()));
             }
         }
         out
@@ -1963,13 +2224,11 @@ impl Judged<'_> {
         let report = resolutions::to_file(class).then(|| {
             let at = item.row.at.is_some().then_some(&at);
             let unit = item.subjects.first().filter(|_| class == PLAN);
-            report(item, (at, unit.and_then(|key| self.name(key))), witness.as_deref(), &tried)
+            let of = (at, unit.and_then(|key| self.name(key)));
+            report(item, of, witness.as_deref(), &tried, name)
         });
         let report = report.map(|text| text + &held_text(&held));
-        let tried = tried.into_iter().map(|(text, kinds)| {
-            let kinds = kinds.into_iter().map(Value::Str).collect();
-            json_obj(vec![("spelling", Value::Str(text)), ("refuted_by", Value::Array(kinds))])
-        });
+        let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
@@ -1980,6 +2239,7 @@ impl Judged<'_> {
         fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
         fields.extend(self.opened(item));
+        fields.extend(self.texts_wanted(item, texts).into_iter().flatten());
         fields.extend(self.uses(item, texts));
         fields.extend(held);
         fields.extend(item.row.symbol_fields());
@@ -2109,12 +2369,18 @@ impl Judged<'_> {
                 rows.extend(self.rows(*id, &index, all.get(id))?);
             }
             rows.extend(self.digest_rows(&refused, &rows));
+            rows.extend(self.clashes(&refused));
             self.add_plan_gaps(&mut rows);
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
             locals(&mut rows);
-            let items = group(rows.clone(), &name);
+            let grouped = |rows| {
+                let mut items = group(rows, &name);
+                self.after_directives(&mut items);
+                items
+            };
+            let items = grouped(rows.clone());
             // The items, with the reasons against the image that none of `seen` names.
             let with_others = |seen: &[&Item]| {
                 let unparsed = seen.iter().any(|item| item.not_parsed);
@@ -2130,7 +2396,7 @@ impl Judged<'_> {
                 }
                 let mut rows = rows.clone();
                 rows.extend(others);
-                Some(group(rows, &name))
+                Some(grouped(rows))
             };
             let left_out = LeftOut::of(&items);
             // An item that is left out says nothing, so it hides no such reason.
@@ -2240,7 +2506,8 @@ impl Judged<'_> {
             },
             message: item.row.message.clone(),
         };
-        causes.items.iter().map(one).collect()
+        // A clash says why its readers are refused. What refuses them is in the others.
+        causes.items.iter().filter(|item| item.row.clash.is_none()).map(one).collect()
     }
 
     fn texts(&self) -> Texts<'_> {
@@ -2591,7 +2858,8 @@ fn report(
     item: &Item,
     (place, unit): (Option<&Value>, Option<String>),
     witness: Option<&str>,
-    tried: &[(String, Vec<String>)],
+    tried: &[(String, Refuted)],
+    name: &dyn Fn(&Digest) -> String,
 ) -> String {
     let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
     if let Some(unit) = unit {
@@ -2610,8 +2878,16 @@ fn report(
         let _ = write!(out, "\n{}", no_step(&item.row.kind));
         return out;
     }
-    for (text, kinds) in tried {
+    for (text, by) in tried {
+        let kinds: Vec<_> = by.kinds.iter().map(String::as_str).collect();
         let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
+        let first = by.first(name);
+        if !first.is_empty() {
+            let _ = write!(out, " in {}", first.join(", "));
+        }
+        if by.readers.len() > first.len() {
+            let _ = write!(out, " and {} more", by.readers.len() - first.len());
+        }
     }
     if tried.is_empty() {
         out.push_str("\ntried: no spelling at this place");

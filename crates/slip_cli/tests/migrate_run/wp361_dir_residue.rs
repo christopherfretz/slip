@@ -1151,7 +1151,7 @@ fn wp361_contested_header_target_with_many_movers_is_a_conflict() {
     ];
     assert_eq!(
         wp343_refused("bounded", &files, &["a.cpp", "b.cpp", "c.cpp"]),
-        ["parse_expected_namespace_name uses.h:2", "sema_ambiguous_reference uses.h:3"]
+        ["sema_no_member uses.h:3"]
     );
 }
 

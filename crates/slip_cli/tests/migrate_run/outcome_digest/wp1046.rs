@@ -1,8 +1,10 @@
 //! WP-1046, `docs/wp/WP-1046.md`: what the front end's outcome digest does not know of a
 //! reader because a declaration has no key. The programs are reduced from real code. Each
 //! `gap_` test pins an end that a key would turn into the end of the program beside it.
+//! WP-1060, `docs/wp/WP-1060.md`: an instance whose argument is an internal variable has one.
 use super::super::emitted_images::gccs;
-use super::wp982::{Run, published};
+use super::super::equal_undecided::value;
+use super::wp982::{Run, items, published};
 use super::*;
 
 /// What each program needs besides its own lines.
@@ -33,11 +35,14 @@ fn unknown(tag: &str, main: &str, reasons: &[&str]) {
     });
 }
 
-/// It returns 0 before and after.
+/// It returns 0 before and after, and in the published file `legacy` is `acme` everywhere.
 fn equal(tag: &str, main: &str) {
     ends(tag, main, |ended, compiler, standard| {
         published(ended, compiler, standard, [0, 0]);
         assert_eq!(ended.table("accepted", "equal"), 1, "{tag}: {}", ended.out);
+        let [source, image] = ["src", "image"]
+            .map(|tree| fs::read_to_string(ended.ran.root.join(tree).join("m.cpp")).unwrap());
+        assert_eq!(image, source.replace("legacy", "acme"), "{tag}: {}", ended.ran.at);
     });
 }
 
@@ -45,11 +50,6 @@ const UNNAMED: [&str; 3] = [
     "image: Unkeyable(UnnamedClass)",
     "source: RefersToUnkeyable(UnnamedClass)",
     "source: Unkeyable(UnnamedClass)",
-];
-const UNSUPPORTED: [&str; 3] = [
-    "image: Unkeyable(Unsupported)",
-    "source: RefersToUnkeyable(Unsupported)",
-    "source: Unkeyable(Unsupported)",
 ];
 const ORDER: &str = "source: NotCovered(order of early names without a key)";
 
@@ -90,9 +90,10 @@ int main() {{ return legacy::g() - 7 + int(mode); }}\n"
 }
 
 /// The argument of a template is a variable with internal linkage. An instance of the
-/// template has no key then, though the variable has one. A function as the argument has.
+/// template has a key, which has the variable's in it. It does not matter whether the
+/// variable moves.
 #[test]
-fn gap_wp1046_a_template_argument_that_is_an_internal_variable_has_no_key() {
+fn wp1046_a_template_argument_that_is_an_internal_variable_has_a_key() {
     let of = |half: &str| {
         format!(
             "namespace legacy {{
@@ -104,14 +105,14 @@ int Float::use() const {{ return get<half>(); }}
 int main() {{ return legacy::Float().use() - 16; }}\n"
         )
     };
-    unknown("argument", &of("static constexpr"), &UNSUPPORTED);
-    unknown("argument-const", &of("constexpr"), &UNSUPPORTED);
+    equal("argument", &of("static constexpr"));
+    equal("argument-const", &of("constexpr"));
     equal("argument-external", &of("inline constexpr"));
     let stays = |arg: &str, get: &str| {
         format!("{arg}\n{get}\nint main() {{ return get<half>() - 16 + legacy::g() - 7; }}\n")
     };
     let by_reference = "template <int &P> int get() { return P; }";
-    unknown("argument-stays", &stays("static int half = 16;", by_reference), &UNSUPPORTED);
+    equal("argument-stays", &stays("static int half = 16;", by_reference));
     equal("argument-stays-external", &stays("int half = 16;", by_reference));
     equal(
         "argument-function",
@@ -122,9 +123,50 @@ int main() {{ return legacy::Float().use() - 16; }}\n"
     );
 }
 
+/// The argument is another internal variable after the move. A read-only macro names it, so
+/// no edit can qualify the name: it finds `legacy::k` before, and `acme::k` where the caller
+/// is then. The records list the reader for that, and an equal digest would overrule them
+/// (WP-979). It is different, so nothing is published.
+#[test]
+fn wp1060_an_argument_that_becomes_another_internal_variable_is_refused() {
+    let dep = "#pragma once
+namespace legacy { static constexpr int k = 16; }
+namespace acme { static constexpr int k = 32; }
+#define GET_K() get<k>()\n";
+    let main = "#include \"dep/dep.h\"
+namespace legacy {
+template <const int &P> int get() { return P; }
+int use() { return GET_K(); }
+}
+int main() { return legacy::use() - 16; }\n";
+    let run = Run { tag: "wp1060-another", dep, main, policy: "", more: &[] };
+    let gccs = gccs("wp1060").into_iter().map(|gcc| (gcc, "gnu++23"));
+    for (compiler, standard) in std::iter::once((clang(), "c++17")).chain(gccs) {
+        let ended = run.by(&compiler, standard, &ONLY);
+        let at = format!("{} at {standard}: {}", compiler.name, ended.out);
+        assert_eq!(items(&ended), [["proof", "Changed"], ["proof", "DerivedChanged"]], "{at}");
+        for item in rows(ended.conflicts.as_ref().unwrap(), "items") {
+            let reader = get_str(get_field(item, "readers").unwrap(), "witness").unwrap();
+            assert!(reader.ends_with("/src/m.cpp"), "{at}: {item:?}");
+            assert!(get_str(item, "message").unwrap().contains("legacy::use()"), "{at}: {item:?}");
+        }
+        assert_eq!(ended.table("refused", "different"), 1, "{at}");
+        assert_eq!(ended.reasons(), ["LiveOnOneSide"], "{at}");
+        // The image that is refused builds, and returns something else.
+        let image = ended.ran.root.join("by-hand");
+        fs::create_dir_all(image.join("dep")).unwrap();
+        fs::write(image.join("dep/dep.h"), dep).unwrap();
+        fs::write(image.join("m.cpp"), main.replace("legacy", "acme")).unwrap();
+        let values = [&ended.ran.root.join("src"), &image]
+            .map(|tree| value(&compiler, standard, tree, "-O0"));
+        assert_eq!(values, [0, 16], "{at}");
+    }
+}
+
 /// Two instances of a `constexpr` function have internal linkage, no key and no use at run
-/// time. Their names are taken in an order that the digest cannot tell then. Either of the
-/// two declarations without a key leads to it.
+/// time. Their names are taken in an order that the digest cannot tell then. Two unnamed
+/// classes lead to it. Two internal variables as the arguments do not: they have a key, and so
+/// has what is made of them.
 #[test]
 fn gap_wp1046_the_order_of_two_early_names_without_a_key_is_unknown() {
     let of = |half: &str, sum: &str| {
@@ -140,9 +182,9 @@ int main() {{ return {sum}; }}\n"
         )
     };
     let two = "legacy::get<legacy::half>() + legacy::get<legacy::full>() - 48";
-    unknown("order", &of("static constexpr", two), &[&[ORDER][..], &UNSUPPORTED].concat());
+    equal("order", &of("static constexpr", two));
     let one = "legacy::get<legacy::half>() - 16";
-    unknown("order-of-one", &of("static constexpr", one), &UNSUPPORTED);
+    equal("order-of-one", &of("static constexpr", one));
     equal("order-external", &of("inline constexpr", two));
 
     let of = |one: &str, two: &str| {

@@ -148,7 +148,7 @@ impl<'b> Engine<'_, 'b> {
             if open || !waiting.is_empty() {
                 waiting.push((n, next));
             } else {
-                let image = self.alone(next, None, control)?;
+                let image = self.alone(next, None, (control, unit))?;
                 each(self, n, image);
             }
         }
@@ -169,7 +169,7 @@ impl<'b> Engine<'_, 'b> {
                     answered = answers.next();
                 }
             }
-            let image = self.alone(unit, answered, control)?;
+            let image = self.alone(unit, answered, (control, &units[n]))?;
             #[cfg(test)]
             fault::waited(self.p, image.as_ref(), (n, units.len()), self.err);
             each(self, n, image);
@@ -182,14 +182,14 @@ impl<'b> Engine<'_, 'b> {
         &mut self,
         unit: Waiting<'_>,
         answered: Option<(Question<'_>, Answered)>,
-        control: &Frame,
+        (control, steps): (&Frame, &Unit),
     ) -> Result<Option<Prepared>> {
         let image = match unit {
             Waiting::NotApplied => return Ok(None),
             Waiting::Refused => None,
             Waiting::Edited(edited) => self.imaged(*edited, answered, Some(control))?.ok(),
         };
-        self.projected(image.as_ref());
+        self.projected(image.as_ref(), std::slice::from_ref(steps));
         Ok(image)
     }
 

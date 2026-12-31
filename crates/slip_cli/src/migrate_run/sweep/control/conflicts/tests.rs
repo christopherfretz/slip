@@ -1,6 +1,8 @@
 //! `spec/landed/migrate/WP-945.md`, "An item is a cause", on rows alone.
 use super::super::compare::tests::rows_of as judged_rows;
-use super::super::tests::{READER, measured, projection};
+use super::super::tests::{
+    READER, at, measured, one_directive, projection, second_name, with_table,
+};
 use super::*;
 use crate::migrate_run::issues::tests::fold_with_movers;
 use crate::migrate_run::judge::tests::with_basis;
@@ -88,6 +90,31 @@ fn wp945_neither_the_order_of_the_rows_nor_a_reader_decides_an_item() {
         let mut turned = rows.clone();
         turned.rotate_left(turn);
         assert_eq!(listed(turned), list, "{turn}");
+    }
+}
+
+/// A clash is before every error of its reader, whatever the order of the rows, and no
+/// error of its own: a reader that parses stays one that parses (WP-1055).
+#[test]
+fn wp1055_a_clash_is_the_root_of_what_its_reader_says() {
+    let clash = |id| {
+        let mut row = Row::new(Some(reader(id)), Class::Spelling, READ_TWO_WAYS);
+        row.at = Some(At::Offset(b"/src/m.h".to_vec(), 3));
+        row.clash = Some(Site::Range(Range { path: b"/src/m.h".to_vec(), lo: 3, hi: 11 }));
+        row
+    };
+    let changed = Row { class: Class::Proof, error: None, ..error(2, 0, 9) };
+    let rows = vec![error(1, 0, 7), clash(1), changed, clash(2), error(3, 0, 7)];
+    for turn in 0..rows.len() {
+        let mut turned = rows.clone();
+        turned.rotate_left(turn);
+        let items = group(turned, &name);
+        let [first, second, last] = &items[..] else { panic!("{items:?}") };
+        assert_eq!((first.row.kind.as_str(), first.readers.len()), (READ_TWO_WAYS, 2));
+        assert!(first.after.is_none() && first.not_parsed);
+        // The error is the first one of another reader, which has no clash.
+        assert_eq!((second.after.as_ref(), second.readers.len()), (None, 2));
+        assert_eq!((last.after.as_ref(), last.not_parsed), (Some(&first.id), false));
     }
 }
 
@@ -1646,4 +1673,49 @@ fn wp997_an_entity_that_does_not_move_is_no_mover_beside_a_namespace() {
     let moves = beside(vec![opening.clone(), other(OTHER)]);
     assert_eq!(moves, Some((BTreeSet::from([OTHER]), vec!["acme::format".into()])));
     assert_eq!(beside(vec![opening, other(FOUND)]), None);
+}
+
+/// WP-1045: an entity that is found in another way comes after the directive only for the
+/// readers that the directive concerns. One more reader has another cause.
+#[test]
+fn wp1045_an_item_comes_after_a_directive_only_with_no_reader_of_its_own() {
+    let row = |n, kind: &str, lo| {
+        let mut row = Row::new(Some(reader(n)), Class::Proof, kind);
+        row.at = Some(At::Offset(b"/s/a".to_vec(), lo));
+        row
+    };
+    let after = |users: &[u8]| {
+        let directive = [1, 2].map(|n| {
+            let nominees = BTreeSet::from(["neu".to_owned()]);
+            Row { nominees, ..row(n, DIRECTIVE, 7) }
+        });
+        let user = |n: &u8| Row { subjects: BTreeSet::from([MOVER]), ..row(*n, "function", 20) };
+        let mut items = group(directive.into_iter().chain(users.iter().map(user)).collect(), &name);
+        assert_eq!(items.len(), 2);
+        // The entity is `neu::f`.
+        let m = Measured { found: vec![found(MOVER)], ..nothing() };
+        of(&m, &Physical::default(), |judged| judged.after_directives(&mut items));
+        let of = |kind| items.iter().find(|item| item.row.kind == kind).unwrap();
+        assert_eq!(of(DIRECTIVE).after, None);
+        of("function").after.as_ref().map(|id| *id == of(DIRECTIVE).id)
+    };
+    assert_eq!(after(&[1]), Some(true));
+    assert_eq!(after(&[1, 2]), Some(true));
+    assert_eq!(after(&[1, 3]), None);
+    assert_eq!(after(&[3]), None);
+}
+
+/// WP-1045: what a name of a directive finds is no other entity: neither of the two names of
+/// a pair says so. Any other name does.
+#[test]
+fn wp1045_what_a_directive_finds_is_no_other_entity() {
+    let names = [16, 23, 40].map(|at| {
+        let path = b"/src/n.cpp".to_vec();
+        Found { path, at, image: at, ..found(FOUND) }
+    });
+    let places = with_table(&one_directive(), projection(), |engine| {
+        let names = engine.of_names(names.into(), &[at(16), second_name(), at(40)]);
+        names.iter().map(|name| name.at).collect::<Vec<_>>()
+    });
+    assert_eq!(places, [40]);
 }

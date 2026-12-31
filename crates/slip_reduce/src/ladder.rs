@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use slip_model::Digest;
-use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange};
+use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange, split_name};
 
 use crate::groups::Ties;
 use crate::pass1::kpieces;
@@ -85,8 +85,54 @@ impl Rung {
         out
     }
 
+    /// The entities that it names at its writes.
+    fn named(&self) -> impl Iterator<Item = &Digest> {
+        let pieces = if let Self::Write { pieces, .. } = self { &pieces[..] } else { &[] };
+        pieces.iter().filter_map(|piece| match piece {
+            Piece::Spelled { key, .. } => Some(key),
+            Piece::Identifier { key, .. } => key.as_ref(),
+            Piece::Literal(_) | Piece::Copy(_) | Piece::Dependent { .. } => None,
+        })
+    }
+
+    /// Whether it ends with a name of which it does not say what it denotes.
+    fn ends_unnamed(&self) -> bool {
+        let Self::Write { pieces, .. } = self else { return false };
+        matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }))
+    }
+
+    /// The same write without the entities.
+    fn unnamed(&self) -> Self {
+        let Self::Write { pieces, token } = self else { return self.clone() };
+        let mut out = Vec::with_capacity(pieces.len() + 1);
+        for piece in pieces {
+            match piece {
+                Piece::Spelled { text, .. } => {
+                    let (path, name) = split_name(text.clone());
+                    out.extend((!path.is_empty()).then_some(Piece::Literal(path)));
+                    let name = (!name.is_empty()).then_some(name);
+                    out.extend(name.map(|text| Piece::Identifier { text, key: None }));
+                }
+                Piece::Identifier { text, .. } => {
+                    out.push(Piece::Identifier { text: text.clone(), key: None });
+                }
+                piece => out.push(piece.clone()),
+            }
+        }
+        Self::Write { pieces: out, token: *token }
+    }
+
+    /// Whether both are the same edit: the same bytes, of an insertion at the same token.
+    pub(crate) fn is_edit_of(&self, other: &Self) -> bool {
+        let token = |rung: &Self| match rung {
+            Self::Base => None,
+            Self::Write { token, .. } => Some(*token),
+        };
+        token(self) == token(other) && self.spelling() == other.spelling()
+    }
+
     /// What it writes, if no byte of that is copied.
-    fn text(&self) -> Option<Vec<u8>> {
+    pub fn text(&self) -> Option<Vec<u8>> {
         let atoms = self.spelling().into_iter();
         let bytes = atoms.map(|atom| if let Atom::Byte(b) = atom { Some(b) } else { None });
         bytes.collect()
@@ -123,9 +169,19 @@ struct Entry {
 pub struct Proposals {
     entries: BTreeMap<Site, Entry>,
     ties: Ties,
+    /// Each reader is judged by what it does and not by the names that it finds.
+    by_outcome: bool,
 }
 
 impl Proposals {
+    /// For a run that compares what each reader does: proposals of one text that name
+    /// different entities are one rung that names none (`spec/landed/migrate/WP-1055.md`
+    /// §1). Without this the rung keeps the entity of the first, from which verify
+    /// starts when it compares the names (`spec/landed/migrate/WP-610.md`).
+    pub fn judge_by_outcome(&mut self) {
+        self.by_outcome = true;
+    }
+
     /// A qualified-name candidate can cover the same token as an
     /// opening in another command. Only the joined body decision may
     /// write those bytes. Preserve comparison points for the judge.
@@ -142,6 +198,14 @@ impl Proposals {
                 entry.late.clear();
                 entry.reasons.remove(&Reason::MacroBody);
             }
+        }
+    }
+
+    /// No text can be written at `at`: it keeps its own, whatever was proposed.
+    pub fn withhold(&mut self, at: &Site) {
+        if let Some(entry) = self.entries.get_mut(at) {
+            entry.candidates.clear();
+            entry.late.clear();
         }
     }
 
@@ -353,10 +417,10 @@ impl Proposals {
             let kept = candidates.is_empty() && reasons.is_empty() && unit.is_none();
             let Base { rank, start } = base(&site, &reasons);
             candidates.insert(Rung::Base, rank);
-            let mut rungs = ranked(candidates);
+            let mut rungs = ranked(candidates, self.by_outcome);
             let proposed = rungs.len();
             if kept {
-                rungs.extend(ranked(late));
+                rungs.extend(ranked(late, self.by_outcome));
             }
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
@@ -391,29 +455,32 @@ impl Proposals {
     }
 }
 
-/// By rank, then by text. Of equal texts keep the first. Every reader is
-/// judged on what it selected itself, so the lost key decides nothing.
-fn ranked(rungs: BTreeMap<Rung, u32>) -> Vec<(u32, Rung)> {
+/// By rank, then by text. Of equal texts keep the first that names its entity. If
+/// another names a different one, or none, the kept one names none in a run that judges
+/// by the outcome ([`Proposals::judge_by_outcome`]).
+fn ranked(rungs: BTreeMap<Rung, u32>, by_outcome: bool) -> Vec<(u32, Rung)> {
     let mut rungs: Vec<_> = rungs.into_iter().map(|(rung, rank)| (rank, rung)).collect();
     rungs.sort_unstable_by(|(pa, a), (pb, b)| {
         pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
     });
-    let first: Vec<bool> = {
-        let mut seen = BTreeSet::new();
-        rungs
-            .iter()
-            .map(|(_, rung)| {
-                let token = match rung {
-                    Rung::Base => None,
-                    Rung::Write { token, .. } => Some(*token),
-                };
-                seen.insert((token, rung.spelling()))
-            })
-            .collect()
-    };
-    let mut first = first.into_iter();
-    rungs.retain(|_| first.next() == Some(true));
-    rungs
+    let mut kept: Vec<(u32, Rung)> = Vec::with_capacity(rungs.len());
+    for (rank, rung) in rungs {
+        let Some((_, first)) = kept.iter_mut().find(|(_, first)| first.is_edit_of(&rung)) else {
+            kept.push((rank, rung));
+            continue;
+        };
+        if !by_outcome {
+            if first.ends_unnamed() && !rung.ends_unnamed() {
+                *first = rung;
+            }
+            continue;
+        }
+        let others = rung.named().next().is_some() && !rung.named().eq(first.named());
+        if first.named().next().is_some() && (others || rung.ends_unnamed()) {
+            *first = first.unnamed();
+        }
+    }
+    kept
 }
 
 /// Position of the implicit base rung, and whether to start on it.
@@ -519,6 +586,9 @@ pub struct Ladders {
     /// A judge-created nomination has one contributing input. Its
     /// directive is not a declaration to withdraw with a namespace.
     pub nominations: BTreeMap<Range, Digest>,
+    /// Names of directives that a step of the judge writes, with a reader that asks for it: the
+    /// survey of no reader need claim the place (WP-1045).
+    pub renamed: BTreeMap<Range, Digest>,
     /// Insertion slots added by a judge repair. These are run through
     /// ordinary insertion reduction and geometry on each application.
     pub(crate) repairs: BTreeSet<Insertion>,
@@ -535,10 +605,12 @@ impl Ladders {
     /// All but [`Ladders::sites`], for who keeps those in another form.
     #[must_use]
     pub fn without_sites(&self) -> Self {
-        let Self { bodies, nominations, repairs, sites: _, units, unwritable, dropped } = self;
+        let Self { bodies, nominations, renamed, repairs, sites: _, units, unwritable, dropped } =
+            self;
         Self {
             bodies: bodies.clone(),
             nominations: nominations.clone(),
+            renamed: renamed.clone(),
             repairs: repairs.clone(),
             sites: BTreeMap::new(),
             units: units.clone(),
@@ -636,6 +708,23 @@ impl Ladders {
         ladder.current = ladder.rungs.len();
         Arc::make_mut(&mut ladder.rungs).push((rank, rung.clone()));
         ladder.chosen_late += 1;
+        true
+    }
+
+    /// [`Ladders::retry`] of a rung that the ladder need not have (WP-1045). A new one goes
+    /// right after the chosen one, so what was to come after that comes after the new one.
+    pub fn choose_next(&mut self, site: &Site, rung: &Rung) -> bool {
+        if self.retry(site, rung) {
+            return true;
+        }
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if self.dropped.contains_key(site) || ladder.unit.is_some() || ladder.is_kept() {
+            return false;
+        }
+        let rank = ladder.rungs[ladder.current].0;
+        ladder.current += 1;
+        ladder.proposed += 1;
+        Arc::make_mut(&mut ladder.rungs).insert(ladder.current, (rank, rung.clone()));
         true
     }
 

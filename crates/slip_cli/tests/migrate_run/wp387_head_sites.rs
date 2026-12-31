@@ -164,11 +164,12 @@ int main() { return GET(A) + GET(B) + legacy::other() == 3 ? 0 : 1; }
 
 /// p6a: `get_A` stays by policy and `get_B` moves, but one written head serves both
 /// pasted names (`family_split`): wherever it points, one of the calls finds nothing.
+/// The list has the head beside the call (WP-1055).
 #[test]
 fn wp387_p6a_family_split_is_refused() {
     let causes =
         refused_under("wp387_p6a", &[("m.cpp", P6A)], &["m.cpp"], "stay legacy::X86::get_A\n");
-    assert_eq!(causes, ["sema_no_member m.cpp:4"]);
+    assert_eq!(causes, ["place_read_two_ways m.cpp:3", "sema_no_member m.cpp:4"]);
 }
 
 /// C2 with a template anchor (the shape of `wp334`'s macro before it was
@@ -228,37 +229,61 @@ fn wp387_family_split_by_the_holders_is_refused() {
     let src = "namespace legacy {\nnamespace a { namespace X86 { inline int get_A() { return 1; } } }\nnamespace b { namespace X86 { inline int get_A() { return 2; } } }\n#define GET(N) X86::get_##N()\nnamespace a { inline int user() { return GET(A); } }\nnamespace b { inline int user() { return GET(A); } }\ninline int other() { return 0; }\n}\nint main() { return legacy::a::user() + legacy::b::user() + legacy::other() - 3; }\n";
     let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
     let causes = refused_under("wp387_split_no_mover", &[("m.cpp", src)], &["m.cpp"], policy);
-    assert_eq!(causes, ["sema_undeclared_var_use m.cpp:4"]);
+    assert_eq!(causes, ["place_read_two_ways m.cpp:4", "sema_undeclared_var_use m.cpp:4"]);
 }
 
-/// Review round 2, F5: a relative target `sys` of `using namespace sys;`, written
-/// behind the inline `legacy::v1` (`inline_view`), beside F1's `family_split` in the
-/// same unit. Neither hides the other: the run names the directive, the head and the
-/// name that needs the directive.
+/// The dependency's part of the namespace that `split` divides, and the owned one.
+const SPLIT_PAIR: [(&str, &str); 2] = [
+    (
+        "dep/keep.h",
+        "#pragma once\nnamespace legacy {\nint dep_anchor();\ninline namespace v1 {\n\
+         namespace sys {\nint stays_sys();\n}\n}\n}\n",
+    ),
+    (
+        "own.h",
+        "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+         inline namespace v1 {\nnamespace sys { int moving_sys(); }\n}\n}\n",
+    ),
+];
+const SPLIT_BODIES: &str = "namespace legacy { int owned_fn() { return 1; } \
+    namespace sys { int moving_sys() { return 2; } } }\n";
+/// F1's `family_split`: one macro names a head that two stayers share.
+const SPLIT_HEAD: &str = "namespace legacy {\n\
+    namespace a { namespace X86 { inline int get_A() { return 1; } } }\n\
+    namespace b { namespace X86 { inline int get_A() { return 2; } } }\n\
+    #define GET(N) X86::get_##N()\n\
+    namespace a { inline int user() { return GET(A); } }\n\
+    namespace b { inline int user() { return GET(A); } }\n}\n";
+const SPLIT_POLICY: &str =
+    "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
+
+/// WP-1045: `using namespace sys;` finds a namespace behind the inline `legacy::v1`. Beside
+/// the pair that the directive before it gets, `sys` is ambiguous, and the new name alone
+/// loses `stays_sys`. Both names in full are the right text.
 #[test]
-fn wp387_family_split_and_a_refused_pair_are_both_named() {
-    const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\ninline namespace v1 {\n\
-        namespace sys {\nint stays_sys();\n}\n}\n}\n";
-    const OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
-        inline namespace v1 {\nnamespace sys { int moving_sys(); }\n}\n}\n";
-    const A: &str = "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
-        namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }\n\
-        namespace legacy {\n\
-        namespace a { namespace X86 { inline int get_A() { return 1; } } }\n\
-        namespace b { namespace X86 { inline int get_A() { return 2; } } }\n\
-        #define GET(N) X86::get_##N()\n\
-        namespace a { inline int user() { return GET(A); } }\n\
-        namespace b { inline int user() { return GET(A); } }\n}\n\
-        int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys() + legacy::a::user() + legacy::b::user(); }\n";
-    let files = [("dep/keep.h", DEP), ("own.h", OWN), ("a.cpp", A)];
-    let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
-    let causes = refused_under("wp387_split_beside_pair", &files, &["a.cpp"], policy);
-    assert_eq!(
-        causes,
-        [
-            "sema_ambiguous_reference a.cpp:3",
-            "sema_undeclared_var_use a.cpp:12",
-            "sema_undeclared_var_use a.cpp:8",
-        ]
+fn a_relative_directive_behind_a_pair_gets_both_names_in_full() {
+    let a = format!(
+        "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n{SPLIT_BODIES}\
+         int user() {{ return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }}\n"
     );
+    let files = [SPLIT_PAIR[0], SPLIT_PAIR[1], ("a.cpp", &a)];
+    let written = [
+        "+using namespace legacy; using namespace ::acme;\n",
+        "+using namespace ::legacy::v1::sys; using namespace ::acme::v1::sys;\n",
+    ];
+    wp343_published("wp1045-both-in-full", &files, &["a.cpp"], &written);
+}
+
+/// The same directive beside F1's `family_split` in one unit. It has a right text, so the run
+/// names the head alone.
+#[test]
+fn wp387_family_split_beside_a_directive_that_gets_its_text_is_named_alone() {
+    let a = format!(
+        "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n{SPLIT_BODIES}{SPLIT_HEAD}\
+         int user() {{ return owned_fn() + dep_anchor() + stays_sys() + moving_sys() \
+         + legacy::a::user() + legacy::b::user(); }}\n"
+    );
+    let files = [SPLIT_PAIR[0], SPLIT_PAIR[1], ("a.cpp", &a)];
+    let causes = refused_under("wp387_split_beside_pair", &files, &["a.cpp"], SPLIT_POLICY);
+    assert_eq!(causes, ["place_read_two_ways a.cpp:8", "sema_undeclared_var_use a.cpp:8"]);
 }
