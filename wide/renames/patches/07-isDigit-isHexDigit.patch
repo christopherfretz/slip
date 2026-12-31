@@ -1,0 +1,465 @@
+From 035d1f1bc7b4eb6d8168ea4de242e7a5339a264c Mon Sep 17 00:00:00 2001
+From: slip-implementer-300
+ <361970117+christopherfretz-implementers[bot]@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:56:49 -0500
+Subject: [PATCH] slip rename: clang::isDigit, clang::isHexDigit is called
+ isDigit_clang, isHexDigit_clang
+
+---
+ src/clang/include/clang/Basic/CharInfo.h      |  4 +-
+ src/clang/include/clang/Lex/LiteralSupport.h  |  4 +-
+ src/clang/lib/AST/CommentLexer.cpp            |  4 +-
+ src/clang/lib/AST/Stmt.cpp                    |  4 +-
+ src/clang/lib/ASTMatchers/Dynamic/Parser.cpp  |  4 +-
+ src/clang/lib/Basic/Diagnostic.cpp            | 10 ++--
+ src/clang/lib/Basic/TargetInfo.cpp            |  4 +-
+ .../lib/Frontend/LayoutOverrideSource.cpp     | 10 ++--
+ .../lib/Frontend/VerifyDiagnosticConsumer.cpp |  2 +-
+ src/clang/lib/Lex/LiteralSupport.cpp          | 12 ++---
+ src/clang/lib/Lex/ModuleMap.cpp               |  2 +-
+ src/clang/lib/Lex/PPDirectives.cpp            |  2 +-
+ src/clang/lib/Lex/TokenConcatenation.cpp      |  2 +-
+ src/clang/lib/Parse/ParseDecl.cpp             |  6 +--
+ src/clang/lib/Sema/SemaDeclAttr.cpp           |  2 +-
+ src/clang/unittests/Basic/CharInfoTest.cpp    | 52 +++++++++----------
+ 16 files changed, 62 insertions(+), 62 deletions(-)
+
+diff --git a/src/clang/include/clang/Basic/CharInfo.h b/src/clang/include/clang/Basic/CharInfo.h
+index f225bc92..22fc9f52 100644
+--- a/src/clang/include/clang/Basic/CharInfo.h
++++ b/src/clang/include/clang/Basic/CharInfo.h
+@@ -111,7 +111,7 @@ LLVM_READONLY inline bool isWhitespace(unsigned char c) {
+ }
+ 
+ /// Return true if this character is an ASCII digit: [0-9]
+-LLVM_READONLY inline bool isDigit(unsigned char c) {
++LLVM_READONLY inline bool isDigit_clang(unsigned char c) {
+   using namespace charinfo;
+   return (InfoTable[c] & CHAR_DIGIT) != 0;
+ }
+@@ -141,7 +141,7 @@ LLVM_READONLY inline bool isAlphanumeric(unsigned char c) {
+ }
+ 
+ /// Return true if this character is an ASCII hex digit: [0-9a-fA-F]
+-LLVM_READONLY inline bool isHexDigit(unsigned char c) {
++LLVM_READONLY inline bool isHexDigit_clang(unsigned char c) {
+   using namespace charinfo;
+   return (InfoTable[c] & (CHAR_DIGIT|CHAR_XLETTER)) != 0;
+ }
+diff --git a/src/clang/include/clang/Lex/LiteralSupport.h b/src/clang/include/clang/Lex/LiteralSupport.h
+index 705021fc..63dd7a11 100644
+--- a/src/clang/include/clang/Lex/LiteralSupport.h
++++ b/src/clang/include/clang/Lex/LiteralSupport.h
+@@ -158,7 +158,7 @@ private:
+   /// SkipHexDigits - Read and skip over any hex digits, up to End.
+   /// Return a pointer to the first non-hex digit or End.
+   const char *SkipHexDigits(const char *ptr) {
+-    while (ptr != ThisTokEnd && (isHexDigit(*ptr) || isDigitSeparator(*ptr)))
++    while (ptr != ThisTokEnd && (isHexDigit_clang(*ptr) || isDigitSeparator(*ptr)))
+       ptr++;
+     return ptr;
+   }
+@@ -175,7 +175,7 @@ private:
+   /// SkipDigits - Read and skip over any digits, up to End.
+   /// Return a pointer to the first non-hex digit or End.
+   const char *SkipDigits(const char *ptr) {
+-    while (ptr != ThisTokEnd && (isDigit(*ptr) || isDigitSeparator(*ptr)))
++    while (ptr != ThisTokEnd && (isDigit_clang(*ptr) || isDigitSeparator(*ptr)))
+       ptr++;
+     return ptr;
+   }
+diff --git a/src/clang/lib/AST/CommentLexer.cpp b/src/clang/lib/AST/CommentLexer.cpp
+index f0250fc9..c25a53fa 100644
+--- a/src/clang/lib/AST/CommentLexer.cpp
++++ b/src/clang/lib/AST/CommentLexer.cpp
+@@ -29,11 +29,11 @@ static inline bool isHTMLNamedCharacterReferenceCharacter(char C) {
+ }
+ 
+ static inline bool isHTMLDecimalCharacterReferenceCharacter(char C) {
+-  return isDigit(C);
++  return isDigit_clang(C);
+ }
+ 
+ static inline bool isHTMLHexCharacterReferenceCharacter(char C) {
+-  return isHexDigit(C);
++  return isHexDigit_clang(C);
+ }
+ 
+ static inline StringRef convertCodePointToUTF8(
+diff --git a/src/clang/lib/AST/Stmt.cpp b/src/clang/lib/AST/Stmt.cpp
+index fe59d607..b74e8e3f 100644
+--- a/src/clang/lib/AST/Stmt.cpp
++++ b/src/clang/lib/AST/Stmt.cpp
+@@ -707,12 +707,12 @@ unsigned GCCAsmStmt::AnalyzeAsmString(SmallVectorImpl<AsmStringPiece>&Pieces,
+     const LangOptions &LO = C.getLangOpts();
+ 
+     // Handle operands that don't have asmSymbolicName (e.g., %x4).
+-    if (isDigit(EscapedChar)) {
++    if (isDigit_clang(EscapedChar)) {
+       // %n - Assembler operand n
+       unsigned N = 0;
+ 
+       --CurPtr;
+-      while (CurPtr != StrEnd && isDigit(*CurPtr))
++      while (CurPtr != StrEnd && isDigit_clang(*CurPtr))
+         N = N*10 + ((*CurPtr++)-'0');
+ 
+       unsigned NumOperands = getNumOutputs() + getNumPlusOperands() +
+diff --git a/src/clang/lib/ASTMatchers/Dynamic/Parser.cpp b/src/clang/lib/ASTMatchers/Dynamic/Parser.cpp
+index 6a16c218..6c0843e5 100644
+--- a/src/clang/lib/ASTMatchers/Dynamic/Parser.cpp
++++ b/src/clang/lib/ASTMatchers/Dynamic/Parser.cpp
+@@ -220,13 +220,13 @@ private:
+       case 'x': case 'b': Length = 2;
+       }
+     }
+-    while (Length < Code.size() && isHexDigit(Code[Length]))
++    while (Length < Code.size() && isHexDigit_clang(Code[Length]))
+       ++Length;
+ 
+     // Try to recognize a floating point literal.
+     while (Length < Code.size()) {
+       char c = Code[Length];
+-      if (c == '-' || c == '+' || c == '.' || isHexDigit(c)) {
++      if (c == '-' || c == '+' || c == '.' || isHexDigit_clang(c)) {
+         isFloatingLiteral = true;
+         Length++;
+       } else {
+diff --git a/src/clang/lib/Basic/Diagnostic.cpp b/src/clang/lib/Basic/Diagnostic.cpp
+index 66776daa..ec765eb4 100644
+--- a/src/clang/lib/Basic/Diagnostic.cpp
++++ b/src/clang/lib/Basic/Diagnostic.cpp
+@@ -592,8 +592,8 @@ static const char *ScanFormat(const char *I, const char *E, char Target) {
+       // Escaped characters get implicitly skipped here.
+ 
+       // Format specifier.
+-      if (!isDigit(*I) && !isPunctuation(*I)) {
+-        for (I++; I != E && !isDigit(*I) && *I != '{'; I++) ;
++      if (!isDigit_clang(*I) && !isPunctuation(*I)) {
++        for (I++; I != E && !isDigit_clang(*I) && *I != '{'; I++) ;
+         if (I == E) break;
+         if (*I == '{')
+           Depth++;
+@@ -899,7 +899,7 @@ FormatDiagnostic(const char *DiagStr, const char *DiagEnd,
+     unsigned ModifierLen = 0, ArgumentLen = 0;
+ 
+     // Check to see if we have a modifier.  If so eat it.
+-    if (!isDigit(DiagStr[0])) {
++    if (!isDigit_clang(DiagStr[0])) {
+       Modifier = DiagStr;
+       while (DiagStr[0] == '-' ||
+              (DiagStr[0] >= 'a' && DiagStr[0] <= 'z'))
+@@ -918,7 +918,7 @@ FormatDiagnostic(const char *DiagStr, const char *DiagEnd,
+       }
+     }
+ 
+-    assert(isDigit(*DiagStr) && "Invalid format for argument in diagnostic");
++    assert(isDigit_clang(*DiagStr) && "Invalid format for argument in diagnostic");
+     unsigned ArgNo = *DiagStr++ - '0';
+ 
+     // Only used for type diffing.
+@@ -926,7 +926,7 @@ FormatDiagnostic(const char *DiagStr, const char *DiagEnd,
+ 
+     DiagnosticsEngine::ArgumentKind Kind = getArgKind(ArgNo);
+     if (ModifierIs(Modifier, ModifierLen, "diff")) {
+-      assert(*DiagStr == ',' && isDigit(*(DiagStr + 1)) &&
++      assert(*DiagStr == ',' && isDigit_clang(*(DiagStr + 1)) &&
+              "Invalid format for diff modifier");
+       ++DiagStr;  // Comma.
+       ArgNo2 = *DiagStr++ - '0';
+diff --git a/src/clang/lib/Basic/TargetInfo.cpp b/src/clang/lib/Basic/TargetInfo.cpp
+index 29f5cd14..a78aea4f 100644
+--- a/src/clang/lib/Basic/TargetInfo.cpp
++++ b/src/clang/lib/Basic/TargetInfo.cpp
+@@ -648,7 +648,7 @@ bool TargetInfo::isValidGCCRegisterName(StringRef Name) const {
+   ArrayRef<const char *> Names = getGCCRegNames();
+ 
+   // If we have a number it maps to an entry in the register name array.
+-  if (isDigit(Name[0])) {
++  if (isDigit_clang(Name[0])) {
+     unsigned n;
+     if (!Name.getAsInteger(0, n))
+       return n < Names.size();
+@@ -691,7 +691,7 @@ StringRef TargetInfo::getNormalizedGCCRegisterName(StringRef Name,
+   ArrayRef<const char *> Names = getGCCRegNames();
+ 
+   // First, check if we have a number.
+-  if (isDigit(Name[0])) {
++  if (isDigit_clang(Name[0])) {
+     unsigned n;
+     if (!Name.getAsInteger(0, n)) {
+       assert(n < Names.size() && "Out of bounds register number!");
+diff --git a/src/clang/lib/Frontend/LayoutOverrideSource.cpp b/src/clang/lib/Frontend/LayoutOverrideSource.cpp
+index a1866ec0..877c3fdd 100644
+--- a/src/clang/lib/Frontend/LayoutOverrideSource.cpp
++++ b/src/clang/lib/Frontend/LayoutOverrideSource.cpp
+@@ -29,10 +29,10 @@ static std::string parseName(StringRef S) {
+ 
+ /// Parse an unsigned integer and move S to the next non-digit character.
+ static bool parseUnsigned(StringRef &S, unsigned long long &ULL) {
+-  if (S.empty() || !isDigit(S[0]))
++  if (S.empty() || !isDigit_clang(S[0]))
+     return false;
+   unsigned Idx = 1;
+-  while (Idx < S.size() && isDigit(S[Idx]))
++  while (Idx < S.size() && isDigit_clang(S[Idx]))
+     ++Idx;
+   (void)S.substr(0, Idx).getAsInteger(10, ULL);
+   S = S.substr(Idx);
+@@ -140,7 +140,7 @@ LayoutOverrideSource::LayoutOverrideSource(StringRef Filename) {
+     Pos = LineStr.find("FieldOffsets: [");
+     if (Pos != StringRef::npos) {
+       LineStr = LineStr.substr(Pos + strlen("FieldOffsets: ["));
+-      while (!LineStr.empty() && isDigit(LineStr[0])) {
++      while (!LineStr.empty() && isDigit_clang(LineStr[0])) {
+         unsigned long long Offset = 0;
+         if (parseUnsigned(LineStr, Offset))
+           CurrentLayout.FieldOffsets.push_back(Offset);
+@@ -155,7 +155,7 @@ LayoutOverrideSource::LayoutOverrideSource(StringRef Filename) {
+     Pos = LineStr.find("VBaseOffsets: [");
+     if (Pos != StringRef::npos) {
+       LineStr = LineStr.substr(Pos + strlen("VBaseOffsets: ["));
+-      while (!LineStr.empty() && isDigit(LineStr[0])) {
++      while (!LineStr.empty() && isDigit_clang(LineStr[0])) {
+         unsigned long long Offset = 0;
+         if (parseUnsigned(LineStr, Offset))
+           CurrentLayout.VBaseOffsets.push_back(CharUnits::fromQuantity(Offset));
+@@ -171,7 +171,7 @@ LayoutOverrideSource::LayoutOverrideSource(StringRef Filename) {
+     Pos = LineStr.find("BaseOffsets: [");
+     if (Pos != StringRef::npos) {
+       LineStr = LineStr.substr(Pos + strlen("BaseOffsets: ["));
+-      while (!LineStr.empty() && isDigit(LineStr[0])) {
++      while (!LineStr.empty() && isDigit_clang(LineStr[0])) {
+         unsigned long long Offset = 0;
+         if (parseUnsigned(LineStr, Offset))
+           CurrentLayout.BaseOffsets.push_back(CharUnits::fromQuantity(Offset));
+diff --git a/src/clang/lib/Frontend/VerifyDiagnosticConsumer.cpp b/src/clang/lib/Frontend/VerifyDiagnosticConsumer.cpp
+index 48330e93..2f7cc2ce 100644
+--- a/src/clang/lib/Frontend/VerifyDiagnosticConsumer.cpp
++++ b/src/clang/lib/Frontend/VerifyDiagnosticConsumer.cpp
+@@ -211,7 +211,7 @@ public:
+         // we won't put back the entire directive word and thus record an empty
+         // string.
+         assert(isLetter(*P) && "-verify prefix must start with a letter");
+-        while (isDigit(PEnd[-1]) || PEnd[-1] == '-')
++        while (isDigit_clang(PEnd[-1]) || PEnd[-1] == '-')
+           --PEnd;
+       }
+       return true;
+diff --git a/src/clang/lib/Lex/LiteralSupport.cpp b/src/clang/lib/Lex/LiteralSupport.cpp
+index 9d2720af..c84c2f74 100644
+--- a/src/clang/lib/Lex/LiteralSupport.cpp
++++ b/src/clang/lib/Lex/LiteralSupport.cpp
+@@ -194,7 +194,7 @@ static unsigned ProcessCharEscape(const char *ThisTokBegin,
+              diag::err_delimited_escape_empty);
+         return ResultChar;
+       }
+-    } else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {
++    } else if (ThisTokBuf == ThisTokEnd || !isHexDigit_clang(*ThisTokBuf)) {
+       if (Diags)
+         Diag(Diags, Features, Loc, ThisTokBegin, EscapeBegin, ThisTokBuf,
+              diag::err_hex_escape_no_digits) << "x";
+@@ -470,7 +470,7 @@ static bool ProcessNumericUCNEscape(const char *ThisTokBegin,
+       ThisTokBuf != ThisTokEnd && *ThisTokBuf == '{') {
+     Delimited = true;
+     ThisTokBuf++;
+-  } else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {
++  } else if (ThisTokBuf == ThisTokEnd || !isHexDigit_clang(*ThisTokBuf)) {
+     if (Diags)
+       Diag(Diags, Features, Loc, ThisTokBegin, UcnBegin, ThisTokBuf,
+            diag::err_hex_escape_no_digits)
+@@ -1218,7 +1218,7 @@ void NumericLiteralParser::ParseDecimalOrOctalCommon(SourceLocation TokLoc){
+ 
+   // If we have a hex digit other than 'e' (which denotes a FP exponent) then
+   // the code is using an incorrect base.
+-  if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&
++  if (isHexDigit_clang(*s) && *s != 'e' && *s != 'E' &&
+       !isValidUDSuffix(LangOpts, StringRef(s, ThisTokEnd - s))) {
+     Diags.Report(
+         Lexer::AdvanceToTokenCharacter(TokLoc, s - ThisTokBegin, SM, LangOpts),
+@@ -1319,7 +1319,7 @@ void NumericLiteralParser::ParseNumberStartingWithZero(SourceLocation TokLoc) {
+   int c1 = s[0];
+ 
+   // Handle a hex number like 0x1234.
+-  if ((c1 == 'x' || c1 == 'X') && (isHexDigit(s[1]) || s[1] == '.')) {
++  if ((c1 == 'x' || c1 == 'X') && (isHexDigit_clang(s[1]) || s[1] == '.')) {
+     s++;
+     assert(s < ThisTokEnd && "didn't maximally munch?");
+     radix = 16;
+@@ -1405,7 +1405,7 @@ void NumericLiteralParser::ParseNumberStartingWithZero(SourceLocation TokLoc) {
+     s = SkipBinaryDigits(s);
+     if (s == ThisTokEnd) {
+       // Done.
+-    } else if (isHexDigit(*s) &&
++    } else if (isHexDigit_clang(*s) &&
+                !isValidUDSuffix(LangOpts, StringRef(s, ThisTokEnd - s))) {
+       Diags.Report(Lexer::AdvanceToTokenCharacter(TokLoc, s - ThisTokBegin, SM,
+                                                   LangOpts),
+@@ -1434,7 +1434,7 @@ void NumericLiteralParser::ParseNumberStartingWithZero(SourceLocation TokLoc) {
+ 
+   // If we have some other non-octal digit that *is* a decimal digit, see if
+   // this is part of a floating point number like 094.123 or 09e1.
+-  if (isDigit(*s)) {
++  if (isDigit_clang(*s)) {
+     const char *EndDecimal = SkipDigits(s);
+     if (EndDecimal[0] == '.' || EndDecimal[0] == 'e' || EndDecimal[0] == 'E') {
+       s = EndDecimal;
+diff --git a/src/clang/lib/Lex/ModuleMap.cpp b/src/clang/lib/Lex/ModuleMap.cpp
+index 2e811268..da8a691f 100644
+--- a/src/clang/lib/Lex/ModuleMap.cpp
++++ b/src/clang/lib/Lex/ModuleMap.cpp
+@@ -385,7 +385,7 @@ static StringRef sanitizeFilenameAsIdentifier(StringRef Name,
+     // If we don't already have something with the form of an identifier,
+     // create a buffer with the sanitized name.
+     Buffer.clear();
+-    if (isDigit(Name[0]))
++    if (isDigit_clang(Name[0]))
+       Buffer.push_back('_');
+     Buffer.reserve(Buffer.size() + Name.size());
+     for (unsigned I = 0, N = Name.size(); I != N; ++I) {
+diff --git a/src/clang/lib/Lex/PPDirectives.cpp b/src/clang/lib/Lex/PPDirectives.cpp
+index 28e742e8..1e33937a 100644
+--- a/src/clang/lib/Lex/PPDirectives.cpp
++++ b/src/clang/lib/Lex/PPDirectives.cpp
+@@ -1442,7 +1442,7 @@ static bool GetLineValue(Token &DigitTok, unsigned &Val,
+     if (DigitTokBegin[i] == '\'')
+       continue;
+ 
+-    if (!isDigit(DigitTokBegin[i])) {
++    if (!isDigit_clang(DigitTokBegin[i])) {
+       PP.Diag(PP.AdvanceToTokenCharacter(DigitTok.getLocation(), i),
+               diag::err_pp_line_digit_sequence) << IsGNULineDirective;
+       PP.DiscardUntilEndOfDirective();
+diff --git a/src/clang/lib/Lex/TokenConcatenation.cpp b/src/clang/lib/Lex/TokenConcatenation.cpp
+index 865879d1..c0181b18 100644
+--- a/src/clang/lib/Lex/TokenConcatenation.cpp
++++ b/src/clang/lib/Lex/TokenConcatenation.cpp
+@@ -269,7 +269,7 @@ bool TokenConcatenation::AvoidConcat(const Token &PrevPrevTok,
+            FirstChar == '+' || FirstChar == '-';
+   case tok::period:          // ..., .*, .1234
+     return (FirstChar == '.' && PrevPrevTok.is(tok::period)) ||
+-           isDigit(FirstChar) ||
++           isDigit_clang(FirstChar) ||
+            (PP.getLangOpts().CPlusPlus && FirstChar == '*');
+   case tok::amp:             // &&
+     return FirstChar == '&';
+diff --git a/src/clang/lib/Parse/ParseDecl.cpp b/src/clang/lib/Parse/ParseDecl.cpp
+index 7ce9a9ce..6ebeff44 100644
+--- a/src/clang/lib/Parse/ParseDecl.cpp
++++ b/src/clang/lib/Parse/ParseDecl.cpp
+@@ -1188,7 +1188,7 @@ VersionTuple Parser::ParseVersionTuple(SourceRange &Range) {
+   // Parse the major version.
+   unsigned AfterMajor = 0;
+   unsigned Major = 0;
+-  while (AfterMajor < ActualLength && isDigit(ThisTokBegin[AfterMajor])) {
++  while (AfterMajor < ActualLength && isDigit_clang(ThisTokBegin[AfterMajor])) {
+     Major = Major * 10 + ThisTokBegin[AfterMajor] - '0';
+     ++AfterMajor;
+   }
+@@ -1224,7 +1224,7 @@ VersionTuple Parser::ParseVersionTuple(SourceRange &Range) {
+   // Parse the minor version.
+   unsigned AfterMinor = AfterMajor + 1;
+   unsigned Minor = 0;
+-  while (AfterMinor < ActualLength && isDigit(ThisTokBegin[AfterMinor])) {
++  while (AfterMinor < ActualLength && isDigit_clang(ThisTokBegin[AfterMinor])) {
+     Minor = Minor * 10 + ThisTokBegin[AfterMinor] - '0';
+     ++AfterMinor;
+   }
+@@ -1257,7 +1257,7 @@ VersionTuple Parser::ParseVersionTuple(SourceRange &Range) {
+   // Parse the subminor version.
+   unsigned AfterSubminor = AfterMinor + 1;
+   unsigned Subminor = 0;
+-  while (AfterSubminor < ActualLength && isDigit(ThisTokBegin[AfterSubminor])) {
++  while (AfterSubminor < ActualLength && isDigit_clang(ThisTokBegin[AfterSubminor])) {
+     Subminor = Subminor * 10 + ThisTokBegin[AfterSubminor] - '0';
+     ++AfterSubminor;
+   }
+diff --git a/src/clang/lib/Sema/SemaDeclAttr.cpp b/src/clang/lib/Sema/SemaDeclAttr.cpp
+index 1edaafa7..fe559ca3 100644
+--- a/src/clang/lib/Sema/SemaDeclAttr.cpp
++++ b/src/clang/lib/Sema/SemaDeclAttr.cpp
+@@ -5366,7 +5366,7 @@ static void handleUuidAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+         S.Diag(LiteralLoc, diag::err_attribute_uuid_malformed_guid);
+         return;
+       }
+-    } else if (!isHexDigit(StrRef[i])) {
++    } else if (!isHexDigit_clang(StrRef[i])) {
+       S.Diag(LiteralLoc, diag::err_attribute_uuid_malformed_guid);
+       return;
+     }
+diff --git a/src/clang/unittests/Basic/CharInfoTest.cpp b/src/clang/unittests/Basic/CharInfoTest.cpp
+index e26e7f3e..cbd959cd 100644
+--- a/src/clang/unittests/Basic/CharInfoTest.cpp
++++ b/src/clang/unittests/Basic/CharInfoTest.cpp
+@@ -157,45 +157,45 @@ TEST(CharInfoTest, isWhitespace) {
+ }
+ 
+ TEST(CharInfoTest, isDigit) {
+-  EXPECT_TRUE(isDigit('0'));
+-  EXPECT_TRUE(isDigit('9'));
++  EXPECT_TRUE(isDigit_clang('0'));
++  EXPECT_TRUE(isDigit_clang('9'));
+ 
+-  EXPECT_FALSE(isDigit('a'));
+-  EXPECT_FALSE(isDigit('A'));
++  EXPECT_FALSE(isDigit_clang('a'));
++  EXPECT_FALSE(isDigit_clang('A'));
+ 
+-  EXPECT_FALSE(isDigit('z'));
+-  EXPECT_FALSE(isDigit('Z'));
++  EXPECT_FALSE(isDigit_clang('z'));
++  EXPECT_FALSE(isDigit_clang('Z'));
+   
+-  EXPECT_FALSE(isDigit('.'));
+-  EXPECT_FALSE(isDigit('_'));
++  EXPECT_FALSE(isDigit_clang('.'));
++  EXPECT_FALSE(isDigit_clang('_'));
+ 
+-  EXPECT_FALSE(isDigit('/'));
+-  EXPECT_FALSE(isDigit('\0'));
++  EXPECT_FALSE(isDigit_clang('/'));
++  EXPECT_FALSE(isDigit_clang('\0'));
+ 
+-  EXPECT_FALSE(isDigit('\x80'));
+-  EXPECT_FALSE(isDigit('\xc2'));
+-  EXPECT_FALSE(isDigit('\xff'));
++  EXPECT_FALSE(isDigit_clang('\x80'));
++  EXPECT_FALSE(isDigit_clang('\xc2'));
++  EXPECT_FALSE(isDigit_clang('\xff'));
+ }
+ 
+ TEST(CharInfoTest, isHexDigit) {
+-  EXPECT_TRUE(isHexDigit('0'));
+-  EXPECT_TRUE(isHexDigit('9'));
++  EXPECT_TRUE(isHexDigit_clang('0'));
++  EXPECT_TRUE(isHexDigit_clang('9'));
+ 
+-  EXPECT_TRUE(isHexDigit('a'));
+-  EXPECT_TRUE(isHexDigit('A'));
++  EXPECT_TRUE(isHexDigit_clang('a'));
++  EXPECT_TRUE(isHexDigit_clang('A'));
+ 
+-  EXPECT_FALSE(isHexDigit('z'));
+-  EXPECT_FALSE(isHexDigit('Z'));
++  EXPECT_FALSE(isHexDigit_clang('z'));
++  EXPECT_FALSE(isHexDigit_clang('Z'));
+   
+-  EXPECT_FALSE(isHexDigit('.'));
+-  EXPECT_FALSE(isHexDigit('_'));
++  EXPECT_FALSE(isHexDigit_clang('.'));
++  EXPECT_FALSE(isHexDigit_clang('_'));
+ 
+-  EXPECT_FALSE(isHexDigit('/'));
+-  EXPECT_FALSE(isHexDigit('\0'));
++  EXPECT_FALSE(isHexDigit_clang('/'));
++  EXPECT_FALSE(isHexDigit_clang('\0'));
+ 
+-  EXPECT_FALSE(isHexDigit('\x80'));
+-  EXPECT_FALSE(isHexDigit('\xc2'));
+-  EXPECT_FALSE(isHexDigit('\xff'));
++  EXPECT_FALSE(isHexDigit_clang('\x80'));
++  EXPECT_FALSE(isHexDigit_clang('\xc2'));
++  EXPECT_FALSE(isHexDigit_clang('\xff'));
+ }
+ 
+ TEST(CharInfoTest, isLetter) {
