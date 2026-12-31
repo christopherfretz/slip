@@ -1233,11 +1233,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
         // signature of a declaration that stays, and no unit that moves leads back from it.
         let moves = start == Start::Holder(Some(Side::M));
-        let first = if self.ast.written_refs.template_id_recognition(terminal).is_some() {
-            Some(FirstForm::Path)
-        } else {
-            self.plain_callee(terminal)
-        };
+        let first = self.first_form(terminal);
         let template_id = classes[last].1.filter(|_| moves && first.is_some());
         Ok(Named {
             classes,
@@ -1255,6 +1251,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
             template_id,
             name_first: first == Some(FirstForm::Name),
         })
+    }
+
+    /// The form that is judged first for the dependent callee `terminal`: the path for
+    /// `name<...>`, for a plain name what [`Self::plain_callee`] says.
+    fn first_form(&self, terminal: WrittenRefId) -> Option<FirstForm> {
+        if self.ast.written_refs.template_id_recognition(terminal).is_some() {
+            return Some(FirstForm::Path);
+        }
+        self.plain_callee(terminal)
     }
 
     /// WP-1038: the first form of `id`, if that is the callee of a dependent call, by

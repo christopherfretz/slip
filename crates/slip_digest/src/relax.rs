@@ -1575,7 +1575,7 @@ pub(crate) fn collect_relaxed(
                 if let Some(draft) = finalize_pending_unit(w, pending, scope, &asserted) {
                     if written[i].kind == KeyKind::StaticAssert {
                         let RelaxedDraft { relaxed, open, .. } = draft;
-                        asserted.insert(written[i].key, Asserted { relaxed, open });
+                        asserted.insert(written[i].key, Asserted { open, relaxed });
                     }
                     finalized.push((i, draft));
                 }
