@@ -57,15 +57,39 @@ fn wp1036_an_alias_of_a_relative_name_is_published() {
     }
 }
 
+/// The alias's target is itself an alias, read-only, of a namespace that moves. The target is
+/// the new path of the namespace that it names, not of the one that holds that. The image is
+/// published, and the program returns 0 before and after (`migrate_at` runs both).
+#[test]
+fn wp1036_an_alias_of_a_read_only_alias_names_the_moved_namespace() {
+    let part = "#pragma once\nnamespace legacy::proj::inst { inline int part() { return 6; } }\n";
+    let alias =
+        "#pragma once\n#include \"part.h\"\nnamespace legacy::proj { namespace L = inst; }\n";
+    let own = "#pragma once\n#include \"dep/al.h\"\n\
+        namespace legacy::proj::inst { enum Id { real_id = 1 }; }\n";
+    let unit = "#pragma once\n#include \"own.h\"\nnamespace legacy::proj::unit {\n\
+        namespace V = L;\ninline int h() { return V::real_id; }\n}\n";
+    let main = "#include \"u.h\"\nint main() { return legacy::proj::unit::h() == 1 ? 0 : 1; }\n";
+    let files = [("dep/part.h", part), ("dep/al.h", alias), ("own.h", own), ("u.h", unit)];
+    let run = migrate_at("gnu++23", "wp1036-alias-of-alias", main, &files, "", ONE_PASS, None);
+    assert_eq!((run.stop(), run.code), ("refusal_free", 0), "{:?}", run.summary);
+    let new = "\n+namespace acme::proj::unit {\n+namespace V = ::acme::proj::inst;\n \
+        inline int h() { return V::real_id; }\n";
+    assert!(run.patch.contains(new), "{}", run.patch);
+}
+
 /// Nothing is published, and a reader of `u.h` does not find the namespace of a directive.
+/// `text` is what the header has before its block and in it, `b` the header that `b.cpp` reads
+/// first and what `b()` returns. `refused`: whether a directive has no text that can be written.
 #[track_caller]
-fn left(name: &str, dep: &[(&str, &str)], before: &str, inside: &str, b_first: &str) {
+fn left(name: &str, dep: &[(&str, &str)], text: [&str; 2], b: [&str; 2], refused: bool) {
     let first = format!("#include \"{}\"\n", dep[0].0);
+    let ([before, inside], [b_first, returned]) = (text, b);
     let header = format!(
         "#pragma once\n{first}{before}namespace legacy::proj::unit {{\n{inside}\
          inline int h() {{ return real_id; }}\n}}\n"
     );
-    let b = format!("#include \"{b_first}\"\n{B}");
+    let b = format!("#include \"{b_first}\"\n#include \"u.h\"\nint b() {{ return {returned}; }}\n");
     let files = [dep, &[("u.h", &*header), ("b.cpp", &*b)]].concat();
     let root = test_root(&format!("wp1036-{name}"));
     let (code, said, summary) =
@@ -74,26 +98,36 @@ fn left(name: &str, dep: &[(&str, &str)], before: &str, inside: &str, b_first: &
     assert_eq!((code, stop), (1, Some("conflicts")), "{name}: {said}");
     assert!(!root.join("final.patch").exists(), "{name}: {said}");
     let text = fs::read_to_string(root.join("summary.json")).unwrap();
-    assert!(text.contains("\"directive_visibility_unknown\""), "{name}: {text}");
+    assert_eq!(text.contains("\"directive_visibility_unknown\""), refused, "{name}: {text}");
     assert!(text.contains("expected namespace name"), "{name}: {text}");
 }
 
+const H: &str = "legacy::proj::unit::h()";
+
 /// Today's behaviour. A part of the namespace that moves is read-only and only one reader has
-/// it, so the other has no view of the old namespace: U1 decides `refuse_visibility` for the
-/// first directive, and the second, which is found through it, is contested. Both keep the old
-/// spelling, which names nothing in the other reader.
+/// it, so the other has no view of the old namespace. Where nothing is found in the part, U1
+/// decides `refuse_visibility` for the first directive. Where `b()` finds `part` through it, U1
+/// decides a guarded pair, whose first line is the old directive. In both the second directive,
+/// which is found through the first, is contested. The old spelling names nothing in the other
+/// reader.
 #[test]
 fn wp1036_a_directive_is_left_where_one_reader_has_a_part_that_stays() {
     let part = "#pragma once\nnamespace legacy::proj::inst { inline int part() { return 6; } }\n";
-    let directives = "using namespace legacy;\nusing namespace proj::inst;\n";
-    left("part", &[("inst.h", INST), ("dep/part.h", part)], directives, "", "dep/part.h");
+    let dep = [("inst.h", INST), ("dep/part.h", part)];
+    let text = ["using namespace legacy;\nusing namespace proj::inst;\n", ""];
+    left("part", &dep, text, ["dep/part.h", H], true);
+    let used = format!("{H} + part() - 6");
+    left("part-used", &dep, text, ["dep/part.h", &used], false);
 }
 
 /// Today's behaviour. The relative name is another namespace in each reader, so no one text is
-/// right for both. U1 keeps the directive, and its target finds nothing after the move.
+/// right for both. U1 keeps the directive, and its target finds nothing after the move. The
+/// nearer namespace is read-only, or owned and moves.
 #[test]
 fn wp1036_a_directive_is_left_where_two_readers_find_two_namespaces() {
     let near = "#pragma once\nnamespace legacy::proj::vend { enum N { real_id = 1 }; }\n";
-    let dep = [("dep/vend.h", VEND), ("dep/near.h", near)];
-    left("near", &dep, "", "using namespace vend;\n", "dep/near.h");
+    for (name, file) in [("near-read-only", "dep/near.h"), ("near-owned", "near.h")] {
+        let dep = [("dep/vend.h", VEND), (file, near)];
+        left(name, &dep, ["", "using namespace vend;\n"], [file, H], true);
+    }
 }
