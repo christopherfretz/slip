@@ -175,6 +175,28 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// Adds the file `path` of these bytes to the inputs of the map shard
+/// `pre`, at its place in path order, and moves the indexes of `found`
+/// (`spec/model.md` §8.8) with the inputs behind it: each recorded place
+/// still leads to the input it led to.
+fn add_input(pre: &mut Shard, path: &Path, text: &[u8]) {
+    let added = FileRef {
+        path: bytes(path),
+        size: text.len() as u64,
+        content: slip_model::hash::content_digest(text),
+    };
+    let inputs = pre.inputs.as_mut().unwrap();
+    let at = inputs.binary_search_by(|f| f.path.cmp(&added.path)).unwrap_err();
+    inputs.insert(at, added);
+    let found = pre.found.as_mut().unwrap();
+    let of_places = found.places.iter_mut().map(|p| &mut p.input);
+    for input in of_places.chain(found.classes.iter_mut().flatten()) {
+        if *input >= at as u64 {
+            *input += 1;
+        }
+    }
+}
+
 fn counter(shard: &Shard, name: &str) -> Option<u64> {
     shard.counters.iter().find(|c| c.name == name).map(|c| c.value)
 }
@@ -4496,7 +4518,6 @@ fn f6_embed_resolved_through_another_embed_dir() {
 // is not skipped as a subject file (`as_recorded`).
 #[test]
 fn s2_1_still_there_and_as_recorded_on_folding_volume() {
-    use slip_model::hash::content_digest;
     // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let Some(root) = common::folding_volume("s2_1_still_there_and_as_recorded_on_folding_volume")
     else {
@@ -4521,13 +4542,7 @@ fn s2_1_still_there_and_as_recorded_on_folding_volume() {
     let ext_lower = tree.base.join("ext/h.h");
     assert!(ext_lower.exists(), "the tree does not fold");
     let mut pre = map.clone();
-    let inputs = pre.inputs.as_mut().unwrap();
-    inputs.push(FileRef {
-        path: bytes(&ext_lower),
-        size: ext_bytes.len() as u64,
-        content: content_digest(ext_bytes),
-    });
-    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    add_input(&mut pre, &ext_lower, ext_bytes);
     tree.put_map(&o, &pre);
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
@@ -4542,17 +4557,35 @@ fn s2_1_still_there_and_as_recorded_on_folding_volume() {
     let sub_lower = tree.subject.join("sub/x.h");
     assert!(sub_lower.exists(), "the tree does not fold");
     let mut pre = map;
-    let inputs = pre.inputs.as_mut().unwrap();
-    inputs.push(FileRef {
-        path: bytes(&sub_lower),
-        size: sub_bytes.len() as u64,
-        content: content_digest(sub_bytes),
-    });
-    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    add_input(&mut pre, &sub_lower, sub_bytes);
     tree.put_map(&o, &pre);
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
     assert_eq!(reason(&v), moved(&sub_lower, &sub_disk));
+}
+
+// `spec/edits.md` §2.1 (WP-1059): a new directory that gets the inode number
+// of a removed one (ext4 gives it out again at once) is not read by the
+// removed one's listing: `new<i>/h.h` is `new<i>/H.h` on disk, though the
+// directory of its number listed `h.h`. Every round is checked, whichever
+// number it gets: another test may take the number first.
+#[test]
+fn s2_1_new_directory_of_an_old_inode_on_folding() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
+    let Some(root) = common::folding_volume("s2_1_new_directory_of_an_old_inode_on_folding") else {
+        return;
+    };
+    let scratch = case_scratch::Scratch::new(&root, "wp1059-inode").unwrap();
+    let base = scratch.canonicalized().unwrap();
+    for i in 0..16 {
+        let old = base.join(format!("old{i}"));
+        write(&old.join("h.h"), "int a;\n");
+        assert_eq!(slip_spelling::real_path(&old.join("H.h")).unwrap(), old.join("h.h"));
+        std::fs::remove_dir_all(&old).unwrap();
+        let new = base.join(format!("new{i}"));
+        write(&new.join("H.h"), "int b;\n");
+        assert_eq!(slip_spelling::real_path(&new.join("h.h")).unwrap(), new.join("H.h"));
+    }
 }
 
 // §2.1 (WP-164): `negatives::record` resolves places through
@@ -4649,7 +4682,6 @@ fn s2_1_negatives_walk_on_folding_volume() {
 // file in an unlistable directory is refused rather than skipped.
 #[test]
 fn s2_1_still_there_and_as_recorded_on_unlistable_dir() {
-    use slip_model::hash::content_digest;
     use std::os::unix::fs::PermissionsExt;
 
     struct Restore(PathBuf);
@@ -4680,13 +4712,7 @@ fn s2_1_still_there_and_as_recorded_on_unlistable_dir() {
     }
 
     let mut pre = map.clone();
-    let inputs = pre.inputs.as_mut().unwrap();
-    inputs.push(FileRef {
-        path: bytes(&ext_file),
-        size: ext_bytes.len() as u64,
-        content: content_digest(ext_bytes),
-    });
-    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    add_input(&mut pre, &ext_file, ext_bytes);
     tree.put_map(&o, &pre);
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));
@@ -4709,13 +4735,7 @@ fn s2_1_still_there_and_as_recorded_on_unlistable_dir() {
     std::fs::set_permissions(&sub_dir, std::fs::Permissions::from_mode(0o311)).unwrap();
 
     let mut pre = map;
-    let inputs = pre.inputs.as_mut().unwrap();
-    inputs.push(FileRef {
-        path: bytes(&sub_file),
-        size: sub_bytes.len() as u64,
-        content: content_digest(sub_bytes),
-    });
-    inputs.sort_by(|a, b| a.path.cmp(&b.path));
+    add_input(&mut pre, &sub_file, sub_bytes);
     tree.put_map(&o, &pre);
     let v = tree.verify(&o);
     assert_eq!(kind(&v), VerdictKind::Unverifiable, "{}", reason(&v));

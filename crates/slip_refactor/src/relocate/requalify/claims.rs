@@ -70,7 +70,8 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
@@ -779,8 +780,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Keep
                         }
                         Decision::Edit(rung) => {
-                            // H2: a head site's edit is always rooted (a
-                            // reroot's written head led by `::`).
+                            // H2: the edit of a head in a replacement list is
+                            // always rooted (a reroot's written head led by `::`).
                             let rung = head_rung(row, rung);
                             let (view_side, view) = match row.proposal {
                                 Proposal::Spell { side, view } => (side, view),
@@ -1397,8 +1398,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             qualifiers: Vec::new(),
                             head: false,
                         };
-                        if let Some((path, bare)) = spell::dependent_callee(&ask, keys, side, view)
-                        {
+                        // WP-1038: where the arguments find it, the name is not edited, and
+                        // the path is for a judgment that refuses the name.
+                        let forms = spell::dependent_callee(&ask, keys, side, view);
+                        if row.name_first {
+                            if let Some(path) = forms.and_then(|(path, _)| path.bytes()) {
+                                let at = plain_at(site);
+                                let mut claim = Claim::one(row.id, at, Stance::Keep, false);
+                                claim.next_rung = Some(path);
+                                claims.push(claim);
+                                continue;
+                            }
+                        } else if let Some((path, bare)) = forms {
                             let stance = Stance::Replace {
                                 pieces: path.pieces,
                                 rung: path.rung,
@@ -1703,6 +1714,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
+    let mut calls = None;
     for c in by_site.into_values() {
         let At { file, lo, hi, tier, macro_site } = c.at;
         let (votes, claim_notes) = (c.votes, c.notes);
@@ -1738,8 +1750,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 )
         });
         // A view through an unnamed namespace is refused, and its path is an offer.
+        let late = matches!(c.stance, Stance::Keep);
         let next_rung = c.next_rung.filter(|_| match &c.stance {
             Stance::Replace { .. } => true,
+            Stance::Keep => !taken,
             Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
             _ => false,
         });
@@ -1889,7 +1903,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             && let (Some(file), Ok(lo), Ok(hi)) =
                 (files(file), u32::try_from(lo), u32::try_from(hi))
         {
-            builder.next_rungs.push(NextRung { file, lo, hi, text });
+            let calls = calls.get_or_insert_with(|| dependent_calls(unit));
+            let call_end = calls.get(&(c.at.file, lo)).copied();
+            builder.next_rungs.push(NextRung { file, lo, hi, text, late, call_end });
         }
         if let (Some(offer), Some(sites)) = (offer, &mut builder.judge_sites)
             && let (Some(file), Ok(lo), Ok(hi)) =
@@ -3031,6 +3047,27 @@ fn plain_at((file, lo, hi): Site) -> At {
     At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T0, macro_site: None }
 }
 
+/// The closing parenthesis of each dependent call in one file, by the place of the name
+/// that is its callee (WP-1038).
+fn dependent_calls(unit: &Unit<'_>) -> HashMap<(FileId, u32), u32> {
+    let (ast, sm) = (unit.ast(), unit.sm());
+    let nodes = (1..=ast.exprs.len()).filter_map(|i| u32::try_from(i).ok()).map(ExprId::new);
+    let calls = nodes.filter_map(|e| {
+        let call = ast.exprs.get(e);
+        if call.kind() != ExprKind::CallExpr || !call.deps().contains(ExprDeps::INSTANTIATION) {
+            return None;
+        }
+        let callee = ast.exprs.get(ExprId::try_new(call.a())?);
+        if callee.kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        let (file, name) = sm.offset_of(callee.loc())?;
+        let (last, end) = sm.offset_of(ast.end_loc(e))?;
+        (file == last && name < end).then_some(((file, name), end))
+    });
+    calls.collect()
+}
+
 /// The site a row is a landing of, and its claim there: its tier-1 or tier-2
 /// site ([`Row::landing`], [`landing_at`]), or the tier-1 site its plain text
 /// is also read as in this observer ([`tier0_readings`], tier 0).
@@ -3450,8 +3487,9 @@ fn body_fates(unit: &Unit<'_>, body: &BodySite) -> SiteFates {
 /// macro-viability §3.1, H1; §3.5): `pasted` when a head component is made
 /// by a paste, or is an argument token a paste also reads (R1, proof p6b;
 /// Kiln's `spelled_in` and fates); else where Kiln writes the head:
-/// `mixed_head` when not in one place, `arg_head` / `file_head` when in one
-/// argument or as file text (not head sites in this package). `None` for a
+/// `mixed_head` when not in one place, `arg_head` when in one argument,
+/// `file_head` when file text that is no site ([`rows::Classifier::file_head`]:
+/// a read-only file, or no `::` of the file after it). `None` for a
 /// name with no head, or a head written in one replacement list (the name
 /// is X for another reason).
 fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'static str> {
@@ -3503,9 +3541,9 @@ fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
 
 /// H2: the rung a head site's spelling takes: a reroot's written head led
 /// by `::` (`Rung::Reroot` in head mode), else the full path; a whole name's
-/// is `rung`.
+/// is `rung`, and so is that of a head in file text (WP-1034).
 fn head_rung(row: &Row, rung: spell::Rung) -> spell::Rung {
-    match (row.head, row.proposal) {
+    match (row.head.and(row.body), row.proposal) {
         (None, _) => rung,
         (Some(_), Proposal::Reroot) => spell::Rung::Reroot,
         (Some(_), _) => spell::Rung::Full,
@@ -4210,6 +4248,7 @@ using namespace legacy::fs;
                 past_bringer: false,
                 definition_only: None,
                 template_id: None,
+                name_first: false,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));

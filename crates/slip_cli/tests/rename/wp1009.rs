@@ -1,13 +1,9 @@
 //! WP-1009 (`spec/landed/migrate/WP-1009.md` §6): `slip rename` says where it is.
 use super::*;
 
-/// Whether `line` is there because of the time alone: a step says every 30 s how far it is
-/// (§2), and names a job that has run for 60 s (§3). How many there are is the machine's.
-fn by_the_clock(line: &str) -> bool {
-    let Some((_, said)) = line.split_once("] ") else { return false };
-    said.starts_with("still running after ")
-        || (said.starts_with(|c: char| c.is_ascii_digit()) && said.contains(" s, top process "))
-}
+#[path = "../common/progress_lines.rs"]
+mod progress_lines;
+use progress_lines::by_the_clock;
 
 /// Each step says that it starts and that it is done, in order; `--quiet` says nothing,
 /// and the rest of the output is the same.

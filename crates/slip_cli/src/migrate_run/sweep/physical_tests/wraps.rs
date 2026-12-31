@@ -222,7 +222,7 @@ fn wp466_wrap_must_also_cover_physical_dependants_in_the_opening() {
         let (mut p, mut table) = shared_opening();
         table.tie(MOVING, HELD);
         let opening = site(FILE, 10, 16);
-        p.ladders.sites.get_mut(&opening).unwrap().subjects.insert(HELD);
+        Arc::make_mut(&mut p.ladders.sites.get_mut(&opening).unwrap().subjects).insert(HELD);
         table.declarations.get_mut(FILE).unwrap().push(Written {
             lo,
             hi: lo + 4,
@@ -255,7 +255,7 @@ fn wp466_wrap_retries_its_origin_for_any_refutation_in_the_opening() {
         let origin = site(FILE, 42, 43);
         assert!(p.step(&BTreeMap::from([(origin.clone(), "diagnostic")]), 1, false, &movers, cx));
         let at = site(FILE, 60, 61);
-        p.ladders.sites.get_mut(&at).unwrap().subjects = subjects;
+        p.ladders.sites.get_mut(&at).unwrap().subjects = subjects.into();
         let mut rejected = BTreeMap::from([(at, "binding")]);
         assert!(p.trials.rejected_trials(&mut p.ladders, &mut rejected, &mut p.pins));
         assert!(p.pins.is_empty() && p.trials.pending.is_empty());

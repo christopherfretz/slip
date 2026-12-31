@@ -96,6 +96,54 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
     told.unwrap();
 }
 
+/// `spec/landed/migrate/WP-1047.md` §1: a declaration that a refusal names is a row with
+/// its kind. What is no function, variable, class or enumeration is `declared`.
+#[test]
+fn wp1057_a_named_declaration_has_the_kind_of_its_row() {
+    let scratch = Scratch::in_test_root_or_temp("wp1057-kinds").unwrap();
+    let main = b"namespace legacy {
+int f(int);
+template <class T> int ft(T);
+extern int v;
+template <class T> constexpr int vt = 1;
+struct C;
+template <class T> struct CT;
+enum class E { One };
+using A = int;
+}\n";
+    let tree = Tree::new(&scratch, "case", &[("m.cpp", &main[..])]).unwrap();
+    let observer = tree.observer("m.cpp", "c++17", &[]);
+    let (_, told) = tree
+        .parse(&observer, &ParseOptions::default(), |unit| {
+            let ast = unit.ast();
+            let of = |kind| {
+                let mut ids = ast.decls.ids();
+                let own = |d| {
+                    let name = slip_digest::display_name(ast, d);
+                    ast.decls.get(d).kind() == kind && name.starts_with("legacy::")
+                };
+                let d = ids.find(|&d| own(d)).unwrap_or_else(|| panic!("no {kind:?}"));
+                let error = DeclIdentityMoveError::Unkeyable(d);
+                let [row] = &no_move(unit, &error).declarations[..] else { panic!("{kind:?}") };
+                row.kind
+            };
+            for (kind, row) in [
+                (DeclKind::Function, RowKind::Function),
+                (DeclKind::FunctionTemplate, RowKind::Function),
+                (DeclKind::Var, RowKind::Variable),
+                (DeclKind::VarTemplate, RowKind::Variable),
+                (DeclKind::CXXRecord, RowKind::Class),
+                (DeclKind::ClassTemplate, RowKind::Class),
+                (DeclKind::Enum, RowKind::Enumeration),
+                (DeclKind::TypeAlias, RowKind::Declared),
+            ] {
+                assert_eq!(of(kind), row, "{kind:?}");
+            }
+        })
+        .unwrap();
+    told.unwrap();
+}
+
 /// What `sides` says of `a.cpp`, by name and kind: the namespaces that move, the
 /// entities that stay and the specializations that do. `m.h` alone is read-only.
 fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {

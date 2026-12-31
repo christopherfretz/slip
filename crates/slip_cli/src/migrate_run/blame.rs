@@ -19,7 +19,7 @@ use slip_model::migrate::{
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
 use slip_model::{Digest, Shard};
-use slip_reduce::ladder::{Ladders, Site};
+use slip_reduce::ladder::{Ladder, Ladders, Site};
 
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
@@ -43,6 +43,8 @@ pub(super) struct Survey {
     /// WP-898: the names that the plan of any reader refused at a place.
     pub refused_names: BTreeMap<Site, BTreeSet<Vec<u8>>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
+    /// WP-1038: the callees of dependent calls, each with where its call ends.
+    pub calls: BTreeMap<Site, u64>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     /// Invocation file, invocation offset and member key for each
@@ -189,6 +191,15 @@ impl Survey {
             }
         }
         Ok(())
+    }
+
+    /// The callee of the innermost dependent call whose arguments hold a place of the source.
+    pub fn call_around(&self, path: &[u8], offset: u64) -> Option<&Site> {
+        let around = self.calls.iter().filter(|&(site, &end)| {
+            let (file, _, hi, _) = coordinates(site);
+            file == path && (hi..end).contains(&offset)
+        });
+        around.map(|(site, _)| site).max_by_key(|site| coordinates(site).1)
     }
 
     /// Take the plan's aliases at the movers' view, and drop those of the plan
@@ -443,6 +454,12 @@ struct Index<'a> {
     /// The callees that a path is written for and that go back to their name
     /// (`Ladder::goes_to_name`), by the unit whose declaration holds them.
     callees: BTreeMap<Digest, BTreeSet<&'a Site>>,
+    /// The callees that keep their name and have a path for the next form
+    /// (`Ladder::goes_from_name`).
+    names: BTreeSet<&'a Site>,
+    /// The callees that a path is written for, before their name or after it
+    /// (`Ladder::goes_to_name`, `Ladder::came_from_name`).
+    paths: BTreeSet<&'a Site>,
 }
 
 impl<'a> Index<'a> {
@@ -452,6 +469,7 @@ impl<'a> Index<'a> {
         ladders: &'a Ladders,
         movers: &'a BTreeSet<Digest>,
     ) -> Self {
+        let path = |(_, l): &(_, &Ladder)| l.goes_to_name() || l.came_from_name();
         let mut this = Self {
             deliveries: BTreeMap::new(),
             pre: BTreeMap::new(),
@@ -460,10 +478,15 @@ impl<'a> Index<'a> {
             image,
             movers,
             callees: BTreeMap::new(),
+            names: BTreeSet::new(),
+            paths: ladders.sites.iter().filter(path).map(|(site, _)| site).collect(),
         };
         for (site, ladder) in &ladders.sites {
+            if ladder.goes_from_name() {
+                this.names.insert(site);
+            }
             if ladder.goes_to_name() {
-                for &unit in &ladder.subjects {
+                for &unit in &*ladder.subjects {
                     this.callees.entry(unit).or_default().insert(site);
                 }
             }
@@ -592,7 +615,7 @@ impl<'a> Index<'a> {
                 // or a frame but above a bare unit. Never extend a caret
                 // match to the entire invocation.
                 if let Some(sites) = self.deliveries.get(&(at.path, member.lo, member.key)) {
-                    found.edited.entry(2).or_default().extend(sites.iter().copied().cloned());
+                    found.edited.entry(3).or_default().extend(sites.iter().copied().cloned());
                 }
                 found.units.insert(member.key);
             }
@@ -616,8 +639,13 @@ impl<'a> Index<'a> {
                 continue;
             }
             let rank = match site.kind {
-                Kind::Subject | Kind::Caret => 0,
-                Kind::Frame => 1,
+                Kind::Subject | Kind::Caret => {
+                    if let Some(callee) = self.callee_around(at) {
+                        found.edited.entry(1).or_default().insert(callee.clone());
+                    }
+                    0
+                }
+                Kind::Frame => 2,
                 Kind::Declaration => {
                     // A later conflict can point only to the import in
                     // a declaration note. The import is an actual edit
@@ -627,7 +655,7 @@ impl<'a> Index<'a> {
                             && self.survey.alias_slots.contains(row.site)
                             && at.names(row.lo, row.hi)
                         {
-                            found.edited.entry(2).or_default().insert(row.site.clone());
+                            found.edited.entry(3).or_default().insert(row.site.clone());
                         }
                     }
                     self.declaration(&mut found, at);
@@ -637,7 +665,23 @@ impl<'a> Index<'a> {
             };
             self.add(&mut found, at, rank);
         }
+        // WP-1038: an error at a callee that kept its name and has another form is an error of
+        // the name, unless a write is there too. The instantiation it comes from is no cause.
+        if !found.edited.contains_key(&0)
+            && let Some(at) = found.unchanged.get(&0)
+            && let [name] = at.iter().filter(|at| self.names.contains(at)).collect::<Vec<_>>()[..]
+        {
+            return Target::Unedited(name.clone());
+        }
         found.resolve()
+    }
+
+    /// WP-1038: the callee of the call around `at`, a place of the image, if it is written with
+    /// a path. The path may have taken away the function that an instantiation needs. The front
+    /// end says so at the argument that the function of the path cannot take, not at the name.
+    fn callee_around(&self, at: Address<'_>) -> Option<&'a Site> {
+        let callee = self.survey.call_around(at.path, before(self.image, at.path, at.lo))?;
+        self.paths.get(callee).copied()
     }
 
     /// WP-898: the places without an edit that begin, in the image, exactly
@@ -1096,7 +1140,7 @@ impl Round {
                 && let Some(tags) = self.tags.remove(&(id, ordinal))
             {
                 for (writer, at) in tags {
-                    if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
+                    if writer == key && *ladders.sites[&at].subjects == BTreeSet::from([key]) {
                         self.unit_tags.entry(key).or_default().insert(at);
                     }
                 }
@@ -1634,6 +1678,19 @@ mod tests {
         (survey, image, ladders, BTreeSet::from([KEY, OUTER, INNER]))
     }
 
+    /// The ladder of a callee whose path is tried after its name, which is chosen.
+    fn name_before_path(site: &Site) -> Ladder {
+        let mut proposals = Proposals::default();
+        let path = Rung::replace(vec![Piece::Literal(b"::a::f".to_vec())]);
+        proposals.add(Proposal {
+            site: site.clone(),
+            rungs: vec![(3, path)],
+            subjects: vec![],
+            unit: vec![],
+        });
+        proposals.reduce(|_, _| Base { rank: 0, start: false }).sites.remove(site).unwrap()
+    }
+
     /// WP-973 §4: a finding of either unit leads to the callee, and one of a unit
     /// without a callee does not.
     #[test]
@@ -1644,6 +1701,64 @@ mod tests {
         assert_eq!(callees(OUTER), BTreeSet::from([range(4)]));
         assert_eq!(callees(INNER), BTreeSet::from([range(4)]));
         assert_eq!(callees(KEY), BTreeSet::new());
+    }
+
+    /// WP-1038: an error at an argument leads to the callee that has a path, before the
+    /// instantiation around it, whether its name is the next form or was refused before. One
+    /// behind the call does not, nor one of a callee whose call no reader has an end for.
+    #[test]
+    fn wp1038_an_error_at_an_argument_is_put_on_the_callee() {
+        let (mut survey, image, ladders, movers) = callee_of_two();
+        let target = |survey: &Survey, caret: u32| {
+            let index = Index::new(survey, &image, &ladders, &movers);
+            index.diagnostic(&diag(&[(Kind::Caret, caret), (Kind::Frame, 2)]))
+        };
+        assert_eq!(target(&survey, 9), Target::Edited(range(0)));
+        survey.calls.insert(range(4), 6);
+        assert_eq!(target(&survey, 9), Target::Edited(range(4)));
+        assert_eq!(target(&survey, 10), Target::Edited(range(0)));
+        assert_eq!(target(&survey, 5), Target::Edited(range(0)));
+        // The callee never had its name as a form.
+        let (_, _, ladders, _) = fixture();
+        let error = diag(&[(Kind::Caret, 9), (Kind::Frame, 2)]);
+        let target =
+            |ladders: &Ladders| Index::new(&survey, &image, ladders, &movers).diagnostic(&error);
+        assert_eq!(target(&ladders), Target::Edited(range(0)));
+        // The name is before the path.
+        let (_, _, mut ladders, _) = fixture();
+        ladders.sites.insert(range(4), name_before_path(&range(4)));
+        assert_eq!(target(&ladders), Target::Edited(range(0)));
+        assert!(ladders.advance(&range(4)));
+        assert_eq!(target(&ladders), Target::Edited(range(4)));
+    }
+
+    /// WP-1038: an error at a callee that kept its name leads to the name if it has another form,
+    /// before the instantiation around it.
+    #[test]
+    fn wp1038_an_error_at_a_name_with_a_path_is_put_on_the_name() {
+        let (survey, image, mut ladders, movers) = fixture();
+        let error = diag(&[(Kind::Subject, 5), (Kind::Frame, 2)]);
+        let target = |ladders: &Ladders, error: &Diagnostic| {
+            Index::new(&survey, &image, ladders, &movers).diagnostic(error)
+        };
+        assert_eq!(target(&ladders, &error), Target::Edited(range(0)));
+        let name = |rank| {
+            let mut proposals = Proposals::default();
+            proposals.add(Proposal {
+                site: range(2),
+                rungs: vec![(3, Rung::replace(vec![Piece::Literal(b"::a::f".to_vec())]))],
+                subjects: vec![],
+                unit: vec![],
+            });
+            proposals.reduce(|_, _| Base { rank, start: true }).sites
+        };
+        ladders.sites.extend(name(0));
+        assert_eq!(target(&ladders, &error), Target::Unedited(range(2)));
+        let beside = diag(&[(Kind::Subject, 6), (Kind::Frame, 2)]);
+        assert_eq!(target(&ladders, &beside), Target::Edited(range(0)));
+        // The path was before the name, so nothing is left.
+        ladders.sites.extend(name(u32::MAX));
+        assert_eq!(target(&ladders, &error), Target::Edited(range(0)));
     }
 
     /// WP-973 §4: only a declaration that differs, or that one image alone has, leads to the
@@ -2269,9 +2384,9 @@ mod tests {
                 tags.insert((writer, range(4)));
             }
             let subjects = &mut ladders.sites.get_mut(&range(2)).unwrap().subjects;
-            *subjects = BTreeSet::from([KEY]);
+            *subjects = BTreeSet::from([KEY]).into();
             if shared {
-                subjects.insert(READER);
+                std::sync::Arc::make_mut(subjects).insert(READER);
             }
             round.tags.insert((reader, ordinal), tags);
             round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
@@ -2304,7 +2419,7 @@ mod tests {
         report.enable_ladder_findings();
         let mut rejected = publication::Verdict::default();
         rejected.rejected.insert(READER, publication::Rejection::default());
-        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]);
+        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]).into();
 
         // Diagnostic 0 does not target a unit; diagnostic 1 names KEY's unit.
         // A tag hit recorded on diagnostic 0 must not be credited to diagnostic 1.

@@ -151,7 +151,7 @@ fn wp471_a_policy_stayer_cannot_take_a_wrap_in_a_renamed_opening() {
         if moving {
             movers.insert(MOVING);
         }
-        let subjects = p.ladders.sites[&at].subjects.clone();
+        let subjects = (*p.ladders.sites[&at].subjects).clone();
         assert_eq!(subjects, BTreeSet::from([MOVING]));
         assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
         assert!(p.pins.is_empty());

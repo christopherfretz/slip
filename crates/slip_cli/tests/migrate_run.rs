@@ -3028,6 +3028,8 @@ mod wp827_friend_lines;
 
 #[path = "migrate_run/c_linkage_in_unnamed_namespace.rs"]
 mod c_linkage_in_unnamed_namespace;
+#[path = "migrate_run/completed_below.rs"]
+mod completed_below;
 #[path = "migrate_run/conflict_list.rs"]
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]
@@ -3058,6 +3060,8 @@ mod long_note_name;
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
+#[path = "migrate_run/macro_last_name.rs"]
+mod macro_last_name;
 #[path = "migrate_run/macro_written_unit.rs"]
 mod macro_written_unit;
 #[path = "migrate_run/made_guide_unit.rs"]

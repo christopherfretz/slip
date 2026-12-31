@@ -392,7 +392,7 @@ impl Engine<'_, '_> {
             (&mut *self.driver, round),
             (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay)), &image.movers),
             (&image.declared, Digest(image.id.declared)),
-            (&image.sites, |id| self.p.survey.pending(id)),
+            (image.judged_sites()?, |id| self.p.survey.pending(id)),
             Some(&mut evidence),
             self.err,
         )?;
@@ -404,7 +404,7 @@ impl Engine<'_, '_> {
             checked: &checked,
             evidence: &evidence,
             slots: &slots,
-            sites: &image.sites,
+            sites: image.judged_sites()?,
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());

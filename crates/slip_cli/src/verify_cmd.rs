@@ -466,8 +466,8 @@ fn report_for_pass(
     report.pre_round(pre_round);
     report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
     crate::skipped_includes::tell_left_out(&mut report, plan);
-    if let Some((ov_id, ov)) = image.overlay_of() {
-        report.overlay(ov_id, ov);
+    if let Some((ov_id, ov)) = image.shared_overlay() {
+        report.shared_overlay(ov_id, ov);
     }
     if a.strict_names {
         // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
