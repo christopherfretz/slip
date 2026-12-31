@@ -4,6 +4,7 @@
 //! is read, and nothing here changes a verdict or what is published.
 use super::holds::{Place, RowId, original};
 use super::proposals::Form;
+use super::unwritten::Holding;
 use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
@@ -47,6 +48,9 @@ const TEXT: &str = "conflicts.txt";
 /// How many readers of an item are named, and how many of the entities that are
 /// only around it.
 const NAMED: usize = 5;
+
+/// How many of the declarations that hold an opening an item names.
+const HOLDERS: usize = 8;
 const AROUND: usize = 12;
 /// The class of what the plan was made without (WP-992).
 const PLAN: &str = "plan";
@@ -514,6 +518,8 @@ struct Row {
     keys: Option<[Digest; 2]>,
     /// How many symbols the compiled comparison found to differ.
     symbols_differing: Option<u64>,
+    /// What holds an opening that is not written, with the file of it (WP-1054).
+    holders: Option<(Vec<u8>, Vec<Holding>)>,
     /// [`About::equal`].
     equal: bool,
     /// What a waiver has to know of it. None if it is no finding with a digest.
@@ -547,6 +553,7 @@ impl Row {
             no_digest: None,
             keys: None,
             symbols_differing: None,
+            holders: None,
             equal: false,
             record: None,
         }
@@ -1601,7 +1608,7 @@ impl Judged<'_> {
             row.at = Some(place);
             row.sites = BTreeSet::from([at.clone()]);
             row.subjects =
-                self.p.ladders.sites.get(at).map(|l| l.subjects.clone()).unwrap_or_default();
+                self.p.ladders.sites.get(at).map(|l| (*l.subjects).clone()).unwrap_or_default();
             row.enclosing = self.enclosing(&name.path, name.lo);
             row.nominees = nominees;
             row.evidence.clone_from(&first.evidence);
@@ -1955,6 +1962,7 @@ impl Judged<'_> {
             let mut row = Row::new(None, Class::Spelling, NOT_WRITTEN);
             row.at = Some(self.at(path, *lo));
             row.message = self.root.without(&gap.message());
+            row.holders = Some((path.clone(), gap.holders.clone()));
             row.subjects.extend(gap.movers.iter().filter(|key| lines.contains_key(key)));
             if row.subjects.is_empty() {
                 row.message.push_str("; no `stay` line can name what stays for it");
@@ -2147,6 +2155,29 @@ impl Judged<'_> {
         vec![("uses", json_u64(item.uses.len() as u64)), ("used_at", Value::Array(first))]
     }
 
+    /// WP-1054. How many declarations hold the opening that `item` is of, and what is
+    /// known of the first of them.
+    fn held_by(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(&'static str, Value)> {
+        let Some((path, holders)) = &item.row.holders else { return Vec::new() };
+        let first = holders.iter().take(HOLDERS).map(|of| {
+            let at = |path: &[u8], lo| At::Offset(self.root.shown(path).to_vec(), lo);
+            let own = of.key.and_then(|key| self.table.declared(&key));
+            let own = own.filter(|(file, lo)| (*file, *lo) != (path.as_slice(), of.lo));
+            let mut fields = vec![
+                ("name", Value::Str(of.name.clone())),
+                ("place", place(Some(&at(path, of.lo)), None, &self.root, texts)),
+                ("why", Value::Str(self.root.without(&of.why))),
+                ("through", or_null(of.through.as_deref())),
+            ];
+            fields.extend(own.map(|(file, lo)| {
+                ("declaration", place(Some(&at(file, lo)), None, &self.root, texts))
+            }));
+            json_obj(fields)
+        });
+        let first = first.collect();
+        vec![("holders", json_u64(holders.len() as u64)), ("held_by", Value::Array(first))]
+    }
+
     /// The item, and what can be done about it.
     fn item(
         &self,
@@ -2192,6 +2223,7 @@ impl Judged<'_> {
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let evidence = item.evidence();
         let tried = self.tried(item, texts);
+        let held = self.held_by(item, texts);
         let class = item.row.class.name();
         let resolutions = rules.of(&Cause {
             id: &item.id,
@@ -2221,6 +2253,7 @@ impl Judged<'_> {
                 name,
             )
         });
+        let report = report.map(|text| text + &held_text(&held));
         let tried = tried.into_iter().map(|(text, by)| by.json(text, name));
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
@@ -2233,6 +2266,7 @@ impl Judged<'_> {
         fields.extend(declared.map(|at| ("declaration", at)));
         fields.extend(self.opened(item));
         fields.extend(self.uses(item, texts));
+        fields.extend(held);
         fields.extend(item.row.symbol_fields());
         fields.push(if bucket {
             ("causes", Value::Str(NOT_APART.into()))
@@ -2882,6 +2916,30 @@ fn report(
     }
     if tried.is_empty() {
         out.push_str("\ntried: no spelling at this place");
+    }
+    out
+}
+
+/// WP-1054. A line for each declaration of [`Judged::held_by`], and how many more there
+/// are.
+fn held_text(held: &[(&'static str, Value)]) -> String {
+    let [(_, all), (_, Value::Array(first))] = held else { return String::new() };
+    let mut out = String::new();
+    for of in first {
+        let _ = write!(out, "\nheld by: `{}`", word(of, "name"));
+        for (key, says) in [("place", "in the opening at"), ("declaration", "declared at")] {
+            if let Some(at) = of.get(key) {
+                let _ = write!(out, ", {says} {}", at_text(at));
+            }
+        }
+        let _ = write!(out, ", stays: {}", word(of, "why"));
+        if let Some(through) = of.get("through").and_then(Value::as_str) {
+            let _ = write!(out, ", for `{through}`");
+        }
+    }
+    let more = all.as_u64().unwrap_or_default().saturating_sub(first.len() as u64);
+    if more > 0 {
+        let _ = write!(out, "\nheld by {more} more");
     }
     out
 }

@@ -1,0 +1,6 @@
+# list.inc read-only: a difference.
+removed use(legacy::Gen<int> *)
+removed legacy::Gen
+added use(acme::Gen<int> *)
+added acme (the dependency's part of acme)
+added acme::Gen

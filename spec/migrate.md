@@ -397,7 +397,10 @@ the namespace but written by `A`'s text. Such a row is recorded at `A`'s spans a
 tied to `A`, never at its own span. A friend declaration itself is no member of
 the namespace (its lexical context is its class); the name it introduces enters
 the members fact only through its class's spans (`09` §7 U4) and the
-declarations of it written at namespace scope. Every friend-first and
+declarations of it written at namespace scope. A parameter of the template
+that the friend names (`template <class T> class I { friend T; };`) is no member
+of a namespace and ties nothing (WP-1054); the friend of each specialisation
+names the class that `T` is there. Every friend-first and
 elaborated tie is expanded to a fixed point (a hidden friend's block-scope
 declaration reaches the class through the friend; fix round 9, SF-I1). The
 extract then checks each opening's member spans: two that overlap without being

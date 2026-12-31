@@ -659,7 +659,7 @@ impl Ladders {
         let rank = ladder.rungs[ladder.current].0;
         ladder.current += 1;
         ladder.proposed += 1;
-        ladder.rungs.insert(ladder.current, (rank, rung.clone()));
+        Arc::make_mut(&mut ladder.rungs).insert(ladder.current, (rank, rung.clone()));
         true
     }
 
