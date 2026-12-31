@@ -144,12 +144,11 @@ fn wp1068_the_place_is_that_of_the_longest_declaration() {
         root_name: None,
         root_close: None,
     };
-    let mut table = Physical::default();
-    table.declarations = [
+    let declarations = [
         (b"/a.h".to_vec(), vec![row(3, 10)]),
         (b"/b.h".to_vec(), vec![row(2, 5), row(20, 90), row(100, 170)]),
-    ]
-    .into();
+    ];
+    let table = Physical { declarations: declarations.into(), ..Physical::default() };
     let places = table.places(&BTreeSet::from([key(1), key(2)]));
     assert_eq!(places, BTreeMap::from([(key(1), (&b"/b.h"[..], 20))]));
 }

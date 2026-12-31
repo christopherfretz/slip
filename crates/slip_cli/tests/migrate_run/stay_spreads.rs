@@ -173,3 +173,18 @@ fn wp1068_a_unit_that_does_not_parse_is_named_by_the_item() {
     let item = text.split("\n\n").nth(1).unwrap();
     assert!(item.contains(&format!("{said}: {path}")), "{text}");
 }
+
+/// The plan that looks past the collision keeps `T`, and its friend with it. That stay is
+/// made for the list alone, so it is neither an item nor a root of the report.
+#[test]
+fn wp1068_a_stay_of_a_plan_that_looks_past_a_collision_is_no_item() {
+    let taken = "namespace acme { struct T { int v; }; }\n\
+        namespace legacy { struct U {}; struct T { friend struct U; }; T t; U u; }\n";
+    let ran = wp1068("past", &[("m.cpp", "int main() {}\n"), ("t.cpp", taken)], |_| ());
+    assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
+    let list = ran.list();
+    let past = get_field(&list, "look_past").unwrap();
+    assert_eq!((get_u64(past, "plans"), strings(past, "stays")), (Some(1), vec!["legacy::T"]));
+    assert!(spreads(&list).is_empty(), "{list:?}");
+    assert_eq!(roots(&ran), (vec![], [0, 0]));
+}
