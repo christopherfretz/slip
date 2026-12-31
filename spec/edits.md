@@ -615,9 +615,9 @@ its first declaration, because no Kiln record told whether it is written
 `inline` does not refuse, and a reader rejects reason 29 as a bad reason, as
 it does 30. 30 (`content_key_split`) is retired and
 reserved: WP-232's fix rounds 1 and 2 refused a content-key collision with it;
-design 232r §5.5 makes every such collision a fold error
-(`FoldError::ContentKeySplit`, `migrate.md` §2.2), so it is no longer emitted,
-and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
+design 232r §5.5 made every such collision an error of the fold, and since
+WP-1074 each copy goes with its place (`migrate.md` §2.2), so it is no longer
+emitted, and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
 malformed), as it does any unlisted reason. `stay_not_honoured` = 31 (WP-252):
 a root opening the plan would rename holds a stayer that no stayer run covers,
 so renaming it would move what must stay (rule H-F, `migrate.md` §4.4); the

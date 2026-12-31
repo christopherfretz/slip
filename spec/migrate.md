@@ -529,29 +529,18 @@ in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
 exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
 `tu_local`, with the file that scopes its id.
 
-**Collision (design 232r §5.5).** Two units of one unit id, one staying and
-one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
-and the file and offset of a staying and of a moving copy (the first of each,
-for the smallest colliding id). Verify maps a key to one side, so both cannot be
-declared; and a pin or a kept root reaches other roots through the stay fixed
-point, where it can change a using-directive's side, and no record lists what
-later blocks of its namespace find through it. So the fold settles no
-collision, and no colliding id is exported. The fold reads collisions only in a
-round with no block refusal (`BlockDecision::refusals`; WP-243): a round with a
-block refusal applies nothing, and its sides are provisional (for example, a
-unit in a refused span or a refused block reads as moving, although its
-refusal's pins keep it in place next round; and a pin reaches other blocks
-through the stay fixed point), so the check waits for the first round with no
-block refusal, where a collision still fails the fold. The error names the first
-staying and the first moving copy of the smallest colliding id. A round the map refuses (any refusal the map writes,
-for example `inline_mismatch`, W3 `include_split` for an
-opening with no basis decision, or a tier-1 site reason; the fold, running
-first, does not see them) is still read,
-which fails closed: its collision is an error although the round is never
-applied (review 243 SF-1, a known limit). The full fix is for whoever applies
-an accepted round to raise the error from the fold's collision data. Refusing the minimum is design
-work (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
-and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
+**Collision (WP-1074).** Two units of one unit id can be on two sides, one in text
+that stays and one in text that moves: the id has no file, or both are in one file.
+Each copy goes with its place, and that is no error. No side is true of the id, so it
+is not exported, neither to `kept` nor to `local_kept`, and the stay set has no entry
+for it. Verify then reads the staying copy as a mover. A reader of that copy has a
+stale row, or a difference where the copy means something else after the move, and the
+digest of the image judges the calls that use it. `FoldOutput::unnamed_splits` lists
+each such id with the file and offset of its first staying and its first moving copy,
+and a round's summary has their number (`unnamed_splits`). Nothing decides by the
+list. Until WP-1074 the fold failed (`content_key_split`, design 232r §5.5), which
+ended the run with no list. `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix
+rounds 1 and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
@@ -1182,7 +1171,7 @@ without inferring a prototype owner from context. The existing rules for
 missing endpoints apply.
 
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, no route through an explicit block-scope using-directive under `from` to a `found` in editable text (WP-346), every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`, or a named call's route passes through a block-scope using-directive under `from` to a `found` in editable text), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
-- *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
+- *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` (dropping its ordinary route when an `adl_ns` route is present), and the hold of a call writes no `unkeyed` entry for it or for a holder without a key ([WP-1074](landed/migrate/WP-1074.md)); a use of a name that is no function, from a holder without a key, that reaches a unit with no key still writes one (*Ties to a unit with no key*); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
 - *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
 - *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`; (8) an argument-dependent lookup whose recorded set Kiln marks as not whole (`FOUND_INCOMPLETE_*`; `… has an argument-dependent lookup that is not whole (<cause>)`), whatever its route set says: a candidate can be missing from the set, so also from the routes. One such set is read as a whole one (WP-905): its only cause is that places were not searched (`not-searched`), Kiln lists them (`AdlSet::unsearched`; a mark with an empty list can mean any place), and the move touches none of them. Another compiler's candidates are the recorded ones and those of the name in the listed places, and the move does not change what an untouched place holds. The move touches a listed place that is (a) a namespace, if it is `outermost_of_inline(N)` of a namespace `N` at or under `from` or `to`; (b) a namespace that is `outermost_of_inline` of the innermost namespace of a namespace-scope using-shadow that ends in a function or function template under `from` or `to`, since `using legacy::f;` becomes `using acme::f;` and also brings what `acme` holds already; (c) a class whose innermost namespace is at or under `from` or `to`; (d) any other declaration. In a closed world (the plan declares it, and no compile of its databases was left out) a touched place counts only if it holds a function of the looked-up name, in the tree of the unit itself (WP-1006, `landed/migrate/WP-1006.md`): for a namespace a function, a function template, or a using-shadow that ends in one, in any namespace of its group, which is the namespace, its inline namespaces, and those of the same path under the other root; for a class a friend function or friend function template. The name is that of the selected entity; for a comparison operator each comparison operator counts, since C++20 looks one up for another. Without an entity the place counts. The place of a definition-time set is not asked for, so such a set stays refused. The same question is asked of the image (`verify.md` §5.2 step 2): the move can give a call an associated namespace, and so an unsearched place, that it did not have. (8) is tested before (1) to (7). As each of the others it is an error of the extraction and stops the whole run: no file is published, also none that has no such lookup (WP-802; to hold the file alone is WP-807). A run that lists its causes makes the plan without the unit and judges the others (WP-1007, `spec/landed/migrate/WP-1007.md`).
 - *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
@@ -2022,6 +2011,8 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    declares the entity at namespace scope. Policy `moves` for the
    entity or its unit overrides S2. Unevaluated references go through
    the ordinary rewriting and verification rules.
+   A function or variable with C language linkage has no `declared_only`
+   record, so it does not stay by S2: no namespace is in its symbol (WP-1075).
    In a whole run (§1.1), a declared-only member whose key is in
    `class_allocation` in every observer that records it as `Used`, and is
    `Unknown` in none, does not hold its class
@@ -2292,7 +2283,10 @@ included inside another namespace) is not a block of the migration and has no
   mapper publishes cuts only after Kiln certifies the projected segments
   and accounts for their members. Without the kind-42 record, the fold
   records `macro_body` on the root, pins its subtree movers and suppresses
-  partial wraps along the ancestor chain (`09` §5.3).
+  partial wraps along the ancestor chain (`09` §5.3). A root `AllMovers`
+  block whose every view is `in_included_root` records nothing (WP-1077,
+  `spec/landed/migrate/WP-1077.md`): its text has no name to edit and moves
+  whole with the opening of the includer.
 - **Nesting split** (one text read two ways through the nesting of openings,
   WP-175 fix round 5): a nested or inline opening that exists in one reading
   and not in another (`#ifdef`, `#if`, or a macro written as `namespace v2 {`
@@ -3789,10 +3783,8 @@ its place.
    `slip: migrate run: policy: <directive> <target> names no entity` if any policy
    entry matches nothing. It records
    `m4.fold.unlisted_root_files` (count of unlisted declaring files).
-4. Content-key collisions (§2.2 kind 3). When the round has no block refusal, a
-   collision fails the fold (`content_key_split: …`). When it has one (as on any large
-   tree), they are not read: a collision may vanish once the refusals' pins are added, or
-   remain and fail the first round with no block refusal.
+4. Content-key collisions (§2.2 kind 3) stop no round. Each copy goes with its place,
+   and the round's summary has the number of such units (`unnamed_splits`).
 
 ## 11. Requalification (design 195-K)
 
@@ -4091,7 +4083,11 @@ An unqualified declarator-id is class D like a qualified one (WP-249 fix
 round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (`void [f]() {}` after `void f();`). P0 reads such a row like any other
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
-claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). A
+claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). One
+with C language linkage whose declaration stands outside `--from` keeps its
+text too when its found declaration moves and it does not: it declares in the
+namespace where it is written (WP-1075,
+`wp1075_a_c_declaration_at_global_scope_keeps_its_text`). A
 proposed spelling that adds leading `::` to a function or variable, moving
 or retained, requires the exact-site certificate in §11.5 (WP-252). Clang 19 and verify reject the image of
 a moved `inline int cf(int)` that redeclares a dependency's retained
@@ -5063,7 +5059,10 @@ in the namespace, keeps its spelling: `int ::legacy::c_var = 1;` compiles but
 drops the global binding `::c_var`. The keep is written as for WP-4731's
 certificate when the claim site is exactly the identifier and the identifier
 has an original binding key; otherwise the site refuses
-`declarator_placement_unknown`. Slip reads no language linkage itself.
+`declarator_placement_unknown`. Slip reads no language linkage for this
+verdict. Since WP-1075 it reads the front end's record of it for an
+unqualified declarator-id outside `--from` whose found declaration moves,
+which it keeps (§11.3).
 
 A head site's replacement is always led by `::` (H2), and Kiln has no
 exact-site certificate for a head: the head of a function or variable

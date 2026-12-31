@@ -5,9 +5,7 @@
 //! alias-spelled nominee, or a namespace that moves. A pair U1 declines is safe too: verify rejects what the
 //! image lost.
 
-use super::{
-    Done, case_exits, converge, engine, engine_text, one, only_c_linkage_stayer, verify_target,
-};
+use super::{Done, case_exits, converge, engine, engine_text, one, verify_target};
 use slip_model::migrate::StayReason;
 
 /// The operator `==` a global template's definition finds through the
@@ -347,13 +345,11 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 /// in-place path; the plan's projection with its certified retarget gives
 /// the keep-as-written verdict (WP-5408), so the definition keeps its
 /// spelling with no edit and the program is kept (WP-252).
-/// `legacy::c_var` stays (the dependency declares it), and verify rejects every
-/// run that keeps a C-linkage entity (`spec/verify.md` §2.3), so the verify
-/// target asserts that rejection and no other.
+/// Until WP-1075 `legacy::c_var` stayed, and verify rejected the kept C-linkage entity.
+/// Its declaration in the file moves with the opening now, and verify accepts the image.
 #[test]
 fn wp406_c_linkage_redefinition_after_a_retargeted_directive_is_safe() {
-    let main = r#"#include "dep/dep.h"
-namespace legacy {
+    let main = r#"namespace legacy {
 struct M {
   unsigned long long v;
 };
@@ -362,6 +358,7 @@ namespace literals {
 constexpr M operator""_m(unsigned long long v) { return {v}; }
 }
 }
+#include "dep/dep.h"
 using namespace legacy::literals;
 static_assert((5_m).v == 5);
 inline int k() { return legacy::c_var; }
@@ -382,9 +379,9 @@ int main() { return k() - 1; }
     assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{image}");
     assert!(image.contains("\nextern \"C\" { int c_var = 1; }\n"), "{tag}:\n{image}");
     assert!(!image.contains("::c_var = 1"), "{tag}:\n{image}");
+    assert!(!image.contains("namespace legacy"), "{tag}:\n{image}");
     if verify_target() {
-        only_c_linkage_stayer(&done, "legacy::c_var")
-            .unwrap_or_else(|why| panic!("{tag}: {why}\n{image}"));
+        assert_eq!(e.verified, Some(true), "{tag}:\n{image}");
     }
 }
 
