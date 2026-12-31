@@ -1,2 +1,0 @@
-# Equal; both relied on.
-relied inner.h outer.h

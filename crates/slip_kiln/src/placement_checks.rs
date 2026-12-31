@@ -1195,6 +1195,9 @@ mod tests {
                     assert_eq!(ask(unit, facts, text), ((0, 0), answer.clone()), "{text}");
                 }
             }
+            // The key whose findings are kept: its table is not asked for again.
+            let kept = unit.take_placement_discovery().hazard_keys;
+            assert!(kept.iter().eq(closed.observed.keys()), "{kept:?}");
         });
         // Equal options, but only one of the two closed the cut.
         for facts_first in [false, true] {
@@ -1213,6 +1216,115 @@ mod tests {
                 assert_eq!((now, answer.is_ok()), (asked, false));
             }
         });
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, "The table": two policies that closed
+    /// the same and differ in their options alone are two. The cut is refused
+    /// without assumptions and admitted under A5, whichever is asked first.
+    #[test]
+    fn two_policies_that_differ_in_options_only() {
+        let source = "#define HAS_ATTR(x) __has_cpp_attribute(x)\n#if HAS_ATTR(gnu::visibility)\n\
+                      #endif\n#if defined(visibility)\n#endif\n#ifdef ALT\n\
+                      #define VIS __attribute__((visibility(\"hidden\")))\n#else\n#define VIS\n\
+                      #endif\nVIS int checked;\nnamespace legacy { int move(); int stay(); }\n";
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-options-only").unwrap();
+        let tree = Tree::new(&parent, "options", &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let closed = Closed::default();
+        let a5 = crate::openings::PlacementOptions::with_a5_discover_all();
+        for facts_first in [false, true] {
+            let policy = Policy::Checked(&closed);
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(&policy),
+                fact_placement: Some(crate::PlacementPolicy { options: &a5, checks: Some(policy) }),
+                ..Default::default()
+            };
+            let (_, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                let (file, at) = place(unit, "m.cpp", "int stay();");
+                for first in [true, false] {
+                    for facts in [facts_first, !facts_first] {
+                        let before = crate::parse::ASKED.get();
+                        let answer = if facts {
+                            unit.fact_placement_at(file, at)
+                        } else {
+                            unit.placement_admissible_with_evidence(file, at)
+                        };
+                        assert_eq!(answer.is_ok(), facts, "facts first: {facts_first}");
+                        assert_eq!(asked_since(before), (usize::from(first), 0));
+                    }
+                }
+            })
+            .unwrap();
+            ran.unwrap();
+        }
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, "The table": a question names its
+    /// file. The same offset of two files is two cuts.
+    #[test]
+    fn the_same_offset_of_two_files_is_two_cuts() {
+        let header = "#pragma once\n          \nnamespace legacy {\nint a;\n}\n";
+        let at = header.find("int a;").unwrap();
+        let open = "#include \"t.h\"\nnamespace other {";
+        let source = format!("{open:<0$}\nint b;\n}}\n", at - 1);
+        assert_eq!(source.find("int b;"), Some(at));
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-one-offset").unwrap();
+        let files = [("m.cpp", source.as_bytes()), ("t.h", header.as_bytes())];
+        let tree = Tree::new(&parent, "one-offset", &files).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let closed = Closed::default();
+        let policy = Policy::Checked(&closed);
+        let options = ParseOptions {
+            pp_record: true,
+            written: true,
+            placement_checks: Some(&policy),
+            ..Default::default()
+        };
+        let (_, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            let ((h, a), (m, b)) = (place(unit, "t.h", "int a;"), place(unit, "m.cpp", "int b;"));
+            assert_eq!(a, b);
+            let [first, second] = [h, m]
+                .map(|file| unit.placement_admissible_with_evidence(file, a).unwrap().placement);
+            assert_ne!(first, second);
+            let (ast, sm, pp) = (unit.ast(), unit.sm(), unit.pp_record().unwrap());
+            let off = crate::openings::PlacementOptions::off();
+            let real = kiln_driver::placement_admissible_with_options(ast, sm, pp, m, b, &off);
+            assert_eq!(second, real.unwrap().placement);
+        })
+        .unwrap();
+        ran.unwrap();
+    }
+
+    /// `spec/landed/migrate/WP-1001.md`, "The table": discovery is not answered
+    /// from the unit, because it counts what each answer relied on.
+    #[test]
+    fn discovery_asks_the_front_end_again() {
+        let source = "#ifdef OPTIONAL\nnamespace hidden {\n#endif\nnamespace legacy {\nint a;\n}\n";
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-discover").unwrap();
+        let tree = Tree::new(&parent, "discover", &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let options = ParseOptions {
+            pp_record: true,
+            written: true,
+            placement_checks: Some(&Policy::Discover),
+            ..Default::default()
+        };
+        let (_, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            let (file, at) = place(unit, "m.cpp", "int a;");
+            let asked = [(); 2].map(|()| {
+                let before = crate::parse::ASKED.get();
+                unit.placement_admissible_with_evidence(file, at).ok();
+                asked_since(before)
+            });
+            assert_eq!(asked, [(1, 1), (1, 1)]);
+        })
+        .unwrap();
+        ran.unwrap();
     }
 
     /// `spec/landed/migrate/WP-1001.md`, "The table": a unit that is asked

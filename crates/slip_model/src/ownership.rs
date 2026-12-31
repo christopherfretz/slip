@@ -129,7 +129,7 @@ pub struct CmdlineSkipped {
 /// skipped in read-only files (`spec/verify.md` §2.1 limit (iii), WP-242).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SkippedIncludes {
-    /// Those that name an owned or rebuilt file, and those whose operand is a
+    /// Those that name an owned file, and those whose operand is a
     /// macro, ascending, each once.
     pub named: Vec<SkippedInclude>,
     /// The subject paths of the read-only files other skipped includes name
@@ -157,7 +157,7 @@ pub struct SkippedInclude {
     pub embed: bool,
     /// The operand as written, with its delimiters.
     pub written: String,
-    /// The owned or rebuilt file it names; empty when the operand is a macro,
+    /// The owned file it names; empty when the operand is a macro,
     /// so that no file is known.
     pub target: Vec<u8>,
     /// The front end found `target` for the operand; otherwise it found no
@@ -169,7 +169,7 @@ pub struct SkippedInclude {
 
 /// Section 64 (`read_only_cuts`, ignorable) of a verify shard (`spec/model.md`
 /// §8, `spec/verify.md` §9.3, §9.4): read-only files that cut an include chain
-/// to owned or rebuilt code (entered directly through them, or WP-180
+/// to owned code (entered directly through them, or WP-180
 /// guard-skip tainted by them), whether or not the read-only file lies under
 /// the observer's command's `directory` or is covered by `--readonly`.
 /// Informational: never affects the verdict.
@@ -189,13 +189,13 @@ pub struct ReadOnlyCuts {
 pub struct ReadOnlyCut {
     /// Subject path of the read-only cutter file (canonical file path).
     pub file: Vec<u8>,
-    /// Subject paths of owned or rebuilt boundary files directly entered
+    /// Subject paths of owned boundary files directly entered
     /// through `file`; strictly ascending, at most [`Self::FILES_MAX`].
     pub entered: Vec<Vec<u8>>,
     /// How many more entered files were omitted; 0 unless `entered` has
     /// [`Self::FILES_MAX`] entries.
     pub entered_more: u64,
-    /// Subject paths of owned or rebuilt files WP-180 guard-skip tainted by
+    /// Subject paths of owned files WP-180 guard-skip tainted by
     /// `file`; strictly ascending, at most [`Self::FILES_MAX`].
     pub tainted: Vec<Vec<u8>>,
     /// How many more tainted files were omitted; 0 unless `tainted` has

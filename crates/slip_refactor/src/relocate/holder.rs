@@ -375,12 +375,6 @@ pub(super) fn unit_holding(
     Holder::Text
 }
 
-/// Specialisation holders recorded on a `SpecTarget` written reference
-/// (`ownership.rs`): returns empty for any other role.
-pub(super) fn spec_target_holders(refs: &WrittenRefs, id: WrittenRefId) -> &[DeclId] {
-    if refs.get(id).role == RefRole::SpecTarget { refs.holders(id) } else { &[] }
-}
-
 /// The `UsingDirective` declaration owning a `RefRole::UsingDirective` row in
 /// `refs` (directive identity, never a prototype parameter).
 pub(super) fn using_directive_in(
@@ -1123,7 +1117,6 @@ template struct Q<[] { return 1; }()>;
             let owned = slip_model::transform::Ownership {
                 owned: vec![b"/src".to_vec()],
                 readonly: vec![],
-                rebuilt: vec![],
             };
             let mut files = FileCache::new(&owned, &subject_path);
             let mut cache = HolderCache::default();

@@ -27,11 +27,7 @@ fn check(f: &Fixture, files: &[&str], created: Vec<Digest>, changed: Vec<Digest>
     let plan = f.parse();
     let rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
     let decl = Declared::new(vec![rule], changed, created, Vec::new()).unwrap().with_files(Some(
-        Ownership {
-            owned: vec![f.root.to_str().unwrap().as_bytes().to_vec()],
-            readonly: vec![],
-            rebuilt: Vec::new(),
-        },
+        Ownership { owned: vec![f.root.to_str().unwrap().as_bytes().to_vec()], readonly: vec![] },
     ));
     std::fs::write(f.path("decl"), decl.to_bytes()).unwrap();
     let mut dirs = Vec::new();

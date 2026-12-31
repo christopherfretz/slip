@@ -110,11 +110,7 @@ fn moved(name: &str, taken: &str, source: &str, stays: Stays) -> Moved {
     let tree = Tree::new(&scratch, "tree", &files).unwrap();
     let root = tree.root().to_path_buf();
     let path = |path: std::path::PathBuf| vec![path.as_os_str().as_bytes().to_vec()];
-    let files = Ownership {
-        owned: path(root.clone()),
-        readonly: path(root.join("dep")),
-        rebuilt: Vec::new(),
-    };
+    let files = Ownership { owned: path(root.clone()), readonly: path(root.join("dep")) };
     let named = |name: &str| Name::Identifier(name.as_bytes().to_vec());
     let rule = Rule {
         parent: Parent::Root,

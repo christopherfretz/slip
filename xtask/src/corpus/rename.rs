@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
-//!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+//!         [--owned <path>]… [--readonly <path>]…
 //!         [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
 //!         [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]
 //! ```
@@ -58,7 +58,7 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
 usage: cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
-               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+               [--owned <path>]… [--readonly <path>]…
                [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
                [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]";
 
@@ -102,7 +102,6 @@ pub struct Options {
     pub readonly: Vec<PathBuf>,
     /// As given; resolved via [`corpus::resolve_ownership`] (defaults to
     /// `<corpus>/build` when present).
-    pub rebuilt: Vec<PathBuf>,
     /// Forwarded as `--dependent <mode>` to `slip rename` when given.
     pub dependent: Option<Dependent>,
     /// `None`: `verified` or `verified_with_residue`.
@@ -152,7 +151,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--kind" if o.kind.is_none() => o.kind = Some(value()?),
             "--owned" => o.owned.push(PathBuf::from(value()?)),
             "--readonly" => o.readonly.push(PathBuf::from(value()?)),
-            "--rebuilt" => o.rebuilt.push(PathBuf::from(value()?)),
             "--dependent" if o.dependent.is_none() => {
                 let v = value()?;
                 o.dependent = Some(Dependent::from_name(&v).ok_or_else(|| {
@@ -1619,16 +1617,15 @@ impl Rename<'_> {
         corpus::find_tool(name, self.env.path.as_deref())
     }
 
-    /// Resolves `(owned, readonly, rebuilt)` through [`corpus::resolve_ownership`]
+    /// Resolves `(owned, readonly)` through [`corpus::resolve_ownership`]
     /// (shared with `corpus migrate`), then checks that every `--owned` path
     /// canonicalizes under the corpus source directory.
     fn ownership(&self) -> Result<corpus::ResolvedOwnership, String> {
-        let (owned, readonly, rebuilt) = corpus::resolve_ownership(
+        let (owned, readonly) = corpus::resolve_ownership(
             &self.c.name,
             &self.layout,
             &self.opts.owned,
             &self.opts.readonly,
-            &self.opts.rebuilt,
             corpus::DefaultOwned::SourceDir,
             &[],
         )?;
@@ -1650,7 +1647,7 @@ impl Rename<'_> {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok((owned, readonly, rebuilt))
+        Ok((owned, readonly))
     }
 
     fn dependent_args(&self) -> Vec<OsString> {
@@ -1877,7 +1874,7 @@ impl Rename<'_> {
         ownership: &corpus::ResolvedOwnership,
         out: &mut dyn Write,
     ) -> Result<Ran, String> {
-        let (owned, readonly, rebuilt) = ownership;
+        let (owned, readonly) = ownership;
         let p = &self.paths;
         std::fs::create_dir_all(&p.files)
             .map_err(|e| format!("cannot create {}: {e}", p.files.display()))?;
@@ -1901,9 +1898,6 @@ impl Rename<'_> {
         }
         for r in readonly {
             args.extend(["--readonly".into(), r.into()]);
-        }
-        for r in rebuilt {
-            args.extend(["--rebuilt".into(), r.into()]);
         }
         args.extend(self.dependent_args());
         args.extend([
@@ -2365,7 +2359,7 @@ impl Rename<'_> {
         ownership: &corpus::ResolvedOwnership,
         out: &mut dyn Write,
     ) -> Result<Outcome, String> {
-        let (owned, readonly, rebuilt) = ownership;
+        let (owned, readonly) = ownership;
         let p = &self.paths;
         let back_db = p.build.join("compile_commands.json");
         if let Err(e) = check_database(&back_db) {
@@ -2391,12 +2385,6 @@ impl Rename<'_> {
         for r in readonly {
             args.extend([
                 "--readonly".into(),
-                self.remap_for_back(r, &src, build.as_deref()).into(),
-            ]);
-        }
-        for r in rebuilt {
-            args.extend([
-                "--rebuilt".into(),
                 self.remap_for_back(r, &src, build.as_deref()).into(),
             ]);
         }
@@ -2454,7 +2442,7 @@ impl Rename<'_> {
     ) -> Result<bool, String> {
         let src = std::fs::canonicalize(&self.layout.src)
             .map_err(|e| format!("{}: {e}", self.layout.src.display()))?;
-        let (owned_paths, _, _) = self.ownership()?;
+        let (owned_paths, _) = self.ownership()?;
         let owned = owned_paths
             .iter()
             .map(|o| {

@@ -36,8 +36,6 @@ pub const FACT_KIND_UNCOVERED: u64 = 25;
 pub const FACT_KIND_STRINGS_RTTI: u64 = 26;
 /// Fact kind 27: read-only file references to keys under `--from` (closure input, WP-192 deliverable 2).
 pub const FACT_KIND_READONLY_REFS: u64 = 27;
-/// Fact kind 28: rebuilt file classification input (generated section, §10 & §11.1).
-pub const FACT_KIND_GENERATED: u64 = 28;
 /// Fact kind 29: units named by owned-file text under `--from` (Design 11 §1.3).
 pub const FACT_KIND_OWNED_REFS: u64 = 29;
 
@@ -2691,59 +2689,6 @@ impl ReadOnlyRefsFact {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Kind 28: GeneratedFact
-
-/// Fact kind 28 (`FACT_KIND_GENERATED`): raw classification input for a rebuilt
-/// (`FileClass::Rebuilt`) file (`09` §10, §11.1).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct GeneratedFact {
-    /// `true` iff this rebuilt file opens a namespace under `--from` itself.
-    pub opens_root: bool,
-    /// `true` iff this rebuilt file is included inside an owned namespace block under `--from`.
-    pub included_in_root: bool,
-    /// `true` iff this rebuilt file writes an explicit qualifier naming `--from`.
-    pub mentions_root_qualifier: bool,
-    /// Pre-image unit keys under `--from` referenced by this rebuilt file (strictly ascending).
-    pub referenced_keys: Vec<Digest>,
-}
-
-impl GeneratedFact {
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if !is_strictly_ascending(&self.referenced_keys) {
-            return Err("GeneratedFact referenced_keys are not strictly ascending");
-        }
-        Ok(())
-    }
-
-    pub fn to_bytes(&self) -> Vec<u8> {
-        debug_assert!(self.validate().is_ok());
-        let mut enc = Encoder::new();
-        encode_bool(&mut enc, self.opens_root);
-        encode_bool(&mut enc, self.included_in_root);
-        encode_bool(&mut enc, self.mentions_root_qualifier);
-        encode_digests(&mut enc, &self.referenced_keys);
-        enc.into_bytes()
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<GeneratedFact, Error> {
-        let mut d = Decoder::new(bytes);
-        let opens_root = decode_bool(&mut d)?;
-        let included_in_root = decode_bool(&mut d)?;
-        let mentions_root_qualifier = decode_bool(&mut d)?;
-        let referenced_keys = decode_strict_digests(
-            &mut d,
-            "GeneratedFact referenced_keys are not strictly ascending",
-        )?;
-        d.finish()?;
-        Ok(GeneratedFact { opens_root, included_in_root, mentions_root_qualifier, referenced_keys })
-    }
-
-    pub fn into_row(&self) -> FactRow {
-        FactRow { kind: FACT_KIND_GENERATED, payload: self.to_bytes() }
-    }
-}
-
 /// Fact kind 29 (`FACT_KIND_OWNED_REFS`): per owned file, units named in
 /// its text, with Kiln's incomplete written-reference evidence.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -2790,7 +2735,7 @@ impl OwnedRefsFact {
     }
 }
 
-/// Validates built-in survey fact rows (`16..=29`).
+/// Validates built-in survey fact rows (`16..=27` and 29).
 pub(crate) fn validate_survey_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error> {
     match kind {
         FACT_KIND_SIGNATURES => {
@@ -2828,9 +2773,6 @@ pub(crate) fn validate_survey_fact_row_wire(kind: u64, payload: &[u8]) -> Result
         }
         FACT_KIND_READONLY_REFS => {
             ReadOnlyRefsFact::from_bytes(payload)?;
-        }
-        FACT_KIND_GENERATED => {
-            GeneratedFact::from_bytes(payload)?;
         }
         FACT_KIND_OWNED_REFS => {
             OwnedRefsFact::from_bytes(payload)?;

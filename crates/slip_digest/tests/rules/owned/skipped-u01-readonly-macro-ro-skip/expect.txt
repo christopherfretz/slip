@@ -1,0 +1,6 @@
+# WP-180 fix round 3 (review C probe u01; spec/verify.md §2.1 rule (2)):
+# read-only gen.h defines the macro that read-only dep.h tests: determinate,
+# the skipped group reads no owned or influenced macro. (With an owned
+# macro: skipped-u01-owned-macro-ro-skip.)
+use 1 via 1 direct 0
+made acme::CondY

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use slip_exec::progress;
 use slip_kiln::Unit;
 use slip_kiln::observed_arms::{self, Arm, ArmKind};
 use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
@@ -181,10 +182,8 @@ impl Pass {
                 let mut evidence = Evidence { names: names.clone(), input, ..Evidence::default() };
                 if let Self::Check(_, arms, cuts) = self {
                     evidence.inactive = observed_arms::inactive(unit, arms);
-                    evidence.liveness = cuts
-                        .iter()
-                        .map(|cut| (cut.clone(), slip_kiln::placement_checks::liveness(unit, cut)))
-                        .collect();
+                    evidence.liveness =
+                        Answers::of(cuts, |cut| slip_kiln::placement_checks::liveness(unit, cut));
                 } else {
                     evidence.hazards = unit.take_placement_discovery().hazards;
                 }
@@ -239,7 +238,7 @@ pub(crate) struct Evidence {
     /// Discovery: the multi-cut edits (rule C5).
     groups: BTreeSet<Group>,
     /// Check: Kiln's liveness of each requested A8 cut.
-    liveness: BTreeMap<Cut, Liveness>,
+    liveness: Answers,
     /// Plan: the waived step-7 findings of admitted A8 answers, by the keys
     /// that carry them, with this command's instances. Published in a shard
     /// of its own (`{observer}.hazards`) that the report reads one command
@@ -247,9 +246,118 @@ pub(crate) struct Evidence {
     hazards: Hazards,
 }
 
+/// The form of a `{observer}.placement` file. It is the first value in it. The
+/// form before had none and began with the names: this value would be a name
+/// there that is no identifier.
+const EVIDENCE_FORM: &[u8] = b"slip.placement.v2";
+
+/// One command's answers about the cuts that a check asks every command
+/// about. Most commands do not read the file of most cuts, so that answer
+/// ([`Liveness::Unread`]) is not kept: with `asked` cuts all answered, a cut
+/// without an answer here is one whose file the command does not read.
+#[derive(Debug, Default)]
+struct Answers {
+    /// The cuts that the command answered, the ones not read among them.
+    asked: u64,
+    /// Every answer but [`Liveness::Unread`].
+    said: BTreeMap<Cut, Liveness>,
+    /// The command answered fewer cuts than it was asked about, so a cut
+    /// without an answer has none ([`Answers::expect`]).
+    partial: bool,
+}
+
+impl Answers {
+    fn of(cuts: &BTreeSet<Cut>, mut answer: impl FnMut(&Cut) -> Liveness) -> Self {
+        let mut answers = Self::default();
+        for cut in cuts {
+            answers.asked += 1;
+            let live = answer(cut);
+            if live != Liveness::Unread {
+                answers.said.insert(cut.clone(), live);
+            }
+        }
+        answers
+    }
+
+    /// The check asked about `asked` cuts, whatever the file says.
+    fn expect(&mut self, asked: usize) {
+        self.partial |= self.asked != asked as u64;
+    }
+
+    /// Takes the answers of a further check, about other cuts.
+    fn extend(&mut self, more: Self) {
+        self.asked = self.asked.saturating_add(more.asked);
+        self.said.extend(more.said);
+        self.partial |= more.partial;
+    }
+
+    /// The answer about a cut that the check asked about; `None`: there is none.
+    fn get(&self, cut: &Cut) -> Option<&Liveness> {
+        self.said.get(cut).or((!self.partial).then_some(&Liveness::Unread))
+    }
+
+    /// About how many bytes the answers take.
+    fn held_bytes(&self) -> usize {
+        let one = |(cut, live): (&Cut, &Liveness)| {
+            size_of::<(Cut, Liveness)>()
+                + cut.path.len()
+                + match live {
+                    Liveness::Unread => 0,
+                    Liveness::Read { live, .. } => live.len(),
+                    Liveness::Unknown(why) => why.len(),
+                }
+        };
+        self.said.iter().map(one).sum()
+    }
+}
+
+/// The commands whose answers can decide a cut, as positions in the list of
+/// observers. Every other command answered all cuts and does not read the
+/// cut's file.
+struct Readers<'a> {
+    /// By file, the commands with an answer about one of its cuts, in order.
+    files: BTreeMap<&'a [u8], Vec<usize>>,
+    /// The commands that did not answer every cut.
+    partial: Vec<usize>,
+}
+
+impl<'a> Readers<'a> {
+    fn new(checked: &'a BTreeMap<Digest, Evidence>, observers: &[Observer]) -> Self {
+        let mut readers = Self { files: BTreeMap::new(), partial: Vec::new() };
+        for (at, observer) in observers.iter().enumerate() {
+            let Some(proof) = checked.get(&observer.id) else {
+                readers.partial.push(at);
+                continue;
+            };
+            if proof.liveness.partial {
+                readers.partial.push(at);
+            }
+            // The cuts of one file are neighbours in the map.
+            let mut last = None;
+            for cut in proof.liveness.said.keys() {
+                if last != Some(&cut.path) {
+                    last = Some(&cut.path);
+                    readers.files.entry(&cut.path).or_default().push(at);
+                }
+            }
+        }
+        readers
+    }
+
+    /// The commands to ask about `cuts`, in the order of the observers.
+    fn of<'c>(&self, cuts: impl Iterator<Item = &'c Cut>) -> BTreeSet<usize> {
+        let mut found: BTreeSet<usize> = self.partial.iter().copied().collect();
+        for cut in cuts {
+            found.extend(self.files.get(cut.path.as_slice()).into_iter().flatten());
+        }
+        found
+    }
+}
+
 impl Evidence {
     pub(crate) fn publish(&self, dir: &Path, observer: &Digest) -> Result<(), String> {
         let mut enc = Encoder::new();
+        enc.bytes(EVIDENCE_FORM);
         encode_names(&mut enc, &self.names);
         enc.uv(self.unknown);
         enc.count(self.refused.len());
@@ -281,8 +389,11 @@ impl Evidence {
             }
         }
         encode_groups(&mut enc, &self.groups);
-        enc.count(self.liveness.len());
-        for (cut, live) in &self.liveness {
+        // More cuts can be asked about than there are bytes left, so the
+        // number is no count of what follows.
+        enc.uv(self.liveness.asked);
+        enc.count(self.liveness.said.len());
+        for (cut, live) in &self.liveness.said {
             encode_cut(&mut enc, cut);
             encode_liveness(&mut enc, live);
         }
@@ -302,6 +413,9 @@ impl Evidence {
         };
         let decode = || -> Result<Self, String> {
             let mut dec = Decoder::new(&bytes);
+            if dec.bytes().ok() != Some(EVIDENCE_FORM) {
+                return Err("placement evidence of another form".to_owned());
+            }
             let names = decode_names(&mut dec)?;
             let unknown = dec.uv().map_err(|err| err.to_string())?;
             let mut refused = BTreeMap::new();
@@ -349,13 +463,16 @@ impl Evidence {
                 }
             }
             let groups = decode_groups(&mut dec)?;
-            let mut liveness = BTreeMap::new();
+            let mut liveness = Answers { asked: decode(dec.uv())?, ..Answers::default() };
             for _ in 0..decode(dec.count())? {
                 let cut = decode_cut(&mut dec)?;
                 let live = decode_liveness(&mut dec)?;
-                if liveness.insert(cut, live).is_some() {
+                if liveness.said.insert(cut, live).is_some() {
                     return Err("duplicate placement liveness".to_owned());
                 }
+            }
+            if liveness.said.len() as u64 > liveness.asked {
+                return Err("more placement answers than cuts".to_owned());
             }
             decode(dec.finish())?;
             Ok(Self {
@@ -450,6 +567,7 @@ fn encode_cut(enc: &mut Encoder, cut: &Cut) {
 
 fn encode_liveness(enc: &mut Encoder, live: &Liveness) {
     match live {
+        // `Answers` counts it and holds none; the reader refuses it.
         Liveness::Unread => {
             enc.u8(0);
         }
@@ -471,7 +589,6 @@ fn encode_liveness(enc: &mut Encoder, live: &Liveness) {
 
 fn decode_liveness(dec: &mut Decoder<'_>) -> Result<Liveness, String> {
     Ok(match decode(dec.u8())? {
-        0 => Liveness::Unread,
         1 => Liveness::Read {
             len: decode(u32::try_from(decode(dec.uv())?))?,
             hash: decode(dec.uv())?,
@@ -764,6 +881,30 @@ fn matched_evidence(
         })
 }
 
+/// Says in the log how many answers the check gave and how many are held
+/// (`spec/landed/migrate/WP-1026.md`). For the harness only.
+fn note_answers(cuts: usize, checked: &BTreeMap<Digest, Evidence>, closing: Duration) {
+    if slip_refactor::relocate::harness::require_harness_gate().is_err() {
+        return;
+    }
+    progress::note(|| answers_line(cuts, checked, closing));
+}
+
+/// The text of [`note_answers`].
+fn answers_line(cuts: usize, checked: &BTreeMap<Digest, Evidence>, closing: Duration) -> String {
+    let answers = || checked.values().map(|proof| &proof.liveness);
+    let received = answers().fold(0u64, |sum, of| sum.saturating_add(of.asked));
+    let held: u64 = answers().map(|of| of.said.len() as u64).sum();
+    format!(
+        "check: {cuts} cuts asked, {} units, {received} answers received, {held} held, \
+         {} not read, {} bytes held, close_observed {:.3} s",
+        checked.len(),
+        received.saturating_sub(held),
+        answers().map(Answers::held_bytes).sum::<usize>(),
+        closing.as_secs_f64(),
+    )
+}
+
 fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
     use super::{json_obj, json_u64};
     let kind = match arm.kind {
@@ -1014,6 +1155,9 @@ pub(super) struct Report {
     /// The keys of the cuts in `hazards`, each once, with its number there.
     hazard_keys: BTreeMap<Digest, u32>,
     hazard_cost: HazardCost,
+    /// How many cuts the last check asked every command about, those of its
+    /// second pass included (the count line of `note_answers`).
+    cuts_asked: usize,
 }
 
 impl Report {
@@ -1126,6 +1270,9 @@ impl Report {
         let mut checked = read_evidence(&check, observers)?;
         checked
             .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
+        for proof in checked.values_mut() {
+            proof.liveness.expect(cut_set.len());
+        }
         let names = self.close_names(&checked, observers, &names);
         // DiscoverAll may have used Unknown A5 where the frozen allowlist
         // makes Kiln choose an A6 alternative. Only revisit commands whose
@@ -1158,12 +1305,14 @@ impl Report {
         let cuts = observed_candidates(&discovered);
         let extra_cuts: BTreeSet<Cut> =
             cuts.values().filter(|cut| !cut_set.contains(*cut)).cloned().collect();
+        let more = extra_cuts.len();
         if !extra.is_empty() || !extra_cuts.is_empty() {
             let dir = sites.join("placement-recheck");
             create(&dir, &Pass::Check(BTreeSet::new(), extra, extra_cuts))?;
             run(probe_round + 3, &dir, observers)?;
             for observer in observers {
-                let proof = matched_evidence(&dir, observer, &checked)?;
+                let mut proof = matched_evidence(&dir, observer, &checked)?;
+                proof.liveness.expect(more);
                 if let Some(original) = checked.get_mut(&observer.id) {
                     original.inactive.extend(proof.inactive);
                     original.liveness.extend(proof.liveness);
@@ -1171,8 +1320,13 @@ impl Report {
             }
         }
         let arm_cuts = self.close_arms(&discovered, &checked, observers, &names);
-        let observed = self.close_observed(&discovered, &checked, observers, &cuts);
-        let groups = self.close_groups(&discovered, &checked, observers, &cuts, &observed);
+        let begun = Instant::now();
+        let readers = Readers::new(&checked, observers);
+        let observed = self.close_observed(&discovered, &checked, observers, &cuts, &readers);
+        self.cuts_asked = cut_set.len() + more;
+        note_answers(self.cuts_asked, &checked, begun.elapsed());
+        let groups =
+            self.close_groups(&discovered, &checked, observers, &cuts, &observed, &readers);
         let closed = Closed {
             arms: arm_cuts,
             observed,
@@ -1424,14 +1578,27 @@ impl Report {
         checked: &BTreeMap<Digest, Evidence>,
         observers: &[Observer],
         cuts: &BTreeMap<Digest, Cut>,
+        readers: &Readers<'_>,
     ) -> BTreeMap<Digest, Witness> {
+        // By cut, the witnesses of all commands, and the commands that have one.
+        let mut proposed: BTreeMap<&Digest, BTreeSet<&Witness>> = BTreeMap::new();
+        for (key, check) in discovered.values().flat_map(|proof| &proof.checks) {
+            if cuts.contains_key(key) {
+                proposed.entry(key).or_default().extend(&check.witnesses);
+            }
+        }
+        let mut admitting: BTreeMap<&Digest, Vec<usize>> = BTreeMap::new();
+        for (at, observer) in observers.iter().enumerate() {
+            let proof = discovered.get(&observer.id);
+            for (key, check) in proof.into_iter().flat_map(|proof| &proof.checks) {
+                if !check.witnesses.is_empty() && cuts.contains_key(key) {
+                    admitting.entry(key).or_default().push(at);
+                }
+            }
+        }
         let mut closed = BTreeMap::new();
         for (key, cut) in cuts {
-            let witnesses: BTreeSet<&Witness> = discovered
-                .values()
-                .filter_map(|proof| proof.checks.get(key))
-                .flat_map(|check| &check.witnesses)
-                .collect();
+            let witnesses = proposed.remove(key).unwrap_or_default();
             let mut refusal = match witnesses.len() {
                 0 => Some((None, "no_witness".to_owned())),
                 1 => None,
@@ -1441,12 +1608,19 @@ impl Report {
                 refusal = Some((None, "excluded_reader".to_owned()));
             }
             let reference = witnesses.first().copied();
-            for observer in observers {
+            // A command that is in none of the lists has all its answers, does
+            // not read the file and did not admit the cut: it refuses nothing.
+            let mut asked = BTreeSet::new();
+            if refusal.is_none() {
+                asked = readers.of(std::iter::once(cut));
+                asked.extend(admitting.get(key).into_iter().flatten());
+            }
+            for at in asked {
                 if refusal.is_some() {
                     break;
                 }
                 let Some(reference) = reference else { break };
-                let id = observer.id;
+                let id = observers[at].id;
                 let own = discovered
                     .get(&id)
                     .and_then(|proof| proof.checks.get(key))
@@ -1485,7 +1659,7 @@ impl Report {
 
     /// Rule C5: an edit with several cuts closes when every cut closed and,
     /// in every entered instance of the file in every command, all of them
-    /// are live or none.
+    /// are live or none. A command that reads none of the files has none live.
     fn close_groups(
         &mut self,
         discovered: &BTreeMap<Digest, Evidence>,
@@ -1493,6 +1667,7 @@ impl Report {
         observers: &[Observer],
         cuts: &BTreeMap<Digest, Cut>,
         observed: &BTreeMap<Digest, Witness>,
+        readers: &Readers<'_>,
     ) -> BTreeSet<Group> {
         let mut closed = BTreeSet::new();
         let groups: BTreeSet<&Group> =
@@ -1503,12 +1678,13 @@ impl Report {
             }
             let refusal = if group.iter().any(|key| !observed.contains_key(key)) {
                 Some("cut_not_closed")
-            } else if observers.iter().any(|observer| {
+            } else if readers.of(group.iter().filter_map(|key| cuts.get(key))).iter().any(|&at| {
+                let id = observers[at].id;
                 let lives: BTreeSet<Option<&[bool]>> = group
                     .iter()
                     .map(|key| {
                         let cut = cuts.get(key)?;
-                        checked.get(&observer.id)?.liveness.get(cut)?.instances()
+                        checked.get(&id)?.liveness.get(cut)?.instances()
                     })
                     .collect();
                 lives.len() != 1 || lives.contains(&None)
@@ -2030,10 +2206,21 @@ mod tests {
             ]),
         ];
         let none = vec![Hazards::new(), Hazards::new()];
-        let report =
-            rounds_as_before("wp1025-changing", &[first.clone(), second, none.clone(), first]);
+        let report = rounds_as_before(
+            "wp1025-changing",
+            &[first.clone(), second, none.clone(), first.clone()],
+        );
         assert_eq!(report.hazards["kept"].cuts.len(), 3);
         assert_eq!(report.hazard_keys.len(), 5);
+        // The line has the last round's cuts and bytes, and the keys of the run.
+        let bytes: usize = first.iter().map(|found| encode_hazards(found).len()).sum();
+        let line = report.hazard_cost().unwrap();
+        let want = format!(" 3 distinct; 5 keys held; {bytes} bytes read in 2 files; ");
+        assert!(line.contains(&want), "{line}");
+        // A plan without assumptions reads no shard and has no line.
+        let mut after = report.clone();
+        after.validate_plan(Path::new("unused"), &[], &Prepared::default()).unwrap();
+        assert_eq!(after.hazard_cost(), None);
         let report = rounds_as_before("wp1025-none", &[none]);
         assert_eq!(report.hazard_cost(), None);
     }
@@ -2115,6 +2302,32 @@ mod tests {
         for end in 0..good.len() {
             assert!(read(good[..end].to_vec()).is_err(), "{end}");
         }
+    }
+
+    /// `spec/landed/migrate/WP-1025.md` §3: a shard with its records or a record's
+    /// instances out of order, or with a byte after the last record, is refused.
+    #[test]
+    fn wp1025_shard_order_and_tail_are_refused() {
+        let good = encode_hazards(&Hazards::from([
+            ("a".to_owned(), waived(&[1], &["x", "y"])),
+            ("b".to_owned(), waived(&[1], &["x"])),
+        ]));
+        let read = |bytes: &[u8]| decode_hazards(bytes, |_| Ok(()), |_, _, _| Ok(()));
+        assert_eq!(read(&good), Ok(()));
+        let swap = |from: &[u8], to: &[u8]| {
+            let at = good.windows(from.len()).position(|w| w == from).unwrap();
+            let mut bad = good.clone();
+            bad[at..at + from.len()].copy_from_slice(to);
+            bad
+        };
+        let invalid = Err("invalid placement hazard records".to_owned());
+        assert_eq!(read(&swap(b"\x01a", b"\x01c")), invalid, "record order");
+        assert_eq!(read(&swap(b"\x01a", b"\x01b")), invalid, "a record twice");
+        assert_eq!(read(&swap(b"\x01x\x01y", b"\x01y\x01x")), invalid, "instance order");
+        assert_eq!(read(&swap(b"\x01x\x01y", b"\x01x\x01x")), invalid, "an instance twice");
+        let mut long = good.clone();
+        long.push(0);
+        assert!(read(&long).is_err(), "trailing byte");
     }
 
     fn dummy_arm() -> Arm {
@@ -2295,7 +2508,7 @@ mod tests {
         proof.names.insert("WRAP".to_owned());
         proof.macro_waivers.insert("WRAP".to_owned(), BTreeSet::from([arm.clone()]));
         proof.inactive.insert(arm.clone());
-        proof.liveness.insert(at.clone(), read(1));
+        proof.liveness = Answers::of(&BTreeSet::from([at.clone()]), |_| read(1));
         proof.checks.insert(
             key,
             Check {
@@ -2323,7 +2536,15 @@ mod tests {
                 withheld
             );
             assert_eq!(
-                report.close_observed(&evidence, &evidence, &readers, &cuts).is_empty(),
+                report
+                    .close_observed(
+                        &evidence,
+                        &evidence,
+                        &readers,
+                        &cuts,
+                        &Readers::new(&evidence, &readers)
+                    )
+                    .is_empty(),
                 withheld
             );
         }
@@ -2371,15 +2592,21 @@ mod tests {
             );
             discovered.insert(observer.id, proof);
             if let Some(live) = live {
-                let mut proof = Evidence::default();
-                proof.liveness.insert(at.clone(), live);
+                let liveness = Answers::of(&BTreeSet::from([at.clone()]), |_| live.clone());
+                let proof = Evidence { liveness, ..Evidence::default() };
                 checked.insert(observer.id, proof);
             }
         }
         let cuts = BTreeMap::from([(key, at)]);
         let mut report =
             Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
-        let closed = report.close_observed(&discovered, &checked, &observers, &cuts);
+        let closed = report.close_observed(
+            &discovered,
+            &checked,
+            &observers,
+            &cuts,
+            &Readers::new(&checked, &observers),
+        );
         (closed, report)
     }
 
@@ -2451,25 +2678,38 @@ mod tests {
             BTreeMap::from([(lo.key(), witness(&["legacy"])), (hi.key(), witness(&["legacy"]))]);
         let checked_with = |second: [Liveness; 2]| {
             let mut one = Evidence::default();
-            one.liveness.insert(lo.clone(), read(1));
-            one.liveness.insert(hi.clone(), read(1));
+            let both = BTreeSet::from([lo.clone(), hi.clone()]);
+            one.liveness = Answers::of(&both, |_| read(1));
             let mut two = Evidence::default();
             let [a, b] = second;
-            two.liveness.insert(lo.clone(), a);
-            two.liveness.insert(hi.clone(), b);
+            two.liveness = Answers::of(&both, |cut| if *cut == lo { a.clone() } else { b.clone() });
             BTreeMap::from([(observers[0].id, one), (observers[1].id, two)])
         };
 
         let mut report =
             Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let checked = checked_with([read(0), read(0)]);
-        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
+        let closed = report.close_groups(
+            &discovered,
+            &checked,
+            &observers,
+            &cuts,
+            &observed,
+            &Readers::new(&checked, &observers),
+        );
         assert!(closed.contains(&group), "{:?}", report.groups_refused);
 
         let mut report =
             Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let checked = checked_with([read(1), read(0)]);
-        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
+        let closed = report.close_groups(
+            &discovered,
+            &checked,
+            &observers,
+            &cuts,
+            &observed,
+            &Readers::new(&checked, &observers),
+        );
         assert!(closed.is_empty());
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
 
@@ -2479,7 +2719,14 @@ mod tests {
             Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let twice = |live: [bool; 2]| Liveness::Read { len: 100, hash: 7, live: live.to_vec() };
         let checked = checked_with([twice([true, false]), twice([false, true])]);
-        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
+        let closed = report.close_groups(
+            &discovered,
+            &checked,
+            &observers,
+            &cuts,
+            &observed,
+            &Readers::new(&checked, &observers),
+        );
         assert!(closed.is_empty());
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
 
@@ -2487,9 +2734,340 @@ mod tests {
             Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let partial = BTreeMap::from([(lo.key(), witness(&["legacy"]))]);
         let checked = checked_with([read(1), read(1)]);
-        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &partial);
+        let closed = report.close_groups(
+            &discovered,
+            &checked,
+            &observers,
+            &cuts,
+            &partial,
+            &Readers::new(&checked, &observers),
+        );
         assert!(closed.is_empty());
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("cut_not_closed"));
+    }
+
+    /// C5: the cuts of a group can be in different files, and a command that
+    /// reads only one of them is asked too, whichever file that is.
+    #[test]
+    fn wp1026_close_groups_asks_the_readers_of_every_file() {
+        let observers = [dummy_observer(1), dummy_observer(2)];
+        let at = |path: &[u8], offset| Cut { path: path.to_vec(), ..cut(offset) };
+        let (lo, hi) = (at(b"/src/a.h", 40), at(b"/src/b.h", 80));
+        let both = BTreeSet::from([lo.clone(), hi.clone()]);
+        let group = Group::from([lo.key(), hi.key()]);
+        let cuts = BTreeMap::from([(lo.key(), lo.clone()), (hi.key(), hi.clone())]);
+        let mut first = Evidence::default();
+        first.groups.insert(group.clone());
+        let discovered = BTreeMap::from([(observers[0].id, first)]);
+        let observed =
+            BTreeMap::from([(lo.key(), witness(&["legacy"])), (hi.key(), witness(&["legacy"]))]);
+        // Which key is the first of the group depends on the digests.
+        for only in [&lo, &hi] {
+            let one = Answers::of(&both, |_| read(1));
+            let two =
+                Answers::of(&both, |cut| if cut == only { read(1) } else { Liveness::Unread });
+            let checked = [one, two].map(|liveness| Evidence { liveness, ..Evidence::default() });
+            let checked: BTreeMap<_, _> = observers.iter().map(|ob| ob.id).zip(checked).collect();
+            let mut report =
+                Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
+            let closed = report.close_groups(
+                &discovered,
+                &checked,
+                &observers,
+                &cuts,
+                &observed,
+                &Readers::new(&checked, &observers),
+            );
+            assert!(closed.is_empty(), "the second command reads only {only:?}");
+            assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
+        }
+    }
+
+    /// The commands of [`close_all`] and what the check asks them about.
+    /// `/src/a.h` has two cuts of one edit, `/src/b.h` one cut, and
+    /// `/src/own.h` one that only its proposer reads.
+    fn four_cuts() -> [Cut; 4] {
+        let at = |path: &str, offset| Cut {
+            path: path.as_bytes().to_vec(),
+            content: Digest([1; 32]),
+            offset,
+        };
+        [at("/src/a.h", 40), at("/src/a.h", 80), at("/src/b.h", 40), at("/src/own.h", 40)]
+    }
+
+    /// What a command's check says in [`close_all`].
+    enum Said {
+        /// It answers every cut that it is asked about; not listed: not read.
+        All(Vec<(Cut, Liveness)>),
+        /// The same, but this cut has no answer in its file.
+        Without(Cut, Vec<(Cut, Liveness)>),
+        /// Its job failed: it leaves no file.
+        Failed,
+    }
+
+    /// The evidence of one check job of a command that says `said`.
+    fn check_job(asked: &BTreeSet<Cut>, said: &Said) -> Option<Evidence> {
+        let (gap, said) = match said {
+            Said::All(said) => (None, said),
+            Said::Without(gap, said) => (Some(gap), said),
+            Said::Failed => return None,
+        };
+        let asked = asked.iter().filter(|cut| gap != Some(*cut)).cloned().collect();
+        let liveness = Answers::of(&asked, |cut| {
+            let live = said.iter().find(|(of, _)| of == cut).map(|(_, live)| live.clone());
+            live.unwrap_or(Liveness::Unread)
+        });
+        Some(Evidence { liveness, ..Evidence::default() })
+    }
+
+    /// Runs `prepare` over three commands whose files are written and read as
+    /// in a run. The first proposes every cut but `late` on an A8 answer,
+    /// and `late` when it is asked again; the second admits `admits`.
+    /// The text has all that `prepare` leaves: what closed, what was refused
+    /// and by whom, and the content of the request that the plan gets.
+    fn close_all(late: Option<&Cut>, admits: &[Cut], said: &[Said; 3]) -> String {
+        use std::fmt::Write as _;
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp1026-check").unwrap();
+        let observers = [dummy_observer(1), dummy_observer(2), dummy_observer(3)];
+        let cuts = four_cuts();
+        let propose = |again: bool| {
+            let mut proof = Evidence::default();
+            for at in cuts.iter().filter(|at| again || late != Some(*at)) {
+                let check = Check {
+                    cut: Some(at.clone()),
+                    witnesses: BTreeSet::from([witness(&["legacy"])]),
+                    ..Check::default()
+                };
+                proof.checks.insert(at.key(), check);
+            }
+            proof.groups.insert(Group::from([cuts[0].key(), cuts[1].key()]));
+            proof.groups.insert(Group::from([cuts[0].key(), cuts[2].key()]));
+            proof.unknown = u64::from(late.is_some() && !again);
+            proof
+        };
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
+        let prepared = report.prepare(0, &dir, &observers, |_, dir, readers| {
+            for reader in readers {
+                let n = observers.iter().position(|ob| ob.id == reader.id).unwrap();
+                let proof = match (Pass::read(dir).unwrap().unwrap(), n) {
+                    (Pass::Check(_, _, asked), _) => check_job(&asked, &said[n]),
+                    (pass, 0) => Some(propose(matches!(pass, Pass::Rediscover(_)))),
+                    (_, 1) => {
+                        let mut proof = propose(true);
+                        proof.checks.retain(|key, _| admits.iter().any(|at| at.key() == *key));
+                        proof.groups.clear();
+                        Some(proof)
+                    }
+                    _ => Some(Evidence::default()),
+                };
+                if let Some(proof) = proof {
+                    proof.publish(dir, &reader.id).unwrap();
+                }
+            }
+            Ok(())
+        });
+        if prepared.is_ok() {
+            assert_eq!(report.cuts_asked, 4);
+        }
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(Failure::Input(why)) => return why,
+            Err(other) => panic!("{other:?}"),
+        };
+        let name = |key: &Digest| cuts.iter().position(|at| at.key() == *key).unwrap();
+        let mut text = String::new();
+        for (key, w) in &prepared.closed.observed {
+            writeln!(text, "closed {} {}", name(key), w.offset).unwrap();
+        }
+        for (at, (by, why)) in &report.observed_refused {
+            let by = by.map(|id| id.0[0]);
+            writeln!(text, "refused {} {by:?} {why}", name(&at.key())).unwrap();
+        }
+        let of = |group: &Group| group.iter().map(name).collect::<BTreeSet<_>>();
+        for group in &prepared.closed.groups {
+            writeln!(text, "group {:?}", of(group)).unwrap();
+        }
+        for (group, why) in &report.groups_refused {
+            writeln!(text, "group refused {:?} {why}", of(group)).unwrap();
+        }
+        writeln!(text, "inputs {}", prepared.inputs.len()).unwrap();
+        let request = fs::read(dir.join("placement-request"));
+        writeln!(
+            text,
+            "request {}",
+            request.map_or("none".into(), |b| content_digest(&b).to_string())
+        )
+        .unwrap();
+        text
+    }
+
+    /// The expectations are what the code gave that held every answer, "not
+    /// read" too, and asked every command about every cut.
+    #[test]
+    fn wp1026_closes_as_when_every_answer_was_held() {
+        let [a, b, c, own] = four_cuts();
+        let first = || Said::All(four_cuts().map(|at| (at, read(1))).to_vec());
+        let none = || Said::All(Vec::new());
+        let says = |live: [u32; 2], third: Liveness| {
+            let [one, two] = live.map(read);
+            Said::All(vec![(a.clone(), one), (b.clone(), two), (c.clone(), third)])
+        };
+        let gap = || Liveness::Unknown("record_gap".to_owned());
+        let half_live = "closed 3 40\nclosed 2 40\nclosed 0 40\nclosed 1 40\n\
+             group refused {0, 2} half_live\ngroup refused {0, 1} half_live\ninputs 3\n\
+             request d81d1b5b4783ef790a4b1c0e0d530ad7fe3a8177c171b3e39d51779a6ac17a24\n";
+        let refused = |why: &str| {
+            format!(
+                "closed 3 40\nclosed 0 40\nrefused 1 Some(2) refused_live\nrefused 2 Some(2) {why}\n\
+                 group refused {{0, 2}} cut_not_closed\ngroup refused {{0, 1}} cut_not_closed\n\
+                 inputs 3\n\
+                 request 9e9d2bf5ebcdd27ad3aee1b2f1f22564173aa00282d21801f25e1d79d4a938a2\n"
+            )
+        };
+        let whole = "closed 3 40\nclosed 2 40\nclosed 0 40\nclosed 1 40\n\
+             group {0, 1}\ngroup refused {0, 2} half_live\ninputs 3\n\
+             request 798534e130d25e040e14bc7c9c31c434610cf026930bcfcef3f47b68c93243c0\n";
+        let unread = "closed 3 40\nclosed 2 40\nclosed 1 40\nrefused 0 Some(2) admitted_not_live\n\
+             group refused {0, 2} cut_not_closed\ngroup refused {0, 1} cut_not_closed\ninputs 3\n\
+             request eca2bf9b46f767095bd71df46f8dac4a9d1c4ef90923c89f4be1f89e5ac34772\n";
+        let one = [a.clone()];
+        let both = [a.clone(), b.clone()];
+        // The third command reads none of the files, and only the first reads
+        // that of `own`.
+        for (name, late, admits, second, expected) in [
+            ("dead in the second", None, &one[..], says([1, 0], read(0)), half_live.to_owned()),
+            ("live in the second", None, &one[..], says([1, 1], read(1)), refused("refused_live")),
+            ("unknown", None, &one[..], says([1, 1], gap()), refused("no_answer:record_gap")),
+            // `own` is asked about in a second check only.
+            ("late", Some(&own), &one[..], says([1, 0], read(0)), half_live.to_owned()),
+            ("whole group", None, &both[..], says([1, 1], read(0)), whole.to_owned()),
+            ("admitted, not read", None, &one[..], none(), unread.to_owned()),
+        ] {
+            assert_eq!(close_all(late, admits, &[first(), second, none()]), expected, "{name}");
+        }
+    }
+
+    /// A command without a file, or with a file that answers too few cuts,
+    /// has no answer about a cut that its file does not name (rule C2).
+    #[test]
+    fn wp1026_a_missing_answer_is_not_unread() {
+        let [a, b, c, own] = four_cuts();
+        let first = || Said::All(four_cuts().map(|at| (at, read(1))).to_vec());
+        let second = || vec![(a.clone(), read(1)), (b.clone(), read(0)), (c.clone(), read(0))];
+        let one = [a.clone()];
+        let failed = close_all(None, &one, &[first(), Said::All(second()), Said::Failed]);
+        assert_eq!(
+            failed,
+            "refused 0 Some(3) no_answer\nrefused 1 Some(3) no_answer\n\
+             refused 2 Some(3) no_answer\nrefused 3 Some(3) no_answer\n\
+             group refused {0, 2} cut_not_closed\ngroup refused {0, 1} cut_not_closed\n\
+             inputs 0\nrequest none\n"
+        );
+        let late = close_all(Some(&own), &one, &[first(), Said::All(second()), Said::Failed]);
+        assert!(late.contains("missing or changed placement evidence"), "{late}");
+        // One answer of the third command is lost; it reads none of the files.
+        let lost = Said::Without(own.clone(), Vec::new());
+        let lost = close_all(None, &one, &[first(), Said::All(second()), lost]);
+        assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
+        // The same in the second check, which asks about that cut alone.
+        let lost = Said::Without(own.clone(), Vec::new());
+        let lost = close_all(Some(&own), &one, &[first(), Said::All(second()), lost]);
+        assert!(lost.contains("refused 3 Some(3) no_answer\n"), "{lost}");
+        // One answer of the second is lost, about a file that it reads.
+        let lost = Said::Without(b.clone(), second());
+        let lost = close_all(None, &one, &[first(), lost, Said::All(Vec::new())]);
+        assert!(lost.contains("refused 1 Some(2) no_answer\n"), "{lost}");
+    }
+
+    #[test]
+    fn wp1026_unread_answers_are_counted_not_held() {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp1026-held").unwrap();
+        let [a, b, c, own] = four_cuts();
+        let reader = dummy_observer(1);
+        let asked = BTreeSet::from(four_cuts());
+        let said = Said::All(vec![(a.clone(), read(1)), (b.clone(), read(0))]);
+        check_job(&asked, &said).unwrap().publish(&dir, &reader.id).unwrap();
+        let mut found = Evidence::read(&dir, &reader.id).unwrap().unwrap().liveness;
+        found.expect(4);
+        assert_eq!((found.asked, found.said.len()), (4, 2));
+        assert_eq!(found.get(&a), Some(&read(1)));
+        assert_eq!(found.get(&b), Some(&read(0)));
+        assert_eq!([&c, &own].map(|cut| found.get(cut)), [Some(&Liveness::Unread); 2]);
+        let one = size_of::<(Cut, Liveness)>() + a.path.len() + 1;
+        assert_eq!(found.held_bytes(), 2 * one);
+        // The same file for a check that asked about one cut more.
+        found.expect(5);
+        assert_eq!((found.get(&a), found.get(&c)), (Some(&read(1)), None));
+    }
+
+    /// Three commands and four cuts: the first reads the files of all, the
+    /// second that of one, the third none.
+    #[test]
+    fn wp1026_the_count_line_has_the_numbers_of_the_check() {
+        let asked = BTreeSet::from(four_cuts());
+        let all = four_cuts().map(|at| (at, read(1))).to_vec();
+        let said = [Said::All(all.clone()), Said::All(all[..1].to_vec()), Said::All(Vec::new())];
+        let checked: BTreeMap<_, _> = [1, 2, 3]
+            .map(|tag| dummy_observer(tag).id)
+            .into_iter()
+            .zip(said.iter().map(|said| check_job(&asked, said).unwrap()))
+            .collect();
+        let paths = |answers: &[(Cut, Liveness)]| -> usize {
+            answers.iter().map(|(at, _)| at.path.len()).sum()
+        };
+        // Each answer has one instance.
+        let bytes = 5 * (size_of::<(Cut, Liveness)>() + 1) + paths(&all) + paths(&all[..1]);
+        assert_eq!(
+            answers_line(4, &checked, Duration::from_millis(12)),
+            format!(
+                "check: 4 cuts asked, 3 units, 12 answers received, 5 held, 7 not read, \
+                 {bytes} bytes held, close_observed 0.012 s"
+            )
+        );
+    }
+
+    #[test]
+    fn wp1026_an_answer_file_of_another_form_is_refused() {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp1026-form").unwrap();
+        let [a, ..] = four_cuts();
+        let reader = dummy_observer(1);
+        let name = format!("{}.placement", reader.id);
+        let refusal = |bytes: Vec<u8>| {
+            publish_file(&dir, &name, bytes).unwrap();
+            match Evidence::read(&dir, &reader.id) {
+                Err(Failure::Input(why)) => why,
+                other => panic!("{:?}", other.is_ok()),
+            }
+        };
+        // What both forms have between the names and the answers: nothing.
+        let body = |enc: &mut Encoder| {
+            enc.count(0).uv(0).count(0).digest(&Digest([0; 32]));
+            enc.count(0).count(0).count(0).count(0);
+        };
+        // The form before: each cut with its answer, here one "not read".
+        let mut old = Encoder::new();
+        body(&mut old);
+        old.count(1);
+        encode_cut(&mut old, &a);
+        old.u8(0);
+        let why = refusal(old.into_bytes());
+        assert!(why.ends_with(": placement evidence of another form"), "{why}");
+        // The form of now, first with that answer written out, then with more
+        // answers than cuts.
+        for (asked, answer, expected) in [
+            (1, &[0][..], ": invalid placement liveness"),
+            (0, &[2, 0][..], ": more placement answers than cuts"),
+        ] {
+            let mut new = Encoder::new();
+            new.bytes(EVIDENCE_FORM);
+            body(&mut new);
+            new.uv(asked).count(1);
+            encode_cut(&mut new, &a);
+            new.raw(answer);
+            let why = refusal(new.into_bytes());
+            assert!(why.ends_with(expected), "{why}");
+        }
     }
 
     #[test]
