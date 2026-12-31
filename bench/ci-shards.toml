@@ -31,9 +31,9 @@ kiln = 435.0
 # runs with --exact and its names).
 [split]
 "slip_cli::test::migrate_run" = true
-"slip_cli::test::migrate_survey" = true
 "slip_cli::test::relocate_render_verify" = true
 "slip_cli::test::rename" = true
+"slip_cli::test::round0_key" = true
 "slip_cli::test::verify" = true
 "slip_kiln::test::ranges" = true
 
@@ -342,7 +342,6 @@ kiln = 435.0
 "slip_cli::test::locate" = 0.2
 "slip_cli::test::m4_multipass" = 0.1
 "slip_cli::test::migrate_run" = 21555.1
-"slip_cli::test::migrate_survey" = 48.9
 "slip_cli::test::names_relocation" = 0.1
 "slip_cli::test::negatives_cost" = 0.1
 "slip_cli::test::owned_lists" = 0.4
@@ -357,6 +356,7 @@ kiln = 435.0
 "slip_cli::test::relocate_wraps_raw" = 29.7
 "slip_cli::test::relocate_wraps_w1" = 5.0
 "slip_cli::test::rename" = 482.7
+"slip_cli::test::round0_key" = 58.0
 "slip_cli::test::stages" = 1.5
 "slip_cli::test::tasks" = 0.9
 "slip_cli::test::transform_map" = 153.1

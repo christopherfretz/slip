@@ -72,12 +72,6 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
                   [--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]
        slip apply --recover [--store <dir>]
-       slip migrate survey (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
-                  --from <namespace> --to <namespace>
-                  --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
-                  [--unlisted-readonly]
-                  [--steps <file>] [--format text|json] [--relative-to <dir>]
-                  [the store, selection, memory, timeout and worker options of parse]
        slip census start-up --db [<name>=]<compile_commands.json>... --out <dir>
                   [the selection, memory, timeout and worker options of parse]
        slip dump  <file>
@@ -160,8 +154,6 @@ pub enum Invocation {
     Apply(ApplyArgs),
     /// `slip census start-up` (`spec/landed/exec/WP-651.md`).
     Census(CensusArgs),
-    /// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §10, WP-192).
-    MigrateSurvey(MigrateSurveyArgs),
     /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
     MigrateRun(MigrateRunArgs),
     /// The hidden `slip __worker` (§8.4).
@@ -527,32 +519,6 @@ pub fn parse_dependent(value: &OsStr) -> Result<slip_model::transform::Dependent
             value.to_string_lossy()
         )),
     }
-}
-
-/// Output format of `slip migrate survey` (`09` §11.1, WP-192).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SurveyFormat {
-    #[default]
-    Text,
-    Json,
-}
-
-/// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §10, WP-192).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MigrateSurveyArgs {
-    pub source: PlanSource,
-    pub from: OsString,
-    pub to: OsString,
-    pub owned: Vec<PathBuf>,
-    pub readonly: Vec<PathBuf>,
-    pub rebuilt: Vec<PathBuf>,
-    /// OWN-G2: restore the old read-only default for unlisted files that declare
-    /// an entity under `--from` (instead of failing with an input error).
-    pub unlisted_readonly: bool,
-    pub policy: Option<PathBuf>,
-    pub format: SurveyFormat,
-    pub relative_to: Option<PathBuf>,
-    pub run: RunArgs,
 }
 
 /// `--spelling-query`: what is done with the spellings that the front end gives for
@@ -1764,7 +1730,6 @@ fn parse_toolchain(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     match args.split_first() {
-        Some((sub, rest)) if sub.to_str() == Some("survey") => parse_migrate_survey(rest),
         // Hidden harness-only command (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
         Some((sub, rest)) if sub.to_str() == Some("run") => parse_migrate_run(rest),
         // Other `slip migrate` subcommands and user CLI callers belong to M4-C1 / K6b.
@@ -2069,67 +2034,6 @@ fn parse_compilers(values: &Values) -> Result<Compilers, UsageError> {
     let not_asked = values.all("--allow-not-asked").map(|v| v.as_encoded_bytes().to_vec());
     compilers.not_asked.extend(not_asked);
     Ok(compilers)
-}
-
-fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let own = [
-        "--plan",
-        "--db",
-        "--from",
-        "--to",
-        "--owned",
-        "--readonly",
-        "--rebuilt",
-        "--unlisted-readonly",
-        "--policy",
-        "--steps",
-        "--format",
-        "--relative-to",
-    ];
-    let values = options_only(
-        args,
-        &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
-    )?;
-    let source = plan_or_db(&values, "migrate survey")?;
-    let from = values
-        .one("--from")
-        .ok_or_else(|| UsageError("`migrate survey` needs `--from`".to_owned()))?
-        .clone();
-    let to = values
-        .one("--to")
-        .ok_or_else(|| UsageError("`migrate survey` needs `--to`".to_owned()))?
-        .clone();
-    let owned: Vec<PathBuf> = values.all("--owned").map(PathBuf::from).collect();
-    if owned.is_empty() {
-        return usage("`migrate survey` needs at least one `--owned`");
-    }
-    let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
-    let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
-    let unlisted_readonly = values.flag("--unlisted-readonly");
-    let policy = steps_file(&values)?;
-    let format = match values.one("--format") {
-        None => SurveyFormat::Text,
-        Some(v) if v.to_str() == Some("text") => SurveyFormat::Text,
-        Some(v) if v.to_str() == Some("json") => SurveyFormat::Json,
-        Some(v) => {
-            return usage(format!("`--format`: `{}` is not `text` or `json`", v.to_string_lossy()));
-        }
-    };
-    let relative_to = values.one("--relative-to").map(PathBuf::from);
-    Ok(Invocation::MigrateSurvey(MigrateSurveyArgs {
-        source,
-        from,
-        to,
-        owned,
-        readonly,
-        rebuilt,
-        unlisted_readonly,
-        policy,
-        format,
-        relative_to,
-        run: values.run()?,
-    }))
 }
 
 #[allow(clippy::too_many_lines, reason = "flat flag parser for the worker")]
