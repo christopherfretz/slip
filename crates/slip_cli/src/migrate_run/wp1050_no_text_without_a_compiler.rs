@@ -9,8 +9,9 @@ use slip_model::Digest;
 use slip_model::json;
 use slip_model::overlay::Overlay;
 
+// By `super`: two test binaries have this module below another root.
+use super::super::emitted::{Compilers, Judge};
 use super::{judge, judge_sites, publication, second};
-use crate::emitted::Judge;
 
 #[test]
 fn wp1050_no_text_of_the_image_is_read_without_a_compiler() {
@@ -26,7 +27,7 @@ fn wp1050_no_text_of_the_image_is_read_without_a_compiler() {
         let judge = Judge::new(
             dir.as_ref().join("run"),
             &[],
-            &Default::default(),
+            &Compilers::default(),
             slip_exec::jobserver::Pool::none(),
             Limits::default(),
             0,
@@ -43,7 +44,7 @@ fn wp1050_no_text_of_the_image_is_read_without_a_compiler() {
         );
         let mut verdict = publication::Verdict::default();
         let answer = second.compare(
-            &mut Default::default(),
+            &mut second::Images::default(),
             basis,
             (Digest([9; 32]), &overlay, &BTreeSet::new()),
             &BTreeMap::new(),
