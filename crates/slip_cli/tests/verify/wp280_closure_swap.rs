@@ -464,6 +464,8 @@ fn migrated_image(f: &Fixture, policy: Option<&str>) -> String {
     let mut args = vec![
         "migrate",
         "run",
+        "--judged-control",
+        "--records-only",
         "--db",
         "cdb.json",
         "--from",
@@ -489,7 +491,6 @@ fn migrated_image(f: &Fixture, policy: Option<&str>) -> String {
     }
     let mut cmd = proc::program(super::SLIP);
     cmd.args(&args).current_dir(f.path("")).env("SLIP_HARNESS", "1");
-    cmd.env_remove("SLIP_REQUAL_CENSUS");
     let out = run_bounded(cmd);
     assert_eq!(out.code(), Some(0), "{out:?}");
     let summary = read_json(&f.path("summary.json"));

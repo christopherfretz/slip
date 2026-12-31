@@ -8,7 +8,8 @@
 use std::path::Path;
 
 use super::{
-    Value, case_scratch, fs, get_field, get_str, json, oracle, os, run_slip_env, test_root,
+    Value, case_scratch, fs, get_field, get_str, json, one_pass, oracle, os, run_progress,
+    run_slip_env, test_root,
 };
 
 /// The scope-changing arm of the A6 fixtures (`wp217_placement.rs`): it opens
@@ -17,6 +18,10 @@ use super::{
 /// every cut after it in that command.
 const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
                          #define WRAP }\nWRAP\n#endif\n";
+
+/// The one pass with the images judged by the commands' compiler: the outcome digest
+/// decides nothing while a unit stays in an unnamed namespace.
+const COMPILED: &[&str] = &["--judged-control"];
 
 const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
                       inline int stay() { return 2; }\ninline int other() { return 3; }\n}\n";
@@ -34,13 +39,25 @@ struct Run {
 /// One closed-world run with `--placement-assumptions` over `units`, each
 /// `(name, source, flag)` compiled as `name.cpp` with `-std=c++17 flag`.
 fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -> Run {
+    run_by(COMPILED, label, header, units, stays)
+}
+
+/// [`run`] with the options `pass`.
+fn run_by(
+    pass: &[&str],
+    label: &str,
+    header: &str,
+    units: &[(&str, String, &str)],
+    stays: &str,
+) -> Run {
     let root = test_root(&format!("wp256-{label}"));
-    let (report, patch, store) = run_in(label, &root, header, units, stays);
+    let (report, patch, store) = run_in(pass, label, &root, header, units, stays);
     Run { report, patch, store, _root: root }
 }
 
-/// [`run`] inside an existing directory `root`.
+/// [`run_by`] inside an existing directory `root`.
 fn run_in(
+    pass: &[&str],
     label: &str,
     root: &Path,
     header: &str,
@@ -98,8 +115,10 @@ fn run_in(
     ] {
         args.extend([flag.into(), path.as_os_str().to_owned()]);
     }
+    args.extend(one_pass(pass));
     let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+    fs::write(root.join("stderr"), &stderr).unwrap();
     let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
     let patch = fs::read_to_string(&patch).unwrap_or_default();
     // Whatever moved, every configuration of the database still compiles.
@@ -194,15 +213,6 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
     let out = run("dead", &header, &units, stays());
     let a8 = a8(&out.report);
     assert_eq!(get_field(a8, "enabled"), Some(&Value::Bool(true)), "{a8:?}");
-    // Every round record under A8 still carries the H-F and wrap-cause
-    // counts the runs are compared on.
-    let rounds = array(&out.report, "rounds");
-    assert!(!rounds.is_empty());
-    for round in rounds {
-        for key in ["hf_roots", "hf_uncovered_stayers", "wrap_causes"] {
-            assert!(get_field(round, key).is_some(), "{key}: {round:?}");
-        }
-    }
     assert!(moved(&out.patch), "{}\n{}", out.patch, json::write_pretty(&out.report).unwrap());
     assert!(used_a8(&out.report), "{:?}", get_field(&out.report, "rounds"));
     assert!(array(a8, "refused").is_empty(), "{a8:?}");
@@ -234,6 +244,32 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
             .any(|row| get_str(row, "record").is_some_and(|record| record.contains("A6_SCOPE"))),
         "{a8:?}"
     );
+    // `spec/landed/migrate/WP-1025.md` §4: standard error counts what was read.
+    let stderr = fs::read_to_string(out.store.with_file_name("stderr")).unwrap();
+    let waived = "slip: migrate run: waived findings: ";
+    let lines: Vec<_> = stderr.lines().filter_map(|line| line.strip_prefix(waived)).collect();
+    let [line] = lines[..] else { panic!("one line: {stderr}") };
+    let read = line.strip_prefix("3 findings carry 6 cuts, 2 distinct; 2 keys held; ");
+    let (bytes, rest) =
+        read.and_then(|read| read.split_once(" bytes read in 1 files; ")).expect(line);
+    assert!(bytes.parse::<u64>().unwrap() > 0 && rest.ends_with(" s"), "{line}");
+}
+
+/// `spec/landed/migrate/WP-1026.md` §4: with `-v` standard error has the count
+/// of the check's answers, one line each time that cuts are closed.
+#[test]
+fn wp1026_a_run_says_how_many_answers_its_check_holds() {
+    let (header, units) = dead_units(false);
+    let pass = [COMPILED, &["-v"]].concat();
+    let out = run_progress::aloud(|| run_by(&pass, "count", &header, &units, stays()));
+    assert!(used_a8(&out.report), "{:?}", get_field(&out.report, "rounds"));
+    let stderr = fs::read_to_string(out.store.with_file_name("stderr")).unwrap();
+    let lines: Vec<_> = stderr.lines().filter(|line| line.contains("] check: ")).collect();
+    assert!(!lines.is_empty(), "{stderr}");
+    for line in lines {
+        assert!(line.starts_with("slip: ["), "{line}");
+        assert!(line.contains("] check: 2 cuts asked, 2 units, "), "{line}");
+    }
 }
 
 /// The records grow with the findings, not with the commands that read
@@ -262,10 +298,11 @@ fn a8_records_do_not_grow_with_the_reading_commands() {
     fs::create_dir(&two_root).unwrap();
     fs::create_dir(&three_root).unwrap();
     let (header, units) = dead_units(false);
-    let (two_report, _, two_store) = run_in("linear-2", &two_root, &header, &units, stays());
+    let (two_report, _, two_store) =
+        run_in(COMPILED, "linear-2", &two_root, &header, &units, stays());
     let (header, units) = dead_units(true);
     let (three_report, three_patch, three_store) =
-        run_in("linear-3", &three_root, &header, &units, stays());
+        run_in(COMPILED, "linear-3", &three_root, &header, &units, stays());
     assert!(moved(&three_patch), "{three_patch}");
     let (two_records, three_records) = (hazard_records(&two_store), hazard_records(&three_store));
     assert!(!two_records.records.is_empty());
@@ -307,7 +344,9 @@ fn a8_admits_a_cut_live_in_every_command_with_one_witness() {
 
 /// C2: a command that reads the header and does not compile gives no answer.
 /// The database is then not a closed configuration set Slip can certify for,
-/// so no A8 cut is admitted and nothing in the header moves.
+/// so no A8 cut is admitted and nothing in the header moves. A judged run lists the
+/// command and plans without it (WP-1028): the cuts are those of the others, and nothing
+/// is published.
 #[test]
 fn a8_admits_nothing_when_a_reading_command_does_not_parse() {
     let header = format!("{SCOPE_ARM}{LEGACY}");
@@ -316,16 +355,27 @@ fn a8_admits_nothing_when_a_reading_command_does_not_parse() {
         ("second", format!("#include \"h.h\"\nint second() {USES}"), "-DA6_SCOPE"),
         ("broken", "#include \"h.h\"\nint broken( { return 0; }\n".to_owned(), ""),
     ];
-    let out = run_unchecked("c2", &header, &units);
-    let a8 = a8(&out.0);
-    assert_eq!(get_field(a8, "enabled"), Some(&Value::Bool(false)), "{a8:?}");
+    let out = run_unchecked(&["--site-ladders"], "c2", &header, &units);
+    let refused = a8(&out.0);
+    assert_eq!(get_field(refused, "enabled"), Some(&Value::Bool(false)), "{refused:?}");
     assert!(!moved(&out.1), "{}", out.1);
     assert!(!used_a8(&out.0));
+
+    let (report, patch) = run_unchecked(COMPILED, "c2-listed", &header, &units);
+    assert_eq!(get_str(&report, "stop_reason"), Some("conflicts"));
+    assert_eq!(get_field(&report, "units_not_parsed"), Some(&Value::Int(1)));
+    assert_eq!(get_field(a8(&report), "enabled"), Some(&Value::Bool(true)));
+    assert_eq!(patch, "");
 }
 
 /// [`run`] for a database with a command that does not compile: no compile
 /// check of the result, and the run may report the failure in its status.
-fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (Value, String) {
+fn run_unchecked(
+    pass: &[&str],
+    label: &str,
+    header: &str,
+    units: &[(&str, String, &str)],
+) -> (Value, String) {
     let root = test_root(&format!("wp256-{label}"));
     fs::write(root.join("h.h"), header).unwrap();
     let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
@@ -373,6 +423,7 @@ fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (
     ] {
         args.extend([flag.into(), path.as_os_str().to_owned()]);
     }
+    args.extend(one_pass(pass));
     let (_, stdout, stderr) = run_slip_env(&args, Some("1"));
     let report = json::parse(&fs::read(&summary).unwrap_or_else(|e| {
         panic!("{label}: no summary ({e}): {stdout}\n{stderr}");
@@ -381,15 +432,17 @@ fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (
     (report, fs::read_to_string(&patch).unwrap_or_default())
 }
 
-/// C5 over a wrap whose second stay run holds a conditional group that
+/// LIMIT: C5 over a wrap whose second stay run holds a conditional group that
 /// `third.cpp` skips. `second.cpp` takes the scope-changing arm, so every cut
 /// of the wrap rests on A8. The planner keeps the whole group inside one
 /// directive run, so every cut of the wrap sits outside the group, and in
-/// each command all of them are live: the database closes the wrap as one
-/// edit, and every configuration still compiles. A wrap whose cuts differ in
-/// liveness within one command (`close_groups`, unit tests) is refused.
+/// each command all of them are live: the database can close the wrap as one
+/// edit, but only for a plan after the one that asked for the cuts. A run has
+/// one plan, so the movers stay (`stay_not_honoured`) and the image is the
+/// source. A wrap whose cuts differ in liveness within one command
+/// (`close_groups`, unit tests) is refused.
 #[test]
-fn a8_closes_a_wrap_as_one_edit() {
+fn limit_a8_does_not_close_a_wrap_of_several_cuts_in_the_first_plan() {
     let header = format!(
         "{SCOPE_ARM}namespace legacy {{\ninline int move() {{ return 1; }}\n\
          inline int keep_a() {{ return 2; }}\ninline int move_b() {{ return 3; }}\n\
@@ -408,13 +461,16 @@ fn a8_closes_a_wrap_as_one_edit() {
         ),
     ];
     let stays = "stay legacy::keep_a()\nstay legacy::keep_c()\n";
-    let out = run("group", &header, &units, stays);
+    let out = run_by(COMPILED, "group", &header, &units, stays);
     let a8 = a8(&out.report);
-    assert!(moved(&out.patch), "{}", out.patch);
-    assert!(used_a8(&out.report));
-    assert!(get_field(a8, "closed_groups").is_some_and(|n| n != &Value::Int(0)), "{a8:?}");
+    assert_eq!(out.patch, "");
+    assert_eq!(get_str(&out.report, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_field(a8, "closed_groups"), Some(&Value::Int(0)), "{a8:?}");
     assert!(array(a8, "refused_groups").is_empty(), "{a8:?}");
-    assert_eq!(out.patch.matches("} namespace legacy {").count(), 2, "{}", out.patch);
+    let census = get_field(&out.report, "stayer_census").unwrap();
+    let rules = get_field(census, "by_rule").unwrap();
+    assert_eq!(get_field(rules, "-:stay_not_honoured"), Some(&Value::Int(3)), "{census:?}");
+    assert_eq!(get_field(rules, "S3:policy"), Some(&Value::Int(2)), "{census:?}");
 }
 
 /// The A6 fixtures' namespace (`wp217_placement.rs`): the stayer sits in an

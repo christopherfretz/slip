@@ -5,7 +5,7 @@ use super::wp438_judge::run_switched;
 use super::wp584_compilers::code_at;
 use super::*;
 
-const MODES: [&[&str]; 3] = [&[], &["--site-ladders"], &["--judged-control"]];
+const MODES: [&str; 2] = ["--site-ladders", "--judged-control"];
 
 /// The macro reads its argument and makes a string of it, so the move writes the argument.
 const START: &str = "#define STR(x) (sizeof(x) ? #x : nullptr)\n\
@@ -16,10 +16,9 @@ const START: &str = "#define STR(x) (sizeof(x) ? #x : nullptr)\n\
 /// A limit since the pin of WP-903. The value of a static variable that is not `constexpr` has
 /// a unit (`<value>`), which holds the bytes of a string. The rule for a stringized macro
 /// argument (`spec/verify.md` §4.4) accepts the changed string in the initializer and does not
-/// reach that unit. Nothing is published. At the pin before, each of these moved whole in all
-/// three modes with a clang++ database: `namespace acme { inline int v = 7; }`, `STR(acme::v)`
-/// and `acme::v` in `main`. With a g++ database the ordinary mode moved each, and the other two
-/// `member` alone. That image is right: it differs in the text alone, which no program here reads.
+/// reach that unit. Nothing is published. At the pin before, each of these moved whole in
+/// both modes with a clang++ database: `namespace acme { inline int v = 7; }`, `STR(acme::v)`
+/// and `acme::v` in `main`. With a g++ database they moved `member` alone. That image is right: it differs in the text alone, which no program here reads.
 #[test]
 fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
     let databases: Vec<_> =
@@ -36,8 +35,7 @@ fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
         for standard in ["c++17", "c++23"] {
             for database in &databases {
                 for mode in MODES {
-                    let last = mode.first().unwrap_or(&"--ordinary");
-                    let at = format!("wp903-text-{name}-{}-{standard}{last}", database.name);
+                    let at = format!("wp903-text-{name}-{}-{standard}{mode}", database.name);
                     let root = test_root(&at);
                     let (_, said, _) = run_switched(
                         &root,
@@ -45,7 +43,7 @@ fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
                         &program,
                         "",
                         &[],
-                        (mode, standard),
+                        (&[mode], standard),
                         |db| compiled_by(db, database.path.to_str().unwrap()),
                         None,
                     );
@@ -53,11 +51,7 @@ fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
                     assert_eq!(patch, "", "{at}: {said}");
                     // The one row that refuses it.
                     let summary = fs::read_to_string(root.join("summary.json")).unwrap();
-                    let row = if mode.is_empty() {
-                        "\"derived_changed\": 1"
-                    } else {
-                        "\"kind\": \"DerivedChanged\""
-                    };
+                    let row = "\"kind\": \"DerivedChanged\"";
                     assert!(summary.contains(row), "{at}: {summary}");
                     // The right image.
                     let by_hand = root.join("by_hand.cpp");

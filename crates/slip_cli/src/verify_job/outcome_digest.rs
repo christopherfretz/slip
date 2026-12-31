@@ -14,7 +14,7 @@ use slip_kiln::{ParseOptions, Unit};
 use slip_model::migrate::MigrateRule;
 use slip_model::outcome_digest::OutcomeDigest;
 use slip_model::{Counter, Phase, Shard, Status};
-use slip_refactor::relocate::requalify::{ReaderOutcome, with_judged_move};
+use slip_refactor::relocate::requalify::{NoMove, ReaderOutcome, with_judged_move};
 
 use super::{Params, Side, first_difference, pre_image_parse_options, read_pre, show_path};
 
@@ -22,7 +22,7 @@ use super::{Params, Side, first_difference, pre_image_parse_options, read_pre, s
 pub(crate) const PANICKED: &str = "panicked: ";
 
 /// The outcome of one parse, or why there is none.
-type Outcome = Result<ReaderOutcome, String>;
+type Outcome = Result<ReaderOutcome, NoMove>;
 
 /// The two outcomes of a job that is asked for them. Each is taken where its
 /// parse is alive, and is plain data after that.
@@ -70,7 +70,7 @@ impl<'a> Sides<'a> {
         let Some(sides) = asked else { return };
         let outcome = caught(|| ReaderOutcome::plain(unit));
         let live = |outcome: Option<_>| outcome.ok_or_else(|| "it has no live parse".to_owned());
-        put(&sides.image, outcome.and_then(live));
+        put(&sides.image, outcome.and_then(live).map_err(NoMove::from));
     }
 
     /// The source's, from the parse that a comparison needs anyway, and the last
@@ -83,11 +83,13 @@ impl<'a> Sides<'a> {
             let files = ReadOnly::files(&files);
             let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
             dropped.clear();
-            with_judged_move(input, self.rule, params.declared.kept(), files, &mut dropped, |map| {
+            let kept = params.declared.kept();
+            with_judged_move(unit, input, self.rule, kept, files, &mut dropped, |map| {
                 caught(|| ReaderOutcome::moved(unit, map))
             })
         });
-        match taken.and_then(|taken| taken).and_then(|taken| taken) {
+        let taken = taken.map_err(NoMove::from).and_then(|taken| taken);
+        match taken.and_then(|taken| taken.map_err(NoMove::from)) {
             Ok(Some(outcome)) => put(&self.source, Ok(outcome)),
             Ok(None) => {}
             Err(why) => put(&self.source, Err(why)),
@@ -103,23 +105,23 @@ impl<'a> Sides<'a> {
         }
         let status = image.outcome.status;
         let gone = || format!("the image is {} and gave no unit", status.name());
-        let after = match take(&self.image).unwrap_or_else(|| Err(gone())) {
+        let after = match take(&self.image).unwrap_or_else(|| Err(gone().into())) {
             // An outcome of a unit that is not used otherwise either.
             Ok(outcome) => match outcome.no_rows() {
-                Some(why) => Err(why),
-                None if status != Status::Ok => Err(gone()),
+                Some(why) => Err(why.into()),
+                None if status != Status::Ok => Err(gone().into()),
                 None => Ok(outcome),
             },
             other => other,
         };
         let after = match after {
             Ok(outcome) => outcome,
-            Err(why) => return Some((OutcomeDigest::unknown(&of_side("image", why)), false)),
+            Err(why) => return Some((unknown("image", why), false)),
         };
         let before = take(&self.source).unwrap_or_else(|| self.parse_source(store, job));
         Some(match before {
             Ok(before) => (before.compare(&after), before.tells_places(&after)),
-            Err(why) => (OutcomeDigest::unknown(&of_side("source", why)), false),
+            Err(why) => (unknown("source", why), false),
         })
     }
 
@@ -152,18 +154,19 @@ impl<'a> Sides<'a> {
             |unit, subject| {
                 if unit.errors() != 0 {
                     // It says so, and has no rows.
-                    return ReaderOutcome::plain(unit).ok_or("no live parse".to_owned());
+                    return ReaderOutcome::plain(unit).ok_or("no live parse".into());
                 }
                 self.take_source(unit, subject);
-                take(&self.source).unwrap_or_else(|| Err("no live parse".to_owned()))
+                take(&self.source).unwrap_or_else(|| Err("no live parse".into()))
             },
         )?;
         let status = shard.outcome.status.name();
-        let outcome = taken.unwrap_or_else(|| Err(format!("it is {status} and gave no unit")))?;
+        let outcome =
+            taken.unwrap_or_else(|| Err(format!("it is {status} and gave no unit").into()))?;
         let [now, then] =
             [&shard, &pre.shard].map(|shard| shard.inputs.as_deref().unwrap_or_default());
         match first_difference(now, then) {
-            Some(path) => Err(format!("{} changed since the map phase", show_path(path))),
+            Some(path) => Err(format!("{} changed since the map phase", show_path(path)).into()),
             None => Ok(outcome),
         }
     }
@@ -176,6 +179,11 @@ impl<'a> Sides<'a> {
 fn caught<R>(ask: impl FnOnce() -> R) -> Result<R, String> {
     catch_unwind(AssertUnwindSafe(ask))
         .map_err(|payload| format!("{PANICKED}{}", super::super::payload_text(&*payload)))
+}
+
+/// The digest of a reader that has no outcome of a side.
+fn unknown(side: &str, why: NoMove) -> OutcomeDigest {
+    OutcomeDigest::refused(&of_side(side, why.why), why.declarations)
 }
 
 /// The same words of both sides for a panic, as one defect can be in both.

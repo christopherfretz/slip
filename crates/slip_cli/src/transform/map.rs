@@ -153,11 +153,7 @@ pub fn rename_request(
     let mut request = Transform {
         kind: TransformKind::Rename,
         // A placeholder, for checking the names alone.
-        ownership: Ownership {
-            owned: vec![b"/".to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        },
+        ownership: Ownership { owned: vec![b"/".to_vec()], readonly: Vec::new() },
         indivisible: true,
         rename: Some(Rename {
             target: components(from),
@@ -208,7 +204,7 @@ pub fn rename_request(
     if let Some(r) = &mut request.rename {
         r.free_in = names;
     }
-    request.ownership = commands::ownership(&options.owned, &options.readonly, &options.rebuilt)
+    request.ownership = commands::ownership(&options.owned, &options.readonly)
         .map_err(command_error)?
         .ok_or_else(|| CommandError::Usage("a transform needs `--owned`".to_owned()))?;
     request.validate().map_err(|e| CommandError::Input(format!("the request: {e}")))?;
@@ -219,8 +215,8 @@ pub fn rename_request(
 /// once here, with the author's `options` and the resource directory of
 /// this `slip` (`spec/api.md` §2.1), its `TransformId` in the request
 /// (`docs/wp/WP-092.md` rule 1), the default budgets of `spec/api.md`
-/// §2.5, `indivisible` as given, and the ownership of `--owned`,
-/// `--readonly` and `--rebuilt` made real paths. The compile is the
+/// §2.5, `indivisible` as given, and the ownership of `--owned`
+/// and `--readonly` made real paths. The compile is the
 /// run record's `load` step.
 ///
 /// A transform that does not load stops the command with the error of
@@ -241,12 +237,8 @@ fn script_request(
             })
         })
         .collect::<commands::Result<Vec<String>>>()?;
-    let ownership = commands::ownership(
-        &transform_options.owned,
-        &transform_options.readonly,
-        &transform_options.rebuilt,
-    )?
-    .ok_or_else(|| Failure::Usage("a transform needs `--owned`".to_owned()))?;
+    let ownership = commands::ownership(&transform_options.owned, &transform_options.readonly)?
+        .ok_or_else(|| Failure::Usage("a transform needs `--owned`".to_owned()))?;
     let clock = Clock::start(StepName::Load);
     let id = load_transform(file, &author);
     steps.push(clock.end(None));

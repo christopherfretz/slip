@@ -136,16 +136,16 @@
 //! run on a thread of at least that size (the tests' runner does,
 //! `tests/common/mod.rs` `on_walk_stack`). The figure comes from measured
 //! frames (`expr::tests::frames_fit_the_stack`): one node level is about
-//! 820 bytes (the path a kind of another file takes: `child`, `walk`,
+//! 510 bytes (the path a kind of another file takes: `child`, `walk`,
 //! `walk_items`, the kind's function, `child` again), the walk at
-//! `DEPTH_LIMIT` levels of types and keys about 0.74 MB, so both limits
-//! need about 9.0 MB; `STACK_SIZE` is more than four times that, which
+//! `DEPTH_LIMIT` levels of types and keys about 0.47 MB, so both limits
+//! need about 5.6 MB; `STACK_SIZE` is more than four times that, which
 //! the test asserts. A package whose recursion through `enter_node` has
 //! larger frames (a statement's walk) adds its path to that test.
 //!
 //! A lambda-expression is a `DEPTH_LIMIT` level (the closure's `decl`),
 //! not a node level: `stmt::tests::frames_fit_the_stack` measures a
-//! nesting of lambdas (about 7.2 KB each, 9.7 KB through a statement
+//! nesting of lambdas (about 4.3 KB each, 5.9 KB through a statement
 //! expression) and asserts `NODE_LIMIT` statement levels plus
 //! `DEPTH_LIMIT` lambda nestings fit in a quarter of `STACK_SIZE`
 //! (`tests/local_chains.rs`: 150 nestings are `walk/depth`). Numbering an
@@ -155,9 +155,11 @@
 //! walk at a time (a numbering asked for later is `local/late-numbering`,
 //! which the pair tests check never happens).
 //!
-//! These are frames of the test profile only. The worker package must
-//! measure the release profile, on the corpus, before `STACK_SIZE` (and
-//! the scheme that runs `digest`) is fixed.
+//! These are frames of the test profile only, which builds this crate at
+//! opt-level 1 (WP-1029; `x86_64`). At opt-level 0 the two tests measured
+//! 8.6 MB and 14.5 MB where they now measure 5.6 MB and 6.6 MB. The worker
+//! package must measure the release profile, on the corpus, before
+//! `STACK_SIZE` (and the scheme that runs `digest`) is fixed.
 //!
 //! # How to fill an area
 //!
@@ -240,7 +242,7 @@ mod injected;
 mod keys;
 pub use keys::forwarder_keys;
 mod linker_text;
-pub use linker_text::has_linker_text;
+pub use linker_text::{asm_makes_names, has_linker_text};
 mod local;
 mod macro_walk;
 pub mod map;
@@ -299,7 +301,7 @@ pub use relax::{
     StringSiteData, encode_marked_content, encode_sel,
 };
 pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
-pub use rule_use::{CutDetail, Declares, RebuiltOutput};
+pub use rule_use::CutDetail;
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).
@@ -534,11 +536,10 @@ pub struct Output {
     /// The dependency entities whose key a rule could have made (T) or
     /// would have moved were they owned (M), sorted; empty when `made` is.
     pub fixed: Vec<Fixed>,
-    /// What the walk says of the rebuilt files (WP-118, `spec/verify.md`
-    /// §9.1 section 33): the entries relied on, the `declares` rows, the
-    /// files that cut an include chain; empty when `rule_use` is not asked
-    /// for or the table is empty.
-    pub rebuilt: RebuiltOutput,
+    /// The read-only files that made a file read-only that is not so by its
+    /// own path (`spec/verify.md` §9.1 section 64), strictly ascending by
+    /// `file`; empty when `rule_use` is not asked for or the table is empty.
+    pub read_only_cuts: Vec<CutDetail>,
     /// Which entries of `Options::existing` and `Options::existing_local`
     /// some entity of the walk matched (WP-144, `spec/verify.md` §9.1
     /// section 34); empty when `rule_use` is not asked for or the table is
@@ -710,7 +711,7 @@ pub struct PendingGroup {
     pub definitions: Vec<(Vec<u8>, u64, u64)>,
     /// A file-backed owned definition could not be placed in a subject file.
     pub unknown_definition: bool,
-    /// The skipped `#include` at this opener that names an owned or rebuilt
+    /// The skipped `#include` at this opener that names an owned
     /// file (WP-242); `None` for a conditional or an entered inclusion.
     pub include: Option<slip_model::ownership::SkippedInclude>,
 }

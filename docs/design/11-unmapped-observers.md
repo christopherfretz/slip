@@ -208,7 +208,7 @@ Two different things were both called "accepted". They are separated.
 | `plan_state` | When | What is emitted |
 |---|---|---|
 | `refused` | reduce refused the final set, or `fold_error` | empty patch, empty overlay |
-| `incomplete` | any other stop than `refusal_free` (`pin_none`, `stuck`, `max_pins`, `max_rounds`, `rq_unemitted`, `map_incomplete`), or a selected observer with `round0_status != ok` | patch and overlay **for diagnosis only**, marked so in the summary; never offered for writing |
+| `incomplete` | any other stop than `refusal_free` (such as `rq_unemitted` or `map_incomplete`), or a selected observer with `round0_status != ok` | patch and overlay **for diagnosis only**, marked so in the summary; never offered for writing |
 | `partial` | stop `refusal_free` and `F` is not empty (every failed observer was frozen in the final fold) | patch, overlay, the frozen report; a candidate that is sound **if verification passes for every selected observer, frozen ones included** |
 | `complete` | stop `refusal_free`, `F` empty | patch, overlay; same verification condition |
 

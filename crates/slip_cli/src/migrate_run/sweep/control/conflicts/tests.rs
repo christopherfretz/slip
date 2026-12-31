@@ -10,7 +10,9 @@ use crate::migrate_run::second::Over;
 use slip_model::Phase;
 use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
-use slip_model::outcome_digest::{Components, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
+use slip_model::outcome_digest::{
+    Components, OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict,
+};
 use slip_model::verdict::{Site as Mark, Where};
 use slip_reduce::fold::PinNames;
 use slip_verify::run::migration::Undecided as OpenRows;
@@ -615,6 +617,56 @@ fn wp968_only_what_is_known_to_differ_is_counted() {
     assert_eq!(&item.row.kind[..], "digest_unknown");
     assert!(!get(&fields, "message").contains("symbols differ"), "{fields:?}");
     assert_eq!(fields.get("symbols_differing"), None);
+}
+
+/// A refused move that names no two declarations which collide is a gap. The item is of
+/// what it names, and the plan here has no key of it.
+#[test]
+fn wp1047_a_refused_move_that_is_no_collision_is_a_gap() {
+    let named = |name: &str, offset| OutcomeRow {
+        kind: RowKind::Declared,
+        verdict: RowVerdict::Unknown,
+        components: Components::default(),
+        reason: String::new(),
+        name: name.into(),
+        file: b"/src/t.h".to_vec(),
+        offset,
+        key: None,
+    };
+    let said = |error: &str, rows: Vec<OutcomeRow>| {
+        let why = format!("source: the front end refuses the move of the plan: {error}");
+        Digested::of(&OutcomeDigest::refused(&why, rows), false).beside().unwrap()
+    };
+    let two = vec![named("old::v1", 7), named("new::v1", 9)];
+    let rows = of(&nothing(), &Physical::default(), |judged| {
+        let row = |said: &Digested| {
+            let mut row = Row::new(Some(reader(1)), Class::Proof, "compiled");
+            judged.by_digest(&mut row, said);
+            row
+        };
+        [
+            row(&said("DestinationAmbiguous: `old::v1` and `new::v1`", two.clone())),
+            // Nothing moves here, so the incoming one does not.
+            row(&said("DestinationCollision Clash: `old::v1` and `new::v1`", two)),
+            row(&said("Unkeyable: `old::v1`", vec![named("old::v1", 7)])),
+            row(&said("InvalidNamespacePath", vec![])),
+        ]
+    });
+    let place = |lo| Some(At::Offset(b"/src/t.h".to_vec(), lo));
+    for (row, named) in rows.iter().zip([2, 2, 1, 0]) {
+        assert_eq!((row.class.label(), &*row.kind), ("gap", "digest_unknown"), "{row:?}");
+        assert_eq!((row.subjects.len(), row.digest.len()), (named.min(1), named));
+        assert_eq!(row.at, place(7).filter(|_| named > 0));
+        assert_eq!(row.declared, place(9).filter(|_| named > 1));
+        assert!(row.rivals.is_empty(), "{row:?}");
+        let told = row.told.iter().map(|(_, told)| (&*told.name, told.keyless));
+        let met = row.met.values().map(|met| (&*met.name, met.keyless));
+        let known: Vec<_> = told.chain(met).collect();
+        assert_eq!(known, [("old::v1", true), ("new::v1", true)][..named]);
+    }
+    // Another declaration is another item, and so is another refusal of the same one.
+    let ids: BTreeSet<_> = rows.iter().map(Row::id).collect();
+    assert_eq!(ids.len(), 4);
 }
 
 /// The symbols are in neither the id nor the evidence of an item.

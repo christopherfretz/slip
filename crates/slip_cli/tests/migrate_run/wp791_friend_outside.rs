@@ -444,7 +444,8 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
 
 /// LIMIT: Clang rejects this source ("declaration conflicts with target of
 /// using declaration already in scope"), and so does the front end. GCC takes
-/// the friend line for `acme::Trailing`. The run ends as before WP-791.
+/// the friend line for `acme::Trailing`. The run ends as before WP-791, and a judged one
+/// lists the unit (WP-1028).
 #[test]
 fn wp791_limit_a_friend_template_through_a_using_declaration_ends_the_run() {
     let p = Program {
@@ -457,7 +458,13 @@ fn wp791_limit_a_friend_template_through_a_using_declaration_ends_the_run() {
     for body in [MOVES, STAYS] {
         let [(dep, text), (own, header)] = files(&p, body);
         let tag = if body == MOVES { "template-using-moves" } else { "template-using-stays" };
-        run_gcc(tag, &main_of(&p), &[(dep, &text), (own, &header)], ["fold_error"; 2], 12);
+        run_gcc(
+            tag,
+            &main_of(&p),
+            &[(dep, &text), (own, &header)],
+            ["conflicts", "fold_error"],
+            12,
+        );
     }
 }
 
@@ -469,7 +476,7 @@ fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value
             let at = format!("{tag} {mode} {standard}");
             let root = test_root(&format!("wp791-{tag}-{mode}-{standard}"));
             let options = [option];
-            let summary = if end == "fold_error" {
+            let summary = if ["conflicts", "fold_error"].contains(&end) {
                 run_that_stops(&root, main, "", files, &options, standard)
             } else {
                 run_fixture(&root, rounds, main, "", files, (&options, standard), |db| {

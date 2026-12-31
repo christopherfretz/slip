@@ -132,17 +132,17 @@ fn dependency(before: &str, entity: &str, used: &str) -> String {
     format!("{before}{entity}{}", CANDIDATE.replace("USE", used))
 }
 
-/// The exit code of the source, and that of the published image if there is one.
+/// The exit code of the source, and that of the published image if there is one. One
+/// pass that publishes none ends with its conflicts.
 fn moved(
     at: &str,
     database: &Compiler,
-    mode: &str,
+    options: &[&str],
     main: &str,
     dep: &str,
 ) -> (Option<i32>, Option<i32>) {
     let root = test_root(at);
-    let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
-    let (code, said, _) = run_switched(
+    let (code, said, summary) = run_switched(
         &root,
         "40",
         main,
@@ -152,9 +152,11 @@ fn moved(
         |db| compiled_by(db, database.path.to_str().unwrap()),
         None,
     );
-    assert_eq!(code, 0, "{at}: {said}");
     let source = code_at("c++17", &root, (database.build)(), &root.join("src/m.cpp"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let refused = options == ONE_PASS && patch.is_empty();
+    assert_eq!(code, i32::from(refused), "{at}: {said}");
+    assert_eq!(get_str(&summary, "stop_reason") == Some("conflicts"), refused, "{at}: {said}");
     let image = (!patch.is_empty())
         .then(|| code_at("c++17", &root, (database.build)(), &published(&root)).unwrap());
     (source, image)
@@ -182,9 +184,9 @@ fn wp903_a_static_value_that_gcc_computes_at_start_up_keeps_the_mark() {
     {
         let dep = dependency(before, entity, "(void)&Tr<T>::r");
         for database in &databases(WHAT) {
-            for mode in ["", "--site-ladders", "--judged-control"] {
+            for mode in MODES {
                 let at = format!("wp903-start-{name}-{}{mode}", database.name);
-                assert_eq!(moved(&at, database, mode, CALLER, &dep), (Some(0), None), "{at}");
+                assert_eq!(moved(&at, database, &[mode], CALLER, &dep), (Some(0), None), "{at}");
             }
         }
         let others: Vec<_> = gcc_13(WHAT).into_iter().chain(gcc(WHAT)).collect();
@@ -201,29 +203,38 @@ fn wp903_a_static_value_that_gcc_computes_at_start_up_keeps_the_mark() {
     }
 }
 
-/// The same variable in its other forms. Each is held back with every database but the
-/// static local, which starts at the first call: nothing calls it.
+/// The same variable in its other forms, in one pass that the outcome digest decides. A stated limit
+/// (`spec/landed/migrate/WP-1018.md` §3): the front end has the value of each, the digest
+/// is equal, and the image is published. g++ computes four of them at start-up, and there
+/// the program returns 1 for 0.
 #[test]
-fn wp903_the_other_variables_that_gcc_computes_at_start_up_are_held() {
+fn limit_other_compiler_a_variable_that_gcc_computes_at_start_up_is_published() {
+    other_forms("one-pass", &ONE_PASS, |name, database| match name {
+        "reads-a-global" => None,
+        "thread-local" | "static-local" => Some(0),
+        _ => Some(i32::from(database != clang().name)),
+    });
+}
+
+/// `after` is the exit code of the published image of a form with a database, if there is one.
+fn other_forms(mode: &str, options: &[&str], after: impl Fn(&str, &str) -> Option<i32>) {
     let member = "(void)&Tr<T>::r";
     let reads = "extern int n, side;\nconstexpr int pick(int v) { return v ? v : (n += side); }\n";
     let main = CALLER.replace("int n;\n", "int side = 1;\nint n;\n");
-    for (name, before, entity, used, held) in [
+    for (name, before, entity, used) in [
         (
             "reads-a-global",
             reads,
             "template <class T> struct Tr { static int r; };\n\
              template <class T> int Tr<T>::r = pick(0);",
             member,
-            true,
         ),
-        ("variable-template", PICK, "template <class T> int r = pick(1);", "(void)&r<T>", true),
+        ("variable-template", PICK, "template <class T> int r = pick(1);", "(void)&r<T>"),
         (
             "inline-member",
             PICK,
             "template <class T> struct Tr { static inline int r = pick(1); };",
             member,
-            true,
         ),
         (
             "thread-local",
@@ -231,7 +242,6 @@ fn wp903_the_other_variables_that_gcc_computes_at_start_up_are_held() {
             "template <class T> struct Tr { static thread_local int r; };\n\
              template <class T> thread_local int Tr<T>::r = pick(1);",
             member,
-            true,
         ),
         // The front end always had the value of these two.
         (
@@ -240,37 +250,34 @@ fn wp903_the_other_variables_that_gcc_computes_at_start_up_are_held() {
             "template <class T> struct Tr { static const int r; };\n\
              template <class T> const int Tr<T>::r = pick(1);",
             member,
-            true,
         ),
         (
             "const-variable-template",
             PICK,
             "template <class T> const int r = pick(1);",
             "(void)&r<T>",
-            true,
         ),
         (
             "static-local",
             PICK,
             "template <class T> int local() { static int r = pick(1); return r; }",
             "local<T>()",
-            false,
         ),
     ] {
         let dep = dependency(before, entity, used);
         for database in &databases(WHAT) {
-            let at = format!("wp903-form-{name}-{}", database.name);
-            let expected = (Some(0), (!held).then_some(0));
-            assert_eq!(moved(&at, database, "", &main, &dep), expected, "{at}");
+            let at = format!("wp903-form-{mode}-{name}-{}", database.name);
+            let expected = (Some(0), after(name, database.name));
+            assert_eq!(moved(&at, database, options, &main, &dep), expected, "{at}");
         }
     }
 }
 
-/// KNOWN LOSS: each of these is a constant for every compiler, so the image is right. The
-/// program does not demand the constant, and the initializer is not plainly one
-/// (`spec/digest.md` §11, "The mark", rule 5).
+/// Each of these is a constant for every compiler, so the image is right. The program does
+/// not demand the constant, and the initializer is not plainly one (`spec/digest.md` §11,
+/// "The mark", rule 5), so verify alone refuses it. The outcome digest accepts it.
 #[test]
-fn wp903_known_loss_a_const_integral_that_nothing_demands_is_held() {
+fn wp903_a_const_integral_that_nothing_demands_is_published() {
     for (name, entity, used) in [
         (
             "member",
@@ -286,15 +293,16 @@ fn wp903_known_loss_a_const_integral_that_nothing_demands_is_held() {
     ] {
         let dep = dependency("", entity, used);
         for database in &databases(WHAT) {
-            let at = format!("wp903-loss-{name}-{}", database.name);
-            assert_eq!(moved(&at, database, "", CALLER, &dep), (Some(0), None), "{at}");
+            let at = format!("wp903-const-{name}-{}", database.name);
+            assert_eq!(moved(&at, database, &ONE_PASS, CALLER, &dep), (Some(0), Some(0)), "{at}");
         }
     }
 }
 
-/// KNOWN WRONG in the ordinary mode, since before WP-903: the standard demands a constant of
-/// a `const` integral member that is initialized in its class, and g++ does not enforce it.
-/// The site ladders and the engine compare what the compiler emits, and publish nothing.
+/// KNOWN WRONG for one pass that asks no compiler (`--outcome-digest only`): the standard
+/// demands a constant of a `const` integral member that is initialized in its class, and g++
+/// does not enforce it. The site ladders and the engine compare what the compiler emits, and
+/// publish nothing.
 #[test]
 fn wp903_known_wrong_a_const_member_initialized_in_its_class_is_published_with_gcc() {
     let _back_out = back_out::back_out();
@@ -305,10 +313,13 @@ fn wp903_known_wrong_a_const_member_initialized_in_its_class_is_published_with_g
         "(void)&Tr<T>::r",
     );
     for database in &gccs(WHAT) {
-        for (mode, image) in [("", Some(1)), ("--site-ladders", None), ("--judged-control", None)] {
+        for mode in MODES {
             let at = format!("wp903-in-class-{}{mode}", database.name);
-            assert_eq!(moved(&at, database, mode, CALLER, &dep), (Some(0), image), "{at}");
+            assert_eq!(moved(&at, database, &[mode], CALLER, &dep), (Some(0), None), "{at}");
         }
+        let at = format!("wp903-in-class-{}", database.name);
+        assert_eq!(moved(&at, database, &ONE_PASS, CALLER, &dep), (Some(0), Some(1)), "{at}");
     }
-    assert_eq!(moved("wp903-in-class-clang", &clang(), "", CALLER, &dep), (Some(0), Some(0)));
+    let by_clang = moved("wp903-in-class-clang", &clang(), &ONE_PASS, CALLER, &dep);
+    assert_eq!(by_clang, (Some(0), Some(0)));
 }

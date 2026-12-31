@@ -30,19 +30,25 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
             let special = ast.decls.ids().find(|&d| ast.spec_info(d).is_some()).unwrap();
             let primary = ast.spec_info(special).unwrap().1.template;
             let name = |d| slip_digest::display_name(ast, d);
+            // The words, of the two declarations that are given with them.
+            let refusal = |error: &Error, incoming| {
+                let (words, named) = refusal(ast, error);
+                assert_eq!(named, [incoming, existing]);
+                words
+            };
             let collision =
-                |kind| refusal(ast, &Error::DestinationCollision { incoming, existing, kind });
+                |kind| refusal(&Error::DestinationCollision { incoming, existing, kind }, incoming);
             let mut told = vec![
                 (collision(Clash), "DestinationCollision Clash".to_owned()),
                 (
                     refusal(
-                        ast,
                         &Error::DestinationAmbiguous { incoming, scope: ast.tu, existing },
+                        incoming,
                     ),
                     "DestinationAmbiguous".to_owned(),
                 ),
                 (
-                    refusal(ast, &Error::DestinationInlineMismatch { incoming, existing }),
+                    refusal(&Error::DestinationInlineMismatch { incoming, existing }, incoming),
                     "DestinationInlineMismatch".to_owned(),
                 ),
             ];
@@ -67,7 +73,7 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
             assert!(name(primary).starts_with("legacy::t"), "{}", name(primary));
             assert_ne!(name(special), name(primary));
             assert_eq!(
-                refusal(ast, &rebind),
+                refusal(&rebind, special),
                 format!(
                     "DestinationCollision SpecializationMayRebind: `{}` and `acme::g(int)`, \
                      primary `{}`",
@@ -75,6 +81,16 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
                     name(primary)
                 )
             );
+            for (error, word) in [
+                (Error::StayInUnnamedNamespace(incoming), "StayInUnnamedNamespace"),
+                (Error::InvalidStay(incoming), "InvalidStay"),
+                (Error::Unkeyable(incoming), "Unkeyable"),
+            ] {
+                let said = (format!("{word}: `legacy::g(int)`"), vec![incoming]);
+                assert_eq!(super::refusal(ast, &error), said);
+            }
+            let none = ("InvalidNamespacePath".to_owned(), vec![]);
+            assert_eq!(super::refusal(ast, &Error::InvalidNamespacePath), none);
         })
         .unwrap();
     told.unwrap();
@@ -83,6 +99,11 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
 /// What `sides` says of `a.cpp`, by name and kind: the namespaces that move, the
 /// entities that stay and the specializations that do. `m.h` alone is read-only.
 fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
+    asked(tag, macros, main).unwrap()
+}
+
+/// [`told`], or why `sides` has no answer.
+fn asked(tag: &str, macros: &str, main: &str) -> Result<[Vec<String>; 3], String> {
     let scratch = Scratch::in_test_root_or_temp(&format!("wp996-{tag}")).unwrap();
     let files = [("m.h", macros.as_bytes()), ("a.cpp", main.as_bytes())];
     let tree = Tree::new(&scratch, "case", &files).unwrap();
@@ -91,19 +112,19 @@ fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
     options.decl_extents_only = true;
     options.pp_record = true;
     options.resolve_skipped_includes = true;
-    let of = |unit: &slip_kiln::Unit<'_>| {
+    let of = |unit: &Unit<'_>| {
         let (ast, sm) = (unit.ast(), unit.sm());
         let path = |f: FileId| sm.file_name(f).as_bytes().to_vec();
         let input = Input { ast, sm, subject_path: &path, inclusions: unit.inclusions() };
         let dependency = |f: FileId| sm.file_name(f).ends_with("m.h");
         let mut keys = Keys::with_read_only(&input, ReadOnly::new(&dependency));
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let sides = sides(ast, &rule, &[], &mut keys).unwrap();
-        [sides.moved, sides.stays, sides.retained].map(|ids| {
+        let sides = sides(ast, &rule, &[], &mut keys)?;
+        Ok([sides.moved, sides.stays, sides.retained].map(|ids| {
             let of =
                 |d| format!("{:?} {}", ast.decls.get(d).kind(), slip_digest::display_name(ast, d));
             ids.into_iter().map(of).collect()
-        })
+        }))
     };
     tree.parse(&observer, &options, of).unwrap().1.unwrap()
 }
@@ -136,4 +157,92 @@ fn wp996_a_unit_that_a_macro_writes_moves_with_its_parameters() {
     let main = "#include \"m.h\"\nnamespace legacy { namespace { DEFINE() } }\n";
     let stays = vec!["FunctionTemplate legacy::(anonymous namespace)::unit".to_owned()];
     assert_eq!(told("spelled", spelled, main), [moved, stays, vec![]]);
+}
+
+/// WP-1037. A `using enum` and an `asm` of an owned file are on no list; those of a
+/// read-only one stay, as all of it does. A function or variable with C linkage that
+/// another namespace declares first is on no list either. One that `legacy` declares first
+/// stays by its own file, as every entity does.
+#[test]
+fn wp1037_what_the_namespace_does_not_place_is_on_no_list() {
+    let moved = vec!["Namespace legacy".to_owned()];
+    let content = "namespace legacy { enum class E { a = 4 }; using enum E; asm(\"\"); }\n";
+    let owned = format!("#include \"m.h\"\n{content}");
+    assert_eq!(told("content", "", &owned), [moved.clone(), vec![], vec![]]);
+    let stays = ["Enum legacy::E", "UsingEnum legacy::E", "FileScopeAsm legacy::(unnamed)"];
+    let stays = stays.map(str::to_owned).to_vec();
+    let main = "#include \"m.h\"\nnamespace legacy { int g(); }\n";
+    assert_eq!(told("content-read-only", content, main), [moved.clone(), stays, vec![]]);
+
+    let declares = |namespace: &str| {
+        format!("namespace {namespace} {{ extern \"C\" {{ int cf(int); extern int cv; }} }}\n")
+    };
+    let main = format!("#include \"m.h\"\n{}", declares("legacy"));
+    for first in ["acme", "other"] {
+        let expected = [moved.clone(), vec![], vec![]];
+        assert_eq!(told(first, &declares(first), &main), expected, "{first}");
+    }
+    let [namespaces, stays, retained] = told("legacy-first", &declares("legacy"), &main);
+    assert_eq!((namespaces, stays.len(), retained), (moved, 2, vec![]), "{stays:?}");
+}
+
+/// WP-1037. An owned `asm` in the namespace is on no list if its text spells what it names.
+/// If the assembler makes names of it, the question whether it moves is asked and has no
+/// answer. At global scope it is not asked, and in a read-only file the `asm` stays.
+#[test]
+fn wp1037_an_asm_that_makes_names_keeps_the_question() {
+    let moved = vec!["Namespace legacy".to_owned()];
+    let inside = |text: &str| format!("namespace legacy {{ int f(); {text} }}\n");
+    for text in [r#"asm("");"#, r#"asm(".globl x");"#, r#"asm("nop\n\tnop");"#] {
+        let expected = [moved.clone(), vec![], vec![]];
+        assert_eq!(told("asm-spells", "", &inside(text)), expected, "{text}");
+    }
+    for text in [
+        r#"asm(".irp p,legacy\n.globl _ZN6\\p\\()1fEv\n.endr");"#,
+        r#"asm(".macro name\n.endm");"#,
+        r#"namespace in { asm(".IRP p,x\n.endr"); }"#,
+        r#"namespace { asm(".irp p,x\n.endr"); }"#,
+        r#"extern "C" { asm(".irp p,x\n.endr"); }"#,
+    ] {
+        let why = asked("asm-makes", "", &inside(text)).unwrap_err();
+        assert!(why.starts_with("no key says whether `legacy::"), "{text}: {why}");
+        assert!(why.ends_with("` moves: ContentKeyed"), "{text}: {why}");
+    }
+    let made = r#"asm(".irp p,x\n.endr");"#;
+    let global = format!("namespace legacy {{ int f(); }}\n{made}\n");
+    assert_eq!(told("asm-global", "", &global), [moved.clone(), vec![], vec![]]);
+    let main = "#include \"m.h\"\nnamespace legacy { int g(); }\n";
+    let [namespaces, stays, retained] = told("asm-read-only", &inside(made), main);
+    assert_eq!((namespaces, stays.len(), retained), (moved, 2, vec![]), "{stays:?}");
+}
+
+/// WP-1047. A namespace that nothing moves in is one stay, the outermost one. One that a
+/// part of moves is none, and an unnamed one is none.
+#[test]
+fn wp1047_a_namespace_that_stays_whole_is_one_stay() {
+    let header = "namespace legacy {
+namespace whole { namespace in { int a(); } namespace { int b; } }
+namespace part { int c(); namespace in { int d(); } }
+namespace { int e; namespace in { int f; } }
+}\n";
+    let main = "#include \"m.h\"
+namespace legacy { namespace part { int g(); } }
+int legacy::whole::in::a() { return 0; }\n";
+    let moved = vec!["Namespace legacy".to_owned()];
+    let stays = [
+        "Namespace legacy::whole",
+        "Function legacy::part::c()",
+        "Namespace legacy::part::in",
+        "Var legacy::(anonymous namespace)::e",
+        "Var legacy::(anonymous namespace)::in::f",
+    ];
+    assert_eq!(told("whole", header, main), [moved, stays.map(str::to_owned).to_vec(), vec![]]);
+
+    // An owned `using enum` is on no list and goes with its namespace.
+    let main = "#include \"m.h\"
+namespace legacy { namespace whole { using enum E; } }\n";
+    let header = "namespace legacy { enum class E { a }; namespace whole { int w(); } }\n";
+    let stays = ["Enum legacy::E", "Function legacy::whole::w()"];
+    let [_, told, _] = told("divided", header, main);
+    assert_eq!(told, stays);
 }

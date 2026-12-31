@@ -15,7 +15,7 @@ use super::wp636_stays::stays;
 use super::*;
 use std::process::Command;
 
-const MODES: [&[&str]; 3] = [&["--judged-control"], &["--site-ladders"], &[]];
+const MODES: [&[&str]; 2] = [&["--judged-control"], &["--site-ladders"]];
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 /// The two functions that place, and the two that no unit of the run defines.
@@ -384,7 +384,7 @@ fn a_class_that_is_only_placed_moves() {
             assert!(!text.contains("legacy"), "{tag}: {text}");
         }
         for round in rounds_of(&ran.summary) {
-            assert_eq!(get_u64(round, "stay_not_honoured"), Some(0), "{tag}: {round:?}");
+            assert_eq!(get_u64(round, "stayers"), Some(0), "{tag}: {round:?}");
         }
     });
 }
@@ -436,7 +436,7 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays() {
         library: LIBRARY,
         ..program("make_unique", class, "public", "", "if (other() != 3) return 1;")
     };
-    let ran = migrate("make-unique", "c++23", vec![program], &[], |_| ());
+    let ran = migrate("make-unique", "c++23", vec![program], MODES[0], |_| ());
     assert_eq!(ran.stay(), ["make_unique"], "{}", ran.patch);
     ran.give_seven("make-unique", "c++23", true);
     for compiler in compilers() {
@@ -508,14 +508,17 @@ fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
             let one = || vec![program("constructor", CTOR, "private", "", PLACE)];
             let ran = migrate("beside", standard, one(), mode, beside);
             assert_eq!(ran.stay(), [""; 0], "{standard} {mode:?}: {:?}", ran.summary);
-            let options = [mode, allowed(mode)].concat();
+            // A run that compares has to be told that this compiler is not there.
+            let options = [mode, &["--allow-not-compiled=clang-cl"]].concat();
             let ran = migrate("left-out", standard, one(), &options, left_out);
             assert_eq!(ran.stay(), ["constructor"], "{standard} {mode:?}: {}", ran.patch);
         }
         for selection in [["--only", "/src/"], ["--limit", "2"]] {
+            // The judged control compares nothing when a compile is not selected.
+            let options = [MODES[1], &selection[..]].concat();
             let tag = format!("selected{}", selection[0]);
             let one = vec![program("constructor", CTOR, "private", "", PLACE)];
-            let ran = migrate(&tag, standard, one, &selection, beside);
+            let ran = migrate(&tag, standard, one, &options, beside);
             assert_eq!(rows(&ran.summary, "units").len(), 2, "{selection:?}");
             assert_eq!(ran.stay(), ["constructor"], "{standard} {selection:?}: {}", ran.patch);
         }

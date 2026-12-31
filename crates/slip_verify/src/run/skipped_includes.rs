@@ -12,7 +12,7 @@ use slip_model::ownership::{SkippedInclude, SkippedIncludes};
 
 use super::{TEXT_MAX, bytes, obj, path, text, uv};
 
-/// Skipped includes of read-only files that name an owned or rebuilt file, or
+/// Skipped includes of read-only files that name an owned file, or
 /// have a macro operand: the sum over them of the observers that skipped each (§7.2, §9.6).
 pub const SKIPPED_INCLUDES_COUNTER: &str = "verify.ownership.skipped_includes";
 /// Read-only files that skipped includes name and no observer read (§9.6).

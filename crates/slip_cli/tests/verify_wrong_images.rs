@@ -101,6 +101,8 @@ mod block_scope_names;
 mod reflections;
 #[path = "verify_wrong_images/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
+#[path = "verify_wrong_images/wp1027.rs"]
+mod wp1027;
 #[path = "verify_wrong_images/wp284.rs"]
 mod wp284;
 #[path = "verify_wrong_images/wp285.rs"]

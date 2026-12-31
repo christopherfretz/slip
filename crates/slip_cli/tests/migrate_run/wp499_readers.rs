@@ -1,5 +1,5 @@
 //! `spec/migrate.md` §9.2. Excluded-command records narrow placement only where they have a reader.
-use super::{Value, fs, get_field, get_str, json, os, run_slip_env, test_root};
+use super::{Value, fs, get_field, get_str, json, oracle, os, run_slip_env, test_root};
 
 struct Case<'a> {
     name: &'a str,
@@ -47,8 +47,9 @@ fn run_cases(
     check: impl Fn(&Value, &str, &str),
 ) {
     let src = root.join("src");
+    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
     let entry = |file: &str, flags: &[&str]| {
-        let mut argv = vec![Value::Str("clang".into())];
+        let mut argv = vec![Value::Str(compiler.clone())];
         argv.extend(flags.iter().map(|f| Value::Str((*f).to_owned())));
         argv.extend([Value::Str("-c".into()), Value::Str(file.to_owned())]);
         Value::Object(vec![
@@ -75,6 +76,9 @@ fn run_cases(
             "legacy",
             "--to",
             "acme",
+            // The outcome digest decides nothing while a unit stays in an unnamed
+            // namespace: the compiler of the commands judges.
+            "--judged-control",
             "--placement-assumptions",
             "-j",
             "1",

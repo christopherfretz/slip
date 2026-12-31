@@ -1,6 +1,6 @@
 //! A moved view's admitting lookup refused with a position-dependent builtin
 //! (`spec/migrate.md` §11.4 C-post, §11.5, §11.9).
-use super::wp438_judge::run_with_options;
+use super::wp438_judge::once;
 use super::*;
 
 // Round 1 refuses this header's opening at its first mixed `#if 1`
@@ -41,34 +41,17 @@ fn pinned(summary: &Value, class: &str) -> Option<u64> {
     get_u64(get_field(census, "pinned_by_class")?, class)
 }
 
-fn first_round_offers(summary: &Value) -> u64 {
-    let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
-    get_u64(&rounds[0], "m4.rq.judge.offered_refusals").unwrap()
-}
-
-/// Without a judge the refused lookup pins the moving `Base`.
-#[test]
-fn wp259_position_builtin_admission_pins_without_a_judge() {
-    let root = test_root("wp259-position-builtin-no-judge");
-    let summary = run_with_options(&root, "0", SOURCE, POLICY, &[("memory.h", MIXED)], &[]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(pinned(&summary, CLASS), Some(1), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    assert!(!patch.contains("acme::Base"), "{patch}");
-}
-
-/// With a judge the same site is offered in round 1 instead of pinned. It
-/// moves once a later round certifies it, and the image compiles.
+/// With a judge the same site is offered instead of pinned. It moves, and the
+/// image compiles.
 #[test]
 fn wp259_position_builtin_admission_is_offered_to_the_judge() {
     let root = test_root("wp259-position-builtin-judge");
-    let summary = run_with_options(&root, "4", SOURCE, POLICY, &[("memory.h", MIXED)], &[]);
+    let summary = once(&root, SOURCE, POLICY, &[("memory.h", MIXED)], &[]);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(first_round_offers(&summary), 1, "{summary:?}");
     assert_eq!(pinned(&summary, CLASS), None, "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { struct Base"), "{patch}");
-    assert!(patch.contains("::acme::Base b;"), "{patch}");
+    assert!(patch.contains("acme::Base b;"), "{patch}");
     wp343_compile_image(
         "wp259-position-builtin",
         &root.join("src"),

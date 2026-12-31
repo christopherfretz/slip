@@ -82,8 +82,10 @@ fn wp989_a_name_that_is_no_macro_is_an_error() {
             let case = case("no-macro", &header);
             let (code, out, ran) = case.run_beside(&compiler, standard, &OPTIONS, FOUND, &[]);
             assert_eq!((code, &*ran.patch), (1, ""), "{}: {out}", ran.at);
-            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("fold_error"), "{}", ran.at);
-            assert!(out.contains(&format!("has errors: dep/vfmt.h:2:58: {SUFFIX}")), "{out}");
+            // The unit is an item of the list (WP-1028).
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("conflicts"), "{}", ran.at);
+            assert_eq!(get_u64(&ran.summary, "units_not_parsed"), Some(1), "{}", ran.at);
+            assert!(out.contains(&format!("/m.cpp: dep/vfmt.h:2:58: {SUFFIX}")), "{out}");
             let mut build = (compiler.build)();
             build.arg(format!("-std={standard}")).args(["-fsyntax-only", "-Idep", "m.cpp"]);
             let ended = build.current_dir(ran.root.join("src")).output().unwrap();

@@ -1,6 +1,6 @@
 //! How a run ends whose wrong image verify accepts and the comparison of the
 //! emitted code refuses (`spec/landed/migrate/WP-713.md`), for the programs
-//! of the other files. The ordinary mode has no comparison.
+//! of the other files.
 
 use super::wp463_ladders::rows;
 use super::*;

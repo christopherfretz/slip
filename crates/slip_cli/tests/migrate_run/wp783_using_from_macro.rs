@@ -6,12 +6,9 @@ use super::back_out;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
-/// The three ways to run, the engine first.
-const MODES: [(&str, &str, &[&str]); 3] = [
-    ("engine", "40", &["--judged-control"]),
-    ("ladders", "20", &["--site-ladders"]),
-    ("ordinary", "", &[]),
-];
+/// The two ways to run, the engine first.
+const MODES: [(&str, &str, &[&str]); 2] =
+    [("engine", "40", &["--judged-control"]), ("ladders", "20", &["--site-ladders"])];
 
 /// `|` and `&` for each enumeration that asks for them.
 const BITS: &str = "#pragma once

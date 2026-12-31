@@ -1998,9 +1998,7 @@ int main() { return other::g() * 10 + g() - 14; }
         main.replace("namespace legacy {", "namespace acme {").replace("::legacy", "::acme");
     assert!(proposed.contains("namespace legacy = ::acme::inner;"));
     for standard in ["c++17", "c++20", "c++23"] {
-        for (options, stop) in
-            [(ENGINE, "base_verified"), (LADDERS_LIMITED, "refusal_free"), (&[], "base_verified")]
-        {
+        for (options, stop) in [(ENGINE, "base_verified"), (LADDERS_LIMITED, "refusal_free")] {
             let tag = format!("twice-alias-{}-{standard}", options.concat());
             let run = migrate_at_forty(standard, &tag, main, &[("twice.inc", header)], options);
             assert_eq!((run.code, run.stop()), (7, stop), "{tag}: {:?}", run.summary);

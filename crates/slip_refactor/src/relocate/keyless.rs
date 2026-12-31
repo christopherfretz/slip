@@ -1643,7 +1643,7 @@ mod tests {
                 let mut keys = Keys::new(&inp);
                 let mut ns_cache = NsCache::new(&rule);
                 let owned: Vec<Vec<u8>> = vec![tree.root().as_os_str().as_encoded_bytes().to_vec()];
-                let ownership = Ownership { owned, readonly: vec![], rebuilt: vec![] };
+                let ownership = Ownership { owned, readonly: vec![] };
                 let mut file_cache = FileCache::new(&ownership, &sp);
                 let mut hold_ties = FriendTies::default();
                 let facts = super::super::holds::collect(

@@ -65,8 +65,7 @@ impl Program<'_> {
         let at = format!("wp713-unlisted-{}-{}-{standard}{mode}", self.tag, compiler.name);
         let root = test_root(&at);
         let option = option(&root);
-        let mode = Some(mode).filter(|m| !m.is_empty());
-        let options: Vec<_> = mode.into_iter().chain(option.as_deref()).collect();
+        let options: Vec<_> = [mode].into_iter().chain(option.as_deref()).collect();
         let files = [
             ("lib.h", LIBRARY),
             ("other.h", "#pragma once\n#define CALL 7\n"),
@@ -129,7 +128,7 @@ const FORMS: [(&str, &str); 2] =
 
 /// Runs `check` for the wrong program in both forms, as a file that the run
 /// may edit and as one that it may not.
-fn each_wrong(standard: &str, modes: &[&str], check: impl Fn(&Program<'_>, &Compiler, &str, Ran)) {
+fn each_wrong(standard: &str, check: impl Fn(&Program<'_>, &Compiler, &str, Ran)) {
     for compiler in gccs("a branch on a macro of g++") {
         for (form, include) in FORMS {
             for (place, file, up, any) in
@@ -137,7 +136,7 @@ fn each_wrong(standard: &str, modes: &[&str], check: impl Fn(&Program<'_>, &Comp
             {
                 let text = calls(up, any, include);
                 let program = Program { tag: &format!("{form}-{place}"), file, text: &text };
-                for mode in modes {
+                for mode in LADDERS {
                     let ran = program.run(&compiler, standard, mode);
                     check(&program, &compiler, mode, ran);
                 }
@@ -176,7 +175,7 @@ fn held(program: &Program<'_>, compiler: &Compiler, standard: &str, mode: &str, 
 fn wp713_a_reader_that_only_the_compiler_sees_is_compared() {
     let _back_out = back_out::back_out();
     for standard in STANDARDS {
-        each_wrong(standard, &LADDERS, |program, compiler, mode, ran| {
+        each_wrong(standard, |program, compiler, mode, ran| {
             held(program, compiler, standard, mode, &ran);
         });
     }
@@ -228,18 +227,6 @@ fn wp713_a_reader_whose_compiler_gives_no_list_publishes_nothing() {
                 ran.at
             );
         }
-    }
-}
-
-/// KNOWN WRONG: a run without ladders has no comparison, and nothing else
-/// sees that this command reads `lib.h`.
-#[test]
-fn wp713_known_wrong_a_reader_that_only_the_compiler_sees_in_the_ordinary_mode() {
-    for standard in STANDARDS {
-        each_wrong(standard, &[""], |program, compiler, _, ran| {
-            let values = program.values(&ran, compiler, standard);
-            assert_eq!(values, [Some(7), Some(50)], "{}: {}", ran.at, ran.patch);
-        });
     }
 }
 

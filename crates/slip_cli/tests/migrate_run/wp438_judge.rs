@@ -20,10 +20,6 @@ template<class T> int call(T t) { return legacy::pick(t); }
 int instantiate() { return call(42); }
 "#;
 
-fn run(root: &Path, limit: &str, source: &str, policy: &str, additional: &[(&str, &str)]) -> Value {
-    run_with_options(root, limit, source, policy, additional, &[])
-}
-
 pub(super) fn run_with_options(
     root: &Path,
     limit: &str,
@@ -45,6 +41,30 @@ pub(super) fn run_with_standard(
     standard: &str,
 ) -> Value {
     run_fixture(root, limit, source, policy, additional, (options, standard), |_| {})
+}
+
+/// The summary of a run of the one pass that publishes.
+pub(super) fn once(
+    root: &Path,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+) -> Value {
+    run_with_options(root, "", source, policy, additional, &[options, &ONE_PASS].concat())
+}
+
+/// The causes for which the one pass publishes nothing ([`causes_of`]).
+pub(super) fn refused_once(
+    root: &Path,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+) -> Vec<String> {
+    let rounds = root.join("rounds");
+    let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let ended = run_text(root, "", source, policy, additional, (&options, "c++20"), |_| {});
+    causes_of(root, &ended)
 }
 
 /// The same, of a run that ends with exit 1.
@@ -197,111 +217,25 @@ fn text_switched(
     (code, format!("{out}\n{err}"))
 }
 
-fn count(summary: &Value, name: &str) -> u64 {
-    get_field(summary, "rounds")
-        .and_then(Value::as_array)
-        .unwrap()
-        .iter()
-        .filter_map(|round| get_u64(round, name))
-        .sum()
-}
-
 #[test]
 fn wp438_judges_a_dependent_call_after_static_conditional_lookup() {
-    let disabled = test_root("wp438-judge-disabled");
-    let summary = run(&disabled, "0", SOURCE, "", &[]);
-    assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
+    let root = test_root("wp438-judge-enabled");
+    let summary = once(&root, SOURCE, "", &[], &[]);
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(get_u64(&summary, "pins_added").is_some_and(|count| count > 0), "{summary:?}");
-    let patch = fs::read_to_string(disabled.join("final.patch")).unwrap();
-    assert!(!patch.contains("acme::pick") && !patch.contains("namespace acme {"), "{patch}");
-    let enabled = test_root("wp438-judge-enabled");
-    let summary = run(&enabled, "4", SOURCE, "", &[]);
-    let passes = count(&summary, "m4.rq.judge.passes");
-    assert!((1..=4).contains(&passes), "{summary:?}");
-    assert!(count(&summary, "m4.rq.cert.post") > 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
-    let records: Vec<_> = get_field(&summary, "rounds")
-        .and_then(Value::as_array)
-        .unwrap()
-        .iter()
-        .filter_map(|round| get_field(round, "judge_passes").and_then(Value::as_array))
-        .flatten()
-        .collect();
-    assert_eq!(records.len() as u64, passes);
-    let final_pass = records.last().unwrap();
-    assert_eq!(get_str(final_pass, "overlay"), get_str(&summary, "overlay"));
-    assert_eq!(get_u64(final_pass, "m4.rq.cert.post"), Some(count(&summary, "m4.rq.cert.post")));
-    assert_eq!(get_u64(final_pass, "judge_unattributed"), Some(0));
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("acme::detail::hash_value"), "{patch}");
+    assert!(
+        patch.contains("+template<class T> int call(T t) { return acme::pick(t); }"),
+        "{patch}"
+    );
     assert!(
         !patch.lines().any(|line| {
             (line.starts_with("--- ") || line.starts_with("+++ ")) && line.contains("dep/lookup.h")
         }),
         "{patch}"
     );
-    wp343_compile_image(
-        "wp438",
-        &enabled.join("src"),
-        &enabled.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
-}
-
-#[test]
-fn wp438_post_parse_certifies_a_dependent_overload_set() {
-    let source = "namespace legacy {
-template<class T> int pick(T t) { return int(t); }
-int pick(int t) { return t; }
-}
-template<class T> int call(T t) { return legacy::pick(t); }
-int main() { return call(42) - 42; }
-";
-    let disabled = test_root("wp438-kj1-disabled");
-    let baseline = run(&disabled, "0", source, "", &[]);
-    assert_eq!(count(&baseline, "m4.rq.cert.post"), 0, "{baseline:?}");
-
-    let enabled = test_root("wp438-kj1-enabled");
-    let summary = run(&enabled, "4", source, "", &[]);
-    assert_eq!(count(&summary, "m4.rq.cert.post"), 1, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.refuted"), 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let [round] = rounds else {
-        panic!("{summary:?}");
-    };
-    let passes = get_field(round, "judge_passes").unwrap().as_array().unwrap();
-    let [pass] = passes else {
-        panic!("{summary:?}");
-    };
-    let classes = get_field(pass, "sites_by_class").unwrap();
-    assert_eq!(get_u64(classes, "spell_rejected:anchor_unnamed"), Some(1), "{summary:?}");
-    let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
-    let store = Store::open(&enabled.join("store"), Access::Shared).unwrap();
-    let overlay =
-        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
-    let [binding] = overlay.spelling_roles.as_slice() else {
-        panic!("expected one definition-time obligation, got {:?}", overlay.spelling_roles);
-    };
-    assert_eq!(binding.role, slip_model::overlay::SpellingRole::DEFINITION_CANDIDATES);
-    assert!(binding.candidate_only);
-    assert_eq!(&source[binding.pre_lo as usize..binding.pre_hi as usize], "legacy::pick");
-    let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
-    assert!(patch.contains("return acme::pick(t);"), "{patch}");
-    wp343_compile_image(
-        "wp438-kj1",
-        &enabled.join("src"),
-        &enabled.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
+    wp343_compile_image("wp438", &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
 }
 
 #[test]
@@ -315,18 +249,8 @@ template<class T> int call(T t) { return legacy::pick(t).value; }
 int main() { return call(42) - 42; }
 ";
     let root = test_root("wp438-kj1-split");
-    let summary = run(
-        &root,
-        "4",
-        source,
-        "stay legacy::Stay
-",
-        &[],
-    );
-    assert_eq!(count(&summary, "m4.rq.judge.passes"), 1, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.cert.post"), 1, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.refuted"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let summary = once(&root, source, "stay legacy::Stay\n", &[], &[]);
+    assert_eq!(get_str(&summary, "plan_state"), Some("declared_partial"), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("return acme::pick(t).value;"), "{patch}");
     assert!(patch.contains("legacy::Stay pick("), "{patch}");
@@ -339,17 +263,18 @@ int main() { return call(42) - 42; }
     );
 }
 
+/// A macro body that defines members of a moved template, read by two units, is
+/// written with the new names beside the judged call.
 #[test]
-fn wp438_pins_a_nonoffered_shared_refusal_before_judging_spellings() {
-    let enabled = test_root("wp438-early-judge-enabled");
+fn wp438_a_shared_macro_body_moves_beside_a_judged_call() {
+    let root = test_root("wp438-shared-macro");
     let shared = r#"#include "own.h"
 INSTREG(legacy::GCRegistry)
 inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
 "#;
     let source = format!("#include \"registry-user.h\"\n{SOURCE}");
-    let summary = run(
-        &enabled,
-        "4",
+    let summary = once(
+        &root,
         &source,
         "",
         &[
@@ -357,25 +282,21 @@ inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
             ("registry-user.h", shared),
             ("r.cpp", "#include \"registry-user.h\"\n"),
         ],
+        &[],
     );
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let first = rounds.first().unwrap();
-    assert_eq!(get_u64(first, "m4.rq.judge.passes"), Some(0), "{summary:?}");
-    assert!(get_u64(first, "pins_added").is_some_and(|n| n > 0), "{summary:?}");
-    assert!(
-        get_u64(get_field(first, "m4.rq.judge.pre_pin").unwrap(), "macro_body")
-            .is_some_and(|n| n > 0),
-        "{summary:?}"
-    );
-    assert!(rounds.iter().skip(1).any(|r| get_u64(r, "m4.rq.cert.post") == Some(1)), "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.blinded"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("acme::detail::hash_value"), "{patch}");
+    assert!(
+        patch.contains("+template<class T> int call(T t) { return acme::pick(t); }"),
+        "{patch}"
+    );
+    assert!(patch.contains("+INSTREG(acme::GCRegistry)"), "{patch}");
+    assert!(patch.contains("typename ::acme::Registry<T>::node *Registry<T>::Head"), "{patch}");
     wp343_compile_image(
-        "wp438-pre-pin",
-        &enabled.join("src"),
-        &enabled.join("vfs.json"),
+        "wp438-shared-macro",
+        &root.join("src"),
+        &root.join("vfs.json"),
         &["m.cpp", "r.cpp"],
         &patch,
     );
@@ -409,13 +330,6 @@ fn pair_with_failed_recheck() -> String {
 }
 
 fn assert_plan_time_pair_resolution(tag: &str, root: &Path, summary: &Value, tus: &[&str]) {
-    assert_eq!(get_u64(summary, "rounds_run"), Some(1), "{tag}: {summary:?}");
-    assert_eq!(get_u64(summary, "pins_added"), Some(0), "{tag}: {summary:?}");
-    assert_eq!(count(summary, "fallback_added"), 0, "{tag}: {summary:?}");
-    assert_eq!(get_u64(summary, "m4.rq.judge.pair_fallback"), Some(0), "{tag}: {summary:?}");
-    assert_eq!(get_u64(summary, "m4.rq.judge.pair_pins"), Some(0), "{tag}: {summary:?}");
-    assert_eq!(count(summary, "m4.rq.judge.blinded"), 0, "{tag}: {summary:?}");
-    assert_eq!(count(summary, "m4.rq.cert.post"), 1, "{tag}: {summary:?}");
     assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{tag}: {summary:?}");
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -426,7 +340,7 @@ fn assert_plan_time_pair_resolution(tag: &str, root: &Path, summary: &Value, tus
 #[test]
 fn wp438_guarded_pair_resolves_at_plan_time_without_ambiguity() {
     let root = test_root("wp438-guarded-pair");
-    let summary = run_with_options(&root, "2", PAIR_SOURCE, "", PAIR_FILES, &["--max-rounds", "1"]);
+    let summary = once(&root, PAIR_SOURCE, "", PAIR_FILES, &[]);
     assert_plan_time_pair_resolution("wp438-guarded-pair", &root, &summary, &["m.cpp", "late.cpp"]);
 
     // Verify the strict `slip verify` verdict on the plan-time result.
@@ -435,16 +349,15 @@ fn wp438_guarded_pair_resolves_at_plan_time_without_ambiguity() {
         &[PAIR_FILES[0], PAIR_FILES[1], ("m.cpp", PAIR_SOURCE)],
         &["m.cpp", "late.cpp"],
     );
-    assert_eq!(get_u64(&verify_summary, "pins_added"), Some(0), "{verify_summary:?}");
+    assert_eq!(get_str(&verify_summary, "plan_state"), Some("complete"), "{verify_summary:?}");
     wp343_verified("wp438-guarded-pair-verify", &report, &patch);
 }
 
 #[test]
 fn wp438_guarded_pair_with_macro_declared_old_namespace_resolves_at_plan_time() {
     let root = test_root("wp438-blinded-pin");
-    let summary = run(
+    let summary = once(
         &root,
-        "4",
         PAIR_SOURCE,
         "",
         &[
@@ -454,6 +367,7 @@ fn wp438_guarded_pair_with_macro_declared_old_namespace_resolves_at_plan_time() 
             ),
             PAIR_FILES[1],
         ],
+        &[],
     );
     assert_plan_time_pair_resolution("wp438-macro-old-ns", &root, &summary, &["m.cpp", "late.cpp"]);
 }
@@ -462,13 +376,10 @@ fn wp438_guarded_pair_with_macro_declared_old_namespace_resolves_at_plan_time() 
 fn wp438_guarded_pair_with_broken_moved_assertion_stays_unapplied() {
     let root = test_root("wp438-pair-recheck-fails");
     let source = pair_with_failed_recheck();
-    let summary = run_with_options(&root, "2", &source, "", PAIR_FILES, &["--max-pins", "0"]);
-    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(0), "{summary:?}");
-    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{summary:?}");
-    assert_eq!(get_u64(&summary, "judge_unattributed"), Some(1), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
-    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_eq!(
+        refused_once(&root, &source, "", PAIR_FILES),
+        ["sema_static_assert_requirement_failed m.cpp:2"]
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -505,10 +416,8 @@ int use() { Head<X> h{{1}}; return h.head.n + legacy::support::g(); }
         .collect()
 }
 
-#[test]
-#[cfg(target_os = "linux")]
-fn wp483_ordinary_snapshots_start_on_the_second_actual_pass() {
-    let source = "namespace legacy::detail {
+/// Each caller has an `acme` of its own nearer than the new one.
+const CAPTURED: &str = "namespace legacy::detail {
 template<class T> int pick(T t) { return int(t); }
 int pick(int t) { return t; }
 }
@@ -522,26 +431,20 @@ template<class T> int call(T t) { return legacy::detail::pick(t); }
 }
 int main() { return first::call(21) + second::call(21) - 42; }
 ";
-    let two = source.replace("struct acme {};", "");
-    let one =
-        two.replace("namespace acme::detail { inline int pick(int t) { return t + 1; } }", "");
-    for (tag, src, n) in [
-        ("wp483-once", one.as_str(), 1),
-        ("wp483-twice", two.as_str(), 2),
-        ("wp483-judge", source, 3),
-    ] {
-        let jobs = snapshot_passes(tag, src, &[]);
-        assert_eq!(jobs.len(), n, "{tag}: {jobs:?}");
-        assert!(jobs[0].iter().any(|w| w.frontend_runs == 2));
-        assert!(jobs[0].iter().all(|w| w.snapshot_bytes == 0 && !w.pre_cached), "{tag}: {jobs:?}");
-        if n >= 2 {
-            assert!(jobs[1].iter().any(|w| w.snapshot_bytes > 32));
-            assert!(jobs[1].iter().all(|w| !w.pre_cached));
-        }
-        if n == 3 {
-            assert_eq!(jobs[2].iter().filter(|w| w.pre_cached).count(), 1);
-            assert!(jobs[2].iter().all(|w| w.snapshot_bytes == 0));
-        }
+
+/// `acme::detail::pick` would name the function of `second`, which returns
+/// another value.
+#[test]
+fn wp483_a_nearer_acme_does_not_capture_the_calls() {
+    let root = test_root("wp483-captured");
+    let summary = once(&root, CAPTURED, "", &[], &[]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let call = "+template<class T> int call(T t) { return ::acme::detail::pick(t); }";
+    assert_eq!(patch.lines().filter(|line| *line == call).count(), 2, "{patch}");
+    let main = root.join("src/m.cpp");
+    for vfs in [None, Some(root.join("vfs.json"))] {
+        assert_eq!(clang_runs_fixture(&main, &root.join("run"), vfs.as_deref()), 0, "{patch}");
     }
 }
 

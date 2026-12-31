@@ -21,7 +21,6 @@ use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
-use slip_reduce::fold::PlanGapKind;
 use slip_reduce::ladder::Piece;
 use slip_refactor::declared_twice::beside_namespace;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
@@ -59,6 +58,11 @@ const NO_STEP: &str = "no step lifts a plan gap: it is a defect of the tool; \
 const NO_STEP_FOR_LOOKUP: &str = "no step lifts a plan gap: qualify the name at the item's place \
                                   by hand, as in `::f(x)`, then run again; report it with the \
                                   item's words";
+/// The same for a unit that the front end did not parse (WP-1028).
+const NO_STEP_FOR_UNPARSED: &str = "no step lifts a plan gap: fix the source by hand, or take \
+                                    the unit out of the compilation database, then run again; \
+                                    if the code's own compiler accepts the unit, report the \
+                                    item's words";
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
@@ -429,6 +433,8 @@ struct Told {
     read_only: bool,
     /// The entities of the plan that it is made from.
     of: BTreeSet<Digest>,
+    /// No table has its key. The one that it has here is of its name and its file.
+    keyless: bool,
 }
 
 /// The entity whose key a mover gets. No table of the plan has one that is not
@@ -439,6 +445,8 @@ struct Met {
     kind: Option<KeyKind>,
     /// It is written in a file that the run does not own, or no list has it.
     read_only: bool,
+    /// [`Told::keyless`].
+    keyless: bool,
 }
 
 /// Two declarations that get one name.
@@ -1105,7 +1113,7 @@ impl Judged<'_> {
             } else {
                 let (name, kind) = (row.name.clone(), Some(row.kind));
                 let read_only = !self.basis.request.1.ownership.is_owned(&row.expanded.0);
-                met.insert(key, Met { name, kind, read_only });
+                met.insert(key, Met { name, kind, read_only, keyless: false });
             }
         }
         let (path, offset) = first.filter(|_| movers.len() + met.len() > 1)?;
@@ -1330,7 +1338,8 @@ impl Judged<'_> {
                 (Some(MadeOf::Name), _) => row.subjects.clone(),
                 _ => BTreeSet::new(),
             };
-            let told = Told { name: about.name.clone(), kind: about.whole, read_only, of };
+            let (name, kind) = (about.name.clone(), about.whole);
+            let told = Told { name, kind, read_only, of, keyless: false };
             row.told = Some((key, told));
             row.enclosing.insert(key);
         }
@@ -1369,6 +1378,12 @@ impl Judged<'_> {
     /// and their entities subjects. Where the digest is what refuses the reader, the
     /// item is of the first one.
     fn by_digest(&self, row: &mut Row, said: &Digested) {
+        if let Some(refusal) = said.refused_move() {
+            if let Some(kind) = said.kind {
+                self.refused_move(row, said, (kind.name(), refusal));
+            }
+            return;
+        }
         let place = |of: &OutcomeRow| {
             let added = of.verdict == RowVerdict::Added;
             let before = |lo| if added { blame::before(self.image.0, &of.file, lo) } else { lo };
@@ -1390,6 +1405,55 @@ impl Judged<'_> {
         if said.rows.is_empty() {
             row.no_digest = Some(self.root.without(&said.reason));
         }
+    }
+
+    /// The front end refuses the move of the source (WP-1047): the item is of the
+    /// declaration that the refusal names. Two that collide are a conflict if the incoming
+    /// one moves, as they are where an error of the image names both. What does not move has
+    /// neither a rename nor a stay, so its collision is a gap.
+    fn refused_move(&self, row: &mut Row, said: &Digested, (kind, refusal): (&str, &str)) {
+        (row.class, row.kind, row.equal, row.said) = (Class::Proof, kind.into(), false, None);
+        row.message = self.root.without(&row.message);
+        row.no_digest = Some(self.root.without(&said.reason));
+        row.digest.clone_from(&said.rows);
+        (row.at, row.declared) = (None, None);
+        row.subjects.clear();
+        let mut named = said.rows.iter().map(|of| self.of_refusal(of));
+        let Some((first, at, told)) = named.next() else { return };
+        (row.at, row.told) = (at, Some((first, told)));
+        row.subjects.insert(first);
+        let Some((other, at, beside)) = named.next().filter(|(other, ..)| *other != first) else {
+            return;
+        };
+        row.declared = at;
+        if refusal.starts_with("DestinationCollision") && self.image.1.contains(&first) {
+            row.class = Class::Declaration;
+            row.rivals = BTreeSet::from([first, other]);
+        }
+        let Told { name, kind, read_only, keyless, .. } = beside;
+        row.met.insert(other, Met { name, kind, read_only, keyless });
+    }
+
+    /// The key and the place of a declaration that a refusal names, with what is known of
+    /// it. The front end gives its name and its place, and the plan has the key of what it
+    /// lists. Another one has none.
+    fn of_refusal(&self, of: &OutcomeRow) -> (Digest, Option<At>, Told) {
+        let at = (!of.file.is_empty()).then(|| self.at(&of.file, of.offset));
+        let mut movers = self.enclosing(&of.file, of.offset);
+        let mover = movers.pop_first().filter(|_| movers.is_empty());
+        let known = mover.or_else(|| self.table.named(&of.name, &of.file));
+        let key = known.unwrap_or_else(|| {
+            let mut row = Encoder::new();
+            row.str(&of.name).bytes(self.root.shown(&of.file));
+            tagged_digest("slip.control.keyless.v1", row.as_bytes())
+        });
+        let told = Told {
+            name: of.name.clone(),
+            read_only: !self.basis.request.1.ownership.is_owned(&of.file),
+            keyless: known.is_none(),
+            ..Told::default()
+        };
+        (key, at, told)
     }
 
     /// What a refusal of the compiled comparison says. Without a symbol and a
@@ -1464,7 +1528,7 @@ impl Judged<'_> {
                 None => gap.file.as_ref().map(|path| At::File(self.root.shown(path).to_vec())),
             };
             row.message = self.root.without(&gap.words);
-            if gap.kind == PlanGapKind::Observer {
+            if gap.kind.is_reader() {
                 row.reader = self.refused().contains(&gap.what).then_some(gap.what);
                 rows.retain(|row| row.reader != Some(gap.what) || row.kind != "map_failed");
             } else {
@@ -1520,7 +1584,8 @@ impl Judged<'_> {
         row.message = issue_text(issue);
         row.subjects.insert(mover);
         let name = word("name").unwrap_or_default().to_owned();
-        row.met.insert(other, Met { name, kind: self.table.kind(key), read_only: true });
+        let kind = self.table.kind(key);
+        row.met.insert(other, Met { name, kind, read_only: true, keyless: false });
         row.rivals = BTreeSet::from([mover, other]);
         let declared = self.p.survey.declared(file).filter(|m| m.key == mover);
         row.at = declared.map(|m| m.lo).min().map(|lo| self.at(file, lo));
@@ -1766,11 +1831,13 @@ impl Judged<'_> {
         let local = self.table.local(key);
         let name = self.name(key).or_else(own);
         let apart = self.is_apart(key);
-        let key = local.map_or(key, |(raw, _)| raw);
+        let keyless = met.map(|met| met.keyless).or(told.map(|told| told.keyless));
+        let key = local.map_or(key, |(raw, _)| raw).to_string();
+        let key = Some(key).filter(|_| keyless != Some(true));
         let mut fields = vec![
             ("name", or_null(name.as_deref())),
             ("kind", or_null(kind.map(KeyKind::name))),
-            ("key", Value::Str(key.to_string())),
+            ("key", or_null(key.as_deref())),
             ("role", Value::Str(role.into())),
             ("side", Value::Str(side.into())),
             // No record says that an entity is not owned.
@@ -2417,7 +2484,11 @@ struct Causes {
 
 /// What an item of the class `plan` says in place of a step.
 fn no_step(kind: &str) -> &'static str {
-    if kind.ends_with("lookup_unknown") { NO_STEP_FOR_LOOKUP } else { NO_STEP }
+    match kind {
+        "unit_not_parsed" => NO_STEP_FOR_UNPARSED,
+        _ if kind.ends_with("lookup_unknown") => NO_STEP_FOR_LOOKUP,
+        _ => NO_STEP,
+    }
 }
 
 /// Every finding of one reader.

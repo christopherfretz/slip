@@ -5,7 +5,6 @@
 //! with real `clang++` on every post-image and `slip verify` on every edited
 //! observer ([`wp343_run`]); `static_assert`s on return types make a lookup that
 //! resolves differently in the image a Clang rejection.
-use super::wp361_dir_residue::{SoftRun, wp361_run_soft};
 use super::*;
 
 /// The read-only part of `legacy`, `legacy::sys` and `legacy::sys::fs` that stays.
@@ -31,20 +30,20 @@ fn added(patch: &str, lines: &[&str]) -> bool {
 }
 
 /// A W1 wrap leaves the definition in `legacy` but carries the earlier using
-/// directive into `acme`. U1 has no moved part of `sys`. The relative spelling
-/// would stop parsing, so the root rename must be refused before apply.
+/// directive into `acme`, which has no moved part of `sys`. The relative spelling
+/// would stop parsing there, so it is written from the root.
 #[test]
-fn moving_root_refuses_an_unwritten_relative_directive_target() {
+fn moving_root_writes_a_relative_directive_target_from_the_root() {
     let header = "namespace legacy {
 namespace sys { int member(); }
 namespace detail { struct Unit { static const char value; }; }
 }
 namespace imported = ::legacy::sys;
 ";
-    for (tag, target, refused) in [
-        ("relative", "sys", true),
-        ("rooted", "::legacy::sys", false),
-        ("visible-alias", "imported", false),
+    for (tag, target, written) in [
+        ("relative", "sys", "::legacy::sys"),
+        ("rooted", "::legacy::sys", "::legacy::sys"),
+        ("visible-alias", "imported", "imported"),
     ] {
         let source = format!(
             "#include \"dep/keep.h\"
@@ -61,16 +60,10 @@ namespace legacy {{ int elsewhere() {{ return 2; }} }}
             &[("dep/keep.h", header), ("a.cpp", &source)],
             &["a.cpp"],
         );
-        let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else {
-            panic!("{summary:?}");
-        };
-        let refusals = get_field(&rounds[0], "block_refusals").unwrap();
-        assert_eq!(
-            get_u64(refusals, "directive_visibility_unknown").unwrap_or(0),
-            u64::from(refused)
-        );
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        assert_eq!(patch.contains("\n+namespace acme {\n"), !refused, "{patch}");
+        assert!(patch.contains("\n+namespace acme {\n"), "{patch}");
+        let sign = if target == written { ' ' } else { '+' };
+        assert!(patch.contains(&format!("\n{sign}using namespace {written};\n")), "{patch}");
         assert!(patch.contains("+namespace acme { int elsewhere()"), "{patch}");
     }
 }
@@ -455,103 +448,30 @@ fn wp351_relative_target_through_an_alias_is_kept() {
 /// Both directives in a header whose second includer sees only the moving part
 /// of `legacy::sys` before them (it does not include the read-only header): there
 /// the image declares no stayers' opening of the nominee to write the target
-/// toward, so that observer keeps the follower as written while the first writes
-/// it from the root. The header's site is contested, and its claim pins the
-/// pair's subjects (the movers U1 keyed), so the next round converges with the
-/// mover kept in place. Before, the pin named the directive and the namespace,
-/// which the fold knows as no unit, and the run stopped (`unit_unknown`). On main
-/// the header's images did not compile (`legacy` is undeclared in `b.cpp`'s, `sys`
-/// is ambiguous in `a.cpp`'s).
-///
-/// `a.cpp` writes `using namespace sys;` from the root and `b.cpp` keeps it.
-/// Their projected `using namespace legacy;` targets also differ. The first
-/// round adds both contests to the directive fallback set and takes no pins.
-/// In `b.cpp`'s image neither nominee has a stayers'
-/// opening (`b.cpp` sees only the moving part of `legacy`): kept as written,
-/// both would name namespaces the image no longer declares. So `b.cpp` refuses at
-/// the inner directive, `using namespace sys;` (whose stayers' opening is one of
-/// `legacy` too), pinning its pair's subject `moving_sys`: the second round takes
-/// that one pin, and the third completes with `moving_sys` in place.
-///
-/// The run is under `--max-rounds 2` and shared with WP-361's
-/// `wp361_growth_rounds_do_not_count_toward_the_round_limit` (review 4, F7):
-/// the round that grows the fallback set does not count toward the limit, so all
-/// three fit ([`contested_header_target_run`]).
+/// toward. No one text of the header suits both includers, so nothing is
+/// published.
 #[test]
-fn wp351_contested_header_target_pins_the_pair_subjects() {
-    let (patch, report, summary, clang) = contested_header_target_run();
-    assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{patch}");
-    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
-    let per_round =
-        |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
-    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(per_round("fallback_added"), [2, 0, 0], "{summary:?}");
-    assert_eq!(per_round("pins_added"), [0, 1, 0], "{summary:?}");
-    // The refusal at the fallen directive whose nominee the image lacks: one
-    // site, and the second round's one pin is its pair's subject.
-    assert_eq!(round_sites(summary, 2, "directive_visibility_unknown"), 1, "{summary:?}");
-    assert_eq!(round_sites(summary, 2, "contested"), 0, "{summary:?}");
-    assert_eq!(get_u64(summary, "pins_added"), Some(1), "{summary:?}");
-    assert!(
-        get_field(&rounds[1], "pin_none_by_reason")
-            .is_none_or(|m| matches!(m, Value::Object(v) if v.is_empty())),
-        "{summary:?}"
+fn wp351_contested_header_target_is_a_conflict() {
+    let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys {\n#define OWN_SYS 1\nint moving_sys(); }\n}\n";
+    let a = format!(
+        "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n{DEFS}\
+         int user() {{ return owned_fn() + stays_sys() + moving_sys(); }}\n"
     );
-    assert!(!patch.contains("--- uses.h"), "{patch}");
-    assert!(
-        patch.contains(
-            "} namespace legacy { namespace sys { int moving_sys() { return 2; } } } namespace acme"
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", own),
+        ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n"),
+        ("a.cpp", &a),
+        (
+            "b.cpp",
+            "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
         ),
-        "{patch}"
-    );
-    // Both images compile (above); the header's first directive stays
-    // unpaired (WP-343's decision), and verify reports only its nomination.
-    let Some(Value::Array(groups)) = get_field(get_field(report, "findings").unwrap(), "groups")
-    else {
-        panic!("{report:?}")
-    };
-    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
+    ];
     assert_eq!(
-        names,
-        [
-            "<using_directive legacy>",
-            "<using_directive legacy (the part the rule leaves)>",
-            "<using_directive legacy (the part the rule moves)>",
-        ],
-        "{patch}"
+        wp343_refused("header-contested", &files, &["a.cpp", "b.cpp"]),
+        ["parse_expected_namespace_name uses.h:2", "sema_ambiguous_reference uses.h:3"]
     );
-}
-
-/// WP-351's contested header target ([`wp351_contested_header_target_pins_the_pair_subjects`]),
-/// run once under `--max-rounds 2` with Clang on both images and verify on the
-/// edited observers, for that test and WP-361's review 4 F7 test, which reads
-/// the same run.
-pub(super) fn contested_header_target_run() -> &'static SoftRun {
-    static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
-    RUN.get_or_init(|| {
-        let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
-            namespace sys {\n#define OWN_SYS 1\nint moving_sys(); }\n}\n";
-        let a = format!(
-            "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n{DEFS}\
-             int user() {{ return owned_fn() + stays_sys() + moving_sys(); }}\n"
-        );
-        wp361_run_soft(
-            "header-contested",
-            &[
-                ("dep/keep.h", DEP),
-                ("own.h", own),
-                ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n"),
-                ("a.cpp", &a),
-                (
-                    "b.cpp",
-                    "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
-                ),
-            ],
-            &["a.cpp", "b.cpp"],
-            &["--max-rounds", "2"],
-        )
-    })
 }
 
 /// The convergence review's repro, reduced from `SlowDynamicAPInt.cpp`: pairing
@@ -720,24 +640,11 @@ fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
     get_field(&rounds[round - 1], "sites_by_reason").and_then(|s| get_u64(s, reason)).unwrap_or(0)
 }
 
-/// One includer unpairs the header's pair (its declarator is not certified
-/// through it) and another writes it: the unpairing observer's `keep` claim at
-/// the insertion site contests the other's insertion, the pair's subjects are
-/// pinned, and the header gets one image (kept as written) in every includer,
-/// which Clang accepts (`wp343_run_edited`), in `rounds` rounds.
-fn assert_header_pair_contested(
-    tag: &str,
-    files: &[(&str, &str)],
-    tus: &[&str],
-    rounds: u64,
-) -> String {
-    let (patch, _, summary) = wp343_run_edited(tag, files, tus, false);
-    assert_eq!(round_sites(&summary, 1, "contested"), 1, "{tag}: {summary:?}\n{patch}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(rounds), "{tag}: {summary:?}");
-    assert!(!patch.contains("using namespace ::acme;"), "{tag}: {patch}");
-    assert!(!patch.contains("\n-using namespace detail;"), "{tag}: {patch}");
-    patch
+/// One includer cannot write the header's pair (its declarator is not certified
+/// through it) and another can. The header has one image, in which a name of the
+/// first is ambiguous: `causes`, and nothing is published.
+fn assert_header_pair_contested(tag: &str, files: &[(&str, &str)], tus: &[&str], causes: &[&str]) {
+    assert_eq!(wp343_refused(tag, files, tus), causes);
 }
 
 /// Review 89 (F1): two includers of `uses.h`, `a.cpp` with the uncertified
@@ -754,7 +661,12 @@ fn wp351_header_pair_one_includer_unpairs_is_contested() {
         ("a.cpp", a.as_str()),
         ("b.cpp", HDR_B),
     ];
-    assert_header_pair_contested("hdr-two", &files, &["a.cpp", "b.cpp"], 2);
+    assert_header_pair_contested(
+        "hdr-two",
+        &files,
+        &["a.cpp", "b.cpp"],
+        &["sema_ambiguous_reference a.cpp:3"],
+    );
 }
 
 /// Three includers, the unpairing one between two that write the pair.
@@ -770,7 +682,12 @@ fn wp351_header_pair_unpaired_by_one_of_three_includers_is_contested() {
         ("b.cpp", HDR_B),
         ("c.cpp", c),
     ];
-    assert_header_pair_contested("hdr-three", &files, &["b.cpp", "a.cpp", "c.cpp"], 2);
+    assert_header_pair_contested(
+        "hdr-three",
+        &files,
+        &["b.cpp", "a.cpp", "c.cpp"],
+        &["sema_ambiguous_reference a.cpp:3"],
+    );
 }
 
 /// The includers reach the header in different orders: `a.cpp` after the
@@ -787,7 +704,12 @@ fn wp351_header_pair_unpaired_with_mixed_include_orders_is_contested() {
         ("a.cpp", a.as_str()),
         ("b.cpp", b),
     ];
-    assert_header_pair_contested("hdr-order", &files, &["b.cpp", "a.cpp"], 2);
+    assert_header_pair_contested(
+        "hdr-order",
+        &files,
+        &["b.cpp", "a.cpp"],
+        &["sema_ambiguous_reference a.cpp:4"],
+    );
 }
 
 /// The unpairing includer reaches the header through another header.
@@ -802,17 +724,17 @@ fn wp351_nested_header_pair_unpaired_by_one_includer_is_contested() {
         ("a.cpp", a.as_str()),
         ("b.cpp", HDR_B),
     ];
-    assert_header_pair_contested("hdr-nested", &files, &["a.cpp", "b.cpp"], 2);
+    assert_header_pair_contested(
+        "hdr-nested",
+        &files,
+        &["a.cpp", "b.cpp"],
+        &["sema_ambiguous_reference a.cpp:3"],
+    );
 }
 
-/// Only the pair's subjects are pinned: the rest of `legacy` still moves. With
-/// more movers than the pair's subjects, the second round's `b.cpp` writes the
-/// header's now-kept follower `using namespace detail;` from the global namespace
-/// (WP-361) and keeps the pair it is found through, which `a.cpp` withholds; that
-/// contest adds both directives to the directive fallback set and pins nothing,
-/// and the third round completes.
+/// The same with more movers in `legacy` than the pair's subjects.
 #[test]
-fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
+fn wp351_header_pair_contest_with_many_movers_is_a_conflict() {
     let a = hdr_a("#include \"uses.h\"\n");
     let mut own = String::from(HDR_OWN.strip_suffix("}\n").unwrap());
     let mut defs = String::from("#include \"own.h\"\nnamespace legacy {\n");
@@ -830,16 +752,11 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
         ("b.cpp", HDR_B),
         ("c.cpp", defs.as_str()),
     ];
-    let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"], 3);
-    assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
-    // The pinned subjects stay.
-    assert!(
-        patch.contains("\n+} namespace legacy { int owned_fn(); } namespace acme {\n"),
-        "{patch}"
-    );
-    assert!(
-        patch.contains("}} namespace legacy { namespace detail { int moving_detail(); }}"),
-        "{patch}"
+    assert_header_pair_contested(
+        "hdr-many",
+        &files,
+        &["a.cpp", "b.cpp", "c.cpp"],
+        &["sema_ambiguous_reference a.cpp:3"],
     );
 }
 
@@ -980,42 +897,44 @@ fn wp448_header_member_operator_through_a_pair_keeps_its_binding() {
 
 /// WP-448: the shared follower is read at file scope and in a function,
 /// so U1 keeps it as a single nomination.
-fn wp448_follower_fixture(tag: &str, moved_contents: &str) -> (String, Value, Value) {
-    wp343_run_summary(
-        tag,
-        &[
-            (
-                "dep/keep.h",
-                "namespace legacy { int anchor(); namespace detail { struct Big {
+fn wp448_follower_files(moved_contents: &str) -> [(&'static str, String); 4] {
+    [
+        (
+            "dep/keep.h",
+            "namespace legacy { int anchor(); namespace detail { struct Big {
 int v; Big operator+(long) const;
-}; } }\n",
-            ),
-            ("follower.inc", "using namespace detail;\n"),
-            (
-                "a.cpp",
-                &format!(
-                    "#include \"dep/keep.h\"\n\
-             namespace legacy {{ int mover() {{ return 1; }} namespace detail {{ {moved_contents} }} }}\n\
-             using namespace legacy;\n\
-             #include \"follower.inc\"\n\
-             Big detail::Big::operator+(long b) const {{ return Big{{v + int(b)}}; }}\n\
-             int affect() {{ return anchor() + mover() + (Big{{1}} + 2).v; }}\n"
-                ),
-            ),
-            (
-                "b.cpp",
+}; } }\n"
+                .into(),
+        ),
+        ("follower.inc", "using namespace detail;\n".into()),
+        (
+            "a.cpp",
+            format!(
                 "#include \"dep/keep.h\"\n\
-             using namespace legacy;\n\
-             void second() {\n#include \"follower.inc\"\n(void)Big{};\n}\n",
+         namespace legacy {{ int mover() {{ return 1; }} namespace detail {{ {moved_contents} }} }}\n\
+         using namespace legacy;\n\
+         #include \"follower.inc\"\n\
+         Big detail::Big::operator+(long b) const {{ return Big{{v + int(b)}}; }}\n\
+         int affect() {{ return anchor() + mover() + (Big{{1}} + 2).v; }}\n"
             ),
-        ],
-        &["a.cpp", "b.cpp"],
-    )
+        ),
+        (
+            "b.cpp",
+            "#include \"dep/keep.h\"\n\
+         using namespace legacy;\n\
+         void second() {\n#include \"follower.inc\"\n(void)Big{};\n}\n"
+                .into(),
+        ),
+    ]
 }
 
 #[test]
 fn wp448_rooted_follower_needs_no_pair_of_its_own() {
-    let (patch, report, summary) = wp448_follower_fixture("wp448-rooted-follower", "");
+    let (patch, report, summary) = wp343_run_summary(
+        "wp448-rooted-follower",
+        &wp448_follower_files("").each_ref().map(|(path, text)| (*path, text.as_str())),
+        &["a.cpp", "b.cpp"],
+    );
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
     assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
     // The retained declarator assumes a plain directive nomination. The exact
@@ -1031,12 +950,11 @@ fn wp448_rooted_follower_needs_no_pair_of_its_own() {
 
 #[test]
 fn wp448_follower_cannot_drop_the_moved_nominee() {
-    let tag = "wp448-divided-follower";
-    let (patch, report, _) = wp448_follower_fixture(tag, "int nested_mover() { return 2; }");
-    assert!(!patch.contains("+Big legacy::detail::Big::operator+(long b) const"), "{patch}");
-    assert!(!patch.contains("+using namespace ::legacy::detail;"), "{patch}");
-    // The block reader prevents a second leg, so Verify still reports the
-    // two imports whose moved parts are absent from the fallback image.
-    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{report:?}\n{patch}");
-    assert_eq!(get_u64(get_field(&report, "observers").unwrap(), "mismatch"), Some(1));
+    let files = wp448_follower_files("int nested_mover() { return 2; }");
+    let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+    // The block reader of `follower.inc` has no room for a second leg.
+    assert_eq!(
+        wp343_refused("wp448-divided-follower", &files, &["a.cpp", "b.cpp"]),
+        ["slot follower.inc:1"]
+    );
 }

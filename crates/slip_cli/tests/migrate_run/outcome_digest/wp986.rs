@@ -106,30 +106,41 @@ fn repeated(tag: &str, there: &str, main: &str) {
     }
 }
 
+/// The class and the label of a collision in the list.
+const CONFLICT: [&str; 2] = ["collision/declaration", "conflict"];
+
 /// `map_refusals`: each kind with its readers.
 fn refusals(ended: &Ended) -> Vec<(&str, u64)> {
     let rows = rows(&ended.ran.summary, "map_refusals").iter();
     rows.map(|of| (get_str(of, "kind").unwrap(), get_u64(of, "count").unwrap())).collect()
 }
 
-/// The front end refuses the move of the one reader with `text`, which the summary counts
-/// as `kind`. Nothing is published without a compiler. With `listed` an item of the list
-/// has the text too: verify's records do not refuse the reader.
-fn refused(tag: &str, (there, main): (&str, &str), kind: &str, text: &str, listed: bool) {
+/// The front end refuses the move of the one reader with `text`, which names what is at
+/// `places`, and the summary counts it as `kind`. Nothing is published without a compiler.
+/// With `listed` an item of the list has the text too, with this class and label: verify's
+/// records do not refuse the reader.
+fn refused(
+    tag: &str,
+    (there, main): (&str, &str),
+    kind: &str,
+    (text, places): (&str, [&str; 2]),
+    listed: Option<[&str; 2]>,
+) {
     let case = in_two_files(tag, there, main);
-    let refused = format!("source: the front end refuses the move of the plan: {text}");
     for standard in STANDARDS {
         let by = |tools: &Path| failing(tools).display().to_string();
         let ended = run_at(tag, &case, by, &FIRST, (standard, "\"-c\""));
         assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}: {}", ended.ran.at, ended.out);
         assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
+        let refused = placed(&ended, text, &places);
         assert_eq!(ended.reasons(), [refused.as_str()], "{}", ended.ran.at);
         assert_eq!(refusals(&ended), [(kind, 1)], "{}", ended.ran.at);
         let items = rows(ended.conflicts.as_ref().unwrap(), "items").iter();
         let unknown: Vec<_> = items.filter(|item| what(item)[1] == "digest_unknown").collect();
-        assert_eq!(unknown.len(), usize::from(listed), "{}: {unknown:?}", ended.ran.at);
+        assert_eq!(unknown.len(), usize::from(listed.is_some()), "{}: {unknown:?}", ended.ran.at);
         for item in unknown {
-            assert_eq!((what(item)[0], get_str(item, "label")), ("proof", Some("gap")));
+            assert_eq!(Some([what(item)[0], get_str(item, "label").unwrap()]), listed);
+            let refused = placed_in("", text, &places);
             let message = format!("the outcome digest is unknown: {refused}");
             assert_eq!(get_str(item, "message"), Some(&*message), "{}", ended.ran.at);
         }
@@ -215,7 +226,8 @@ fn wp986_using_declarations_of_two_templates_are_a_clash() {
     let [there, main] = sides("using ::o::operator~;", "using ::p::operator~;", ["MASK", "OTHER"]);
     let there = library("o", "MASK", &["~"]) + &library("p", "OTHER", &["~"]) + &there;
     let text = "DestinationCollision Clash: `legacy::operator~` and `acme::operator~`";
-    refused("different", (&there, &main), "Clash", text, true);
+    let said = (text, ["m.cpp:3", "there.h:23"]);
+    refused("different", (&there, &main), "Clash", said, Some(CONFLICT));
 }
 
 /// Where both templates take the enumeration, the image is not even a program.
@@ -244,8 +256,8 @@ fn wp986_a_declaration_that_does_not_agree_is_a_clash() {
 int main() { try { legacy::g(); } catch (int v) { return v - 3; } return 1; }\n",
         ),
         "Clash",
-        "DestinationCollision Clash: `legacy::g()` and `acme::g()`",
-        false,
+        ("DestinationCollision Clash: `legacy::g()` and `acme::g()`", ["m.cpp:2", "there.h:2"]),
+        None,
     );
 }
 
@@ -259,8 +271,11 @@ fn wp986_two_entities_that_become_one_are_named() {
             "namespace legacy { int g() { return 3; } }\nint main() { return legacy::g() - 3; }\n",
         ),
         "OneEntity",
-        "DestinationCollision OneEntity(Function): `legacy::g()` and `acme::g()`",
-        false,
+        (
+            "DestinationCollision OneEntity(Function): `legacy::g()` and `acme::g()`",
+            ["m.cpp:2", "there.h:2"],
+        ),
+        None,
     );
     refused(
         "one-alias",
@@ -271,8 +286,11 @@ namespace acme { namespace t = third; }\n",
 int main() { return legacy::g() - 3; }\n",
         ),
         "OneEntity",
-        "DestinationCollision OneEntity(NamespaceAlias): `legacy::t` and `acme::t`",
-        true,
+        (
+            "DestinationCollision OneEntity(NamespaceAlias): `legacy::t` and `acme::t`",
+            ["m.cpp:2", "there.h:3"],
+        ),
+        Some(CONFLICT),
     );
 }
 
@@ -291,8 +309,11 @@ template <> int t(char) { return 3; }
 int main() { return legacy::t('a') - 3; }\n",
         ),
         "SpecializationMayRebind",
-        "DestinationCollision SpecializationMayRebind: `legacy::t<char>(char)` and `acme::t`, \
-         primary `legacy::t`",
-        true,
+        (
+            "DestinationCollision SpecializationMayRebind: `legacy::t<char>(char)` and \
+             `acme::t`, primary `legacy::t`",
+            ["m.cpp:4", "there.h:2"],
+        ),
+        Some(CONFLICT),
     );
 }

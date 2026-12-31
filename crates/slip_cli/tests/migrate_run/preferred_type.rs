@@ -19,8 +19,8 @@ const STANDARD: &str = "[[clang::preferred_type(kind)]]";
 /// The class `holder` stays and the enumeration `kind` moves.
 const STAY: &str = "stay legacy::holder\n";
 
-/// The ordinary run, the site ladders and the engine.
-const MODES: [&[&str]; 3] = [&[], &["--site-ladders"], &["--judged-control"]];
+/// The site ladders and the engine.
+const MODES: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
@@ -119,7 +119,7 @@ fn a_name_in_a_preferred_type_attribute_is_respelled() {
 /// KNOWN LIMIT, not wanted behaviour. GCC compiles the source and rejects the published
 /// image: `::acme::kind` is no expression. Before Kiln WP-6602 the name was left as it was
 /// written, which GCC accepts. This turns when the front end skips the argument for a GCC
-/// command as GCC does. With the ladders the comparison refuses the image that GCC rejects,
+/// command as GCC does. The comparison refuses the image that GCC rejects,
 /// and only the option publishes it (WP-713 §5).
 #[test]
 fn wp860_known_limit_a_gnu_form_preferred_type_argument_is_respelled_for_gxx() {
@@ -149,7 +149,8 @@ fn wp860_known_limit_a_gnu_form_preferred_type_argument_is_respelled_for_gxx() {
 
 /// KNOWN LOSS, not wanted behaviour. A name that nothing declares, in the attribute's
 /// argument: GCC skips it and compiles the program. The front end reports it for a GCC
-/// command too, so the run ends and publishes nothing. Before Kiln WP-6602 it moved.
+/// command too, so the run ends and publishes nothing; a judged run lists the unit
+/// (WP-1028). Before Kiln WP-6602 it moved.
 #[test]
 fn wp860_known_loss_an_undeclared_name_in_a_preferred_type_attribute_ends_the_run() {
     let main = source_with("[[clang::preferred_type(nowhere)]]");
@@ -159,7 +160,13 @@ fn wp860_known_loss_an_undeclared_name_in_a_preferred_type_attribute_ends_the_ru
             let root = test_root(&tag);
             let (code, said, summary) = run_for(&root, true, &main, "", options, standard);
             assert_eq!(code, 1, "{tag}: {said}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{tag}");
+            let end = if options.contains(&"--judged-control") {
+                ("conflicts", Some(1))
+            } else {
+                ("fold_error", None)
+            };
+            let stop = get_str(&summary, "stop_reason").unwrap();
+            assert_eq!((stop, get_u64(&summary, "units_not_parsed")), end, "{tag}");
             assert!(said.contains("unknown type name 'nowhere'"), "{tag}: {said}");
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             assert_eq!(patch, "", "{tag}");

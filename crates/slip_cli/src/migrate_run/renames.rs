@@ -412,7 +412,7 @@ pub(super) fn rename_command(
             }
         }
     }
-    let files = [("--owned", &a.owned), ("--readonly", &a.readonly), ("--rebuilt", &a.rebuilt)];
+    let files = [("--owned", &a.owned), ("--readonly", &a.readonly)];
     for (option, paths) in files {
         for path in paths {
             add(option, whole(path).into());

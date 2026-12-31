@@ -190,7 +190,7 @@ const CONFIG: &str = "build/include/ro/config.h";
 /// The owned files the migration changes.
 const REWRITTEN: [&str; 3] = ["build/include/gen/made.cpp", "build/include/gen/made.inc", TABLE];
 const REAL_TARGETS: &str = "[own]\ncorpus = \"gen\"\nfrom = \"legacy\"\nto = \"acme\"\n\
-     owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\nrebuilt = [\"build\"]\n\
+     owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\n\
      generated = [\"build/include/gen\"]\ngenerated_stages = [{ build = [\"gen_tool\"] }]\n\
      tier = \"manual\"\nstate = \"planned\"\n";
 const BOTH_TESTS: &str = "tests = [\"T1\", \"T2\"]\n";
@@ -334,10 +334,11 @@ int main(int, char **argv) {
     ),
     (
         "lib/T1.cpp",
-        "#include \"dep/report.h\"\n#include \"dep/parts.h\"\n#include \"lib/a.h\"\n\
+        "#include \"dep/report.h\"\n#include \"lib/a.h\"\n\
+         using E = legacy::Entry;\nusing K = legacy::Kind;\n#include \"dep/parts.h\"\n\
          int main(int argc, char **argv) {\n\
          \x20 bool ok = legacy::total(legacy::Entry()) == 13;\n\
-         \x20 return report(argc, argv, ok && parts_say(name<legacy::Entry, legacy::Kind>()));\n}\n",
+         \x20 return report(argc, argv, ok && parts_say());\n}\n",
     ),
     (
         "lib/T2.cpp",
@@ -362,27 +363,22 @@ int main(int, char **argv) {
          \x20        ok ? \"\" : \", \\\"failures\\\": [{\\\"failure\\\": \\\"x\\\"}]\");\n\
          \x20 return ok ? 0 : 1;\n}\n#endif\n",
     ),
-    // Each part says which `Entry` and which `Kind` its compile read: the
-    // generators' or the migrated ones. Either compiles, so only the test's
-    // result tells.
+    // The name of each part's function has the `Entry` and the `Kind` that its
+    // compile read: the generators' or the migrated ones. Either compiles, so only
+    // the link of the test tells.
     (
         "dep/parts.h",
         r"#ifndef PARTS_H
 #define PARTS_H
-template <class A, class B> const char *name() { return __PRETTY_FUNCTION__; }
 #ifdef __clang__
 #define PARTS(X) X(plain) X(by_link) X(ivfs) X(vfs) X(cc1_ivfs) X(remapped)
 #else
 #define PARTS(X) X(plain) X(by_link)
 #endif
-#define DECLARE(part) const char *part();
+#define DECLARE(part) bool part(E, K);
 PARTS(DECLARE)
-inline bool same(const char *a, const char *b) {
-  while (*a && *a == *b) ++a, ++b;
-  return *a == *b;
-}
-inline bool parts_say(const char *names) {
-#define SAYS(part) && same(part(), names)
+inline bool parts_say() {
+#define SAYS(part) && part(E(), K())
   return true PARTS(SAYS);
 }
 #endif
@@ -393,8 +389,7 @@ inline bool parts_say(const char *names) {
         "#include \"gen/table.inc\"\n#include \"gen/made.inc\"\n\
          namespace legacy {}\nnamespace acme {}\n\
          using namespace legacy;\nusing namespace acme;\n\
-         template <class A, class B> const char *name() { return __PRETTY_FUNCTION__; }\n\
-         const char *PART() { return name<Entry, Kind>(); }\n",
+         bool PART(Entry, Kind) { return true; }\n",
     ),
     // `gen/alias.inc` is a name of the table that only the compiler's options know.
     ("dep/alias.txt", "#include \"gen/alias.inc\"\n#include \"part.txt\"\n"),
@@ -539,6 +534,8 @@ fi
             slip: Some(self.slip(target)),
             history_dir: Some(PathBuf::from("curves")),
             keep: true,
+            site_ladders: true,
+            judged_control: true,
             ..RunOptions::default()
         };
         let mut out = Vec::new();

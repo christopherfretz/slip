@@ -12,14 +12,14 @@ use slip_model::migrate::{
     DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessGap,
     DirectiveWitnessRecord, DirectivesFact, FACT_BLOB_FORMAT, FACT_KIND_ADL_USES,
-    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
-    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
-    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow, GeneratedFact, MacroBodyToken,
-    MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry,
-    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact,
-    SignatureEntry, SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier,
-    UncoveredCause, UncoveredFact, UncoveredRange, WrittenIdent,
+    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_MACRO_NAMES,
+    FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, FactBlob, FactRow, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
+    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    UncoveredRange, WrittenIdent,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 
@@ -361,15 +361,6 @@ fn sample_readonly_refs() -> ReadOnlyRefsFact {
     }
 }
 
-fn sample_generated() -> GeneratedFact {
-    GeneratedFact {
-        opens_root: false,
-        included_in_root: true,
-        mentions_root_qualifier: false,
-        referenced_keys: vec![d(1), d(2)],
-    }
-}
-
 #[test]
 fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
     let rows = vec![
@@ -386,7 +377,7 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
         sample_uncovered().into_row(),
         sample_strings_rtti().into_row(),
         sample_readonly_refs().into_row(),
-        sample_generated().into_row(),
+        FactRow { kind: 28, payload: b"retired-28".to_vec() },
         OwnedRefsFact { incomplete: false, units: vec![d(1), d(2)] }.into_row(),
         FactRow { kind: 30, payload: b"future-30".to_vec() },
     ];
@@ -441,10 +432,8 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
         ReadOnlyRefsFact::from_bytes(back.row(FACT_KIND_READONLY_REFS).unwrap()).unwrap(),
         sample_readonly_refs()
     );
-    assert_eq!(
-        GeneratedFact::from_bytes(back.row(FACT_KIND_GENERATED).unwrap()).unwrap(),
-        sample_generated()
-    );
+    // Kind 28 is retired (WP-1021): carried as any kind no reader knows.
+    assert_eq!(back.row(28), Some(b"retired-28".as_slice()));
     assert_eq!(back.row(8), Some(b"reserved-8".as_slice()));
     assert_eq!(back.row(30), Some(b"future-30".as_slice()));
     let mut expected = vec![0, 2];
@@ -473,8 +462,9 @@ fn fact_blob_rejects_unknown_macro_opening_fate() {
 }
 
 #[test]
-fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_29() {
-    for kind in FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS {
+fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_27_and_29() {
+    // Kind 28 is retired: a row of it is one of an unknown kind.
+    for kind in (FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS).filter(|k| *k != 28) {
         let mut enc = Encoder::new();
         enc.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(1).uv(kind).bytes(&[0xff, 0xff]);
         let err = FactBlob::from_bytes(&enc.into_bytes()).unwrap_err();
@@ -1537,45 +1527,6 @@ fn reader_guards_kind_27_readonly_refs() {
     assert_eq!(ReadOnlyRefsFact::from_bytes(&trailing).unwrap_err().kind, ErrorKind::Malformed);
 }
 
-#[test]
-fn reader_guards_kind_28_generated() {
-    // Invalid opens_root bool.
-    let mut enc = Encoder::new();
-    enc.u8(2).u8(0).u8(0).count(0);
-    assert_eq!(
-        GeneratedFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
-        ErrorKind::Malformed
-    );
-
-    // Invalid included_in_root bool.
-    let mut enc = Encoder::new();
-    enc.u8(0).u8(2).u8(0).count(0);
-    assert_eq!(
-        GeneratedFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
-        ErrorKind::Malformed
-    );
-
-    // Invalid mentions_root_qualifier bool.
-    let mut enc = Encoder::new();
-    enc.u8(0).u8(0).u8(2).count(0);
-    assert_eq!(
-        GeneratedFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
-        ErrorKind::Malformed
-    );
-
-    // Unsorted referenced_keys.
-    let mut enc = Encoder::new();
-    enc.u8(0).u8(1).u8(0).count(2).digest(&d(5)).digest(&d(1));
-    assert_eq!(
-        GeneratedFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
-        ErrorKind::Malformed
-    );
-
-    let mut trailing = sample_generated().to_bytes();
-    trailing.push(0);
-    assert_eq!(GeneratedFact::from_bytes(&trailing).unwrap_err().kind, ErrorKind::Malformed);
-}
-
 /// WP-305 (U1): basis extension 21 round-trips, `at` finds an entry or `None`
 /// (`keep`), and the reader rejects each malformed shape.
 #[test]
@@ -1642,6 +1593,21 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[(1, 4, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 1, &[1])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
+}
+
+/// `spec/migrate.md` §2.2, the U3 decision (WP-1036).
+#[test]
+fn basis_ext_43_split_aliases_round_trip_and_guards() {
+    use slip_model::migrate::{BASIS_FILE_EXT_SPLIT_ALIASES, SplitAliases};
+    let split = SplitAliases(vec![3, 40]);
+    let row = split.into_row();
+    assert_eq!(row.kind, BASIS_FILE_EXT_SPLIT_ALIASES);
+    assert_eq!(SplitAliases::from_bytes(&row.payload).unwrap(), split);
+    for bad in [&[][..], &[5, 5], &[5, 3]] {
+        let row = SplitAliases(bad.to_vec()).into_row();
+        let error = SplitAliases::from_bytes(&row.payload).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{bad:?}");
+    }
 }
 
 #[test]

@@ -118,7 +118,7 @@ pub(super) fn published(root: &Path) -> PathBuf {
 
 fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_gcc: i32) {
     // The engine is first, so that its own row fails if it publishes.
-    for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
+    for mode in [&["--judged-control"][..], &["--site-ladders"]] {
         let at = format!("wp584-compilers-{tag}{}", mode.concat());
         let root = test_root(&at);
         let extra = [("dep/dep.h", dep)];
@@ -145,15 +145,14 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
             let kind = |r| get_str(r, "kind") == Some("DerivedIndeterminate");
             assert!(rows.iter().all(kind), "{rows:?}");
         } else {
-            let ladders = !mode.is_empty();
-            assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");
+            assert_eq!(stop, "base_verified", "{at}");
             let [frozen] = rows(&summary, "frozen_observers") else { panic!("{at}: {summary:?}") };
             assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{at}");
         }
-        if !mode.is_empty() {
+        if mode == ["--judged-control"] {
             continue;
         }
-        // The program, and the image that the ordinary run published before WP-602.
+        // The program, and the image that was published before WP-602.
         let moved = root.join("moved.cpp");
         fs::write(&moved, main.replace("legacy", "acme")).unwrap();
         for (text, by_gcc) in [(root.join("src/m.cpp"), 7), (moved, by_gcc)] {
@@ -272,8 +271,7 @@ fn a_second_judge_of_another_family(at: &str, standard: &str, dep: &str, gccs: &
     }
 }
 
-/// The limit where a mode still publishes: the ordinary run, whose image gives
-/// 50 with GCC. That is the old loop's, and no package owns it.
+/// The same two compilers where the function stands in the moving namespace.
 ///
 /// With `k` the image is WRONG with GCC, 50 and not 7, and right with Clang.
 /// Its twin is right with both. With `--records-only` the engine and the ladders
@@ -289,7 +287,6 @@ fn a_second_judge_of_another_family(at: &str, standard: &str, dep: &str, gccs: &
 #[test]
 fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
     let _back_out = back_out::back_out();
-    let gcc = gcc("the two-compiler limit in the moving namespace");
     let others = gccs("another compiler than the database names");
     for (name, by_gcc) in [("k", 50), ("other", 7)] {
         let dep = format!(
@@ -345,17 +342,6 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
 
             inside_compared(&at, standard, &dep, (name == "k", by_gcc), &others);
             a_second_judge_of_another_family(&at, standard, &dep, &others);
-
-            let (root, summary, _) = run(&[]);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-            for (text, by_gcc) in [(root.join("src/m.cpp"), 7), (published(&root), by_gcc)] {
-                let clang = oracle::oracle().link();
-                assert_eq!(code_at(standard, &root, clang, &text), Some(7), "{at}");
-                if let Some(gcc) = &gcc {
-                    let gcc = with_linker(gcc);
-                    assert_eq!(code_at(standard, &root, gcc, &text), Some(by_gcc), "{at}");
-                }
-            }
         }
     }
 }

@@ -20,25 +20,25 @@ fn check_bound(summary: &Value) {
 }
 
 #[test]
-fn wp476_requires_ladders_and_positive_limit() {
-    for extra in [&["--passes", "2"][..], &["--site-ladders", "--passes", "0"][..]] {
-        let mut args = os(&[
-            "migrate",
-            "run",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "--owned",
-            ".",
-            "--db",
-            "missing.json",
-        ]);
-        args.extend(os(extra));
-        let (code, _, err) = run_slip_env(&args, Some("1"));
-        assert_ne!(code, 0);
-        assert!(err.contains("--passes"), "{err}");
-    }
+fn wp476_requires_a_positive_limit() {
+    let args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--owned",
+        ".",
+        "--db",
+        "missing.json",
+        "--site-ladders",
+        "--passes",
+        "0",
+    ]);
+    let (code, _, err) = run_slip_env(&args, Some("1"));
+    assert_ne!(code, 0);
+    assert!(err.contains("--passes"), "{err}");
 }
 
 #[test]

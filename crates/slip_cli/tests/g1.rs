@@ -228,7 +228,7 @@ fn g1_arguments_table() {
 fn script_request(owned: &[u8]) -> (Transform, Digest) {
     let t = Transform {
         kind: TransformKind::Script,
-        ownership: Ownership { owned: vec![owned.to_vec()], readonly: vec![], rebuilt: vec![] },
+        ownership: Ownership { owned: vec![owned.to_vec()], readonly: vec![] },
         indivisible: true,
         rename: None,
         batch: Vec::new(),
@@ -298,7 +298,6 @@ fn map_shard(
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

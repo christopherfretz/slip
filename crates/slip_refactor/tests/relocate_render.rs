@@ -35,7 +35,7 @@ use slip_model::migrate::{
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{Derived, FoldError, FoldOptions, FoldOutput, Wraps, fold};
+use slip_reduce::fold::{FoldError, FoldOptions, FoldOutput, Wraps, fold};
 use slip_refactor::relocate::{BlobSink, ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -212,15 +212,13 @@ impl Fixture {
             case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
         let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
-        let rebuilt = if tree.root().join("gen").is_dir() {
-            vec![format!("{root_str}/gen").into_bytes()]
-        } else {
-            Vec::new()
-        };
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
-            readonly: vec![format!("{root_str}/dep").into_bytes()],
-            rebuilt,
+            // Generated files (`gen/`) are read-only, as the vendored ones are.
+            readonly: vec![
+                format!("{root_str}/dep").into_bytes(),
+                format!("{root_str}/gen").into_bytes(),
+            ],
         };
         let mut files_map = BTreeMap::new();
         for (rel, src, _) in &sources {
@@ -1380,8 +1378,7 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts =
-            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -4038,7 +4035,7 @@ fn fold_error(
         Ok(fx) => fx,
         Err((tree, scratch, e)) => return (tree, scratch, format!("extract: {e}")),
     };
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired);
     opts.policy = Policy::parse(policy).unwrap();
     match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
         Ok(out) => panic!(
@@ -5989,15 +5986,11 @@ fn render_sfi2_policy_names_a_member() {
             !r.stays("legacy::Y") && !r.stays("legacy::Z") && !r.stays("legacy::s"),
             "{tag}: {sum}"
         );
-        let want = format!("policy: {}: `{}` is a member of unit ", pol.trim_end(), members[0]);
-        assert!(
-            r.out
-                .notes
-                .iter()
-                .any(|n| n.starts_with(&want) && n.ends_with("; the policy applies to the unit")),
-            "{tag}: {:?}",
-            r.out.notes
-        );
+        // The entry names a member and binds to the member's unit.
+        let bound = &r.out.bindings[0].units;
+        assert_eq!(bound.len(), 1, "{tag}: {bound:?}");
+        assert_ne!(bound[0], r.fx.key(members[0]), "{tag}");
+        assert!(r.out.stay_set.contains(&bound[0]), "{tag}: {sum}");
         link(tag, &r, &["a.cpp", "b.cpp", "m.cpp"]);
     }
 }
@@ -6272,7 +6265,7 @@ fn unkeyed_of(r: &Done, rel: &str) -> Vec<(u64, u64, u64, String, bool)> {
 
 /// One FR10 case: converged, `rel` (the file holding the keyless unit `unit`) stays whole
 /// under `legacy`, its root refused `unkeyed_unit` in round 1 exactly when `refused`,
-/// the plan names the unit, and the pre and post images compile and link.
+/// the root is counted, and the pre and post images compile and link.
 fn kl_case(
     tag: &str,
     files: &[(&str, &str)],
@@ -6293,12 +6286,6 @@ fn kl_case(
     assert!(all_stay(&r, rel), "{tag}: {rel} does not stay whole:\n{sum}");
     assert_eq!(r.refused(0, rel, UKU), refused, "{tag}: unkeyed_unit refusal:\n{sum}");
     assert!(r.out.unkeyed_blocks >= 1, "{tag}: unkeyed_blocks = 0:\n{sum}");
-    let note = format!("refuse(unkeyed_unit): `{unit}");
-    assert!(
-        r.out.notes.iter().any(|n| n.contains(&note) && n.contains("keeps its name")),
-        "{tag}: no plan note for {unit}: {:?}",
-        r.out.notes
-    );
     link(tag, &r, mains);
     r
 }
@@ -6777,14 +6764,6 @@ fn render_fr10_keyless_unsupported_cause() {
                     all_stay(r, "x.h") && r.refused(0, "x.h", UKU),
                     "{t} {pn}:\n{}",
                     r.summary()
-                );
-                assert!(
-                    r.out
-                        .notes
-                        .iter()
-                        .any(|n| n.contains("refuse(unkeyed_unit)") && n.contains(cause)),
-                    "{t} {pn}: {:?}",
-                    r.out.notes
                 );
             },
         );
@@ -11150,8 +11129,7 @@ fn fold_rounds_std(
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        let mut opts =
-            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
@@ -13336,7 +13314,7 @@ mod wp305_u1;
 #[path = "wp306_routes/cases.rs"]
 mod wp306_routes;
 
-/// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
+/// WP-254 fix round 2 (design 254r): the binding rule of generated (read-only) files.
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;
 
@@ -13344,12 +13322,11 @@ mod wp254_own_g;
 #[path = "wp358_lambda_owner/cases.rs"]
 mod wp358_lambda_owner;
 
-/// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
-/// file (no enclosing `--from` opening: the binding is the qualifier tokens, design 254r
-/// B-qual, `Bindings::qualifier_tokens`) stays as `S1gGenerated` and verifies cleanly under
-/// `clang++-19` + `slip verify`.
+/// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a
+/// generated, read-only file (no enclosing `--from` opening): the entity stays by `S1`,
+/// and the image verifies.
 #[test]
-fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
+fn own_g_generated_qualified_definition_at_tu_scope_is_s1() {
     let files = [
         ("api.h", "#pragma once\nnamespace legacy { int q(); int other(); }\n"),
         ("gen/q.inc", "int legacy::q() { return 1; }\n"),
@@ -13361,16 +13338,20 @@ fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
         ),
     ];
     let r = run("own_g_qualdef", &files, &one("a.cpp"), "");
-    assert_eq!(r.reasons("legacy::q()"), vec![StayReason::S1gGenerated], "{}", r.summary());
+    assert_eq!(
+        r.reasons("legacy::q()"),
+        vec![StayReason::S1Dependency, StayReason::S2DeclaredOnly],
+        "{}",
+        r.summary()
+    );
     assert!(!r.stays("legacy::other()"), "{}", r.summary());
 }
 
-/// WP-254 FR1 (SF1): `using ::other::o;` (`Using` + `UsingShadow`), `using namespace ::other;`
-/// (`UsingDirective`), and `static_assert(...)` (`StaticAssert`) inside a `--rebuilt` root
-/// opening all share `Keys::keepable_unit_key` with verify R7.3 and verify cleanly under
-/// `clang++-19` + `slip verify`.
+/// WP-254 FR1 (SF1): `using ::other::o;`, `using namespace ::other;` and
+/// `static_assert(...)` inside a generated, read-only root opening leave `mv` free to
+/// move, and the image verifies.
 #[test]
-fn own_g_rebuilt_root_using_decl_directive_static_assert_verify() {
+fn own_g_generated_root_using_decl_directive_static_assert_verify() {
     let files = [
         ("dep/other.h", "#pragma once\nnamespace other { inline int o() { return 0; } }\n"),
         (
@@ -13391,18 +13372,12 @@ fn own_g_rebuilt_root_using_decl_directive_static_assert_verify() {
     ];
     let r = run("own_g_sf1_udir_sa", &files, &one("a.cpp"), "");
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
-    assert!(
-        r.out.stay_set.kept.len() >= 4,
-        "Using, UsingShadow, UsingDirective, and StaticAssert must all be exported in kept: {}",
-        r.summary()
-    );
 }
 
-/// WP-254 FR1 (SF1): all 17 constructs inside a `--rebuilt` root opening (`gen/sink.h`) stay
-/// as `S1g`, leave `legacy::mv` free to move, and verify cleanly under `clang++-19` +
-/// `slip verify` with zero `left` and zero `kept unfit`.
+/// WP-254 FR1 (SF1): 17 constructs inside a generated, read-only root opening
+/// (`gen/sink.h`) stay, leave `legacy::mv` free to move, and the image verifies.
 #[test]
-fn own_g_rebuilt_root_kitchen_sink_verify() {
+fn own_g_generated_root_kitchen_sink_verify() {
     let files = [
         ("dep/other.h", "#pragma once\nnamespace other { inline int o() { return 0; } }\n"),
         (
@@ -13925,12 +13900,10 @@ fn rq_ol1_out_of_line_members_move_together() {
 }
 
 /// WP-249 FR1 (review SF-3, main's `d04`): `h2`'s definition renamed into `acme`
-/// beside the mover `mv`, away from its staying declaration in the rebuilt `gen/x.h`
-/// (the image main's pipeline wrote before RQ-1 failed it closed). It compiles, so a
-/// compile-only oracle passed it; it does not link (`undefined reference to
-/// legacy::h2()`), and `slip verify` does not accept it. The plan itself now fails
-/// closed (`wp254_own_g::own_g_rebuilt_file_opening_named_by_*_macro_stays_s1g`,
-/// `h_violation`); the refusal with pins is K6a's (WP-194 FR6).
+/// beside the mover `mv`, away from its staying declaration in the read-only `gen/x.h`.
+/// The image compiles, so a compile-only oracle passes it; it does not link
+/// (`undefined reference to legacy::h2()`), and `slip verify` does not accept it. The
+/// fold holds both declarations (`wp254_own_g::own_g_generated_file_opening_named_by_*`).
 #[test]
 fn rq_d04_definition_renamed_from_its_staying_declaration_does_not_link() {
     let tag = "rq_d04_link";

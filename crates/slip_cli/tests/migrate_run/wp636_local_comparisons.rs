@@ -242,8 +242,7 @@ inline std::strong_ordering operator<=>(const ext::G &a, const ext::G &b) { retu
 /// instantiation would then take the library's template, and the program would
 /// return 44. The front end finds the operator that the sources have, so its
 /// row differs and the image is refused. The engine then lets the other one stay
-/// too, which the compiled code names (WP-799), and publishes the rest. The
-/// ordinary run keeps the two together and moves something else.
+/// too, which the compiled code names (WP-799), and publishes the rest.
 #[test]
 fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
     const EQUAL: &str = "bool operator==(const N &) const = default;";
@@ -293,7 +292,6 @@ fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
             for (mode, options, stop) in [
                 ("engine", &["--judged-control"][..], "refusal_free"),
                 ("ladders", &["--site-ladders"], "base_verified"),
-                ("ordinary", &[], "refusal_free"),
             ] {
                 let tag = format!("wp636-comparison-template-{name}-{mode}-{standard}");
                 let extra = [("dep/dep.h", SIZES)];

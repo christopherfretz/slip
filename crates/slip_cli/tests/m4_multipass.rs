@@ -99,7 +99,7 @@ impl MiniTree {
     }
 
     fn ownership(&self) -> Ownership {
-        Ownership { owned: vec![bytes(&self.subject)], readonly: Vec::new(), rebuilt: Vec::new() }
+        Ownership { owned: vec![bytes(&self.subject)], readonly: Vec::new() }
     }
 
     fn publish_rename(&self, from: &str, to: &str) -> (Transform, Digest) {

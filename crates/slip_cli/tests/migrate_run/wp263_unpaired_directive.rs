@@ -1,6 +1,6 @@
 //! An unpaired written using-directive whose nominee moves whole is
 //! respelled to the moved namespace (`spec/migrate.md` §11.5).
-use super::wp438_judge::run_with_options;
+use super::wp438_judge::{once, refused_once};
 use super::*;
 
 const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
@@ -39,21 +39,25 @@ fn pinned(summary: &Value) -> Option<u64> {
 }
 
 /// [`REPRO_A`] with `edits` applied; the marker's name follows its line.
-fn run_case(
-    tag: &str,
-    edits: &[(&str, &str)],
-    policy: &str,
-    additional: &[(&str, &str)],
-) -> (Value, String, case_scratch::Scratch) {
+fn case_source(edits: &[(&str, &str)]) -> String {
     let mut source = REPRO_A.to_owned();
     for (from, to) in edits {
         assert!(source.contains(from), "{from}");
         source = source.replace(from, to);
     }
     let line = source.lines().position(|l| l.starts_with("int CAT(marker_")).unwrap() + 1;
-    let source = source.replace("marker_9;", &format!("marker_{line};"));
+    source.replace("marker_9;", &format!("marker_{line};"))
+}
+
+fn run_case(
+    tag: &str,
+    edits: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> (Value, String, case_scratch::Scratch) {
+    let source = case_source(edits);
     let root = test_root(tag);
-    let summary = run_with_options(&root, "0", &source, policy, additional, &[]);
+    let summary = once(&root, &source, policy, &[], options);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     eprintln!("WP263 {summary:?}\n{patch}");
     (summary, patch, root)
@@ -122,27 +126,28 @@ fn wp263_namespace_scope_directive_serves_a_qualified_lookup() {
 /// `fs` keeps a member, found through the directive: Kiln answers
 /// `Declaration` for the retained part, so the directive is never respelled
 /// to the moved `fs` alone (which would lose `fkeep`).
-fn stayer_case(tag: &str, directive: &str) -> (Value, String, case_scratch::Scratch) {
+fn stayer_case(
+    tag: &str,
+    directive: &str,
+    options: &[&str],
+) -> (Value, String, case_scratch::Scratch) {
     let fs = "namespace fs { int h() { return 0; } }";
     let fs_keep = "namespace fs { int h() { return 0; } int fkeep() { return 0; } }";
     let directive = directive.replace("return h();", "return h() + fkeep();");
     let directive = directive.replace("return other::h();", "return other::fkeep();");
     let policy = format!("{POLICY}stay legacy::sys::fs::fkeep()\n");
-    run_case(tag, &[(fs, fs_keep), (FUNCTION_SCOPE, directive.as_str())], &policy, &[])
+    run_case(tag, &[(fs, fs_keep), (FUNCTION_SCOPE, directive.as_str())], &policy, options)
 }
 
 /// The directive nominates `sys`, which is split (`keep()` stays), not
 /// wholly moved: it is never respelled to the moved `sys` alone.
-fn split_case(tag: &str, directive: &str) -> (Value, String, case_scratch::Scratch) {
+fn split_case(
+    tag: &str,
+    directive: &str,
+    options: &[&str],
+) -> (Value, String, case_scratch::Scratch) {
     let directive = directive.replace("sys::fs;", "sys;").replace("h()", "g()");
-    run_case(tag, &[(FUNCTION_SCOPE, directive.as_str())], POLICY, &[])
-}
-
-/// In a function body no pair can be written: the directive keeps no
-/// required edit, the session refuses, and the site pins.
-fn assert_refused(summary: &Value, patch: &str, moved: &str) {
-    assert!(pinned(summary).is_some(), "{summary:?}");
-    assert!(!patch.contains(moved), "{patch}");
+    run_case(tag, &[(FUNCTION_SCOPE, directive.as_str())], POLICY, options)
 }
 
 /// At namespace scope the plan writes the directive's pair (WP-361), which
@@ -161,87 +166,62 @@ fn assert_paired(tag: &str, case: (Value, String, case_scratch::Scratch), retain
 }
 
 #[test]
-fn wp263_nominee_with_a_staying_member_refuses() {
-    let (summary, patch, _) = stayer_case("wp263-staying-member", FUNCTION_SCOPE);
-    assert_refused(&summary, &patch, "::acme::sys::fs");
-}
-
-#[test]
 fn wp263_nominee_with_a_staying_member_is_paired_at_file_scope() {
     let tag = "wp263-staying-member-file";
-    assert_paired(tag, stayer_case(tag, FILE_SCOPE), "::legacy::sys::fs");
+    assert_paired(tag, stayer_case(tag, FILE_SCOPE, &[]), "::legacy::sys::fs");
 }
 
 #[test]
 fn wp263_nominee_with_a_staying_member_is_paired_in_a_namespace_body() {
     let tag = "wp263-staying-member-namespace";
-    assert_paired(tag, stayer_case(tag, NAMESPACE_QUALIFIED), "::legacy::sys::fs");
-}
-
-#[test]
-fn wp263_split_nominee_refuses() {
-    let (summary, patch, _) = split_case("wp263-split-nominee", FUNCTION_SCOPE);
-    assert_refused(&summary, &patch, "using namespace ::acme::sys;");
+    assert_paired(tag, stayer_case(tag, NAMESPACE_QUALIFIED, &[]), "::legacy::sys::fs");
 }
 
 #[test]
 fn wp263_split_nominee_is_paired_at_file_scope() {
     let tag = "wp263-split-nominee-file";
-    assert_paired(tag, split_case(tag, FILE_SCOPE), "::legacy::sys");
+    assert_paired(tag, split_case(tag, FILE_SCOPE, &[]), "::legacy::sys");
 }
 
 #[test]
 fn wp263_split_nominee_is_paired_in_a_namespace_body() {
     let tag = "wp263-split-nominee-namespace";
-    assert_paired(tag, split_case(tag, NAMESPACE_QUALIFIED), "::legacy::sys");
+    assert_paired(tag, split_case(tag, NAMESPACE_QUALIFIED, &[]), "::legacy::sys");
 }
 
 /// A read-only header's directive finds nothing through `fs`, so `fs`
 /// still moves whole and Kiln answers `Empty`. The header cannot be
-/// written, so no claim delivers the required edit: the session refuses,
-/// the site pins, and the image compiles without touching the header.
+/// written, so no claim delivers the required edit: nothing is published.
 #[test]
 fn wp263_directive_in_a_read_only_header_refuses() {
     let use_ro = "#include \"dep/ro2.h\"\nint use() { return sys::fs::h() + ro_use(); }";
     let header = "#pragma once\ninline int ro_use() { using namespace sys::fs; return 0; }\n";
-    let (summary, patch, root) =
-        run_case("wp263-read-only", &[(FUNCTION_SCOPE, use_ro)], POLICY, &[("dep/ro2.h", header)]);
-    assert!(pinned(&summary).is_some(), "{summary:?}");
-    assert!(!patch.lines().any(|l| l.starts_with("+++") && l.contains("ro2.h")), "{patch}");
-    compiles("wp263-read-only", &root, &patch);
+    let source = case_source(&[(FUNCTION_SCOPE, use_ro)]);
+    let root = test_root("wp263-read-only");
+    let causes = refused_once(&root, &source, POLICY, &[("dep/ro2.h", header)]);
+    assert_eq!(causes, ["parse_expected_namespace_name dep/ro2.h:2"]);
 }
 
 /// A directive written by a macro, whole or in part, is refused by the
 /// directive classification (`macro_body`) before any projected session
 /// forms, so it is never respelled (`spec/migrate.md` §11.5).
-///
-/// The reader still bounds the refusal. Its cause survives the re-fold.
+/// Nothing is published.
 #[test]
 fn wp263_directive_written_by_a_macro_is_refused_first() {
-    for (tag, directive) in [
+    for (tag, directive, line) in [
         (
             "wp263-macro-whole",
             "#define USE_FS using namespace sys::fs;\nint use() { USE_FS return h(); }",
+            8,
         ),
-        ("wp263-macro-name", "#define FS fs\nint use() { using namespace sys::FS; return h(); }"),
+        (
+            "wp263-macro-name",
+            "#define FS fs\nint use() { using namespace sys::FS; return h(); }",
+            8,
+        ),
     ] {
-        let (summary, patch, _) = run_case(tag, &[(FUNCTION_SCOPE, directive)], POLICY, &[]);
-        assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
-        let units = get_field(&summary, "units").and_then(Value::as_array).unwrap();
-        let reasons: Vec<_> = units
-            .iter()
-            .filter_map(|unit| get_field(unit, "refusal_reasons").and_then(Value::as_array))
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        assert!(reasons.contains(&"macro_body"), "{tag}: {summary:?}");
-        let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else {
-            panic!("{tag}: {summary:?}")
-        };
-        let macro_body = get_field(&rounds[0], "pin_none_by_reason")
-            .and_then(|reasons| get_u64(reasons, "macro_body"));
-        assert_eq!(macro_body, Some(1), "{tag}: {summary:?}");
-        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
-        assert!(!patch.contains("::acme::sys::fs"), "{patch}");
+        let source = case_source(&[(FUNCTION_SCOPE, directive)]);
+        let causes = refused_once(&test_root(tag), &source, POLICY, &[]);
+        assert_eq!(causes, [format!("parse_expected_namespace_name m.cpp:{line}")], "{tag}");
     }
 }

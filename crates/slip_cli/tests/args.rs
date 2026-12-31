@@ -140,7 +140,6 @@ fn s8_option_spellings() {
         source: PlanSource::Plan("abcd".into()),
         owned: vec![],
         readonly: vec![],
-        rebuilt: vec![],
         run: RunArgs {
             store: "s".into(),
             jobs: Some(3),
@@ -168,7 +167,6 @@ fn s8_option_spellings() {
             source: PlanSource::Db(vec![db(None, "c.json")]),
             owned: vec![],
             readonly: vec![],
-            rebuilt: vec![],
             run: default_run(),
         }
     );
@@ -185,14 +183,10 @@ fn s8_2_parse_ownership_options() {
         "--owned=/inc",
         "--readonly",
         "/src/dep",
-        "--rebuilt",
-        "/build/gen",
     ]);
     assert_eq!(with_owned.owned, vec![PathBuf::from("/src"), PathBuf::from("/inc")]);
     assert_eq!(with_owned.readonly, vec![PathBuf::from("/src/dep")]);
-    assert_eq!(with_owned.rebuilt, vec![PathBuf::from("/build/gen")]);
     assert!(parse(&["parse", "--plan", "abcd", "--readonly", "/dep"]).is_err());
-    assert!(parse(&["parse", "--plan", "abcd", "--rebuilt", "/gen"]).is_err());
 }
 
 // §8.4: the worker's options `--findings` and `--locate` (`limit` and
@@ -221,7 +215,6 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -252,7 +245,6 @@ fn s8_4_worker_options() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -287,7 +279,6 @@ fn s8_4_worker_findings_and_locate() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -318,7 +309,6 @@ fn s8_4_worker_findings_and_locate() {
             migrate_judge_sites: false,
             migrate_physical: false,
             migrate_judged: false,
-            migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
             outcome_digest: false,
@@ -812,8 +802,6 @@ fn s8_8_declare_options() {
             "--owned",
             "/s/a",
             "--readonly=/s/a/dep",
-            "--rebuilt",
-            "/s/a/build",
             "--owned",
             "/s/b",
             "--existing-list",
@@ -840,7 +828,6 @@ fn s8_8_declare_options() {
             out: "d.decl".into(),
             owned: vec!["/s/a".into(), "/s/b".into()],
             readonly: vec!["/s/a/dep".into()],
-            rebuilt: vec!["/s/a/build".into()],
             existing_list: Some("existing.txt".into()),
             members_only: true,
             jobs: Some(4),
@@ -856,16 +843,11 @@ fn s8_8_declare_options() {
         (d.store, d.image, d.limit, d.existing_list, d.members_only, d.jobs),
         (PathBuf::from(DEFAULT_STORE), ImageArgs::default(), None, None, false, None)
     );
-    assert!(d.owned.is_empty() && d.readonly.is_empty() && d.rebuilt.is_empty());
+    assert!(d.owned.is_empty() && d.readonly.is_empty());
     // `--readonly` carves out of what `--owned` gives (`spec/edits.md` §2.1).
     assert_eq!(
         usage_error(&["declare", "--plan", "p", "--from", "t", "--out", "o", "--readonly", "/d"]),
         "`--readonly` needs `--owned`"
-    );
-    // WP-118 R1.1: `--rebuilt` too.
-    assert_eq!(
-        usage_error(&["declare", "--plan", "p", "--from", "t", "--out", "o", "--rebuilt", "/d"]),
-        "`--rebuilt` needs `--owned`"
     );
     assert_eq!(usage_error(&["declare", "--from", "t", "--out", "o"]), "`declare` needs `--plan`");
     assert_eq!(usage_error(&["declare", "--plan", "p", "--out", "o"]), "`declare` needs `--from`");
@@ -1056,84 +1038,19 @@ fn s10_1_dependent_on_map_and_rename() {
     }
 }
 
+/// `slip migrate` has one subcommand, `run`: the read-only `migrate survey` is gone
+/// (WP-1022), and `migrate` alone runs nothing.
 #[test]
-fn wp192_migrate_survey_options() {
-    use slip_cli::args::SurveyFormat;
-
-    let ok = parse(&[
-        "migrate",
-        "survey",
-        "--db",
-        "a=c1.json",
-        "--db",
-        "b=c2.json",
-        "--owned",
-        "src",
-        "--readonly",
-        "dep",
-        "--rebuilt",
-        "gen",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "--policy",
-        "p.txt",
-        "--format",
-        "json",
-        "--store",
-        "st",
-        "-j",
-        "2",
-    ]);
-    match ok {
-        Ok(Invocation::MigrateSurvey(a)) => {
-            assert_eq!(a.from, "legacy");
-            assert_eq!(a.to, "acme");
-            assert_eq!(a.owned.len(), 1);
-            assert_eq!(a.readonly.len(), 1);
-            assert_eq!(a.rebuilt.len(), 1);
-            assert_eq!(a.format, SurveyFormat::Json);
-            assert_eq!(a.run.jobs, Some(2));
-            assert!(!a.unlisted_readonly);
-        }
-        other => panic!("unexpected parse result: {other:?}"),
+fn wp1022_migrate_run_is_the_only_migrate_command() {
+    let rest = ["--db", "c.json", "--owned", "src", "--from", "legacy", "--to", "acme"];
+    assert!(matches!(
+        parse(&[&["migrate", "run", "--judged-control"][..], &rest].concat()),
+        Ok(Invocation::MigrateRun(_))
+    ));
+    for words in [&["migrate", "survey"][..], &["migrate"]] {
+        let err = usage_error(&[words, &rest].concat());
+        assert!(err.contains("unknown command `migrate`"), "{words:?}: {err}");
     }
-
-    // WP-254 (OWN-G2): `--unlisted-readonly` opt-in flag.
-    match parse(&[
-        "migrate",
-        "survey",
-        "--db",
-        "c.json",
-        "--owned",
-        "src",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "--unlisted-readonly",
-    ]) {
-        Ok(Invocation::MigrateSurvey(a)) => assert!(a.unlisted_readonly),
-        other => panic!("unexpected parse result: {other:?}"),
-    }
-
-    // Non-survey `slip migrate` remains unknown until M4-C1.
-    let err = usage_error(&["migrate", "--from", "legacy", "--to", "acme"]);
-    assert!(err.contains("unknown command `migrate`"), "{err}");
-
-    // Bad `--format` or missing required options.
-    assert!(
-        usage_error(&[
-            "migrate", "survey", "--db", "c.json", "--owned", "src", "--from", "legacy", "--to",
-            "acme", "--format", "yaml"
-        ])
-        .contains("is not `text` or `json`")
-    );
-    assert!(
-        usage_error(&["migrate", "survey", "--db", "c.json", "--from", "legacy", "--to", "acme"])
-            .contains("--owned")
-    );
 }
 
 #[test]
@@ -1239,7 +1156,7 @@ fn census_takes_a_database_and_a_directory() {
     }
 }
 
-/// The judged control implies the site ladders and has a budget of its own.
+/// The judged control has a budget of its own.
 #[test]
 fn wp584_the_judged_control_has_its_own_judge_budget() {
     let args = |options: &str| {
@@ -1247,12 +1164,35 @@ fn wp584_the_judged_control_has_its_own_judge_budget() {
         let line = format!("{base} {options}");
         let words: Vec<_> = line.split_whitespace().collect();
         let Invocation::MigrateRun(args) = parse(&words).unwrap() else { panic!("{options}") };
-        (args.judged_control, args.site_ladders, args.judge_rounds)
+        (args.judged_control, args.judge_rounds)
     };
-    assert_eq!(args("--judged-control"), (true, true, 40));
-    assert_eq!(args("--judged-control --judge-rounds 7"), (true, true, 7));
-    assert_eq!(args("--site-ladders"), (false, true, 3));
-    assert_eq!(args("--site-ladders --judged-control"), (true, true, 40));
+    assert_eq!(args("--judged-control"), (true, 40));
+    assert_eq!(args("--judged-control --judge-rounds 7"), (true, 7));
+    assert_eq!(args("--site-ladders"), (false, 3));
+    assert_eq!(args("--site-ladders --judged-control"), (true, 40));
+}
+
+/// `spec/landed/migrate/WP-1018.md` §1: a run names the search it makes, and the
+/// options of the loop that is gone are unknown.
+#[test]
+fn wp1018_a_migrate_run_names_its_search() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>()).map(|_| ()).map_err(|e| e.to_string())
+    };
+    for options in ["", "--records-only", "--passes 2", "--judge-rounds 0"] {
+        let error = run(options).unwrap_err();
+        assert!(error.contains("needs `--judged-control` or `--site-ladders`"), "{error}");
+    }
+    for search in ["--judged-control", "--site-ladders"] {
+        assert_eq!(run(search), Ok(()));
+        for gone in ["--max-pins", "--max-rounds", "--residue-budget"] {
+            let error = run(&format!("{search} {gone} 0")).unwrap_err();
+            assert!(error.contains(gone), "{error}");
+            assert!(!error.contains("requires"), "{error}");
+        }
+        assert!(run(&format!("{search} --judge-rounds 0")).is_err(), "a search asks once");
+    }
 }
 
 /// The control plans again only if asked to, and no usage text names the option.
@@ -1270,10 +1210,8 @@ fn wp942_back_out_belongs_to_the_judged_control() {
     };
     assert_eq!(args("--judged-control"), Ok(false));
     assert_eq!(args("--judged-control --back-out"), Ok(true));
-    for options in ["--back-out", "--site-ladders --back-out"] {
-        let error = args(options).unwrap_err();
-        assert!(error.contains("`--back-out` requires `--judged-control`"), "{error}");
-    }
+    let error = args("--site-ladders --back-out").unwrap_err();
+    assert!(error.contains("`--back-out` requires `--judged-control`"), "{error}");
 }
 
 /// The outcome digest is for a run with the compiled comparison behind it, and
@@ -1292,7 +1230,7 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
     };
     for (options, want) in [
         ("--judged-control", (DigestUse::Off, false)),
-        ("--outcome-digest off", (DigestUse::Off, false)),
+        ("--site-ladders --outcome-digest off", (DigestUse::Off, false)),
         ("--judged-control --outcome-digest first", (DigestUse::First, false)),
         ("--judged-control --outcome-digest only", (DigestUse::Only, false)),
         (
@@ -1304,7 +1242,6 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
     }
     for (options, why) in [
         ("--judged-control --outcome-digest all", "takes `off`, `first` or `only`"),
-        ("--outcome-digest first", "requires `--judged-control`"),
         ("--site-ladders --outcome-digest first", "requires `--judged-control`"),
         ("--judged-control --records-only --outcome-digest only", "excludes `--records-only`"),
         ("--judged-control --cross-check-compiled", "requires `--outcome-digest first`"),
@@ -1327,20 +1264,12 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
 fn wp827_only_the_judged_control_takes_the_trial_switch() {
     let given = |line: &str| {
         let words: Vec<_> = line.split_whitespace().collect();
-        match parse(&words).unwrap() {
-            Invocation::MigrateRun(args) => args.run.trial_friend_lines,
-            Invocation::MigrateSurvey(args) => args.run.trial_friend_lines,
-            other => panic!("{other:?}"),
-        }
+        let Invocation::MigrateRun(args) = parse(&words).unwrap() else { panic!("{line}") };
+        args.run.trial_friend_lines
     };
     let base = "--db c.json --owned /s --from legacy --to acme";
     assert!(given(&format!("migrate run {base} --judged-control")));
-    for line in [
-        "migrate run",
-        "migrate run --site-ladders",
-        "migrate run --judge-rounds 7",
-        "migrate survey",
-    ] {
+    for line in ["migrate run --site-ladders", "migrate run --site-ladders --judge-rounds 7"] {
         assert!(!given(&format!("{line} {base}")), "{line}");
     }
 }
@@ -1363,8 +1292,6 @@ fn wp794_records_only_is_for_a_run_that_would_compare() {
         // The names of the symbols are for the comparison alone.
         assert_eq!(args.run.symbols.is_none(), records_only, "{options}");
     }
-    let alone = run("--records-only").unwrap_err().to_string();
-    assert!(alone.contains("requires `--judged-control` or `--site-ladders`"), "{alone}");
     for more in [
         "--compiler /a=/b",
         "--allow-not-compiled /a",
@@ -1392,30 +1319,24 @@ fn wp799_hold_unseen_rows_is_for_a_run_that_compares() {
         let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
         assert_eq!(args.hold_unseen_rows, hold, "{options}");
     }
-    for options in ["--hold-unseen-rows", "--judged-control --records-only --hold-unseen-rows"] {
-        let error = run(options).unwrap_err().to_string();
-        assert!(error.contains("`--hold-unseen-rows` requires"), "{options}: {error}");
-    }
+    let error = run("--judged-control --records-only --hold-unseen-rows").unwrap_err().to_string();
+    assert!(error.contains("`--hold-unseen-rows` excludes `--records-only`"), "{error}");
 }
 
 /// `spec/landed/migrate/WP-952.md` §1: `--steps` is a second name of `--policy`.
 #[test]
 fn wp952_steps_is_a_second_name_of_the_policy() {
-    for command in ["migrate survey", "migrate run"] {
-        let run = |options: &str| {
-            let base = "--db c.json --owned /s --from legacy --to acme";
-            let line = format!("{command} {base} {options}");
-            parse(&line.split_whitespace().collect::<Vec<_>>())
+    let run = |options: &str| {
+        let base = "--db c.json --owned /s --from legacy --to acme";
+        let line = format!("migrate run --judged-control {base} {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>())
+    };
+    for option in ["--policy", "--steps"] {
+        let Invocation::MigrateRun(args) = run(&format!("{option} /s/steps")).unwrap() else {
+            panic!("{option}")
         };
-        for option in ["--policy", "--steps"] {
-            let policy = match run(&format!("{option} /s/steps")).unwrap() {
-                Invocation::MigrateRun(args) => args.policy,
-                Invocation::MigrateSurvey(args) => args.policy,
-                other => panic!("{command}: {other:?}"),
-            };
-            assert_eq!(policy.as_deref(), Some(Path::new("/s/steps")), "{command} {option}");
-        }
-        let both = run("--policy /a --steps /b").unwrap_err().to_string();
-        assert!(both.contains("name the same file: give one"), "{command}: {both}");
+        assert_eq!(args.policy.as_deref(), Some(Path::new("/s/steps")), "{option}");
     }
+    let both = run("--policy /a --steps /b").unwrap_err().to_string();
+    assert!(both.contains("name the same file: give one"), "{both}");
 }

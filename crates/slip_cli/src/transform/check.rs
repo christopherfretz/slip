@@ -291,7 +291,6 @@ fn add_jobbed(
     {
         report.record_first_error_point(position, shard, &diagnostics);
     }
-    report.directory_at(position, &o.command.directory);
     Ok(())
 }
 

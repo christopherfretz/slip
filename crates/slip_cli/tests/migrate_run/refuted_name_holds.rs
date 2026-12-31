@@ -691,8 +691,8 @@ template <class T> struct Darwin {{ int d() const {{ return defines(T()); }} }};
 }
 
 /// The path of an argument is for the judged engine alone, and so is the note.
-/// With the ladders and in the ordinary mode the type stays as before. The path
-/// at a qualifier is written in every mode, in the ordinary one with `::`.
+/// With the ladders the type stays as before. The path at a qualifier is written
+/// in both modes.
 #[test]
 fn wp885_only_the_judged_engine_offers_the_path_of_an_argument() {
     let ladders = ["--site-ladders", "--judge-rounds", "40"];
@@ -704,7 +704,7 @@ fn wp885_only_the_judged_engine_offers_the_path_of_an_argument() {
         let files = program("", true, &text, value);
         let texts: Vec<_> = files.iter().map(|(path, text)| (*path, text.as_str())).collect();
         let policy = format!("{stay}{UNSPLIT_STAYS}");
-        for mode in [&JUDGED[..], &ladders, &[]] {
+        for mode in [&JUDGED[..], &ladders] {
             let at = format!("wp885-mode-{tag}");
             let ran = run_with(["app", "lib"], &at, &texts, &policy, mode, "c++17");
             assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.out);

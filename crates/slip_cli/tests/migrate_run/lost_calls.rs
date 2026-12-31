@@ -10,8 +10,9 @@
 
 use super::built::{gcc, with_linker};
 use super::emitted_ends::{ORDER, refused};
+use super::emitted_images::{compiled_by, gccs};
 use super::guide_constraint_rows::refusals_at;
-use super::wp438_judge::{run_configured, run_to_end, run_with_standard};
+use super::wp438_judge::{run_configured, run_fixture, run_text, run_with_standard};
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
@@ -263,8 +264,7 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
     String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect()
 }
 
-/// Two migrations of all programs, a file each, at each standard: with ladders
-/// and without.
+/// One migration of all programs, a file each, at each standard.
 #[test]
 fn a_staying_call_that_finds_another_function_is_refused() {
     let programs = programs();
@@ -310,12 +310,6 @@ fn a_staying_call_that_finds_another_function_is_refused() {
             });
             assert!(stopped, "{standard}, {name}: {rows:?}");
         }
-
-        // Without ladders the call moves with its template. Until WP-609 the
-        // programs with `DESTINATION` were published, and printed 50.
-        let root = test_root(&format!("lost-calls-ordinary-{standard}"));
-        let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
-        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
     }
 }
 
@@ -353,57 +347,53 @@ int g() { return legacy::add(legacy::T{0}); }
 
 const LADDERS: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
 
-/// KNOWN WRONG, not a wanted result: the ordinary mode publishes an image
-/// whose program returns 50 instead of 7. The class moves, and an overload in
-/// its new namespace makes the compiler instantiate one of two templates
-/// earlier than before. What they do when the program starts or ends then runs
-/// in the other order. No name in the sources selects anything else, and verify
-/// says `verified`. The other modes compile the image and refuse it (WP-713).
-/// `by_clang` is the value of the image with Clang. With GCC it is 50.
-fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
+/// The image is wrong: its program returns 50 instead of 7, with Clang and with
+/// GCC. The class moves, and an overload in its new namespace makes the compiler
+/// instantiate one of two templates earlier than before. What they do when the
+/// program starts or ends then runs in the other order. No name in the sources
+/// selects anything else, and verify says `verified`. Both modes compile the
+/// image and refuse it (WP-713).
+fn start_up_order(tag: &str, dep: &str, main: &str) {
     let tag = format!("start-up-{tag}");
-    wrong_value(&tag, dep, main, by_clang, &[&[]], true);
     for standard in ["c++20", "c++23"] {
         refused_after_a_compile(&tag, dep, main, standard, None, ORDER);
     }
 }
 
-/// Each of `modes` publishes an image whose program returns `by_clang`, or 50
-/// with GCC, and the sources return 7. `strict`: `slip verify` says `verified`
-/// of the image too, and not only that what is undecided refuses nothing.
-fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32, modes: &[&[&str]], strict: bool) {
+/// Both modes publish an image whose program returns 7 as the sources do, but
+/// 50 with GCC. `strict`: `slip verify` says `verified` of the image too, and
+/// not only that what is undecided refuses nothing.
+fn wrong_value_with_gcc(tag: &str, dep: &str, main: &str, strict: bool) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
     let gcc = gcc(&format!("a known wrong image ({tag})"));
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
-        for mode in modes {
+        for mode in LADDERS {
             let at = format!("{tag}-{standard}{}", mode.concat());
             let root = test_root(&at);
             let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
-            let options = [*mode, &["--declared", &declared]].concat();
+            let options = [mode, &["--declared", &declared]].concat();
             let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
             if strict {
                 verified_at(&root, &summary);
             }
-            published_value_changes(&at, standard, &root, by_clang, gcc.as_ref());
+            published_value_changes_with_gcc(&at, standard, &root, gcc.as_ref());
         }
     }
 }
 
-/// The program returns 7 as written. As published it returns `by_clang` with
-/// Clang and 50 with GCC.
-fn published_value_changes(
+/// The program returns 7 as written. As published it returns 7 with Clang and
+/// 50 with GCC.
+fn published_value_changes_with_gcc(
     at: &str,
     standard: &str,
     root: &Path,
-    by_clang: i32,
     gcc: Option<&oracle::Subject>,
 ) {
-    let files = [(root.join("src/m.cpp"), 7, 7), (published(root), by_clang, 50)];
-    for (file, clang, by_gcc) in files {
+    for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (published(root), 50)] {
         let value = code_at(standard, root, oracle::oracle().link(), &file);
-        assert_eq!(value, Some(clang), "{at}, Clang");
+        assert_eq!(value, Some(7), "{at}, Clang");
         if let Some(gcc) = gcc {
             let value = code_at(standard, root, with_linker(gcc), &file);
             assert_eq!(value, Some(by_gcc), "{at}, GCC");
@@ -411,7 +401,78 @@ fn published_value_changes(
     }
 }
 
-/// The two modes that compile the image publish nothing. The database names
+/// The one pass publishes the image, and says that a row stayed undecided. The
+/// program returns 7 as written. As published it returns 7 with Clang and 50 with
+/// each GCC. The patch gives that same image. The database names Clang, or
+/// `compiler`.
+pub(super) fn one_pass_changes_the_value_with_gcc(
+    tag: &str,
+    dep: &str,
+    main: &str,
+    compiler: Option<&oracle::Subject>,
+) {
+    let gccs = gccs(&format!("a limit of the one pass ({tag})"));
+    for standard in ["c++20", "c++23"] {
+        let at = format!("{tag}-one-pass-{standard}");
+        let root = test_root(&at);
+        let extra = [("dep/dep.h", dep)];
+        let summary = run_fixture(&root, "40", main, "", &extra, (&ONE_PASS, standard), |db| {
+            if let Some(compiler) = compiler {
+                compiled_by(db, compiler.path().to_str().unwrap());
+            }
+        });
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {summary:?}");
+        let said = fs::read_to_string(root.join("stdout")).unwrap();
+        let undecided = "1 reader(s): 1 decided by the records, 1 of them although a row \
+            stayed undecided; 0 accepted by the compiled comparison; 0 refused";
+        assert!(said.lines().any(|line| line == undecided), "{at}: {said}");
+        assert!(!said.contains("records overruled"), "{at}: {said}");
+        let image = published(&root);
+        let read = |file: &Path| fs::read_to_string(file).unwrap();
+        assert_eq!(read(&patched(&at, &root)), read(&image), "{at}: the patch");
+        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (image, 50)] {
+            let value = code_at(standard, &root, oracle::oracle().link(), &file);
+            assert_eq!(value, Some(7), "{at}, Clang");
+            for gcc in &gccs {
+                let value = code_at(standard, &root, (gcc.build)(), &file);
+                assert_eq!(value, Some(by_gcc), "{at}, {}", gcc.name);
+            }
+        }
+    }
+}
+
+/// `m.cpp` of a copy of the sources with `final.patch` applied.
+fn patched(at: &str, root: &Path) -> PathBuf {
+    let applied = root.join("applied");
+    fs::create_dir_all(applied.join("dep")).unwrap();
+    for file in ["m.cpp", "dep/dep.h"] {
+        fs::copy(root.join("src").join(file), applied.join(file)).unwrap();
+    }
+    // In a repository `git apply` skips, with success, what is outside the
+    // current directory.
+    let mut git = proc::tool("git");
+    git.current_dir(&applied).env("GIT_CEILING_DIRECTORIES", root);
+    let out = git.args(["apply", "-p0"]).arg(root.join("final.patch")).output().unwrap();
+    assert!(out.status.success(), "{at}: {}", String::from_utf8_lossy(&out.stderr));
+    applied.join("m.cpp")
+}
+
+/// The one pass ends with `conflicts` and publishes nothing. The result is its
+/// causes ([`causes_of`]).
+pub(super) fn one_pass_refuses(
+    at: &str,
+    standard: &str,
+    main: &str,
+    dep: (&str, &str),
+) -> Vec<String> {
+    let root = test_root(at);
+    let rounds = root.join("rounds");
+    let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let ended = run_text(&root, "40", main, "", &[dep], (&options, standard), |_| {});
+    causes_of(&root, &ended)
+}
+
+/// Both modes compile the image and publish nothing. The database names
 /// Clang, or `compiler`.
 fn refused_after_a_compile(
     tag: &str,
@@ -458,12 +519,11 @@ int *second = &{long};
 int main() {{ return n; }}
 "
     );
-    start_up_order(tag, &dep, &main, 50);
+    start_up_order(tag, &dep, &main);
 }
 
 #[test]
-fn known_wrong_a_static_member_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
-{
+fn a_static_member_that_is_instantiated_earlier_is_refused() {
     let _back_out = back_out::back_out();
     let variables = "template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
@@ -473,8 +533,7 @@ template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 
 }
 
 #[test]
-fn known_wrong_a_variable_template_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
- {
+fn a_variable_template_that_is_instantiated_earlier_is_refused() {
     let _back_out = back_out::back_out();
     let variables = "template <class T> int v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> auto touch() { return &v<T>; }
@@ -487,8 +546,7 @@ template <class T> struct K { char c[sizeof(touch<T>())]; };
 /// it and rejects it, and has to instantiate `K<int>` to do so. The call
 /// itself selects the same function as before.
 #[test]
-fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value_in_the_ordinary_mode()
- {
+fn a_rejected_candidate_that_instantiates_a_class_is_refused() {
     let _back_out = back_out::back_out();
     let dep = "#pragma once
 inline int n = 7;
@@ -506,7 +564,7 @@ int *a = &St<int>::v;
 int z = sizeof(K<int>);
 int main() { return n; }
 ";
-    start_up_order("rejected-candidate", dep, main, 50);
+    start_up_order("rejected-candidate", dep, main);
 }
 
 /// `touch` as in the test above, but `K<int>` defines the friend `flag`. The
@@ -535,7 +593,7 @@ int main() { return pf(); }
 ";
     for standard in ["c++20", "c++23"] {
         // The engine is first, so that its own row fails if it publishes.
-        for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
+        for mode in [&["--judged-control"][..], &["--site-ladders"]] {
             let at = format!("rejected-candidate-friend-{standard}{}", mode.concat());
             let root = test_root(&at);
             let extra = [("dep/dep.h", dep)];
@@ -574,8 +632,7 @@ int x = hit(legacy::E{{}}) * 0;
 }
 
 #[test]
-fn known_wrong_a_constructor_function_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
- {
+fn a_constructor_function_that_is_instantiated_earlier_is_refused() {
     let _back_out = back_out::back_out();
     let template = "inline int n = 7;
 template <class T> __attribute__((constructor)) void run() { n = sizeof(T) == 4 ? 50 : 7; }
@@ -588,12 +645,11 @@ int size = sizeof(K<int>);
 int main() { return n; }
 ";
     let (dep, main) = attribute_order(["long", template, main]);
-    start_up_order("constructor", &dep, &main, 50);
+    start_up_order("constructor", &dep, &main);
 }
 
 #[test]
-fn known_wrong_a_destructor_function_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
- {
+fn a_destructor_function_that_is_instantiated_earlier_is_refused() {
     let _back_out = back_out::back_out();
     let template = "extern \"C\" void _exit(int);
 template <class T> __attribute__((destructor)) void run() { _exit(sizeof(T) == 4 ? 7 : 50); }
@@ -606,7 +662,7 @@ int size = sizeof(K<int>);
 int main() { return 0; }
 ";
     let (dep, main) = attribute_order(["int", template, main]);
-    start_up_order("destructor", &dep, &main, 50);
+    start_up_order("destructor", &dep, &main);
 }
 
 /// KNOWN WRONG with GCC where the database names Clang, in every mode. Clang 19
@@ -629,8 +685,7 @@ int size = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 ";
     let (dep, main) = attribute_order(["long", template, main]);
-    let modes = [&[][..], LADDERS[0], LADDERS[1]];
-    wrong_value("start-up-section", &dep, &main, 7, &modes, true);
+    wrong_value_with_gcc("start-up-section", &dep, &main, true);
     if let Some(gcc) = gcc("the section's order in a database of GCC") {
         let names = &["regset", "_ZN2StIiE1vE", "_ZN2StIlE1vE"];
         for standard in ["c++20", "c++23"] {
@@ -640,15 +695,36 @@ int main() { return __start_regset[0]; }
 }
 
 /// g++ takes the `alignof` of a function type and goes on to `hit`, which has
-/// another candidate after the move. Clang 19 and the front end stop before
-/// it, so the record is the same in both images: it counts one place that
-/// nobody looked at, and that alone refuses nothing. Only a comparison of the
-/// code g++ makes tells the two apart. g++ 13, 14 and 16 return 50. If the
-/// database names GCC 14, the two modes that compare refuse the image (WP-713).
+/// another candidate after the move. Clang 19 and the front end stop before it,
+/// so the record is the same in both images: it counts one place that nobody
+/// looked at, and that alone refuses nothing. Only a comparison of the code g++
+/// makes tells the two apart. g++ 13, 14 and 16 return 50. If the database names
+/// GCC 14, both modes refuse the image (WP-713).
 #[test]
 fn known_wrong_a_requirement_that_only_gcc_accepts_hides_a_later_one() {
     let _back_out = back_out::back_out();
-    let dep = "#pragma once
+    let (dep, main) = (ONLY_BY_GCC, USES_ONLY_BY_GCC);
+    wrong_value_with_gcc("alignof-function", dep, main, false);
+    if let Some(gcc) = gcc("a requirement in a database of GCC") {
+        for standard in ["c++20", "c++23"] {
+            let names = &["__static_init"];
+            refused_after_a_compile("alignof-function", dep, main, standard, Some(&gcc), names);
+        }
+    }
+}
+
+/// The same program in one pass, with a database that names GCC 14. A stated limit
+/// (`spec/landed/migrate/WP-1018.md` §3): the one pass asks no compiler, and judges by
+/// the front end's reading.
+#[test]
+fn limit_other_compiler_a_requirement_that_only_gcc_accepts_is_published() {
+    if let Some(gcc) = gcc("a requirement in one pass with a database of GCC") {
+        let (dep, main) = (ONLY_BY_GCC, USES_ONLY_BY_GCC);
+        one_pass_changes_the_value_with_gcc("alignof-function-by-gcc", dep, main, Some(&gcc));
+    }
+}
+
+const ONLY_BY_GCC: &str = "#pragma once
 inline int n = 7;
 template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
@@ -658,22 +734,13 @@ namespace acme { int hit(const K<int> &); }
 template <class T>
 concept C = requires (T t) { alignof(typename Id<int(T)>::type); hit(t); };
 ";
-    let main = "#include \"dep/dep.h\"
+const USES_ONLY_BY_GCC: &str = "#include \"dep/dep.h\"
 namespace legacy { struct E { int v; }; }
 bool asked = C<legacy::E>;
 int *first = &St<long>::v;
 int *second = &St<int>::v;
 int main() { return n; }
 ";
-    let modes = [&[][..], LADDERS[0], LADDERS[1]];
-    wrong_value("alignof-function", dep, main, 7, &modes, false);
-    if let Some(gcc) = gcc("a requirement in a database of GCC") {
-        for standard in ["c++20", "c++23"] {
-            let names = &["__static_init"];
-            refused_after_a_compile("alignof-function", dep, main, standard, Some(&gcc), names);
-        }
-    }
-}
 
 /// Here `W<T>` itself asks `hit`, and g++ completes it for a pointer to its
 /// member.
@@ -697,16 +764,16 @@ int *second = &St<int>::v;
 int main() { return n; }
 ";
 
-/// KNOWN WRONG in the ordinary mode, not a wanted result. `foo` is no member,
-/// and g++ goes on into the arguments of the call: it completes `K<int>` there,
-/// which instantiates `St<int>::v` first. Clang 19 and the front end stop at
-/// `foo`, so no row says that something changed. After the move g++ 13, 14 and
-/// 16.1 return 50, Clang 19 and 22 return 7.
-/// The judged engine and the site ladders publish none of the four with g++ in the
-/// database. With Clang in it they publish the last one, for which Clang's code is the same.
+/// `foo` is no member, and g++ goes on into the arguments of the call: it
+/// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
+/// the front end stop at `foo`, so no row says that something changed. Of the
+/// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The judged
+/// engine and the site ladders ask the compiler of the database, Clang here: they
+/// publish the last, for which Clang's code is the same, and none of the others.
+/// So does the one pass, which the next test has.
 #[test]
-fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_by_the_ordinary_mode() {
-    let _back_out = back_out::back_out();
+fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
+    let gcc = gcc("the arguments of a failed member call");
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; }
 int asked = hit(legacy::E{});
@@ -714,7 +781,6 @@ int *first = &St<long>::v;
 int *second = &St<int>::v;
 int main() { return n; }
 ";
-    let gcc = gcc("the arguments of a failed member call");
     let dep = |argument, asked| {
         format!(
             "#pragma once
@@ -738,10 +804,10 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
         ("pointer-to-member", TO_MEMBER.to_owned(), USES_TO_MEMBER),
     ] {
         for standard in ["c++20", "c++23"] {
+            let back_out = back_out::back_out();
             for (mode, stop) in [
                 (&["--judged-control"][..], "base_verified"),
                 (&["--site-ladders"], "reader_not_accepted"),
-                (&[], "refusal_free"),
             ] {
                 // The comparison asks the compiler of the database, and it is Clang here.
                 let equal = name == "pointer-to-member";
@@ -753,8 +819,8 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 let extra = [("dep/dep.h", dep.as_str())];
                 let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
-                if mode.is_empty() || equal {
-                    published_value_changes(&at, standard, &root, 7, gcc.as_ref());
+                if equal {
+                    published_value_changes_with_gcc(&at, standard, &root, gcc.as_ref());
                 } else {
                     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                     assert!(patch.is_empty(), "{at}: published\n{patch}");
@@ -772,57 +838,31 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                     assert!(rows.iter().any(unresolved), "{at}: {rows:?}");
                 }
             }
+            drop(back_out);
+            if name != "pointer-to-member" {
+                let at = format!("member-call-{name}-one-pass-{standard}");
+                let causes = one_pass_refuses(&at, standard, main, ("dep/dep.h", &dep));
+                assert_eq!(causes, ["DerivedIndeterminate"; 2], "{at}");
+            }
         }
     }
 }
 
-/// KNOWN WRONG with the outcome digest, not a wanted result: the last program of the test
-/// above, with g++ in the database. The digest is that of the front end's reading, which
-/// stops at `foo`, so it is equal, and g++ is not asked. The image returns 50. The run says
-/// that it did not ask. It publishes nothing if it does ask: with the cross-check, or
-/// without a digest.
+/// A stated limit of the one pass (`spec/landed/migrate/WP-1018.md` §3): the front
+/// end reads the call as Clang does, and completes no argument of it.
 #[test]
-fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_for_its_digest() {
-    let Some(gcc) = gcc("the arguments of a failed member call, by the digest") else { return };
-    let clang = oracle::oracle().as_command_word().display().to_string();
-    let by_gcc = |db: &Path| {
-        let raw = fs::read_to_string(db).unwrap();
-        assert!(raw.contains(&clang), "{raw}");
-        fs::write(db, raw.replace(&clang, gcc.path().to_str().unwrap())).unwrap();
-    };
-    let (digest, cross) = ("--outcome-digest", "--cross-check-compiled");
-    for (options, asks) in [
-        (&["--judged-control"][..], true),
-        (&["--judged-control", digest, "first"], false),
-        (&["--judged-control", digest, "only"], false),
-        (&["--judged-control", digest, "first", cross], true),
-        (&["--judged-control", digest, "only", cross], true),
-    ] {
-        let at = format!("member-call-digest{}", options.concat());
-        let root = test_root(&at);
-        let extra = [("dep/dep.h", TO_MEMBER)];
-        let how = (options, "c++20");
-        let (code, said, summary) =
-            run_to_end(&root, "40", USES_TO_MEMBER, "", &extra, how, by_gcc);
-        let unasked = get_u64(&summary, "front_end_reading_only");
-        if asks {
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            assert_eq!((code, &*patch), (1, ""), "{at}: {said}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("conflicts"), "{at}");
-        } else {
-            assert_eq!((code, unasked), (0, Some(1)), "{at}: {said}");
-            published_value_changes(&at, "c++20", &root, 7, Some(&gcc));
-        }
-    }
+fn limit_other_compiler_a_failed_member_call_with_a_pointer_to_member_is_published() {
+    let tag = "member-call-pointer-to-member";
+    one_pass_changes_the_value_with_gcc(tag, TO_MEMBER, USES_TO_MEMBER, None);
 }
 
-/// KNOWN WRONG in the ordinary mode, not a wanted result (`spec/verify.md`
-/// section 8, names in strings the toolchain resolves): 7 before and 50 after.
-/// The assembler name of `wk` is the mangled name of `legacy::f`. The function
-/// moves, the string stays, and the linker leaves the weak symbol at zero
-/// instead of failing. The other modes refuse the image (WP-713).
+/// Names in strings the toolchain resolves (`spec/verify.md` section 8): 7
+/// before, and the image would return 50. The assembler name of `wk` is the
+/// mangled name of `legacy::f`. The function moves, the string stays, and the
+/// linker leaves the weak symbol at zero instead of failing. Verify says
+/// `verified`; both modes compile the image and refuse it (WP-713).
 #[test]
-fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing_in_the_ordinary_mode() {
+fn a_weak_assembler_name_of_a_moved_function_is_refused() {
     let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return 7; } }
@@ -830,7 +870,6 @@ extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));
 int main() { return wk ? wk() : 50; }
 ";
     let (tag, dep) = ("weak-assembler-name", "#pragma once\n");
-    wrong_value(tag, dep, main, 50, &[&[]], true);
     // In the source the symbol is `f` and `wk`, in the image `wk` alone.
     for standard in ["c++20", "c++23"] {
         refused_after_a_compile(

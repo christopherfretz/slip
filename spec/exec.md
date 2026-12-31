@@ -174,7 +174,7 @@ took (§8.7).
   `plan`, `phase` and `round` compared by `selected_of_round` with
   those it was read for, a difference refused; `verify` asks only
   whether a map run record exists, and the pool's memory hints (the
-  peaks of the latest record) only size admission, which the memory
+  peaks of earlier records) only size admission, which the memory
   caps bound whatever the hint (§6); `write.journal` is
   decoded whole, its digest checked (§2.1 "The journal"), and compared
   with the write of its overlay by `apply --recover`; the lock is parsed
@@ -188,7 +188,7 @@ took (§8.7).
   names the observer, phase and round given; `publish_run` a valid `RUNR`
   whose `plan`, `phase`, `round` and `started_unix_ns` are the ones given.
   Anything else is `Invalid` and nothing is written. The `read_*`
-  methods and `latest_run` return the bytes unvalidated; `None` when the
+  methods, `latest_run` and `runs_newest_first` return the bytes unvalidated; `None` when the
   file does not exist. Files are not `fsync`ed, except the lock and
   the journal (below).
 - **The lock** holds `<pid> <nonce>\n`: the holder's process id and the
@@ -333,7 +333,9 @@ took (§8.7).
   lower-case hexadecimal matches nothing; the empty prefix matches all.
 - **`latest_run`** considers `runs/<plan>/<phase>.<round>.<ns>.run` names
   with canonical decimal `round` and `ns` only; the greatest `ns` wins, then
-  the greatest `round`.
+  the greatest `round`. `runs_newest_first` gives all of them in that order. It
+  lists the names once and reads a record when it is reached; one that is gone
+  by then is `None`.
 - **Logs.** `log_path` creates the parent directories, not the file.
   `remove_log` of an absent log succeeds.
 
@@ -366,6 +368,7 @@ impl Store {
     pub fn read_shard(&self, plan: &Digest, phase: Phase, round: u64, observer: &Digest) -> Result<Option<Vec<u8>>, StoreError>;
     pub fn publish_run(&self, plan: &Digest, phase: Phase, round: u64, started_unix_ns: u64, bytes: &[u8]) -> Result<PathBuf, StoreError>;
     pub fn latest_run(&self, plan: &Digest, phase: Phase) -> Result<Option<Vec<u8>>, StoreError>;
+    pub fn runs_newest_first(&self, plan: &Digest, phase: Phase) -> Result<impl Iterator<Item = Result<Option<Vec<u8>>, StoreError>>, StoreError>;
     pub fn log_path(&self, plan: &Digest, phase: Phase, round: u64, observer: &Digest, attempt: u64) -> Result<PathBuf, StoreError>;
     pub fn remove_log(&self, plan: &Digest, phase: Phase, round: u64, observer: &Digest, attempt: u64) -> Result<(), StoreError>;
 }
@@ -792,8 +795,7 @@ The four optional fields carry what a job needs beyond its observer:
   (`spec/verify.md` §9, `binding`).
 - `files`, for a map job that writes owned lists (`spec/model.md` §8.10,
   WP-172): the content id of a blob in the job's store holding an encoded
-  `Ownership` record (`spec/edits.md` §2.1, always in version 3 form with
-  `owned`, `readonly`, `rebuilt`).
+  `Ownership` record (`spec/edits.md` §2.1: `owned`, then `readonly`).
 
 A map job with a `post`, a map job with both `files` and a `transform`, a
 verify job with a `transform`, a verify job with `files`, and a verify job
@@ -1005,6 +1007,14 @@ record, with its attempt number.
   removed once. Failures are ignored: the next exclusive open removes what
   is left (§2). The worker's process group is not searched for descendants
   (a worker runs the front end in its own process).
+- **Samples.** A worker is sampled from its `Ready` on. Before its `exec` a
+  new process shares the memory of the coordinator, and `/proc/<pid>/status`
+  gives the coordinator's size for it, which can be many times a worker's. The
+  coordinator can sample that early: the system lets it go on just before the
+  new process has its own memory. `Ready` comes from the worker's own program.
+  Until then the job counts with its estimate only (§6): no size of it is in
+  the pressure sum, compared with the cap, or recorded. The time limit counts
+  from the start of the attempt all the same.
 - **Run record.** Jobs in the order their attempts finished; `queued_ns`
   is from the start of `run` to the attempt's start; `wall_ns` to its
   finish; `cpu_ns` is the worker's (0 unless `Done`); `peak_rss` is the
@@ -1024,7 +1034,7 @@ record, with its attempt number.
   already reads to check a `Done`; for one the coordinator writes, from
   the message it writes (clipped as written). `statuses` counts the same
   statuses.
-- **Errors.** A store error reading the previous run record is returned
+- **Errors.** A store error reading an earlier run record is returned
   before anything starts. A store or I/O error later (a log or shard that
   cannot be written, a child that cannot be waited for) ends the run: the
   workers are killed and reaped (at most 10 s), every job not finished is
@@ -1082,6 +1092,9 @@ pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub
 pub fn run_with(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64, extra: &JobExtra,
                 worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
                 -> Result<Summary, PoolError>;
+/// The records of §6.1 "Estimate": the newest 8 of `phase`, those that decode, the newest first.
+pub fn peak_records(store: &Store, plan: &Digest, phase: Phase)
+                    -> Result<impl Iterator<Item = Result<RunRecord, StoreError>>, StoreError>;
 pub fn cleanup_on_signal(store: &Store) -> impl FnOnce() + Send + 'static;   // §7.1
 ```
 
@@ -1104,10 +1117,25 @@ number) and the machine's total memory, minus a reserve of the larger of
 
 **Estimate.** Each job has an estimate `e`, in bytes:
 
-1. the peak recorded for the same observer by the most recent run record in
-   the store for this phase, times 1.25; else
-2. `--estimate-base` (default 512 MiB) plus `--estimate-per-byte` (default
+1. its newest recorded peak in this phase of the plan, times 1.25; else
+2. in a `verify`, its newest recorded peak in the plan's map phase, times
+   `F` = 3.5 (a map takes map records only, because `F` holds for no other
+   direction); else
+3. `--estimate-base` (default 512 MiB) plus `--estimate-per-byte` (default
    64) times the main file's size.
+
+The newest recorded peak of an observer is the one in the most recent run
+record that has a peak for it. That need not be the most recent record of the
+phase: a migrate run maps a few of its units again, also just before a `verify`.
+
+Rule 2 is for the first `verify` of a run: the maps before it have measured
+every unit, and the file's size says little about what a unit includes.
+`F` was measured on LLVM's Support library (WP-1030: 157 units, a run with
+`--judged-control --outcome-digest only`): the first `verify` of a unit needs 3.0
+times its peak in the map before it at the median, 3.3 times at the 99th
+percentile. With 3.5, 99 % of the units get an estimate that is at least their
+peak. An estimate that is too high costs a worker's start for some time; one that
+is too low costs the work of a worker that is killed.
 
 **Reservation.** A running job reserves `r = max(e, its sampled resident
 size)`. `R` is the sum of the reservations of running jobs.
@@ -1149,11 +1177,18 @@ queue of pending jobs, so a requeue at the head is its own act.
   `read_system` takes the smallest `memory.max` number along the process's
   cgroup v2 directory (`/proc/self/cgroup` `0::` line, under
   `/sys/fs/cgroup`) and its ancestors, and `MemTotal` of `/proc/meminfo`.
-- **Estimate.** Rule 1 uses the largest `peak_rss` of any job of the
-  observer in the most recent run record of the phase, any round
-  (`Store::latest_run`); 0 counts as unknown and falls to rule 2. `× 1.25`
-  is `p + p / 4`. A record that does not decode is ignored. All arithmetic
-  saturates.
+- **Estimate.** The records of a phase, any round, are read from the newest
+  back (`Store::runs_newest_first`) until every observer of the pool has a
+  peak, and at most 8 of them. An observer's peak is the largest `peak_rss` of
+  its jobs in the first record where that is not 0; 0 counts as unknown.
+  Rule 2 reads the map's records in the same way, and only for the observers
+  that rule 1 left. Each observer falls alone: one that a record lacks does not
+  change the rule of the others. An observer whose newest peak is older than
+  the 8 records falls to the next rule. The pool chooses the peak
+  (`slip_exec::pool`); `estimate` gets one map, in which a map's peak is
+  already multiplied by 14/5 for a `verify`, and adds the quarter to either:
+  `× 1.25` is `p + p / 4`. A record that does not decode has no peak, and
+  counts as one of the 8. All arithmetic saturates.
 - **Pick.** With `B = 0`: the head of the queue (no admission, no caps, no
   decisions). Otherwise nothing while a running job runs alone; then the
   queue is scanned in order: a job that must run alone is admitted only
@@ -1305,7 +1340,7 @@ pub fn exit_interrupted() -> !;
 ```
 slip plan  --db [<name>=]<compile_commands.json>…  [--store <dir>] [-j <n>]
 slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
-           [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+           [--owned <path>]… [--readonly <path>]…
            [--store <dir>] [-j <n>] [--only <substring>]… [--limit <n>]
            [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
            [--estimate-base <size>] [--estimate-per-byte <n>]
@@ -1317,7 +1352,7 @@ slip verify --plan <id or file> [--round <n>] [--declared <file>]
            [--estimate-base <size>] [--estimate-per-byte <n>]
            [--worker-jobs <n>] [--worker-stack <size>]
 slip declare --plan <id or file> --from <file> --out <file>
-           [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+           [--owned <path>]… [--readonly <path>]…
            [--root <dir>]… [--post <dir>]… [--store <dir>] [--only <substring>]… [--limit <n>]
 slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
@@ -1325,12 +1360,12 @@ slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace]
             [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
             | --transform <file.cpp> [--transform-arg <option>]… [--indivisible])
-           --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
+           --owned <path>… [--readonly <path>]…
            [the store, selection, memory, timeout and worker options of `parse`]
 slip rename (--from <qualified name> --to <identifier> [--kind function|variable|class|namespace] | --renames <file>)
            [--free-in <qualified namespace>]… [--dependent offer|refuse|leave]
            (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
-           --owned <path>… [--readonly <path>]… [--rebuilt <path>]…
+           --owned <path>… [--readonly <path>]…
            [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
            [--report <file>]
            [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
@@ -1451,11 +1486,11 @@ observers of a plan: each `ok` shard carries the observer's `digests`.
   and the phase runs over nothing:
   `slip: warning: the selection keeps none of the plan's <n> observer(s); the phase runs over nothing`.
 
-- `--owned <path>…`, `--readonly <path>…`, `--rebuilt <path>…` (WP-172):
+- `--owned <path>…`, `--readonly <path>…` (WP-172):
   parsed, canonicalised to real paths, sorted and checked by the same
-  function as `slip declare` (§8.8; `--readonly` or `--rebuilt` without
+  function as `slip declare` (§8.8; `--readonly` without
   `--owned` is a usage error). When `--owned` is given, `parse` encodes the
-  `Ownership` record in version 3 form, publishes it as a blob via
+  `Ownership` record, publishes it as a blob via
   `Store::publish_blob`, and passes its id in `Job.files` to every map job
   so each `ok` shard carries section 43 (`owned_lists`, `spec/model.md`
   §8.10). Without `--owned`, nothing changes: no blob is published and no
@@ -1609,12 +1644,12 @@ instances of the rows above, and 2, 70 and a signal are as above.
   status 3 (`slip: parse: <error>` for the latter). An ownership or
   declaration `files` entry that does not exist or is not spelled as on
   disk (`spec/edits.md` §2.1) is
-  `slip: <container>: ownership: the <owned|readonly|rebuilt> entry <entry> is not spelled as on disk (<spelling>)`,
+  `slip: <container>: ownership: the <owned|readonly> entry <entry> is not spelled as on disk (<spelling>)`,
   or `... does not exist`, before the first job; `<container>` is the
   record's path in the store, the declaration file given, or
   `the request` for `map` and `rename`. Every command that parses
   (`parse`, `verify`, `declare`, `units`, `toolchain`, `map`, `rename`,
-  `check`, `migrate survey`, `migrate run`) exits 3 before opening the
+  `check`, `migrate run`) exits 3 before opening the
   store, with empty standard output and
   `slip: <var> is set: Slip does not parse under a Kiln check it does not model`,
   whenever a Kiln check switch Slip does not model
@@ -1868,7 +1903,7 @@ as a `DECL` container to `--out`.
   selection must keep at least one observer and at most 64 (an input
   error otherwise, naming the number): every selected observer is parsed
   here, in this process, one after another.
-- `--owned`, `--readonly` and `--rebuilt` (each repeats) are the run's files
+- `--owned` and `--readonly` (each repeats) are the run's files
   (`spec/verify.md` §2.1, `spec/edits.md` §2.1): each entry is made a
   real path (its symbolic links resolved) and the lists are sorted with
   no two equal, as `map` and `rename` make them (§10.1 step 2 of
@@ -1876,12 +1911,9 @@ as a `DECL` container to `--out`.
   no `--owned` is a usage error, `slip: a relocate line needs the run's
   files: --owned`, given after the text is read and before anything else
   (the store, the plan, a parse); there is no default. `--readonly`
-  or `--rebuilt` without `--owned` is a usage error. An entry that does
-  not exist, one given in two of the lists once resolved (`<path>: given
-  as --owned and as --rebuilt`), and `--rebuilt /` are input errors
-  (`edits.md` §10.1). A `--rebuilt` entry that covers no file a selected
-  pre-image read is warned of: `slip: warning: declare: --rebuilt <real
-  path> covers no file of the selected observers` (WP-118).
+  without `--owned` is a usage error. An entry that does not exist and one
+  given in both lists once resolved (`<path>: given as --owned and as
+  --readonly`) are input errors (`edits.md` §10.1).
   Without a `relocate` line the options may be left out; given, they are
   checked and not written. The container's `files` are these lists when
   it has a rule, and none otherwise (`spec/verify.md` §2, rule 6).

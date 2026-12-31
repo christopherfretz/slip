@@ -10,8 +10,7 @@ use super::wp571_split::listed_first;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const ENGINE: &[&str] =
-    &["--placement-assumptions", "--judged-control", "--max-rounds", "12", "--unlisted-readonly"];
+const ENGINE: &[&str] = &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
 const REG: &str = "namespace reg { int registered = 0; \
                    int add(int code) { registered += code; return code; } }";

@@ -7,7 +7,7 @@
 //! The programs whose answer is the point run at C++17, C++20 and C++23
 //! ([`Program::full`]), the others, which vary only what the walk of one
 //! reader records, at C++20 alone; each on the judged engine, then with site
-//! ladders, then in the ordinary mode. Each is built with the library's own
+//! ladders. Each is built with the library's own
 //! source, and its exit code is taken before and after the published change,
 //! with clang and, where one is installed, g++.
 use super::wp636_stays::{control, stays};
@@ -16,7 +16,7 @@ use super::*;
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
-const MODES: [&[&str]; 3] = [&ENGINE, &LADDERS, &[]];
+const MODES: [&[&str]; 2] = [&ENGINE, &LADDERS];
 
 const OWN_H: &str = "#pragma once\nnamespace legacy { int size(int v); }\n";
 const OWN_CPP: &str = "#include \"own/own.h\"\nint legacy::size(int v) { return v + 3; }\n";
@@ -49,7 +49,8 @@ struct Program<'a> {
     other: &'a [&'a str],
     /// A second command of `code/m.cpp`, with those flags, is in the run.
     other_listed: bool,
-    rebuilt: &'a [&'a str],
+    /// Files the build makes that the run may edit.
+    made: &'a [&'a str],
     /// A command of a compiler that Slip does not read is in the database.
     unread_command: bool,
     /// Further owned sources, with the flags of `code/m.cpp`.
@@ -77,7 +78,7 @@ fn library(skipped: &str) -> Program<'static> {
         listed: false,
         other: &[],
         other_listed: false,
-        rebuilt: &[],
+        made: &[],
         unread_command: false,
         more: &[],
         full: false,
@@ -264,8 +265,8 @@ impl Program<'_> {
         ] {
             args.extend([flag.into(), path.into()]);
         }
-        for path in self.rebuilt {
-            args.extend(["--rebuilt".into(), src.join(path).into()]);
+        for path in self.made {
+            args.extend(["--owned".into(), src.join(path).into()]);
         }
         let (code, out, err) = run_slip_env(&args, Some("1"));
         let text = format!("{out}\n{err}");
@@ -302,7 +303,7 @@ impl Program<'_> {
                 let what = format!("{name} {std} {mode:?} {options:?}");
                 // A run that compares needs every compiler, or the word that
                 // it goes on without one (WP-713).
-                let without = self.unread_command && !mode.is_empty();
+                let without = self.unread_command;
                 let without: &[&str] = if without { &["--allow-not-compiled=cl"] } else { &[] };
                 check(&what, &self.migrate(name, std, &[mode, options, without].concat()));
             }
@@ -1000,18 +1001,18 @@ fn an_owned_header_is_named_through_a_link_and_a_second_header() {
         .refused("second", ("dep/more.h", 3), "\"own/own.h\"", "/code/own/own.h");
 }
 
-// A header the build makes.
+// A header the build makes and the run owns.
 #[test]
-fn a_rebuilt_header_counts_as_owned() {
+fn a_made_header_that_is_owned_counts() {
     let _back_out = back_out::back_out();
     let skipped = "#if DEP_USES_OWN\n#include \"gen/api.h\"\n#include \"own/own.h\"\n#endif\n";
     let gen_only = "#if DEP_USES_GEN\n#include \"gen/api.h\"\n#endif\n";
-    let made = Program { rebuilt: &["gen/api.h"], ..header_library(gen_only) }
+    let made = Program { made: &["gen/api.h"], ..header_library(gen_only) }
         .with("gen/api.h", "#include \"own/own.h\"\n");
-    made.refused("rebuilt", ("dep/dep.h", 3), "\"gen/api.h\"", "/gen/api.h");
+    made.refused("made", ("dep/dep.h", 3), "\"gen/api.h\"", "/gen/api.h");
     // Both, in one group: each is named.
-    Program { rebuilt: &["gen/api.h"], ..library(skipped) }.with("gen/api.h", "").left_out().every(
-        "rebuilt-both",
+    Program { made: &["gen/api.h"], ..library(skipped) }.with("gen/api.h", "").left_out().every(
+        "made-both",
         &[],
         |what, did| {
             assert!(did.after.is_none(), "{what}: {}", did.patch);
@@ -1127,7 +1128,7 @@ fn a_projects_config_hook_that_a_library_includes_is_judged() {
 #[test]
 fn a_made_hook_and_a_skipped_hook_are_judged() {
     let _back_out = back_out::back_out();
-    let made = Program { rebuilt: &["gen"], ..hooked("hook.h") }
+    let made = Program { made: &["gen"], ..hooked("hook.h") }
         .with("dep/dep.h", "#pragma once\n#include \"gen/hook.h\"\nnamespace dep { int call(); }\n")
         .with("gen/hook.h", HOOK);
     made.refused("hook-made", ("gen/hook.h", 3), "\"own/own.h\"", "/code/own/own.h");

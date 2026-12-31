@@ -127,7 +127,6 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; FindingKind::CO
         names: Some(Names::default()),
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -185,7 +184,6 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -1554,11 +1552,7 @@ fn wp144_existing_use_out_of_range_fails_shard() {
     };
     let decl_one = Declared::new(vec![ns_rule], vec![], vec![], vec![])
         .unwrap()
-        .with_files(Some(Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: vec![],
-            rebuilt: vec![],
-        }))
+        .with_files(Some(Ownership { owned: vec![b"/src".to_vec()], readonly: vec![] }))
         .with_existing(
             vec![key(1)],
             vec![ExistingLocal { key: key(2), file: b"/src/a.cpp".to_vec() }],
@@ -1799,7 +1793,7 @@ fn existing_declared(existing: &[u8], local: &[(u8, &str)]) -> Declared {
         .map(|&(n, f)| ExistingLocal { key: key(n), file: f.as_bytes().to_vec() })
         .collect();
     ex_local.sort();
-    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![], rebuilt: vec![] };
+    let files = Ownership { owned: vec![b"/s".to_vec()], readonly: vec![] };
     Declared::new(vec![ns_rule], vec![], vec![], vec![])
         .unwrap()
         .with_files(Some(files))

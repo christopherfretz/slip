@@ -348,25 +348,12 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
-    /// Set when a spelling is refused because the split session it needs was
-    /// refused (`retained` is `Some(Err)`, or the exact-site query waits on
-    /// refused openings): the refusal-chain census reads it as blocked by
-    /// that session (`spec/harness.md` §6.6). Read by nothing that decides.
-    pub(super) missing_session: std::cell::Cell<bool>,
 }
 
 impl<'a> Ask<'a> {
-    /// `retained` as a session, noting [`Ask::missing_session`] when it was
-    /// asked for and refused.
+    /// `retained` as a session.
     fn retained_session(&self) -> Option<&'a RequalSession<'a, 'static>> {
-        match self.retained {
-            Some(Ok(session)) => Some(session),
-            Some(Err(_)) => {
-                self.missing_session.set(true);
-                None
-            }
-            None => None,
-        }
+        self.retained.and_then(Result::ok)
     }
 }
 
@@ -701,7 +688,7 @@ pub(super) fn body_rooted(
     if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
         return None;
     }
-    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = if ask.head {
         let (qualifiers, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
         let qualifiers = &qualifiers[..qualifiers.len() - 1];
@@ -729,7 +716,8 @@ pub(super) fn argument_offer(
     let form = Form::from(rung);
     let image = image_path(ask, Side::M, view).ok()?;
     let (lead, path) =
-        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?;
+        image_spelling(ask, form, !global && components.len() > 1, (view, &image.components))
+            .ok()?;
     let spelling = JudgeSpelling {
         spelling: Spelled::Replace(spelled(lead, path, anchor, if lead { 3 } else { 1 })),
         check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
@@ -781,9 +769,11 @@ pub(super) fn refused_spellings(
         // The rooted form of a tag's head is its full form ([`unrooted_head`]).
         let rooted = (!defines_tag(ask.unit.ast(), ask.terminal)).then_some(Form::FullRooted);
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
-            if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
+            if let Ok((lead, mut path)) =
+                image_spelling(ask, form, false, (view, &image.components))
+            {
                 let mut anchor = anchor.clone();
-                if names_nominee(ask, &image.components)
+                if names_nominee(ask, view, &image.components)
                     && take_nominee(&mut path, &mut anchor).is_err()
                 {
                     continue;
@@ -857,7 +847,8 @@ pub(super) fn dependent_callee(
     let bare = text.clone();
     let image = image_path(ask, side, view).ok()?;
     image.lookup.ok()?;
-    let (lead, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let (lead, path) =
+        image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = spelled(lead, path, anchor, 3);
     argument_writable(ask, &replacement).ok()?;
     Some((replacement, bare))
@@ -1187,8 +1178,8 @@ fn pieces_of(
                 (Ok(()), _) => None,
             };
             let (lead, mut path) =
-                image_spelling(ask, form, !unqualified && !global, &image.components)?;
-            if names_nominee(ask, &image.components) {
+                image_spelling(ask, form, !unqualified && !global, (view, &image.components))?;
+            if names_nominee(ask, view, &image.components) {
                 take_nominee(&mut path, &mut anchor)?;
             }
             (lead, path, post)
@@ -1237,7 +1228,6 @@ fn new_root_spelling(
         );
     }
     if ask.refuse_wrapped_retained {
-        ask.missing_session.set(true);
         return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
     }
     if ask.retained.is_some() {
@@ -1260,15 +1250,19 @@ fn new_root_spelling(
     })
 }
 
-/// Whether the ask's view, whose path is `components`, is the namespace its anchor names, not
+/// Whether `view`, whose path is `components`, is the namespace the ask's anchor names, not
 /// the one that holds it: the target of a namespace alias, whose nominee can be the root
 /// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
-/// No alias names the global namespace: with that view the target is itself an alias, `L` in
-/// `namespace M = L;`, and the view holds it.
-fn names_nominee(ask: &Ask<'_>, components: &[ImageComponent]) -> bool {
+/// Where the target is itself an alias, `L` in `namespace M = L;`, and the view is not what `L`
+/// names, the view holds `L`, which keeps its name (WP-1036).
+fn names_nominee(ask: &Ask<'_>, view: DeclId, components: &[ImageComponent]) -> bool {
+    let ast = ask.unit.ast();
+    let anchor = ast.written_refs.get(ask.anchor);
+    let named = anchor.found.or(anchor.entity).and_then(|d| component_namespace(ast, d));
     !components.is_empty()
         && ask.anchor == ask.terminal
-        && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
+        && anchor.role == RefRole::NamespaceAlias
+        && named.is_none_or(|(ns, alias)| !alias || ns == ast.primary_context(view))
 }
 
 /// Splits the image `path` of a namespace that a target names ([`names_nominee`]): the last
@@ -1288,7 +1282,7 @@ fn image_spelling(
     ask: &Ask<'_>,
     form: Form,
     has_relative_leader: bool,
-    components: &[ImageComponent],
+    (view, components): (DeclId, &[ImageComponent]),
 ) -> Result<(bool, Vec<Vec<u8>>), Why> {
     let names: Vec<_> = components.iter().map(|c| c.text.clone()).collect();
     let (lead, dropped) = match form {
@@ -1303,7 +1297,7 @@ fn image_spelling(
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     // The anchor writes the last component of a nominee's own path.
-    let prefix = components.len() - usize::from(names_nominee(ask, components));
+    let prefix = components.len() - usize::from(names_nominee(ask, view, components));
     if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
@@ -2664,7 +2658,6 @@ mod judge_tests {
         let own = Ownership {
             owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
             readonly: Vec::new(),
-            rebuilt: Vec::new(),
         };
         let (_, result) = tree
             .parse(&observer, &options, |unit| {
@@ -2720,7 +2713,6 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
-                    missing_session: std::cell::Cell::new(false),
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -3637,7 +3629,6 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
-            missing_session: std::cell::Cell::new(false),
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -3679,7 +3670,6 @@ mod wp404_tests {
             let ownership = Ownership {
                 owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
                 readonly: vec![tree.root().join("dep").as_os_str().as_encoded_bytes().to_vec()],
-                rebuilt: Vec::new(),
             };
             let observer = tree.observer("m.cpp", "c++17", &[]);
             let (_, result) = tree
@@ -4033,7 +4023,6 @@ int cl::flag = 1;
                 let own = Ownership {
                     owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
                     readonly: vec![],
-                    rebuilt: vec![],
                 };
                 let sites = Sites::new(unit, &own);
                 let builder = MigrateClaimBuilder::new();
@@ -4085,7 +4074,6 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -4222,7 +4210,6 @@ int cl::flag = 1;
                 let own = Ownership {
                     owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
                     readonly: vec![],
-                    rebuilt: vec![],
                 };
                 let (sites, builder) = (Sites::new(unit, &own), MigrateClaimBuilder::new());
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
@@ -4272,7 +4259,6 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece {

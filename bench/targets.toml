@@ -16,8 +16,9 @@
 #   only          substrings of a unit's path: the selection of a target
 #                 without tests (one or the other, never both; neither selects
 #                 every unit of the database)
-#   owned, readonly, rebuilt, unobserved   as `corpus migrate`'s flags, relative to the
-#                 corpus directory; `unobserved` names owned paths outside the
+#   owned, readonly, unobserved   as `corpus migrate`'s flags, relative to the
+#                 corpus directory (whose `build/` is read-only without an entry,
+#                 when it exists); `unobserved` names owned paths outside the
 #                 configurations this compile database observes (left untouched
 #                 and listed in the summary and curve line)
 #   generated     generated files the target OWNS: files and directories under
@@ -39,8 +40,6 @@
 #                 the run
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
-#   max_rounds    `--max-rounds` (default 8)
-#   residue_budget  `--residue-budget` (default 0)
 #   jobs          `-j` (a run's `-j` overrides it)
 #   policy        a policy file (spec/migrate.md §7), relative to the
 #                 repository, passed as `slip migrate run --policy`
@@ -87,7 +86,6 @@ unobserved = [
     "src/llvm/lib/Support/BLAKE3",
     "src/llvm/lib/Support/rpmalloc",
 ]
-rebuilt = ["build"]
 tier = "manual"
 state = "planned"
 
@@ -173,7 +171,6 @@ unobserved = [
     "src/third-party/unittest/googlemock/src/gmock_main.cc",
     "src/third-party/unittest/googletest/src/gtest_main.cc",
 ]
-rebuilt = ["build"]
 # The 31 files under build/ that the units of SupportTests + LLVMCore read: the
 # dependencies `clang -M` prints for the closure's 402 compile commands on a
 # configured and generated corpus. No unit reads another file under build/.
@@ -214,8 +211,6 @@ generated = [
 generated_stages = [{ build = ["llvm-min-tblgen"] }]
 tier = "landing"
 state = "planned"
-# Deferred declarators add a round per refused-opening layer.
-max_rounds = 12
 
 [adt]                             # A1
 base = "support"

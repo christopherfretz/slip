@@ -421,7 +421,6 @@ pub(crate) fn verify_pass(
             let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
             report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
         }
-        report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
         .finish(&mut report, ownership_limit(a, verdicts), &|pos| {
@@ -835,7 +834,6 @@ mod tests {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,

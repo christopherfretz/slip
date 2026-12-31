@@ -1,7 +1,6 @@
 //! What the comparison of the emitted code adds to a ladder run
 //! (`spec/landed/migrate/WP-713.md`). In the first two tests no name of the
-//! image selects anything else: verify accepts it, and the ordinary mode,
-//! which has no comparison, publishes it.
+//! image selects anything else, and verify accepts it.
 
 use std::collections::BTreeSet;
 
@@ -57,8 +56,7 @@ pub(super) struct Program<'a> {
 }
 
 impl Program<'_> {
-    /// A run whose database names `compiler`. `mode` is empty for the
-    /// ordinary mode.
+    /// A run whose database names `compiler`.
     fn run(&self, compiler: &Compiler, standard: &str, mode: &str) -> Ran {
         self.run_with(compiler, standard, mode, &[])
     }
@@ -81,10 +79,9 @@ impl Program<'_> {
         let tag = format!("{}{}", self.tag, flags.concat());
         let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
-        let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
         let extra = [&[("dep/dep.h", self.dep)], beside].concat();
         let main = format!("#include \"dep/dep.h\"\n{}", self.main);
-        let summary = run_configured(&root, "40", &main, "", &extra, options, |db| {
+        let summary = run_configured(&root, "40", &main, "", &extra, &[mode], |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
             let options = [&[&*format!("-std={standard}")], flags].concat().join("\",\"");
@@ -119,17 +116,11 @@ impl Ran {
 
     /// In the image `acme::S` would be the class by a directive and the `int` of an unnamed
     /// namespace, and g++ took the `int` without a message. Since Kiln WP-6279 the front end
-    /// refuses `struct acme::S` there, as Clang does, so with ladders the run writes the class
+    /// refuses `struct acme::S` there, as Clang does, so the run writes the class
     /// by its own namespace, and the right image is published.
     pub fn respelled(&self, compiler: &Compiler, standard: &str, value: i32) {
         self.published(compiler, standard, [value, value]);
         assert!(self.patch.contains("struct acme::v1::S *p"), "{}: {}", self.at, self.patch);
-    }
-
-    /// The same without ladders: the run has no other spelling, and nothing is published.
-    pub fn not_respelled(&self) {
-        let stop = get_str(&self.summary, "stop_reason");
-        assert_eq!((stop, &*self.patch), (Some("base_verified"), ""), "{}", self.at);
     }
 
     /// The difference is not in `any`, which only gives the source a symbol.
@@ -235,9 +226,6 @@ template <class T> concept C = !requires (T t) { M(t); };
         let program = Program { tag, dep: &dep, main: &main };
         for compiler in &compilers {
             for standard in STANDARDS {
-                // KNOWN WRONG: a run without ladders has no comparison.
-                let ran = program.run(compiler, standard, "");
-                ran.published(compiler, standard, [7, 50]);
                 for mode in LADDERS {
                     let level = if tag == "plain-call" { "verified" } else { BY_OUTCOME };
                     program.run(compiler, standard, mode).refused(mode, level);
@@ -277,8 +265,6 @@ int main() { return n; }
             for mode in LADDERS {
                 program.run(gcc, standard, mode).refused(mode, BY_OUTCOME);
             }
-            // KNOWN WRONG: a run without ladders has no comparison.
-            program.run(gcc, standard, "").published(gcc, standard, [7, 50]);
         }
         for mode in LADDERS {
             let ran = program.run(&clang(), standard, mode);
@@ -337,9 +323,6 @@ int main() { return __start_regset[1]; }
                     let why = get_str(reader, "reason").unwrap();
                     assert!(why.contains("another place in the section `regset`"), "{why}");
                 }
-                // KNOWN WRONG: a run without ladders has no comparison.
-                let ran = wrong.run_with(compiler, standard, "", flags);
-                ran.published(compiler, standard, [7, 50]);
             }
         }
     }
@@ -485,14 +468,6 @@ int main() {
     for standard in STANDARDS {
         let mut by_clang_alone = String::new();
         for compiler in &compilers {
-            // KNOWN WRONG: a run without ladders publishes what verify cannot
-            // decide, and lists it.
-            let ran = program.run(compiler, standard, "");
-            let after = if compiler.name == "clang" { 7 } else { 50 };
-            ran.published(compiler, standard, [7, after]);
-            let Some(round) = rows(&ran.summary, "rounds").last() else { panic!("{}", ran.said) };
-            let gate = get_field(round, "publication").unwrap();
-            assert_eq!(get_u64(gate, "unverified"), Some(1), "{}", ran.at);
             for mode in LADDERS {
                 let ran = program.run(compiler, standard, mode);
                 // Clang emits no name that moves, and the same for both images, which
@@ -737,8 +712,8 @@ int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
 /// `int` without a message, so the call goes to the other `which`.
 ///
 /// The front end accepted that image too until Kiln WP-6279, and the comparison
-/// refused it. A run without ladders published it. The comparison alone has the
-/// program in `emitted_module::judged`, with an image written by hand.
+/// refused it. The comparison alone has the program in `emitted_module::judged`, with an
+/// image written by hand.
 #[test]
 fn wp713_a_name_that_only_gcc_reads_as_another_type_is_not_written() {
     let main = "namespace legacy {
@@ -755,7 +730,6 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
             for mode in LADDERS {
                 program.run(&compiler, standard, mode).respelled(&compiler, standard, 7);
             }
-            program.run(&compiler, standard, "").not_respelled();
         }
     }
 }
@@ -794,7 +768,6 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_published() {
                 let twin = Program { tag: "alike-twin", dep: right, main: &main };
                 twin.run(&compiler, standard, mode).published(&compiler, standard, [7, 7]);
             }
-            program.run(&compiler, standard, "").not_respelled();
         }
     }
 }
@@ -1498,12 +1471,6 @@ int main() {
                     let main = main.replace("MORE", more);
                     let tag = &format!("label-{tag}-{image}");
                     let program = Program { tag, dep, main: &main };
-                    let ran = program.run(&compiler, standard, "");
-                    if image == "two" {
-                        ran.not_respelled();
-                    } else {
-                        ran.published(&compiler, standard, [7, 7]);
-                    }
                     for mode in LADDERS {
                         let ran = program.run(&compiler, standard, mode);
                         match named {

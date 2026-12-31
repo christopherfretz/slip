@@ -50,7 +50,7 @@ use super::{
 use crate::args::RunArgs;
 use crate::commands::{Failure, Result};
 use crate::image::Image;
-use crate::transform::reduce::{JudgeClaims, Reduced, reduce_round_with_claims};
+use crate::transform::reduce::{Reduced, reduce_round_with_ladders};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 #[derive(Default)]
@@ -328,20 +328,9 @@ pub(super) fn project(
     ladders: &Ladders,
     withheld: &BTreeSet<Digest>,
 ) -> Result<Reduced> {
-    let claims =
-        JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
     commands::with_reduce_threads(run, |threads| {
-        reduce_round_with_claims(
-            store,
-            plan_id,
-            plan,
-            round,
-            selection,
-            request,
-            threads,
-            None,
-            Some(&claims),
-            Some(withheld),
+        reduce_round_with_ladders(
+            store, plan_id, plan, round, selection, request, threads, ladders, withheld,
         )
     })
     .map_err(crate::transform::failure)
@@ -1440,7 +1429,7 @@ impl Projection {
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
-        if complete && self.keep_unwritten(basis, first_id, context.table, driver)? {
+        if complete && self.keep_unwritten(basis, first_id, context.table)? {
             self.trace.refutations = refutations;
             let pins = Pins::Add(self.pins.clone());
             return Ok(self.plan_again((basis.round, basis_id, 0), counts, judges, pins));
@@ -1507,8 +1496,16 @@ impl Projection {
                     .map(|t| t.observer)
                     .collect();
                 let live = movers.difference(applied).copied().collect();
-                let rechecked =
-                    offers.recheck_definitions(basis, context.rule, &live, &affected, err)?;
+                let held = &mut driver.rereads;
+                let moving = BTreeSet::clone(&live);
+                let rechecked = offers.recheck_definitions(
+                    basis,
+                    context.rule,
+                    held,
+                    moving,
+                    &affected,
+                    err,
+                )?;
                 let round = gate.as_ref().map(|v| v.verify_round);
                 if let Some(failure) = rechecked.failure()
                     && self.repair_recheck(failure, context.table, &live, round)
@@ -1633,12 +1630,9 @@ impl Projection {
                 basis.publish(&set, id)?;
                 winning_holds = holds;
                 winner = Some(Winner {
-                    carried: None,
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),
-                    sites: choices.into_iter().collect(),
-                    rejected: None,
                 });
                 stop = if unchanged { "base_verified" } else { "refusal_free" };
                 break;

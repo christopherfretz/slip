@@ -53,7 +53,7 @@ fn wp532_resident_forwarder_keeps_every_overload() {
 }
 
 #[test]
-fn wp532_content_units_and_implicit_anonymous_union_remain_resident() {
+fn wp532_content_units_remain_resident() {
     for (tag, resident) in [
         (
             "enum",
@@ -62,13 +62,19 @@ fn wp532_content_units_and_implicit_anonymous_union_remain_resident() {
         ("directive", "namespace lib { int pick(); } namespace acme { using namespace ::lib; }"),
         ("assert", "namespace acme { static_assert(true); }"),
         ("asm", "namespace acme { asm(\"\"); }"),
-        (
-            "union",
-            "namespace acme { static union { int i; long l; }; } int read(){return acme::i;}",
-        ),
     ] {
         accepted(&format!("wp532-{tag}"), &[("m.cpp", &format!("{resident}\n{MOVE}"))], &["m.cpp"]);
     }
+}
+
+/// A lost move: the union stays where it is.
+#[test]
+fn wp532_a_move_beside_an_anonymous_union_is_refused() {
+    let resident =
+        "namespace acme { static union { int i; long l; }; } int read(){return acme::i;}";
+    let causes =
+        wp343_refused("wp532-union", &[("m.cpp", &format!("{resident}\n{MOVE}"))], &["m.cpp"]);
+    assert_eq!(causes, ["digest_unknown m.cpp:1"]);
 }
 
 #[test]
@@ -172,15 +178,8 @@ fn changed_resident(tag: &str, before: &str, after: &str) -> Vec<Value> {
     let root = test_root(tag);
     let declared = root.join("declared");
     // Include namespace-scope consteval blocks, which require C++26.
-    let summary = wp438_judge::run_with_standard(
-        &root,
-        "3",
-        before,
-        "",
-        &[],
-        &["--declared", declared.to_str().unwrap()],
-        "c++2c",
-    );
+    let options = [&ONE_PASS[..], &["--declared", declared.to_str().unwrap()]].concat();
+    let summary = wp438_judge::run_with_standard(&root, "", before, "", &[], &options, "c++2c");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_str(&summary, "overlay").is_some());
     let src = root.join("src");
@@ -296,18 +295,6 @@ fn wp532_real_changes_to_content_residents_are_reported_on_both_sides() {
 
 fn reported(rows: &[Value], kind: &str, name: &str) -> bool {
     rows.iter().any(|row| get_str(row, "kind") == Some(kind) && get_str(row, "name") == Some(name))
-}
-
-#[test]
-fn wp532_anonymous_union_field_rename_changes_the_indirect_field() {
-    let before = format!(
-        "namespace acme {{ static union {{ int i; long l; }}; }}\n\
-                          int read(){{return acme::i;}}\n{MOVE}"
-    );
-    let rows = changed_resident("wp532-field", &before, &before.replace("long l", "long k"));
-    assert!(reported(&rows, "removed", "acme::l"));
-    assert!(reported(&rows, "added", "acme::k"));
-    assert!(!rows.iter().any(|row| get_str(row, "name") == Some("acme::i")));
 }
 
 #[test]

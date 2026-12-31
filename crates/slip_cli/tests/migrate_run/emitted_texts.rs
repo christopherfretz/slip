@@ -234,9 +234,6 @@ int main() {{ {main} }}
     );
     let program = Program { tag, dep: &dep, main: &main };
     for standard in STANDARDS {
-        // It is wrong: a run without ladders has no comparison.
-        let ran = program.run_with(&clang(), standard, "", &["-O2"]);
-        ran.published(&clang(), standard, [7, 50]);
         for mode in LADDERS {
             let ran = program.run_with(&clang(), standard, mode, &["-O2"]);
             refused_for(&ran, &[part]);
@@ -695,23 +692,14 @@ int main() { return legacy::f(); }
 ";
     let reason =
         format!("a string constant changed, \"int legacy::f()\" -> \"int acme::f()\", {NO_PAIR}");
-    let program = Program { tag: "function-name", dep: "", main };
-    for compiler in compilers("a text that names what moved") {
-        for standard in STANDARDS {
-            let ran = program.run_with(&compiler, standard, "", &[]);
-            ran.published(&compiler, standard, [7, 7]);
-        }
-    }
     each("function-name", main, |_, _, ran| refused(ran, &[&reason]));
 }
 
-/// 7 before and 50 after, in every mode without the comparison and in none with
-/// it, with Clang. `why` is in the reason.
+/// The image that the comparison refuses gives 50 with Clang, and the source 7.
+/// `why` is in the reason.
 fn wrong_text(tag: &str, dep: &str, main: &str, why: &str) {
     let program = Program { tag, dep, main };
     for standard in ["c++17", "c++20", "c++23"] {
-        let ran = program.run_with(&clang(), standard, "", &[]);
-        ran.published(&clang(), standard, [7, 50]);
         for level in LEVELS {
             for mode in LADDERS {
                 refused(&program.run_with(&clang(), standard, mode, &[level]), &[why]);
@@ -808,7 +796,6 @@ int main() {{
     let program = Program { tag: "object-name", dep: "", main: &main };
     for compiler in gccs("a text with a name like that of the compiler") {
         for standard in STANDARDS {
-            program.run_with(&compiler, standard, "", &[]).not_respelled();
             for level in LEVELS {
                 for mode in LADDERS {
                     let ran = program.run_with(&compiler, standard, mode, &[level]);

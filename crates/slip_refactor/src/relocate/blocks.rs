@@ -23,7 +23,6 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use slip_digest::query::Keys;
-use slip_digest::{ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
@@ -46,7 +45,6 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
-use super::chains::{self, Chain, Link, Outcome, Step};
 use super::requalify::{JudgeSite, NextRung, Side as WorldSide};
 use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
 use super::{
@@ -199,6 +197,15 @@ struct RawInsertClaim {
     claim: InsertClaim,
 }
 
+/// What a unit is planned for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wanted {
+    /// Its claims.
+    Claims,
+    /// The placement questions it asks: the claims are dropped (WP-1040).
+    Placements,
+}
+
 /// Composable builder shared across M4 map-phase claim writers (M4-M1a,
 /// M4-M1b, M4-R1a, …): collects subjects, claims, insertions, pin sets and
 /// counters in `FileId` space, then indexes `files` in sorted path order and
@@ -221,6 +228,7 @@ pub struct MigrateClaimBuilder {
     pub(super) judged: bool,
     /// The compile database holds every build that exists.
     pub(super) closed_world: bool,
+    pub(super) wanted: Wanted,
     pub(super) next_rungs: Vec<NextRung>,
     pub(super) old_names: BTreeSet<OldName>,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
@@ -238,9 +246,6 @@ pub struct MigrateClaimBuilder {
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
     unplanned_waived: Option<u64>,
-    /// The refusal-chain census (`spec/harness.md` §6.6, [`super::chains`]):
-    /// `Some` only in census mode. Read by nothing that decides a claim.
-    pub(super) chains: Option<Vec<Chain>>,
 }
 
 impl MigrateClaimBuilder {
@@ -256,6 +261,7 @@ impl MigrateClaimBuilder {
             site_ladders: false,
             judged: false,
             closed_world: false,
+            wanted: Wanted::Claims,
             next_rungs: Vec::new(),
             old_names: BTreeSet::new(),
             judge_sites: None,
@@ -266,38 +272,7 @@ impl MigrateClaimBuilder {
             segments: BTreeMap::new(),
             reports: Vec::new(),
             unplanned_waived: None,
-            chains: None,
         }
-    }
-
-    /// Records the refusal-chain census alongside the claims ([`super::chains`]).
-    pub fn enable_chains(&mut self) {
-        self.chains.get_or_insert_with(Vec::new);
-    }
-
-    /// Whether the census is on.
-    pub(super) fn census(&self) -> bool {
-        self.chains.is_some()
-    }
-
-    /// Takes the census's chains (empty when it is off).
-    pub fn take_chains(&mut self) -> Vec<Chain> {
-        self.chains.as_mut().map(std::mem::take).unwrap_or_default()
-    }
-
-    /// Records one refused site's chain in census mode; nothing otherwise. The
-    /// file is named through `files` and is not registered: the census adds
-    /// nothing to the plan.
-    pub(super) fn record_chain(
-        &mut self,
-        (file, lo, hi): (FileId, u64, u64),
-        name: String,
-        links: Vec<Link>,
-        files: &dyn Fn(FileId) -> Option<FileRef>,
-    ) {
-        let Some(chains) = self.chains.as_mut() else { return };
-        let Some(file) = files(file) else { return };
-        chains.push(Chain { path: file.path, lo, hi, name, links });
     }
 
     /// Collect D-1 spelling candidates alongside ordinary claims.
@@ -803,35 +778,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let mut nested_openings: Vec<DeclId> = Vec::new();
     let mut all_movers: BTreeMap<Digest, String> = BTreeMap::new();
 
-    // N1: build `ReadOnlyFiles` and `Keys::with_read_only` at most once per unit
-    // (lazily on the first rebuilt root opening) instead of per rebuilt root opening.
-    let rebuilt_ro = (!ownership.rebuilt.is_empty())
-        .then(|| ReadOnlyFiles::new(Some(ownership), sm, subject_path));
-    let rebuilt_input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
-    let mut rebuilt_keys: Option<Keys<'_>> = None;
-    // Design 254r2 §2.3: the one opening class (name tokens' spelling × the file the
-    // opening lies in), memoised per unit.
-    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
-
-    // OWN-G3 / H-M (WP-254 T-B2, design 254r2 §2.3 and R4): one pass over exactly the
-    // units the ownership fact's enumerator gives every `RebuiltRoot` opening
-    // (`members::rebuilt_root_units`), before any opening is planned.
-    if let Some(ro) = rebuilt_ro.as_ref() {
-        let owned_keys = rebuilt_keys
-            .get_or_insert_with(|| Keys::with_read_only(&rebuilt_input, ReadOnly::files(ro)));
-        let roots = rebuilt_roots_h(
-            unit,
-            owned_keys,
-            &mut file_cache,
-            &mut ns_cache,
-            &mut bindings,
-            (rule, &ties),
-            basis,
-            &mut Vec::new(),
-        )?;
-        h_verdict(unit, &mut file_cache, &roots)?;
-    }
-
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -857,16 +803,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
         let Some((open_file, open_offset)) = opening_start(sm, ext.full) else {
             continue;
         };
-        // OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5;
-        // design 254r2 §2.3): one opening class decides, the same the fact reads. A
-        // `RebuiltRoot` (a rebuilt-spelled name token, or an opening that lies in a
-        // rebuilt file) is not edited (its placement side is S): H-M judged its units
-        // before the loop ([`rebuilt_roots_h`]). A `Foreign` opening is not planned.
-        // `Owned(·)` is the owned path.
-        match bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache) {
-            super::ownership::OpeningClass::Owned(_) => {}
-            super::ownership::OpeningClass::Foreign
-            | super::ownership::OpeningClass::RebuiltRoot => continue,
+        // An opening that lies in a file that is not owned is not planned.
+        if !file_cache.is_owned(open_file) {
+            continue;
         }
         let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
             continue;
@@ -925,16 +864,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     anc_macro,
                     files,
                 )?;
-                // No decision: every later step reads the block's decision.
-                builder.record_chain(
-                    (anc_file, anc_lo, anc_hi),
-                    String::from_utf8_lossy(old_ident).into_owned(),
-                    vec![
-                        Link::refused(Step::Block, Reason::IncludeSplit.name()),
-                        Link::new(Step::Wrap, Outcome::BlockedBy(Step::Block)),
-                    ],
-                    files,
-                );
                 refused += 1;
             }
             continue;
@@ -1054,37 +983,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
             let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                 opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
             if !anchor_refusals.is_empty() {
-                if builder.census() {
-                    // The census (`spec/harness.md` §6.6): every block reason, then
-                    // the later steps as if they had admitted.
-                    let mut links: Vec<Link> = anchor_refusals
-                        .iter()
-                        .map(|(reason, _)| Link::refused(Step::Block, reason.name()))
-                        .collect();
-                    let located = sites.name_token(ext.name, old_ident);
-                    let census_root = WrapRoot {
-                        decl: d,
-                        file: open_file,
-                        path: &file_path,
-                        open_offset,
-                        propose_leading: false,
-                    };
-                    let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
-                    links.extend(census_after_block(
-                        unit,
-                        at,
-                        &census_root,
-                        (old_ident, &new_tail[0]),
-                        (&located, &decision, member_refusal.is_some(), mover_keys.is_empty()),
-                        basis,
-                    ));
-                    builder.record_chain(
-                        (anc_file, anc_lo, anc_hi),
-                        String::from_utf8_lossy(old_ident).into_owned(),
-                        links,
-                        files,
-                    );
-                }
                 for (reason, pins) in anchor_refusals {
                     builder.push_refuse(
                         anc_file,
@@ -1164,8 +1062,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
                 builder.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
             }
-            // The census: which of the wrap's two steps refused.
-            let mut cut_refused = false;
             let (note, pins) = match planned {
                 WrapPlan::Refuse { note, pins } => (note, pins),
                 WrapPlan::Wrap { halves, runs, pins, first_cut } => {
@@ -1178,7 +1074,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         &new_tail[0],
                     )?;
                     if let Err(note) = proof {
-                        cut_refused = true;
                         (note, pins)
                     } else {
                         for key in pins {
@@ -1209,26 +1104,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
                 let reason =
                     if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
-                if builder.census() {
-                    let cause = format!("{}:{}", reason.name(), note_reason(&note));
-                    let links = if cut_refused {
-                        vec![
-                            Link::new(Step::Wrap, Outcome::Admitted),
-                            Link::refused(Step::RootCut, cause),
-                        ]
-                    } else {
-                        vec![
-                            Link::refused(Step::Wrap, cause),
-                            Link::new(Step::RootCut, Outcome::BlockedBy(Step::Wrap)),
-                        ]
-                    };
-                    builder.record_chain(
-                        (file, lo, hi),
-                        String::from_utf8_lossy(old_ident).into_owned(),
-                        links,
-                        files,
-                    );
-                }
                 builder.push_refuse(
                     file,
                     lo,
@@ -1302,12 +1177,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             ref_macro,
                             files,
                         )?;
-                        builder.record_chain(
-                            (ref_file, ref_lo, ref_hi),
-                            String::from_utf8_lossy(old_ident).into_owned(),
-                            vec![Link::refused(Step::Located, Reason::Crossing.name())],
-                            files,
-                        );
                         refused += 1;
                     }
                 }
@@ -1358,15 +1227,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             None => "no_owned_body_token",
                         };
                         builder.note_last_claim(cause.as_bytes().to_vec());
-                        builder.record_chain(
-                            (ref_file, ref_lo, ref_hi),
-                            String::from_utf8_lossy(old_ident).into_owned(),
-                            vec![Link::refused(
-                                Step::Located,
-                                format!("{}:{cause}", Reason::MacroBody.name()),
-                            )],
-                            files,
-                        );
                         refused += 1;
                     }
                 }
@@ -1395,12 +1255,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             ref_macro,
                             files,
                         )?;
-                        builder.record_chain(
-                            (ref_file, ref_lo, ref_hi),
-                            String::from_utf8_lossy(old_ident).into_owned(),
-                            vec![Link::refused(Step::Located, wire_reason.name())],
-                            files,
-                        );
                         refused += 1;
                     }
                 }
@@ -1615,112 +1469,6 @@ fn cut_segments(
         Ok(())
     };
     Ok((segs, proof))
-}
-
-/// A wrap or root-cut note as a chain reason: its class, with a Kiln reason's
-/// unit ids left out ([`chains::kiln_reason`]).
-fn note_reason(note: &str) -> String {
-    match note.split_once(':') {
-        Some((head, rest)) if rest.contains('(') => format!("{head}:{}", chains::kiln_reason(rest)),
-        _ => note.to_owned(),
-    }
-}
-
-/// The census's later steps of a root opening refused at its block (W1): where
-/// its name is, then the wrap and its first cut, as the loop would take them had
-/// the block admitted (`spec/harness.md` §6.6). Basis reads are not recorded
-/// ([`BasisLookup::unrecorded`]) and nothing is written to the plan. A wrap that
-/// needs what the block refusal stands in for (a member's refusal, a decision or
-/// run the basis lacks for a refused root) is blocked by the block.
-fn census_after_block<L: BasisPartLoader>(
-    unit: &Unit<'_>,
-    at: &OpeningsAt,
-    root: &WrapRoot<'_>,
-    names: (&[u8], &[u8]),
-    (located, decision, member_refused, no_movers): (&Located, &BlockDecision, bool, bool),
-    basis: &mut BasisLookup<'_, L>,
-) -> Vec<Link> {
-    let mut links = Vec::new();
-    let macro_name = root_name_is_macro(unit, root.decl);
-    let macro_cut = if macro_name {
-        basis.unrecorded(|basis| {
-            basis
-                .file_extension(root.path, BASIS_FILE_EXT_MACRO_ROOT_CUTS)
-                .ok()
-                .flatten()
-                .and_then(|bytes| MacroRootCuts::from_bytes(&bytes).ok())
-                .and_then(|cuts| cuts.into_cut(root.open_offset))
-        })
-    } else {
-        None
-    };
-    let first_mover = macro_cut.as_ref().map(|cut| cut.first_mover);
-    let file_wraps = decision.disposition == BlockDisposition::Mixed
-        && matches!(located, Located::At { tier: tiers::T0, macro_site: None, .. });
-    if first_mover.is_none() {
-        links.push(census_located(located, no_movers));
-    }
-    if first_mover.is_none() && !file_wraps {
-        return links;
-    }
-    if member_refused {
-        links.push(Link::new(Step::Wrap, Outcome::BlockedBy(Step::Block)));
-        return links;
-    }
-    let mut assumptions = openings::PlacementAssumptions::default();
-    let planned = basis.unrecorded(|basis| {
-        plan_root_wraps(unit, at, root, names, macro_cut.as_ref(), basis, &mut assumptions)
-    });
-    match planned {
-        Err(_) => links.push(Link::new(Step::Wrap, Outcome::BlockedBy(Step::Block))),
-        Ok(WrapPlan::Refuse { note, .. }) => {
-            let reason =
-                if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
-            links.push(Link::refused(
-                Step::Wrap,
-                format!("{}:{}", reason.name(), note_reason(&note)),
-            ));
-            links.push(Link::new(Step::RootCut, Outcome::BlockedBy(Step::Wrap)));
-        }
-        Ok(WrapPlan::Wrap { runs, first_cut, .. }) => {
-            links.push(Link::new(Step::Wrap, Outcome::Admitted));
-            let cut = cut_segments(
-                unit,
-                (root.decl, root.file),
-                decision,
-                first_mover,
-                (runs, first_cut),
-                names.1,
-            );
-            links.push(match cut {
-                Ok((_, Ok(()))) => Link::new(Step::RootCut, Outcome::Admitted),
-                Ok((_, Err(note))) => Link::refused(Step::RootCut, note_reason(&note)),
-                Err(_) => Link::new(Step::RootCut, Outcome::BlockedBy(Step::Block)),
-            });
-        }
-    }
-    links
-}
-
-/// Whether root opening `d`'s name token is written by a macro.
-fn root_name_is_macro(unit: &Unit<'_>, d: DeclId) -> bool {
-    unit.ast().decl_extents.get(d).is_some_and(|ext| ext.name.lo.is_macro())
-}
-
-/// The census's reading of a root opening's name token, as the opening loop
-/// reads it for an opening that needs rename (`spec/harness.md` §6.6).
-fn census_located(located: &Located, no_movers: bool) -> Link {
-    match located {
-        Located::At { tier: tiers::T0, macro_site: None, .. } => {
-            Link::new(Step::Located, Outcome::Admitted)
-        }
-        _ if no_movers => Link::new(Step::Located, Outcome::Admitted),
-        Located::At { .. } => Link::refused(Step::Located, Reason::Crossing.name()),
-        Located::Refused { reason: SiteReason::NotAFile, .. } => {
-            Link::refused(Step::Located, Reason::Crossing.name())
-        }
-        Located::Refused { reason, .. } => Link::refused(Step::Located, reason.wire().name()),
-    }
 }
 
 pub(super) fn finish_unit_plan<L: BasisPartLoader>(
@@ -2003,204 +1751,6 @@ fn refusal_anchor(
     (main, 0, 0, None)
 }
 
-/// H-M's judgement of one rebuilt root opening (WP-254 T-B2): the opening, its moving
-/// units (σ = M) with their display names, and its units H-M cannot judge, with why.
-struct HRoot {
-    root: DeclId,
-    movers: BTreeMap<Digest, String>,
-    unjudged: Vec<String>,
-}
-
-/// OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5; design
-/// 254r2 §2.3 and R4; WP-254 T-B2): judges every unit of every root `--from` opening of
-/// class `RebuiltRoot`, which is not edited (its placement side is S). The units are
-/// exactly [`super::members::rebuilt_root_units`]'s, the one enumerator the ownership
-/// fact records from (no second derivation of a rebuilt root's units); each is pushed to
-/// `iterated` as it is visited. A unit of a dependency (not owned) is excluded, as the
-/// fact excludes it (P1). An owned unit the stay set marks as moving (σ = M), or a
-/// friend-first entity tied to it that moves, is a mover; a unit the enumerator could not
-/// key (`unjudged`) is one H-M cannot judge. Returns the openings with either, in
-/// declaration order; [`h_verdict`] fails the map closed on the first.
-#[allow(clippy::too_many_arguments)]
-fn rebuilt_roots_h<L: BasisPartLoader>(
-    unit: &Unit<'_>,
-    owned_keys: &mut Keys<'_>,
-    file_cache: &mut FileCache<'_>,
-    ns_cache: &mut NsCache<'_>,
-    bindings: &mut super::ownership::Bindings<'_>,
-    (rule, ties): (&MigrateRule, &FriendTies),
-    basis: &mut BasisLookup<'_, L>,
-    iterated: &mut Vec<DeclId>,
-) -> Result<Vec<HRoot>, String> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let units =
-        super::members::rebuilt_root_units(ast, sm, owned_keys, ns_cache, file_cache, bindings);
-    let mut roots: BTreeMap<DeclId, HRoot> = BTreeMap::new();
-    let mut seen: BTreeSet<Digest> = BTreeSet::new();
-    for u in &units.units {
-        iterated.push(u.entity);
-        if !owned_keys.owned(u.entity) {
-            continue;
-        }
-        let k = match &u.local_file {
-            Some(f) => slip_model::migrate::local_unit_key(&u.raw, f),
-            None => u.raw,
-        };
-        let root = roots.entry(u.root).or_insert_with(|| HRoot {
-            root: u.root,
-            movers: BTreeMap::new(),
-            unjudged: Vec::new(),
-        });
-        if seen.insert(k) && !basis.is_stay(&k)? {
-            let disp = mover_display(ast, owned_keys, ns_cache, rule, u.entity, k);
-            root.movers.insert(k, disp);
-        }
-        for (tk, disp) in tied_movers(ast, owned_keys, ns_cache, rule, ties, basis, k, &mut seen)? {
-            root.movers.entry(tk).or_insert(disp);
-        }
-    }
-    for u in &units.unjudged {
-        iterated.push(u.entity);
-        if !owned_keys.owned(u.entity) {
-            continue;
-        }
-        let disp = slip_digest::display_name(ast, u.entity);
-        let disp = if disp.is_empty() { "an unnamed unit".to_owned() } else { disp };
-        roots
-            .entry(u.root)
-            .or_insert_with(|| HRoot {
-                root: u.root,
-                movers: BTreeMap::new(),
-                unjudged: Vec::new(),
-            })
-            .unjudged
-            .push(format!("{disp} ({})", u.cause));
-    }
-    Ok(roots.into_values().filter(|r| !r.movers.is_empty() || !r.unjudged.is_empty()).collect())
-}
-
-/// H-M's verdict over [`rebuilt_roots_h`]'s openings: the first with a mover fails with
-/// `h_violation`, else the first with a unit H-M cannot judge fails with `h_unjudged`
-/// (`spec/migrate.md`, H-M), naming the opening's site.
-fn h_verdict(
-    unit: &Unit<'_>,
-    file_cache: &mut FileCache<'_>,
-    roots: &[HRoot],
-) -> Result<(), String> {
-    let site = |file_cache: &mut FileCache<'_>, root: DeclId| {
-        let ast = unit.ast();
-        let sm = unit.sm();
-        ast.decl_extents
-            .get(root)
-            .and_then(|ext| opening_start(sm, ext.full))
-            .and_then(|(f, off)| file_cache.path(f).map(|p| site_text(sm, f, p, off)))
-            .unwrap_or_else(|| "a site in no file".to_owned())
-    };
-    if let Some(r) = roots.iter().find(|r| !r.movers.is_empty()) {
-        let names: Vec<&str> = r.movers.values().map(String::as_str).collect();
-        return Err(format!(
-            "h_violation: broken plan: rebuilt root opening at {} is unedited (side S) but holds \
-             {} moving unit(s): {}",
-            site(file_cache, r.root),
-            names.len(),
-            names.join(", ")
-        ));
-    }
-    if let Some(r) = roots.first() {
-        return Err(format!(
-            "h_unjudged: broken plan: rebuilt root opening at {} is unedited (side S) but holds \
-             {} unit(s) H-M cannot judge: {}",
-            site(file_cache, r.root),
-            r.unjudged.len(),
-            r.unjudged.join(", ")
-        ));
-    }
-    Ok(())
-}
-
-/// Design 254r2 §6, T-B2 (a test hook: no product path calls it): what H-M visits
-/// ([`rebuilt_roots_h`]'s `iterated`, as `plan_blocks` runs it) and what the fact's
-/// enumerator ([`super::members::rebuilt_root_units`]) gives, both as the unit ids
-/// (a TU-local one scoped by its file) of the keyed units and the count of the units it
-/// cannot key. The two must be equal.
-#[doc(hidden)]
-pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
-    unit: &Unit<'_>,
-    rule: &MigrateRule,
-    ownership: &Ownership,
-    basis: &mut BasisLookup<'_, L>,
-    subject_path: &dyn Fn(FileId) -> Vec<u8>,
-) -> Result<RebuiltRootUnitSets, String> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let mut ns_cache = NsCache::new(rule);
-    let mut file_cache = FileCache::new(ownership, subject_path);
-    let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
-    let mut keys = Keys::new(&input);
-    let ties = written_elsewhere(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
-    let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
-    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
-    let mut iterated = Vec::new();
-    rebuilt_roots_h(
-        unit,
-        &mut owned_keys,
-        &mut file_cache,
-        &mut ns_cache,
-        &mut bindings,
-        (rule, &ties),
-        basis,
-        &mut iterated,
-    )?;
-    let mut fact_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
-    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
-    let units = super::members::rebuilt_root_units(
-        ast,
-        sm,
-        &mut fact_keys,
-        &mut ns_cache,
-        &mut file_cache,
-        &mut bindings,
-    );
-    let key_of = |u: &super::members::RebuiltUnit| match &u.local_file {
-        Some(f) => slip_model::migrate::local_unit_key(&u.raw, f),
-        None => u.raw,
-    };
-    let by_entity: BTreeMap<DeclId, Digest> =
-        units.units.iter().map(|u| (u.entity, key_of(u))).collect();
-    let unjudged: BTreeSet<DeclId> = units.unjudged.iter().map(|u| u.entity).collect();
-    let mut out = RebuiltRootUnitSets {
-        enumerated: units.units.iter().map(key_of).collect(),
-        enumerated_unjudged: unjudged.len(),
-        ..RebuiltRootUnitSets::default()
-    };
-    for e in iterated {
-        if let Some(k) = by_entity.get(&e) {
-            out.h.insert(*k);
-        } else if unjudged.contains(&e) {
-            out.h_unjudged += 1;
-        } else {
-            return Err(format!("H-M visited {e:?}, a unit the enumerator does not give"));
-        }
-    }
-    Ok(out)
-}
-
-/// [`rebuilt_root_unit_sets`]'s result (a test hook's).
-#[doc(hidden)]
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct RebuiltRootUnitSets {
-    /// The unit ids of the keyed units H-M visits.
-    pub h: BTreeSet<Digest>,
-    /// How many units H-M visits that the enumerator cannot key.
-    pub h_unjudged: usize,
-    /// The unit ids of the keyed units the enumerator gives.
-    pub enumerated: BTreeSet<Digest>,
-    /// How many units the enumerator cannot key.
-    pub enumerated_unjudged: usize,
-}
-
 /// A mover's display name: the name a `stay` names it by (N-B1, FR2), its unit id when
 /// it has no name.
 fn mover_display(
@@ -2266,8 +1816,7 @@ pub(super) fn tied_movers<L: BasisPartLoader>(
 /// Recursively collects every **mover** unit inside owned namespace opening `ns_decl`
 /// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
 /// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
-/// negative lookups are recorded and no stayer is ever returned. (A rebuilt root
-/// opening's units are H-M's, [`rebuilt_roots_h`].)
+/// negative lookups are recorded and no stayer is ever returned.
 #[allow(clippy::too_many_arguments)]
 fn collect_block_movers<L: BasisPartLoader>(
     ast: &Ast,
@@ -2327,6 +1876,3 @@ fn collect_block_movers<L: BasisPartLoader>(
 
     Ok(movers)
 }
-
-#[cfg(test)]
-mod tests;

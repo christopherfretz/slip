@@ -9,7 +9,7 @@ const GHOST: Digest = Digest([2; 32]);
 const SAID: &str = "unit_unknown: unit legacy::Y under --from is declared in owned file /src/b.cpp";
 
 fn options(list: bool) -> FoldOptions {
-    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.list_plan_gaps = list;
     opts
 }
@@ -257,6 +257,56 @@ fn wp1007_the_fold_goes_on_whatever_word_a_refusal_begins_with() {
     opts.policy = Policy::parse("stay legacy::Other").unwrap();
     let end = fold(&alone, &store, &NoFiles, &mut opts).unwrap_err();
     assert!(matches!(end, FoldError::PolicyNamesNothing { .. }), "{end}");
+}
+
+/// WP-1028 (`spec/landed/migrate/WP-1028.md` §1): the same for a reader that the front end did
+/// not parse, or whose command line it refused.
+#[test]
+fn wp1028_a_plan_is_made_without_a_reader_that_does_not_parse() {
+    let (good, bad) = (d(0x10), d(0x20));
+    let mut store = BTreeMap::new();
+    let rows = vec![owns(&[(KNOWN, "legacy::K")]), members_row(&[KNOWN])];
+    let blob = put_blob(&mut store, &FactBlob::new(b"/src/a.h".to_vec(), rows));
+    let survey = make_shard(good, true, vec![blob]);
+    let alone = VecShards { items: vec![(good, Some(survey.clone()))] };
+    let alone = fold(&alone, &store, &NoFiles, &mut options(false)).unwrap();
+    let said = "/src/b.cpp:3:4: no such name";
+    for (status, words) in [
+        (Status::Diagnosed, "this unit did not parse: "),
+        (Status::Rejected, "the front end refused the command: "),
+    ] {
+        let mut shard = shard_value(bad, Phase::Map, None, None);
+        (shard.round, shard.inputs) = (0, None);
+        (shard.outcome.status, shard.outcome.errors) = (status, 1);
+        said.clone_into(&mut shard.outcome.message);
+        let shards = NamedShards {
+            items: vec![
+                (good, "/src/a.cpp".into(), survey.clone()),
+                (bad, "/src/b.cpp".into(), shard.to_bytes()),
+            ],
+        };
+        let out = fold(&shards, &store, &NoFiles, &mut options(true)).unwrap();
+        assert_eq!(out.root_digest, alone.root_digest, "{status:?}");
+        assert_eq!(out.parts_bytes, alone.parts_bytes, "{status:?}");
+        let [gap] = &out.plan_gaps[..] else { panic!("{:?}", out.plan_gaps) };
+        assert_eq!((gap.kind, gap.what), (PlanGapKind::Unparsed, bad));
+        assert_eq!((gap.word(), &gap.place), ("unit_not_parsed", &None));
+        assert_eq!(gap.words, format!("{words}{said}"));
+        let planned = make_shard_consulted(good, true, vec![blob], out.root_digest, vec![]);
+        let planned = VecShards { items: vec![(good, Some(planned)), (bad, None)] };
+        let failed = BTreeSet::from([bad]);
+        let check = |list| {
+            let surveys = FailedMapSurveys { shards: &shards, round: 0, failed: &failed };
+            let (parts, mut opts) = (&out.parts_bytes, options(list));
+            verify_basis_with_surveys(&out.basis, parts, &planned, surveys, &store, &mut opts)
+        };
+        let fresh = check(true);
+        assert!(matches!(fresh, Ok(BasisCheckOutcome::Fresh(_))), "{fresh:?}");
+        assert!(check(false).is_err());
+        let end = fold(&shards, &store, &NoFiles, &mut options(false)).unwrap_err();
+        let FoldError::ObserverErrors { observers } = end else { panic!("{end}") };
+        assert_eq!((observers[0].observer, &*observers[0].first_error), (bad, said));
+    }
 }
 
 /// The option alone changes nothing.

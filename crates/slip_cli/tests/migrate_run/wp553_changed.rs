@@ -3,36 +3,27 @@
 use super::wp463_ladders::{report, rows};
 use super::*;
 
-fn changed(tag: &str, ladder: bool) -> Value {
+const MAIN: &str = "namespace legacy { int target(){return 1;} }\n#include \"hook.h\"\nint use(){return OWN_FLAG;}\nnamespace legacy { int spare(); }\n";
+const READER: &str = "#include \"hook.h\"\n#include \"dep/observe.h\"\nint other();\n";
+const HOOK: &str = "#define OWN_FLAG legacy::target()\n";
+const SKIPPED: &str = "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n";
+
+fn changed(tag: &str) -> Value {
     let root = test_root(tag);
-    let mut reader = "#include \"hook.h\"\n#include \"dep/observe.h\"\nint other();\n".to_string();
-    if !ladder {
-        reader.push_str("namespace legacy {int independent();}\n");
-    }
     let summary = wp438_judge::run_with_options(
         &root,
-        if ladder { "4" } else { "0" },
-        "namespace legacy { int target(){return 1;} }\n#include \"hook.h\"\nint use(){return OWN_FLAG;}\nnamespace legacy { int spare(); }\n",
+        "4",
+        MAIN,
         "",
-        &[
-            ("c.cpp", &reader),
-            ("hook.h", "#define OWN_FLAG legacy::target()\n"),
-            ("dep/observe.h", "#ifndef OWN_FLAG\n#include \"missing.h\"\n#endif\n"),
-        ],
+        &[("c.cpp", READER), ("hook.h", HOOK), ("dep/observe.h", SKIPPED)],
         // The pin after the second refutation is under test, not the import
         // that could repair it (WP-511).
-        if ladder {
-            &["--max-rounds", "20", "--site-ladders", "--no-old-spelling-aliases"]
-        } else {
-            &["--max-rounds", "20"]
-        },
+        &["--site-ladders", "--no-old-spelling-aliases"],
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("+++ hook.h"), "published a changed skipped-group input: {patch}");
     assert!(!patch.contains("+namespace acme { int target"), "{patch}");
-    if ladder {
-        published_spare(&root, &summary, &patch);
-    }
+    published_spare(&root, &summary, &patch);
     summary
 }
 
@@ -65,7 +56,7 @@ fn published_spare(root: &Path, summary: &Value, patch: &str) {
 
 #[test]
 fn wp553_ladder_must_refute_a_changed_skipped_group_definition() {
-    let summary = changed("wp553-changed-ladder", true);
+    let summary = changed("wp553-changed-ladder");
     let ladder = report(&summary);
     let site = rows(ladder, "sites")
         .iter()
@@ -123,14 +114,19 @@ fn wp553_ladder_must_refute_a_changed_skipped_group_definition() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
 }
 
+/// The reader has a row of its own too, which a rule matches.
+fn own_row() -> String {
+    format!("{READER}namespace legacy {{ int independent(); }}\n")
+}
+
 #[test]
 fn wp553_a_rule_match_must_not_hide_a_changed_skipped_group_definition() {
-    let summary = changed("wp553-changed-applied", false);
-    let [issue] = summary.get("refutations").unwrap().as_array().unwrap() else { panic!() };
-    assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
-    assert_eq!(issue.get("observer"), unit(&summary, "/c.cpp").get("observer"));
-    assert!(get_str(issue, "entity").is_some());
-    assert_eq!(issue.get("entity"), issue.get("pin"));
+    let root = test_root("wp553-changed-applied");
+    let files = [("c.cpp", &*own_row()), ("hook.h", HOOK), ("dep/observe.h", SKIPPED)];
+    assert_eq!(
+        wp438_judge::refused_once(&root, MAIN, "", &files),
+        ["Indeterminate", "ownership_pending hook.h:1"]
+    );
 }
 
 // No selected command defines ALTERNATE. Compile that configuration
@@ -141,27 +137,23 @@ const SHADOW: &str = "namespace acme { int target(); }\nnamespace client {\n\
 const STRING: &str = "#define SPELL(x) #x\n#define EXPAND(x) SPELL(x)\n\
     int main(){return EXPAND(OWN_FLAG)[0];}\n";
 
-fn alternate(tag: &str, ladder: bool, caller: &str, expected: i32) {
+const ALTERNATE: &str =
+    "#if !defined(OWN_FLAG) || defined(ALTERNATE)\n#include \"call.h\"\n#endif\n";
+
+fn alternate(tag: &str, caller: &str, expected: i32) {
     let root = test_root(tag);
-    let mut reader = "#include \"hook.h\"\n#include \"dep/observe.h\"\nint other();\n".to_string();
-    if !ladder {
-        reader.push_str("namespace legacy { int independent(); }\n");
-    }
     let summary = wp438_judge::run_with_options(
         &root,
-        if ladder { "4" } else { "0" },
-        "namespace legacy { int target(){return 1;} }\n#include \"hook.h\"\nint use(){return OWN_FLAG;}\nnamespace legacy { int spare(); }\n",
+        "4",
+        MAIN,
         "",
         &[
-            ("c.cpp", &reader),
-            ("hook.h", "#define OWN_FLAG legacy::target()\n"),
-            (
-                "dep/observe.h",
-                "#if !defined(OWN_FLAG) || defined(ALTERNATE)\n#include \"call.h\"\n#endif\n",
-            ),
+            ("c.cpp", READER),
+            ("hook.h", HOOK),
+            ("dep/observe.h", ALTERNATE),
             ("dep/call.h", caller),
         ],
-        if ladder { &["--max-rounds", "20", "--site-ladders"] } else { &["--max-rounds", "20"] },
+        &["--site-ladders"],
     );
     assert!(get_str(&summary, "overlay").is_some());
     let src = root.join("src");
@@ -187,20 +179,27 @@ fn alternate(tag: &str, ladder: bool, caller: &str, expected: i32) {
 
 #[test]
 fn wp553_ladder_preserves_the_skipped_call_target() {
-    alternate("wp553-shadow-ladder", true, SHADOW, 17);
-}
-
-#[test]
-fn wp553_rule_match_preserves_the_skipped_call_target() {
-    alternate("wp553-shadow-ordinary", false, SHADOW, 17);
+    alternate("wp553-shadow-ladder", SHADOW, 17);
 }
 
 #[test]
 fn wp553_ladder_preserves_the_skipped_stringized_argument() {
-    alternate("wp553-string-ladder", true, STRING, 108);
+    alternate("wp553-string-ladder", STRING, 108);
 }
 
+/// The definition with the new name would call another function, or give
+/// another text, in the configuration that no command selects.
 #[test]
-fn wp553_rule_match_preserves_the_skipped_stringized_argument() {
-    alternate("wp553-string-ordinary", false, STRING, 108);
+fn wp553_a_changed_definition_behind_a_skipped_group_is_refused() {
+    for (tag, caller) in [("wp553-shadow", SHADOW), ("wp553-string", STRING)] {
+        let own_row = own_row();
+        let files = [
+            ("c.cpp", own_row.as_str()),
+            ("hook.h", HOOK),
+            ("dep/observe.h", ALTERNATE),
+            ("dep/call.h", caller),
+        ];
+        let causes = wp438_judge::refused_once(&test_root(tag), MAIN, "", &files);
+        assert_eq!(causes, ["Indeterminate", "ownership_pending hook.h:1"], "{tag}");
+    }
 }

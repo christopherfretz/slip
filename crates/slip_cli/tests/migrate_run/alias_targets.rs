@@ -41,11 +41,7 @@ fn held(run: &Run) -> Vec<&str> {
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let census = summary.get("stayer_census").unwrap();
-    // An ordinary run has only the count.
-    let Some(rows) = census.get("rows").and_then(Value::as_array) else {
-        assert_eq!(get_u64(census, "stayers"), Some(0));
-        return Vec::new();
-    };
+    let rows = census.get("rows").and_then(Value::as_array).unwrap();
     rows.iter().map(|row| get_str(row, "name").unwrap()).collect()
 }
 
@@ -85,7 +81,6 @@ fn an_alias_that_reaches_only_movers_names_the_new_namespace() {
     let main = format!("namespace L = legacy::in;\n{USE}");
     let lines = ["namespace L = acme::in;"];
     whole("movers", JUDGED, "", &main, &lines);
-    whole("movers-ordinary", &[], "", &main, &lines);
     // Also where a part of the namespace stays.
     whole("movers-part", JUDGED, PART, &main, &lines);
     whole("movers-part", LADDERS, PART, &main, &lines);
@@ -103,7 +98,6 @@ fn an_alias_moves_into_a_namespace_that_a_dependency_opens_too() {
     let lines = ["namespace L = acme::in;"];
     whole("movers-destination", JUDGED, &populated, &main, &lines);
     whole("movers-destination", LADDERS, &populated, &main, &lines);
-    whole("movers-destination", &[], &populated, &main, &lines);
     // `h` is in both parts of the dependency: its use keeps the alias, so that it still
     // names the old one, and the use that moves is written in full.
     let both = "namespace legacy::in { inline int h() { return 0; } }
@@ -279,7 +273,6 @@ int main() { return d() == 7 ? f() : 1; }
     let line = "int main() { return d() == 7 ? ::acme::in::f() : 1; }";
     whole("kept-directive", JUDGED, PART, main, &[line]);
     whole("kept-directive", LADDERS, PART, main, &[line]);
-    whole("kept-directive", &[], PART, main, &[line]);
 }
 
 #[test]
@@ -315,7 +308,7 @@ int legacy::route::f() { return 7; }
     };
     let uses = "int main() { return legacy::route::f() + legacy::vfs::moving() - 3; }\n";
     let after = "int main() { return legacy::vfs::f() + acme::vfs::moving() - 3; }";
-    for options in [JUDGED, LADDERS, &[]] {
+    for options in [JUDGED, LADDERS] {
         published("plain", options, uses, after);
     }
     let uses = "namespace app::acme::vfs { int moving() { return 50; } int f() { return 50; } }
@@ -501,20 +494,13 @@ int main() { return L::f() + L::g(1); }
     let row = |value| vec![value; gcc.len() + 1];
     for standard in ["c++17", "c++23"] {
         let tag = format!("alias-one-use-{standard}");
-        for (mode, options, end) in [
-            ("ordinary", &[][..], "base_verified"),
-            ("engine", JUDGED, "refusal_free"),
-            ("ladders", LADDERS, "refusal_free"),
-        ] {
+        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
             let tag = format!("{tag}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&gcc, &tag, standard, options, source, dep);
             let stop = get_str(&summary, "stop_reason");
-            assert_eq!(stop, Some(end), "{tag}: {patch}");
-            assert_eq!(patch.is_empty(), end == "base_verified", "{tag}: {patch}");
-            if end == "refusal_free" {
-                assert!(patch.contains("return ::acme::in::f() + L::g(1);"), "{tag}: {patch}");
-            }
+            assert_eq!(stop, Some("refusal_free"), "{tag}: {patch}");
+            assert!(patch.contains("return ::acme::in::f() + L::g(1);"), "{tag}: {patch}");
             assert!(values.iter().all(|values| *values == row(7)), "{tag}: {values:?}");
         }
         let (verdict, findings, values) = hand_image(&gcc, &tag, standard, source, dep);
@@ -560,11 +546,9 @@ int main() { return other::g() * 10 + g(); }
         fs::write(root.join("a.cpp"), wrong).unwrap();
         fs::write(root.join("body.inc"), body.replace("legacy", "acme")).unwrap();
         assert_eq!(values(standard, &root), vec![11; gcc.len() + 1], "{standard}: the wrong image");
-        for (mode, options, end) in [
-            ("engine", JUDGED, "base_verified"),
-            ("ordinary", &[][..], "base_verified"),
-            ("ladders", LADDERS, "refusal_free"),
-        ] {
+        for (mode, options, end) in
+            [("engine", JUDGED, "base_verified"), ("ladders", LADDERS, "refusal_free")]
+        {
             let tag = format!("alias-twice-{standard}-{mode}");
             let after = std::cell::RefCell::new(None);
             let (patch, _, summary) = wp343_run_standard(
@@ -574,7 +558,6 @@ int main() { return other::g() * 10 + g(); }
                 &[("a.cpp", source), ("body.inc", body)],
                 &["a.cpp"],
                 false,
-                None,
                 options,
                 &|src, vfs| {
                     assert_eq!(values(standard, src), vec![21; gcc.len() + 1], "{tag}: before");
@@ -591,11 +574,9 @@ int main() { return other::g() * 10 + g(); }
             // Without an edit there can be an image all the same.
             let after = after.take();
             assert!(after == Some(21) || after.is_none() && patch.is_empty(), "{tag}: {after:?}");
-            if mode != "ordinary" {
-                let report = format!("{summary:?}");
-                for name in ["refers to legacy::inner::v", "refers to acme::v"] {
-                    assert!(report.contains(name), "{tag}: {report}");
-                }
+            let report = format!("{summary:?}");
+            for name in ["refers to legacy::inner::v", "refers to acme::v"] {
+                assert!(report.contains(name), "{tag}: {report}");
             }
         }
     }
@@ -603,7 +584,7 @@ int main() { return other::g() * 10 + g(); }
 
 /// Migrates two units that read the alias in `al.inc` below another namespace, `first` in
 /// `m.cpp` and `second` in `b.cpp`. `ends` has for each mode how the run ends, what moves, and
-/// what stays (an ordinary run has only the count).
+/// what stays.
 #[track_caller]
 fn one_alias_line_below_two_namespaces(
     tag: &str,
@@ -611,7 +592,7 @@ fn one_alias_line_below_two_namespaces(
     alias: &str,
     (first, second): ([&str; 3], [&str; 3]),
     policy: &str,
-    ends: [(&[&str], &str, u64, &[&str]); 3],
+    ends: [(&[&str], &str, u64, &[&str]); 2],
 ) {
     let line = format!("{alias}\ninline int u() {{ return L::f(); }}\n");
     let unit = |[open, close, value]: [&str; 3], name: &str, or: &str| {
@@ -630,10 +611,8 @@ fn one_alias_line_below_two_namespaces(
             assert_eq!(get_str(&run.summary, "stop_reason"), Some(end), "{tag}: {}", run.patch);
             let census = run.summary.get("stayer_census").unwrap();
             assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {}", run.patch);
-            assert_eq!(run.patch.is_empty(), movers == 0, "{tag}");
-            if !stay.is_empty() {
-                assert_eq!(held(&run), stay, "{tag}");
-            }
+            assert!(!run.patch.is_empty(), "{tag}");
+            assert_eq!(held(&run), stay, "{tag}");
         }
     }
 }
@@ -659,11 +638,7 @@ namespace sub { namespace in { inline int f() { return 7; } } } }
             ["namespace legacy { namespace sub {", "} }", "legacy::sub::u()"],
         ),
         "stay legacy::sub::in::f()\n",
-        [
-            (JUDGED, "refusal_free", 3, stay),
-            (LADDERS, "refusal_free", 3, stay),
-            (&[], "refusal_free", 3, &[]),
-        ],
+        [(JUDGED, "refusal_free", 3, stay), (LADDERS, "refusal_free", 3, stay)],
     );
 }
 
@@ -675,29 +650,22 @@ namespace app { namespace legacy { namespace in { inline int f() { return 7; } }
 const TARGET: &str = "namespace L = legacy::in;";
 
 /// The line names another namespace in the second unit, which does not move at all. The judged
-/// control and the site ladders leave `f`. A STATED LIMIT, not wanted behaviour: the ordinary
-/// mode moves nothing.
+/// control and the site ladders leave `f`.
 #[test]
-fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
+fn one_alias_line_that_names_another_namespace_in_another_unit_holds_only_its_target() {
     let _back_out = back_out::back_out();
-    let moved: &[&str] = &["legacy::in::f()"];
+    let stay: &[&str] = &["legacy::in::f()"];
     one_alias_line_below_two_namespaces(
         "other-outside",
         OTHER,
         TARGET,
         (["namespace one {", "}", "one::u()"], ["namespace app {", "}", "app::u()"]),
         "",
-        [
-            (JUDGED, "refusal_free", 1, moved),
-            (LADDERS, "refusal_free", 1, moved),
-            (&[], "base_verified", 0, &[]),
-        ],
+        [(JUDGED, "refusal_free", 1, stay), (LADDERS, "refusal_free", 1, stay)],
     );
 }
 
-/// The same with both openings in one unit. The ordinary mode moves nothing, also where a
-/// dependency opens the new namespace, a STATED LIMIT: there `f` alone stayed before aliases
-/// moved.
+/// The same with both openings in one unit, also where a dependency opens the new namespace.
 #[test]
 fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() {
     let _back_out = back_out::back_out();
@@ -708,20 +676,13 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
     let open = "#pragma once\nnamespace acme::in { struct Other {}; }\n";
     for (dep, header) in [("alone", ""), ("opened", open)] {
         for standard in STANDARDS {
-            for (options, end) in
-                [(JUDGED, "refusal_free"), (LADDERS, "refusal_free"), (&[][..], "base_verified")]
-            {
+            for options in [JUDGED, LADDERS] {
                 let tag = format!("alias-two-openings-{dep}-{standard}{}", options.concat());
                 let files = [("dep/d.h", header), ("h.h", OTHER), ("al.inc", &*line)];
                 let run = migrate_at(standard, &tag, main, &files, "", options, None);
                 assert_eq!(run.code, 7, "{tag}");
-                let stop = get_str(&run.summary, "stop_reason");
-                assert_eq!(stop, Some(end), "{tag}: {}", run.patch);
-                assert_eq!(run.patch.is_empty(), end == "base_verified", "{tag}: {}", run.patch);
-                if end == "refusal_free" {
-                    assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
-                    assert!(run.patch.contains("namespace acme"), "{tag}: {}", run.patch);
-                }
+                assert_eq!(held(&run), ["legacy::in::f()"], "{tag}");
+                assert!(run.patch.contains("namespace acme"), "{tag}: {}", run.patch);
             }
         }
     }
@@ -747,7 +708,7 @@ fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
         let unit = "#include \"al.h\"\nint t() { return 7; }\n";
         let other = "namespace legacy { int o() { return 7; } }\n";
         let files = [("al.h", &*header), ("m.h", more), ("b.cpp", unit), ("o.cpp", other)];
-        for options in [JUDGED, LADDERS, &[]] {
+        for options in [JUDGED, LADDERS] {
             for standard in ["c++17", "c++20", "c++23"] {
                 let tag = format!("alias-unseen-{tag}-{standard}{}", options.concat());
                 let policy = "stay legacy::in::st()\n";

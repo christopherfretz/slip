@@ -59,7 +59,7 @@ pub(super) fn run(
 }
 
 /// `configure` can change the compile database before the run.
-fn run_after(
+pub(super) fn run_after(
     name: &str,
     standard: &str,
     policy: &str,
@@ -388,15 +388,24 @@ fn wp992_no_option_publishes_a_plan_with_a_gap() {
     }
 }
 
-/// A run that has no list, and a reader that fails for another reason, end as before.
+/// A run that has no list ends as before.
 #[test]
 fn wp992_other_ends_of_the_fold_are_not_items() {
     for (name, more) in [("back-out", &["--back-out"][..]), ("passes", &["--passes", "2"])] {
         let ran = run(name, "c++17", "", &[("m.cpp", UNPLACED)], more);
         assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{name}: {}", ran.said);
     }
+}
+
+/// WP-1028: a unit that does not parse is a gap beside a unit that has no place.
+#[test]
+fn wp1028_a_unit_without_a_place_and_one_that_does_not_parse_are_two_items() {
     let broken = "namespace legacy { int one() { return nowhere; } }\n";
     let ran = run("broken", "c++17", "", &[("m.cpp", UNPLACED), ("b.cpp", broken)], &[]);
-    assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{}", ran.said);
-    assert!(!ran.root.join("rounds/conflicts.json").exists());
+    let list = ran.writes_nothing(2);
+    assert_eq!((count(&list, "total"), count(&list, "accepted")), (2, 1), "{list:?}");
+    assert_eq!(get_u64(&ran.summary, "units_not_parsed"), Some(1));
+    let mut kinds: Vec<_> = items(&list).iter().map(|gap| what(gap)[1]).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["unit_not_parsed", "unit_unknown"]);
 }

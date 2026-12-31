@@ -159,7 +159,6 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         names: (status == Status::Ok).then(slip_model::names::Names::default),
         negatives: (status != Status::Failed).then(Vec::new),
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,

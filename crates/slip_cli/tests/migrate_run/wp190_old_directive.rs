@@ -59,22 +59,12 @@ fn paired_nomination_keeps_a_visible_old_leg() {
     wp343_verified("old-leg-present", &report, &patch);
 }
 
-fn assert_nominee_pins(tag: &str, files: &[(&str, &str)], tus: &[&str]) {
-    let (patch, report, summary, clang) = wp361_run_soft(tag, files, tus, &[]);
-    assert!(clang.is_empty(), "{tag}: {clang:?}\n{patch}");
-    assert!(round_sites(&summary, 1, "directive_visibility_unknown") > 0, "{tag}: {summary:?}");
-    assert!(get_u64(&summary, "pins_added").unwrap_or_default() > 0, "{tag}: {summary:?}");
-    assert!(
-        !patch.lines().any(|line| line.starts_with("+using namespace ::acme")),
-        "{tag}: {patch}"
-    );
-    if !matches!(report, Value::Null) {
-        wp343_verified(tag, &report, &patch);
-    }
+fn assert_nominee_refused(tag: &str, files: &[(&str, &str)], tus: &[&str], causes: &[&str]) {
+    assert_eq!(wp343_refused(tag, files, tus), causes);
 }
 
 #[test]
-fn late_root_reopening_keeps_its_nomination_and_overload() {
+fn late_root_reopening_is_a_conflict() {
     for (tag, stayer, after_include) in [
         (
             "old-leg-late-root",
@@ -91,13 +81,18 @@ fn late_root_reopening_keeps_its_nomination_and_overload() {
         let src = format!(
             "namespace legacy {{ int moves() {{ return 1; }} }}\nusing namespace legacy;\n#include \"dep/late.h\"\n{after_include}\n"
         );
-        assert_nominee_pins(tag, &[("dep/late.h", &dep), ("a.cpp", &src)], &["a.cpp"]);
+        assert_nominee_refused(
+            tag,
+            &[("dep/late.h", &dep), ("a.cpp", &src)],
+            &["a.cpp"],
+            &["parse_expected_namespace_name a.cpp:2"],
+        );
     }
 }
 
 #[test]
-fn late_nested_reopening_keeps_its_nomination() {
-    assert_nominee_pins(
+fn late_nested_reopening_is_a_conflict() {
+    assert_nominee_refused(
         "old-leg-late-nested",
         &[
             ("dep/root.h", "namespace legacy { int root_stays(); }\n"),
@@ -110,55 +105,7 @@ fn late_nested_reopening_keeps_its_nomination() {
             ),
         ],
         &["a.cpp"],
-    );
-}
-
-#[test]
-fn one_late_reopening_vetoes_a_shared_new_only_nomination() {
-    assert_nominee_pins(
-        "old-leg-late-shared",
-        &[
-            ("dep/late.h", "namespace legacy { inline int stays(int) { return 2; } }\n"),
-            (
-                "using.h",
-                "namespace legacy { inline int moved() { return 2; } }\nusing namespace legacy;\n",
-            ),
-            (
-                "a.cpp",
-                "#include \"using.h\"\n#include \"dep/late.h\"\nint stays(long) { return 30; }\n\
-                 int from_a() { return moved() + stays(1); }\n",
-            ),
-            ("b.cpp", "#include \"using.h\"\nint from_b() { return moved(); }\n"),
-        ],
-        &["a.cpp", "b.cpp"],
-    );
-}
-
-#[test]
-fn unguardable_reader_vetoes_the_shared_tier_zero_nomination() {
-    assert_nominee_pins(
-        "old-leg-shared-unwritable-pair",
-        &[
-            (
-                "dep/old.h",
-                "namespace legacy { inline namespace inner { inline int stays() { return 2; } } }\n",
-            ),
-            (
-                "owner.h",
-                "namespace legacy { namespace inner { inline int moves() { return 1; } } }\n",
-            ),
-            ("uses.h", "using namespace legacy::inner;\n"),
-            (
-                "a.cpp",
-                "#include \"dep/old.h\"\n#include \"uses.h\"\n#include \"owner.h\"\n\
-                 int from_a() { return moves() + stays(); }\n",
-            ),
-            (
-                "b.cpp",
-                "#include \"owner.h\"\n#include \"uses.h\"\nint from_b() { return moves(); }\n",
-            ),
-        ],
-        &["a.cpp", "b.cpp"],
+        &["parse_expected_namespace_name a.cpp:3"],
     );
 }
 
@@ -185,8 +132,8 @@ fn shared_macro_directive_falls_back_per_use() {
 }
 
 #[test]
-fn sole_unwritable_pair_refuses_at_inline_view() {
-    let (patch, _, summary, clang) = wp361_run_soft(
+fn sole_unwritable_pair_is_a_conflict() {
+    let causes = wp343_refused(
         "old-leg-sole-unwritable-fallback",
         &[
             (
@@ -205,11 +152,6 @@ fn sole_unwritable_pair_refuses_at_inline_view() {
             ),
         ],
         &["a.cpp"],
-        &[],
     );
-    assert!(clang.is_empty(), "{clang:?}\n{patch}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
-    assert!(patch.is_empty(), "{patch}");
-    assert_eq!(round_sites(&summary, 1, "inline_view"), 1, "{summary:?}");
-    assert_eq!(round_sites(&summary, 1, "directive_visibility_unknown"), 0, "{summary:?}");
+    assert_eq!(causes, ["sema_undeclared_var_use a.cpp:4"]);
 }

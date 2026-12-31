@@ -1,7 +1,7 @@
 # Namespace migration: raw facts, fact blobs, the fold engine and the basis
 
 > Status: draft. Introduced by work package WP-175 (M4-F2); extended by WP-193 (M4-M1a);
-> survey raw facts, report and `slip migrate survey` added by WP-192 (M4-S0).
+> survey raw facts added by WP-192 (M4-S0); its report removed by WP-1022 and WP-1039.
 > Design rationale: `docs/design/09-namespace-migration.md` §3.1–§3.5, §4, §5.1–§5.2, §5.5, §8, §9.1–§9.4, §11.1–§11.3 and §14.
 
 This specification defines the on-disk formats, fold semantics, staleness
@@ -48,6 +48,9 @@ tier (`spec/verify.md` §1.1), and in one rule of the fold: S2 for class
 allocation functions (§4.3 step 3). Raw facts, every other rule of the fold
 and the edits are the same in both. Verify reports whether its run was whole
 (`closed_world_effective`).
+A `slip migrate run` with `--outcome-digest only` differs in more: it publishes what the
+units of the database agree on, also where that image does not link against a provider
+outside it ([WP-1018](landed/migrate/WP-1018.md) §1).
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -129,13 +132,12 @@ OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascend
                   local:    list<OwnershipEntry>   TU-local declared in this file; strictly ascending by `key`; disjoint from `entities`
 OwnershipEntry := key:            digest           pre-image KeyId under `from`
                   kind:           KeyKind          spec/digest-kinds.md §3.1
-                  flags:          u8               bit 0 `dependency`: 0 = owned/rebuilt, 1 = dependency (S1);
+                  flags:          u8               bit 0 `dependency`: 0 = owned, 1 = dependency (S1);
                                                    bit 1 `not_unit`: 1 iff the entity is not its own namespace-scope unit;
                                                    bit 2 `has_unit`: 1 iff `unit` follows (only with bit 1);
                                                    bit 3 `has_designator`: 1 iff `designator` follows `unit`;
                                                    bit 4 `no_designator`: 1 iff the extractor determined the entity has no designator;
-                                                   bit 5 `rebuilt_opening`: 1 iff the owned entity lies in a **rebuilt root** (it, or a member whose unit it is), or a declarative written name of the entity is qualified through `--from` with a rebuilt-spelled chain component (WP-254, OWN-G3; designs 254r §1.2 and 254r2 §2; forbidden with bit 0). A rebuilt root is a root `--from` opening whose name token is rebuilt-spelled or which lies in a rebuilt file: its opening class is `RebuiltRoot` (§4.3 S1g, the table there). The bit has three sources, each total over a Kiln table and none consulting another: (1) the units a rebuilt root's members write, by the one derivation of a member's units (`members.rs::member_units`) over the opening; (2) each declaration whose lexical context reaches a rebuilt root; (3) **B-qual**, every row of Kiln's written-ref table, once, classed by an exhaustive match on its role: a declarative row (`Redecl`, `SpecTarget`, `Elaborated`: a declarator-id, a class head, a friend, an explicit specialization's or instantiation's target, at any scope) binds its entity through the components of its qualifier (`Nns` rows) that name namespaces on the `--from` chain, which count only when one of them is the `--from` namespace itself, and through the root `--from` opening that lexically encloses the row; when any of those is rebuilt, the row holds its entity and that entity's unit, the unit of every non-namespace qualifier component under `--from`, and, for a `SpecTarget` row, each specialization of its entity. A row that holds nothing is counted (`m4.own.bqual_unattributed`). A qualifier reached through a namespace alias or a using-directive writes no `--from` component and binds nothing (a reference, WP-249's K2). A token is spelled in a file when Kiln's `spelling_loc` of the token (a file token, a macro-body or macro-argument token) is in it, or, for a token made by `##`, when the `#define` of the pasting macro is spelled in it; a row Kiln marks `REF_INEXACT` or whose range is faulty, and any other origin, is spelled in no listed file. No token's expansion location decides (an opening's file, `W` in §4.3, is the expansion file of its start, P1's reading). A declaration with no binding token under `--from` (a friend in a TU-scope class that is not qualified, so N2 of review 254 b) never sets the bit;
-                                                   bits 3 and 4 are mutually exclusive; bits 6..7 zero (malformed otherwise)
+                                                   bits 3 and 4 are mutually exclusive; bits 5..7 zero (malformed otherwise; bit 5 was `rebuilt_opening`, WP-254 to WP-1021)
                   unit:           digest           present iff bit 2: the unit id of the unit whose text writes the entity
                   designator:     Designator       present iff bit 3 (`slip_model::designator`, below)
                   name:           str              non-empty qualified display name
@@ -537,18 +539,14 @@ block refusal applies nothing, and its sides are provisional (for example, a
 unit in a refused span or a refused block reads as moving, although its
 refusal's pins keep it in place next round; and a pin reaches other blocks
 through the stay fixed point), so the check waits for the first round with no
-block refusal, where a collision still fails the fold. A round with a block
-refusal computes its collisions by the same logic and records them, without an
-error, in `FoldOutput::provisional_collisions` (in id order, each with its
-first staying and first moving copy, as the error names them); `slip migrate
-survey` reports them (§10). A round the map refuses (any refusal the map writes,
+block refusal, where a collision still fails the fold. The error names the first
+staying and the first moving copy of the smallest colliding id. A round the map refuses (any refusal the map writes,
 for example `inline_mismatch`, W3 `include_split` for an
 opening with no basis decision, or a tier-1 site reason; the fold, running
 first, does not see them) is still read,
 which fails closed: its collision is an error although the round is never
 applied (review 243 SF-1, a known limit). The full fix is for whoever applies
-an accepted round to raise the error from the fold's collision data, and the
-provisional collisions are a step toward that. Refusing the minimum is design
+an accepted round to raise the error from the fold's collision data. Refusing the minimum is design
 work (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
 and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
@@ -834,7 +832,8 @@ before a disjoint refusing opening.
 
 The U3 decision is per-file basis extension 24: the aliases of the file at
 the movers' view, `list<{ lo: uv, subjects: list<{ unit: digest, name: str }> }>`,
-strictly ascending by `lo`. An alias that is not listed keeps its text. A
+strictly ascending by `lo`. An alias that is not listed keeps its text, except
+where its target as written no longer finds the namespace (WP-1036, below). A
 listed one denotes the movers' view in the rows' walks: its target is a site
 like any other name, spelled toward the namespace it names, and a use through
 it whose referent moves is not touched. An entry's subject is the least
@@ -849,6 +848,34 @@ movers' view only if no part of its target stays. Its target is in its
 function's digest, which `verify.md` §4 step 5 R1 does not clear, and that
 target is another one where a dependency opens the new namespace too. Kept,
 the alias is the same, and each use that moves is written in full.
+
+**The target of an alias that is not listed (WP-1036).** It is written by the
+rule for the target of a block using-directive
+(`spec/landed/migrate/WP-343.md`, "A kept directive's target whose lookup
+moves"), at any scope: where the walk of the target meets a namespace under
+the root that the image does not declare on the walk's side, the target is
+spelled toward the one side that declares its nominee. `namespace V = vend;`
+in a block that moves becomes `namespace V = ::legacy::vend;` when
+`legacy::vend` stays, and in a function that stays `namespace V = inst;`
+becomes `namespace V = ::acme::proj::inst;` when `legacy::proj::inst` moves. The
+alias then denotes that side in the walks of the names through it, so those
+names and an alias of the alias keep their text. A nominee that both sides
+declare, or neither, is not written: `alias_dead`. A target that is itself an
+alias, and that the walk no longer finds, is dead as written, and so is each
+name through it (RQ-20). The judge's candidates for it are paths of the
+namespace that holds that alias, which keeps its name: `namespace V = L;`
+becomes `namespace V = legacy::L;`. A target whose every component is found on
+its side keeps its text. The facts are Kiln's
+`ns-alias` row of the target and the routes of its components.
+
+One line can name two namespaces: `namespace L = in;` in a file that is
+included in `legacy` and in `legacy::sub`, each with an `in`. No spelling is
+right for both readers. Per-file basis extension 43 is the aliases whose
+readers recorded two targets, with the re-declarations of each in the file,
+`list<uv>` of their `lo`, strictly ascending and never empty; each reader keeps
+the text of such an alias. A reader that names a namespace outside the root
+records no target, so it is not counted here: the image's check refuses a
+spelling that is wrong for it.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
@@ -1461,7 +1488,7 @@ SignatureEntry := key:              digest
 #### Kind 17 — `adl_uses` (`FACT_KIND_ADL_USES`)
 
 ADL-only calls and non-member operator uses in an owned file with their
-associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges). For operator uses,
+associated sets (`09` §3.3, §4 S4(b)). For operator uses,
 the associated set is computed from the expression's **operand types** per use
 (`09` §6.2 R6b; WA1), memoised by the operand-type tuple, walking only rows whose
 callee or associated set touches `from`; an operator use whose set is not
@@ -1739,19 +1766,10 @@ ReadOnlyRefsFact := refs: list<ReadOnlyRefEntry>  non-empty; strictly ascending 
 ReadOnlyRefEntry := key: digest, name: str (non-empty), line: uv (>= 1), col: uv (>= 1)
 ```
 
-#### Kind 28 — `generated` (`FACT_KIND_GENERATED`)
+#### Kind 28 — retired
 
-Per rebuilt (`--rebuilt`) file, raw classification input for report section 6
-(`generated`, `09` §10, §11.1). `referenced_keys` holds the keys under `from`
-referenced from the file, including those a dependent reference resolves to only
-in a specialisation (one key per instantiation's referent: WP-192 fix round 2,
-WB1 class), as kind 27 does for a read-only file.
-
-```
-GeneratedFact := opens_root: bool, included_in_root: bool,
-                 mentions_root_qualifier: bool,
-                 referenced_keys: list<digest> (strictly ascending)
-```
+It was `generated` (WP-192 to WP-1021), a row for each file of the class that
+WP-1021 removed. The number is not used again.
 
 #### Kind 29 — `owned_refs` (`FACT_KIND_OWNED_REFS`, Design 11 §1.3)
 
@@ -1823,7 +1841,9 @@ pluggable `FoldRule` implementations.
    naming each such observer and its first error; `09` §3.1). A run that only
    lists its causes goes on without an observer that the extract refused,
    whatever the reason, and publishes nothing (WP-992 and WP-1007,
-   `spec/landed/migrate/WP-1007.md`). A missing shard
+   `spec/landed/migrate/WP-1007.md`). It does the same without an observer that
+   the front end did not parse or whose command line it refused, unless these
+   are too many (WP-1028, `spec/landed/migrate/WP-1028.md`). A missing shard
    or a shard lacking `facts` is an error (`MissingObserver`); a missing
    observer is never folded as "saw nothing".
 2. The engine records the observer set `observers` (sorted) and accumulates
@@ -1891,9 +1911,6 @@ entry takes the target forms of `stay` and is resolved by the same steps:
      specialisation and deduction guide of those templates, and TU-local
      entities of that name in every file. There is no ambiguity guard on name
      targets.
-   - Whenever `units(N)` contains two or more distinct units, the fold appends a
-     note to `FoldOutput::notes` listing them with their `unit_ref::short_labels`
-     unit ids (`policy: <directive> <target> binds <n> units: …`).
 5. **Label target (interim, ledger row 73; replaced by Kiln KQ2 / WP-3872).**
    Consulted for binding only when `N` is empty. `L` is the set of observed
    entities whose normalised label equals `normalise_signature(<target>)`. An
@@ -1932,8 +1949,8 @@ entry takes the target forms of `stay` and is resolved by the same steps:
 **SF-I2 unit mapping.** A matched entity that no observer saw as its own unit
 (`!ever_unit`) and whose ownership entries record its enclosing unit(s)
 (`!units.is_empty()`, e.g. an anonymous union's member or a member
-specialisation) maps to those enclosing units, and (for non-wildcard entries)
-`FoldOutput::notes` records that the policy applies to the unit.
+specialisation) maps to those enclosing units, which are what
+`FoldOutput::bindings` records.
 
 **Specialisations.** Pinning a template specialisation (by `@<hex>` or label) is
 allowed and stays with reason `S3Policy`; S7 and `check_ties` keep its primary
@@ -1956,68 +1973,25 @@ for byte the same; `policy_without_only_basis_digests_are_unchanged`).
 
 ### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, S8, physical friends and pluggable rules)
 
-`FoldOptions::derived: Derived` (`Derived::Unwired | Derived::Wired`, with no
-`Default`: every caller chooses explicitly; WP-254, OWN-G3) controls whether
-derived edits to `--rebuilt` files are wired.
-
 The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 
 1. **S1 (`S1Dependency`)**: every entity with `ever_dependency == true` in any
    ownership fact stays.
-2. **S1g (`S1gGenerated`, WP-254 OWN-G3, design 254r)**: under
-   `Derived::Unwired`, every owned unit with `rebuilt_opening == true` in any
-   ownership fact (§2.2 bit 5: a binding token of one of its declarations is
-   spelled in a `--rebuilt` file) stays with `StayReason::S1gGenerated` (never
-   overridden by policy `moves`) and is counted in `m4.fold.generated_held`.
-   The decision per declaration is, first match wins: S1 (P1 says dependency)
-   > S1g (some binding token is rebuilt-spelled) > a named refusal (some binding
-   token is not a plain owned file token: `macro_body` on an opening; the
-   declarator's arm is WP-249) > moves. **One opening class** (design 254r2
-   §2.3) decides, for every root `--from` opening, whether Slip may edit it,
-   from two total inputs: `N`, `decide` over the name token of each opening on
-   its `--from` chain (`Rebuilt` when any is rebuilt-spelled, `Editable` when
-   every one is a plain owned file token, `Uneditable` otherwise, `Outside`
-   included), and `W`, the class of the file the opening lies in (the
-   expansion file of its start; `Owned`, `Rebuilt`, `ReadOnly` with unlisted
-   files, or `NoFile`):
-
-   | N \ W | `Owned` | `Rebuilt` | `ReadOnly`, `NoFile` |
-   |---|---|---|---|
-   | `Rebuilt` | RebuiltRoot | RebuiltRoot | RebuiltRoot |
-   | `Editable` | Owned(Editable): planned, renamed or split | RebuiltRoot | Foreign |
-   | `Uneditable` | Owned(Uneditable): the `macro_body` block refusal | RebuiltRoot | Foreign |
-
-   The ownership fact, H-M (§9) and the block planner match on this one class.
-   A RebuiltRoot is never edited: its units have bit 5 (`S1g` here) and H-M
-   runs on it; an opening that lies in a rebuilt file is one whatever names it
-   (`namespace LNAME {` in a rebuilt file, `LNAME` from an owned or read-only
-   macro: `S1g`, not a refusal, since the hold follows from the lists alone and
-   a move would leave the untouched rebuilt declaration undefined). Owned(·)
-   is the owned path. A Foreign opening is not planned and not `S1g`; its
-   units are P1's (an owned fragment included inside a read-only opening fails
-   the extract closed, `unit_unknown`, SF-G2). A macro that spells only the
-   `namespace` keyword (also `inline namespace`, or `namespace` with
-   attributes), whichever file defines it, binds nothing: the binding token is
-   the name. When the name is a plain token of an owned file the opening is
-   Owned(Editable): it is renamed, or split, like any other owned opening, and
-   the keyword's macro is untouched. What a `{` or `}` that comes from a macro
-   means is the block renderer's question when it must split the opening, not
-   an ownership question. The units of a **rebuilt root** are enumerated by the
-   one derivation of a member's units (`members.rs::member_units`), as an owned
-   opening's are, with one named difference: a `using enum`'s own content key and its shadows are written for a
-   rebuilt root (ledger row 73). The kept export decides nothing about a key:
-   every stayer whose text stays and that is not a dependency in every observer
-   is exported to `StaySetPart.kept` / `local_kept`, a rebuilt root's as an owned
-   block's (a non-unit key such as a member specialisation included, which
-   follows its unit by SF-I2's `S7Primary`); what a non-unit key means is
-   `cover()`'s answer and verify's (`verify.md` §9.2), so `slip verify` accepts
-   the unchanged rebuilt file and guard RB stays quiet. A rebuilt fragment
-   included inside an owned `--from` opening is bound by that opening's owned
-   name token: `rebuilt_opening == false`, not held by `S1g`, and it moves with
-   its enclosing owned block (`09` §10 row 1), unless a declaration in it
-   writes its own qualifier through `--from` (`int legacy::S::m() {}`): that
-   rebuilt qualifier binds by B-qual (§2.2 bit 5), so `S` stays `S1g` and the
-   owned block splits around it. Under `Derived::Wired`, `S1g` is not applied.
+2. **S1g (`S1gUnwritable`, arm `unwritable_opening`)**: only in the one pass
+   (`FoldOptions::physical_only`). A root `--from` opening in an owned file
+   whose name no edit can reach stays as it is, so every unit that it declares
+   stays. Outside the one pass such an opening is a block refusal (§9), and
+   no unit has this reason; a survey counts none.
+   A root `--from` opening in a file that is not owned is not planned, in
+   either mode; its units are P1's (an owned fragment included inside a
+   read-only opening fails the extract closed, `unit_unknown`, SF-G2). The
+   file an opening lies in is the expansion file of its start. A macro that
+   spells only the `namespace` keyword (also `inline namespace`, or
+   `namespace` with attributes), whichever file defines it, decides nothing:
+   when the name is a plain token of an owned file, the opening is renamed, or
+   split, like any other owned opening, and the keyword's macro is untouched.
+   What a `{` or `}` that comes from a macro means is the block renderer's
+   question when it must split the opening.
 3. **S2 (`S2DeclaredOnly`)**: For an entity declared in owned code,
    `Used` or `Unknown` in any observer and no definition in any observer
    holds its namespace-scope unit. For a declared-only member, this is
@@ -2041,11 +2015,8 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    `policy`. A member that is no unit of its own is never seeded; it follows its
    unit (step 7). A unit an `only` entry binds is seeded by nothing here, and
    S1, S1g, S2, S4, S6, S7, S8 and the physical-friend ties still apply to it:
-   it can end as a stayer. Every such unit has a line in `FoldOutput::notes` (so
-   in the survey report's `notes:`, §10) after the fixed point, in policy order
-   then unit-id order: `policy: only <target>: <name> (@<id>) stays (<first
-   reason>; arm <arm>)`, the reason and arm being the stay explanation's
-   (`StayWhy`). The counter `m4.fold.outside_only` (present only when the policy
+   it can end as a stayer, and the stay explanation (`StayWhy`) has its first reason and
+   arm. The counter `m4.fold.outside_only` (present only when the policy
    has an `only` entry) counts the units the arm seeds, whatever else holds them.
 5. **S6 (`S6Pin`)**: every entity in `pins` stays.
 6. **S8 (`S8Frozen`, Design 11 §1)**: the fold takes a frozen set of selected
@@ -2131,16 +2102,14 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
        units is added with `StayReason::S4Adl` and iterated with S7 to a fixed
        point. The stay set only grows and adding stays can always repair any
        validated row, so `S4Adl` terminates with no refusal.
-     - **Canonical witness and fold report:** ingested rows are sorted and
+     - **Canonical witness:** ingested rows are sorted and
        deduplicated by `(file, site, class, routes, holder)`. In the first
        fixed-point step in which `S4Adl` chooses a key `k` (not yet in
        `stay_set`), its **canonical witness** is the lexicographically least
        `(file, site, class, routes, holder)` row among the rows violated in that
        step whose chosen repair contains `k`; once recorded, `k`'s witness is
-       never overwritten. After convergence, `FoldOutput::notes` lists each key
-       in `stay_set` carrying `StayReason::S4Adl`, in ascending `key` order,
-       with its canonical witness: `s4_adl: \`<name>\` (<key>) stays via <class>
-       at <file>@<site>` (or without `<name>` if not in `ownership`).
+       never overwritten. After convergence the stay explanation (`StayWhy`) of a
+       unit held by S4 first has the arm `adl:<class>` and the witness's file and site.
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
@@ -2260,8 +2229,9 @@ WP-252, design 195-Ka §2.3, 195r §2.2):
 
 **D-skip.** A skipped group at member level that no reading parsed (an
 `#if 0`, the other alternative of an `#if`/`#else`) decides no disposition:
-it goes where the bytes around it go, and the survey reports it `uncovered`
-(kind 25, §10) with the block. Nothing in an `AllStayers` block changes, so
+it goes where the bytes around it go. Round 0 records its range as an
+`uncovered` fact (kind 25, cause `skipped_group`), which no later step of a run
+reads. Nothing in an `AllStayers` block changes, so
 no observer of the plan can be broken by keeping the group with it; the
 usual shape is `#if A` / one definition / `#else` / the other definition of
 the same entity, where moving the unread alternative away from a staying one
@@ -2355,9 +2325,7 @@ included inside another namespace) is not a block of the migration and has no
   reading and spelled in another, makes the block **unaccounted**: it
   refuses `include_split` on its root opening, pinning the root's subtree
   movers, and no block of the subtree has runs; with no mover the root is
-  kept whole. The note names the reading and the reason or the first field
-  that differs. An **opaque** reading refuses the same way, with cause
-  `kiln/per-inclusion-reading` in the note. When the lists agree but the row
+  kept whole. An **opaque** reading refuses the same way. When the lists agree but the row
   of `--from` is not spelled in the file in any reading (a macro writes the
   name), the fold uses the same Rule M cut when the root has kind 42.
   Otherwise it records `macro_body` on the root with the same pins. Kind 36
@@ -2406,11 +2374,8 @@ included inside another namespace) is not a block of the migration and has no
   per root block, whatever its disposition (`AllMovers` or `Mixed`): the
   extract does not fail, and the other units of the block follow the
   pinned-block rules (their uses requalify to `legacy::…`; a tie or policy
-  that cannot then hold fails as it would for any pin). In every fold, for
-  each such root, the output's `notes` hold one line per unit: `block
-  {file}@{open_offset}..{close_offset}: refuse(unkeyed_unit): `{name}` at
-  {lo}..{hi} has no unit key ({cause}); the block keeps its name`, and
-  `unkeyed_blocks` counts the roots (the plan's count; nothing writes it to
+  that cannot then hold fails as it would for any pin). In every fold
+  `unkeyed_blocks` counts these roots (the plan's count; nothing writes it to
   a shard counter).
 - **Empty pin sets.** A block-level refusal (at the block's `(open_offset,
   close_offset)`) whose pin set is empty cannot be met by pinning. It is
@@ -2444,8 +2409,8 @@ included inside another namespace) is not a block of the migration and has no
   `AllStayers`), and staying them makes `R` `AllStayers` next round, so the
   refusal cures in one round. It is recorded beside any other refusal of `R`
   (a site refused for two reasons says both). `wraps` has no default: every
-  caller names `Unwired` or `Wired`. Production (`slip migrate run`, the
-  survey) passes `Wired` from WP-300, when the map writes wraps (§9.2).
+  caller names `Unwired` or `Wired`. Production (`slip migrate run`)
+  passes `Wired` from WP-300, when the map writes wraps (§9.2).
   `Unwired` stays for tests: no run is computed and no stayer is covered, so
   the rule reduces to **every `Mixed` root refuses `stay_not_honoured`**.
   Counters (`FoldOutput::counters`): `m4.fold.stay_not_honoured` (roots
@@ -2577,7 +2542,6 @@ pub trait FoldRule {
     fn reset(&mut self) {}
     fn ingest(&mut self, file: &[u8], kind: u64, payload: &[u8], multiplicity: u64) -> Result<(), String>;
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
-    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> { Vec::new() }
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
     fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
 }
@@ -2632,10 +2596,7 @@ exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
   `Reason::ToAmbiguous = 28`) at `(open_offset, close_offset)`, pinning the
   movers of its subtree across every observer; every block of its root is
   marked refused. With no mover anywhere the empty-pin rule of §4.4 keeps the
-  root whole. The fold output's `notes` name the least row by `(depth, file,
-  offset, what)`: `to_ambiguous: a new `<prefix>` would be found together
-  with, or hide, `<component>` (<what>) at <file>@<offset>: every opening of
-  `<from>` that would be renamed refuses`. Unlike `to_not_namespace` it is a
+  root whole. Unlike `to_not_namespace` it is a
   refusal, not an input error: staying the root's movers cures it (nothing is
   renamed, so nothing new is declared).
 - **WC3, `nested_opening` (fix round 3):** an opening that some observer
@@ -2720,7 +2681,7 @@ StayEntry   := key:     digest
 
 StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
-             | s1g_generated = 8
+             | s1g_unwritable = 8
              | physical_friend = 9 | s8_frozen = 10
 ```
 
@@ -2845,7 +2806,7 @@ intersect the changed set.
 
 ## 7. Policy file text format
 
-`slip migrate survey` and `slip migrate run` read the file of `--policy`, or `--steps`, as a
+`slip migrate run` reads the file of `--policy`, or `--steps`, as a
 steps file: `slip_model::migrate::Steps::parse` takes out the lines `rename`, `waive`,
 `accept-change` ([WP-952](landed/migrate/WP-952.md)) and `waive-class`
 ([WP-963](landed/migrate/WP-963.md)), which are not in the basis digest, and reads the rest as a policy file.
@@ -3047,96 +3008,17 @@ combines their pin sets per site as a commutative, associative join:
   the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
   payload.
 
-A `pin none` site does not end the pin loop while other sites of the round
-still offer new pins (WP-295, R-loop; design 09 §11.3).
+**Residue.** An accepted edit set and its overlay can carry admitted residue
+sites as content-bound data (`edits.md` §6). `slip migrate run` admits none
+(WP-1032): a site refusal that no pin cures blocks the set. A reader of such a
+container still gives each observer of a residue file the outcome
+`unverified: residue` (`verify.md` §10.2).
 
-**Bounded rollback (WP-474).** At a fixed point (`pin_none` or
-`stuck`), the run first pins any live mover the refusal names as its
-subject. If none is available and no explicit residue budget applies,
-the run withholds the reporting readers. A complete observer list
-identifies them. For a sampled list or one without an observer, the
-recorded inputs identify every reader of the refused physical file.
-This applies to range and insertion refusals and to unproved guarded
-pairs and stringized splits. A choice deferred by the judge remains
-available once the hard refusal is repaired.
-
-For a file-less subject refusal whose reporting set is sampled, read
-the contributing maps again. A mixed follower uses every record of the
-subject, including an unselected follower. A flag refusal uses the
-records carrying that flag. The recovered population must match the
-recorded observer count. A discrepancy loses the bound and withholds the
-whole selection, even if every sampled observer was recovered. The set's
-sample and bytes are unchanged.
-
-For `header_units`, withdraw the selected G1 readers and the insertion
-writers. G1 remains in force for the plan, so even an unrelated writer
-cannot insert. A global refusal without a narrower bound, or a refused
-file with no known reader, covers the whole selection. The result still
-requires a complete verify of the base. The round records the original
-cause. A withheld reader is frozen by S8 and contributes no claims.
-No edit may survive in any of its inputs, even through another reader.
-A shared write pins its live subjects, or withholds its remaining readers
-if no subject is left. The run re-folds and checks the surviving image.
-The pin and round limits apply before joining a repair.
-
-With no surviving mover or write, a bounded repair can leave only
-`no_edit`, plus `no_observer` if the run withheld every selected reader.
-The run may then offer the base itself to the publication gate. The base
-overlay binds the selected main files to their plan content and changes
-no bytes. The refused edit set stays refused and is never applied.
-A successful check of that candidate gives `base_verified`. Both the
-identity candidate and any image after a fixed-point withdrawal require
-a checked verdict without a rejected reader, a pre-image gap or an
-unverified reader. Under the judged control a reader that is `unchanged`
-(`spec/landed/migrate/WP-623.md`) is not an unverified reader: no edit
-reaches any reader of the identity candidate. If the ordinary gate would
-publish and this stricter check fails, withdraw the still-contributing readers that verify marked
-unverified, including those with only a cleared nomination. Their causes
-are `unverified` and `nomination_only` respectively. Re-fold and verify the
-remainder, including the inputs of every withdrawn reader. Only a new
-withdrawal earns another gate round. A reader already withheld may still
-see a shared write, so try the shared-write repair above before concluding
-there is no repair. A repeated unverified result alone cannot release the
-image or earn another round. Readers without a pre-image remain separate.
-
-An ordinary publication-gate repair alone does not impose that requirement
-on later non-identity images. A nomination-only reader on such an image
-continues to be reported as unverified.
-
-**D-3, residue budget.** After the ordinary pin and directive fallback loop
-settles, `slip migrate run --residue-budget N` may accept the remaining image
-with up to N distinct incurable physical sites. With no option the run
-admits no residue and can withhold readers as above. Corpus targets may
-set a positive budget. With explicit zero, or if the list exceeds the
-explicit budget, the ordinary refusal and withheld image are returned. Sites that can still
-grow the pin or directive fallback set are processed before this decision.
-
-A residue site is a located final site refusal for which the migration has no
-usable pin (§11.9). Count it once per canonical pre-image file and byte range
-(regardless of the number of observers or reasons). At an insertion the end
-equals the start. The budget never admits a refusal of a subject or of the
-whole edit set, an invalid edit geometry, a failed ownership check, or an
-unresolved failure to map. All accepted namespace edits still form one
-indivisible move. The other ordinary checks, including the check for edits in
-files without a successful mapping reader, still apply.
-
-The accepted run reports `residue` entries with `path`, `lo`, `hi`,
-`expected_entities` (recorded keys, empty if no key was recorded), `reasons`
-and `observers` (pre-image readers and reporting observers). The entries are
-sorted by physical location and their lists are sorted and unique. The accepted
-edit set and its overlay carry the residue evidence as content-bound data.
-Every observer that reads a residue file in either image, or reported the
-site, gets the outcome `unverified: residue` (§10.2 of `verify.md`). Corpus
-reports include the sites and count beside movement and judge counts.
-
-For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
-observers whose maps failed in earlier rounds (§4.3, S8). After the map,
-join its newly failed observers and new pins before the next fold. Every
-observer is mapped again, even after it freezes. A round may finish
-`refusal_free` with failed maps when they are all represented in the frozen
-set of its basis. A last round with a newly failed map stops
-`map_incomplete`. The final edit set must have no replacement or insertion
-in an unvouched file when all of its readers still fail to map.
+For `slip migrate run` (Design 11 U4), the fold uses the set of observers whose
+maps failed (§4.3, S8). A run may finish `refusal_free` with failed maps when
+they are all represented in the frozen set of its basis. The final edit set must
+have no replacement or insertion in an unvouched file when all of its readers
+still fail to map.
 
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
@@ -3149,7 +3031,7 @@ written; only its instantiation differs, so the derived row is the only
 witness. No derived unit is exempt. An operand or a substitution unit is no
 entity, but it names the entities an answer was made of, and for a lambda in
 an unevaluated operand it is the one unit that says what the lambda calls.
-The rule is one predicate over the report, the same for an ordinary run, the
+The rule is one predicate over the report, the same for the
 site ladders, the judge's image and the repairs below. A conservative row
 costs a move, as a conservative `changed` row of plain code does: verify
 compares an entity by what it names, so a changed callee inside `sizeof`
@@ -3222,7 +3104,7 @@ publishes the rest, if anything is left.
 `wp609_gate::reflected_template_argument`:
 
 - a reflection of the global namespace (`^^::`) in a read-only header: the engine
-  and the ladders publish nothing, and the ordinary mode publishes
+  and the ladders publish nothing
   (`known_loss_a_reflection_of_the_global_namespace_holds_the_file`);
 - `^^legacy::n` of a namespace that moves keeps its text, and no mode publishes
   the image (`known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file`);
@@ -3235,9 +3117,7 @@ publishes the rest, if anything is left.
   is declared: the front end has one reflection for all declarations, g++ 16.1
   one for each namespace. The engine and the ladders publish no image that moves
   the declaration that has it. One reader that reflects a system function holds
-  back its whole file in the engine, and the whole run with the ladders. The
-  ordinary mode publishes the image, also when it is wrong, and names the file as
-  not verified;
+  back its whole file in the engine, and the whole run with the ladders;
 - a declaration of the moved namespace that has such a reflection in its name has
   an undecided key. No mode moves a specialisation with it as an argument. A
   function with it in a parameter's type (`int g(Key<^^::cv> *)`) ends the whole
@@ -3296,9 +3176,8 @@ directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
 Outside the outcome tier a reader whose only definite findings are cleared
-nominations is unverified. Outside the strict rollback above, and without
-[site ladders](landed/migrate/WP-477.md), it may be published and is counted as
-`nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
+nominations is unverified and is counted as `nomination_only` (`verify.md`
+§7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias that `verify.md` §4 step 5
 R1 does not accept, a directive with witnesses
@@ -3318,8 +3197,8 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    did: the name is spelled first, and only a refused spelling pins the
    bringer, through its refusal.
 3. With no subject left, the reader is frozen with cause `verify_rejected`:
-   its shards are read as unparsed and the bounded rollback above protects
-   all of its inputs.
+   its shards are read as unparsed and no edit may survive in any of its
+   inputs.
 4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
 5. In the last round, a reader not yet frozen is frozen instead of pinned.
@@ -3339,8 +3218,7 @@ reader is checked, it is frozen with cause `pre_image_unavailable`, so it
 claims nothing and its own unvouched files keep their text, and it is listed
 under `no_pre_image`. This holds too for a reader frozen earlier for a failed
 round map: that freeze keeps its unvouched files, but it is mapped every round
-and a recovered map contributes claims unless the gate or a bounded rollback
-has also withheld it. Verify reads the image only when every
+and a recovered map contributes claims unless the gate has also withheld it. Verify reads the image only when every
 reader without a pre-image is withheld, and the image publishes only when
 verify read it, rejected no reader and found no outstanding ownership
 or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
@@ -3565,32 +3443,8 @@ lookup into shard section 41 (`consulted`):
   (their qualifier is rewritten by R3 / M4-R1a). Directives, using-declarations,
   using-directives, namespace aliases, unnamed namespaces, and `extern "C"`
   linkage specifications inside a renamed opening move with it as bytes.
-- **H-M on rebuilt root openings (WP-254, OWN-G3; design 254r2 §2.3)**:
-  `plan_blocks` matches every root `--from` opening on the one opening class
-  of §4.3 S1g, the same the ownership fact reads, and on nothing else (no
-  file-class test of its own): `Foreign` is not planned, `Owned(·)` is the
-  owned path, and a `RebuiltRoot` (a rebuilt-spelled name token, or an
-  opening that lies in a rebuilt file; never edited, so its side is fixed to
-  `S`) is checked, not planned. One class means an opening cannot be in the
-  plan's rebuilt set and outside the fact's. The units H-M judges are
-  exactly the units the ownership fact records for a rebuilt root: one
-  enumerator (`rebuilt_root_units`, design 254r2 R4; WP-254 T-B2), never a
-  walk of its own. They include every kind that enumerator gives: a member's
-  namespace-scope unit, an anonymous union's object, a content-keyed unit (a
-  using-directive, `static_assert`, `asm`, a `consteval` block, a `using
-  enum`), and a using-declaration's or `using enum`'s using-shadows; plus a
-  friend-first entity tied to a judged unit. If any owned one of them is not in
-  the stay set (`!basis.is_stay`, a TU-local unit by its `local_unit_key`),
-  the map fails closed with `h_violation: broken plan: rebuilt root opening …`
-  so a mover left in an unedited generated opening can never pass. A unit of
-  a rebuilt root that the enumerator cannot key (an indeterminate key, or an
-  anonymous union's object, a content-keyed unit or a using-shadow whose key
-  cannot be formed) is one H-M cannot judge: it is never skipped, and when no
-  opening has a mover the map fails closed with `h_unjudged: broken plan:
-  rebuilt root opening … holds N unit(s) H-M cannot judge: <unit> (<cause>)`.
-  Text that is no unit keyed by name and has no content key is not a unit.
-  Non-owned declarations in a rebuilt file (such as `extern "C"` per
-  `verify.md` §2.1) are excluded, as the fact excludes them (P1).
+- **An opening in a file that is not owned** is not planned: it has no claim
+  and no block refusal here. Its units are dependencies (S1).
 - **Refusals of a block name (`09` §9.1–§9.3, §11.2)**:
   - An owned macro body (`#define NSNAME legacy` in an owned file) votes
     (`replace` when `AllMovers`/`Mixed`, `keep` when `AllStayers`) at the macro
@@ -3671,8 +3525,10 @@ runs, in order, stopping at the first failure:
 `--placement-assumptions` for its complete compilation database. Placement
 assumptions are enabled only when the plan has at least one
 observer, every observer is selected, every observer's round-0 survey status is
-`Ok`, and no excluded database entry leaves the placement population incomplete
-under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
+`Ok` (but for one that a plan is made without, WP-1028,
+`spec/landed/migrate/WP-1028.md`), and no excluded database entry leaves the
+placement population incomplete under the per-entry predicate
+(`excluded_entry_makes_population_incomplete`).
 For each excluded command, a survey worker asks Kiln to preprocess it
 without parsing. A missing, refused, cut or incomplete record leaves the
 population incomplete for the entire run. This includes an unresolved skipped
@@ -3758,7 +3614,8 @@ admitted it only on A5 or A6 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
 database is the configuration set (every command
-selected and parsed), C2 every command answered (no answer, a record gap,
+selected and parsed, but for one that a plan is made without: WP-1028,
+`spec/landed/migrate/WP-1028.md`), C2 every command answered (no answer, a record gap,
 an ambiguous buffer, precompiled input or changed content is a refusal,
 never "not live"), C3 only Kiln's liveness decides which commands carry the
 obligation, and C4 every command in which the position is live in some
@@ -3773,7 +3630,7 @@ built on A8 and admitted only when every observation closed with the
 session's witness and the session's group closed. An A8 session's own
 assumption sets are empty, so it is never certified by them. For each
 admitted A8 cut Slip asks Kiln's step-7 report under A8
-(`placement_hazards`): a blocking finding refuses the cut, and each waived
+(`placement_hazard_cut`): a blocking finding refuses the cut, and each waived
 finding becomes a record, with Kiln's observed part of it as Kiln states it
 (`PlacementHazard::observed`: the raising site's order to the cut, the
 obligation, `ChainState`, `IncludeState` or `Agreement`, and whether fleet
@@ -3787,11 +3644,7 @@ then each command's instances in them, streamed one command at a time. The
 summary's `assumptions.a8` gives the closed and refused cuts with reasons,
 the closed and refused groups, the number of records and their bytes, and
 at most 64 records (those read by the most commands), with the number left
-out. Beside it, the refusal-chain census (`requal-chains.N`,
-`spec/harness.md` §6.6) records, per refused site, what each later
-requalification step answers as if the earlier refusal had admitted, and
-changes no decision.
-
+out. 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
 skips) fails P-place there.
@@ -3833,8 +3686,7 @@ and this observer writes nothing else of the root: no rename and no half
 
 Design 09 §5.3's wrap reasons are these notes. The edit set's refusals carry
 no notes, so the map also writes each one as a `note` report at the root's
-anchor, with the message `stay_not_honoured: <note>`; the census counts them
-by note (`wrap_causes`, `spec/harness.md` §6.6). A refusal by the fold (H-F,
+anchor, with the message `stay_not_honoured: <note>`. A refusal by the fold (H-F,
 §4.4) has no cause note.
 
 Counters (registered per `spec/model.md` §8; written only when nonzero, so a
@@ -3847,25 +3699,17 @@ the refusal too (§9.1):
 | `m4.w1.insertions` | Halves written (two per wrapped run) |
 | `m4.w1.refused` | Roots this observer refused by the one wrap refusal |
 
-## 10. `slip migrate survey` and the survey report (M4-S0, WP-192)
+## 10. Round 0: the survey (M4-S0, WP-192)
 
-### 10.1 Subcommand and flags
+The survey is round 0 of `slip migrate run`: it reads the raw facts of every
+selected observer, which the first fold needs, and writes no claim. It had a command
+of its own, `slip migrate survey`, which printed a report; WP-1022 removed the command
+and WP-1039 the code of the report. `slip migrate run --judged-control` is what is run in
+its place.
 
-```
-slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
-     --owned <path>… [--readonly <path>…] [--rebuilt <path>…]
-     [--unlisted-readonly]
-     --from <namespace> --to <namespace> [--policy <file>]
-     [--store <dir>] [--relative-to <dir>] [--format text|json]
-     [--only <substring>…] [--limit <n>] [-j <n>]
-```
+### 10.1 The round and its reuse key
 
-`slip migrate survey` runs **round 0 alone**:
-
-1. Parses `--from` and `--to` (`MigrateRule::parse`, status 2 on invalid names)
-   and, when `--policy` is given, parses the policy file before opening the
-   store or parsing any observer (status 3, `slip: policy: <trimmed-line>: unknown entry`).
-2. Builds or loads the plan and decides whether round 0 can be reused (WP-254
+1. `slip migrate run` first decides whether round 0 can be reused (WP-254
    fix round 3, design 254r2 §1). **A shard carries its own key**, written by
    its producer in the same publish: the store address and header (plan,
    observer, phase, round), section 40 `facts.rule`, `inputs` and `negatives`,
@@ -3881,25 +3725,26 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    5. `made_by.files == files_id`;
    6. `digests` is present, and every blob of `facts.blobs` is in the store;
    7. every `inputs` entry has its recorded size and content on disk, and every
-      `negatives` path is still absent.
+      `negatives` path is still absent;
+   8. `made_by.cover_records` is present and in the store: every `slip migrate
+      run` asks for the cover records (WP-250).
 
    When every selected observer's shard is valid, round 0 is reused and not
    re-parsed (raw facts never depend on the policy or stay set, so editing
    `--policy` and re-running reuses them); otherwise every selected observer
    is mapped (all or nothing), and stderr names the number of stale
-   observers. **The read gate:** the census and the fold open a shard only
+   observers. **The read gate:** the fold opens a shard only
    through `KeyedShards`, which holds one expected content id per selected
    observer (the one R accepted, or after a map the observer's last shard in
    this run's record, then checked by conditions 1 and 3 to 5; one whose status
-   is not `ok` carries no `facts` and is checked by condition 1 only, so the
-   census keeps its status) and gives no
+   is not `ok` carries no `facts` and is checked by condition 1 only) and gives no
    bytes whose content id differs: a shard this run did not write and R did not
    accept is never read, whatever an interrupted, failed or partial map left at
    its address. A mapped shard whose `made_by.tool` differs from the
    coordinator's fails the run (`workers ran another slip binary`). There is
    no store-level record, epoch or override: `survey.<plan>.meta` is neither
    read nor written (a store that has one loses it, by its exact path).
-3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
+2. Otherwise it runs `Phase::Map` round 0 in parallel workers, extracting raw facts
    (`1..=6`, `16..=29`, `32` and `33`) in the same closure as the semantic digest walk,
    publishing content-addressed `FactBlob`s, and writing shard section 40
    (`facts`) plus the survey counters:
@@ -3913,62 +3758,18 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
      directives kind 21 records by Kiln's witness answer, and
      `m4.survey.udir_witness.gap.<reason>`: the unknown ones by each reason of
      Kiln's gaps (WP-255; each only when not 0).
-4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
-   matching WP-166, plus `udir_witness`: the `m4.survey.udir_witness.*` counters
-   summed over observers, by the name after that prefix; WP-255), folds raw facts with `SurveyCollector` (passing
-   `Derived::Unwired`) into `<store>/basis.0`
-   (failing with status 3 on any unlisted declaring file under `--from` — a
-   file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
-   entity under `--from`, naming the **spelling file** of a macro-made
-   declaration as well as any unlisted expansion file, unless
-   `--unlisted-readonly` is given [WP-254, OWN-G2 / N3; which file *binds* a
-   declaration to `--from` is the binding rule of §2.2 bit 5 and §4.3 S1g, not
-   this list] — or with
-   `slip: policy: <directive> <target> names no entity`
-   if any policy entry matches nothing), scans owned roots on disk for C/C++
-   files no observer read, and prints the 12-section report to stdout. The fold
-   records `m4.fold.generated_held` (count of `S1g` units) and
-   `m4.fold.unlisted_root_files` (count of unlisted declaring files). A
-   non-clean census (indeterminate keys or unparsed observers) still prints the
-   diagnostic report and exits 0 (N6).
-5. Content-key collisions (§2.2 kind 3, review 243 SF-2). When round 0 has no
-   block refusal, a collision fails the fold, and the survey with it (status 3,
-   `slip: fold: content_key_split: …`). When round 0 has a block refusal (as on
-   any large tree), the fold records the collisions it reads there as
-   provisional (`FoldOutput::provisional_collisions`) and the survey reports
-   them as one line of the report's notes (text `notes:`, JSON `notes`), not as
-   an error, and its exit status is unchanged:
-   `content_key_split provisional: <count> in a refused round (not an error;
-   read again once its refusals' pins are added): unit <id> stays at
-   <file>@<offset> and moves at <file>@<offset>; …`, naming the first 5
-   collisions in id order (files relative to `--relative-to`), then `; and <n>
-   more` when there are more. A provisional collision may vanish once the
-   refusals' pins are added, or remain and fail the first round with no block
-   refusal; design 232r §5.4's CS-1 trigger counts them.
-
-### 10.2 Report sections and JSON format (`slip.survey.v1`)
-
-The report prints 12 sections in fixed order and headings (`09` §11.1):
-
-| # | Heading | JSON key | Status in M4-S0 |
-|---|---|---|---|
-| 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
-| 2 | `## 2. stay set` | `stay_set` | S1, S1g (`s1g_generated`, `s1g_list`), S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
-| 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
-| 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
-| 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with `estimated_vote` status in text and JSON — SF5, crossing macros, read-only macros naming owned entities) |
-| 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files; `held until derived edits (S1g)` list [JSON top-level `generated_held`]; and unlisted declaring files under `--from` when `--unlisted-readonly` is set [JSON top-level `unlisted_root_files`], WP-254) |
-| 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
-| 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
-| 9 | `## 9. operator bridges` | `operator_bridges` | complete (owned `--from` enums used with staying dependency operators + suggested `using` bridge; lists both movers [`enum <name>: <ops>`, JSON `held_by_adl: false`] and enums whose **only** fold stay reason is `StayReason::S4Adl` [`enum <name> (held by ADL): <ops>`, JSON `held_by_adl: true`], since a pre-image bridge would let an `S4Adl`-only enum move, while enums with `S4Adl` plus any other stay reason are omitted because a bridge alone would not free them [WP-234 Ruling #3]; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
-| 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
-| 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
-| 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
-
-`--format json` emits a single deterministic JSON object with `"format": "slip.survey.v1"`,
-`"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
-keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
-and `-j N`.
+3. The fold of the facts (§4) fails, and `slip migrate run` with status 2, on any
+   unlisted declaring file under `--from`: a file in neither `--owned` nor `--readonly` that
+   declares an entity under `--from`, naming the **spelling file** of a macro-made
+   declaration as well as any unlisted expansion file, unless `--unlisted-readonly`
+   is given [WP-254, OWN-G2 / N3]. It fails with
+   `slip: migrate run: policy: <directive> <target> names no entity` if any policy
+   entry matches nothing. It records
+   `m4.fold.unlisted_root_files` (count of unlisted declaring files).
+4. Content-key collisions (§2.2 kind 3). When the round has no block refusal, a
+   collision fails the fold (`content_key_split: …`). When it has one (as on any large
+   tree), they are not read: a collision may vanish once the refusals' pins are added, or
+   remain and fail the first round with no block refusal.
 
 ## 11. Requalification (design 195-K)
 
@@ -4294,7 +4095,7 @@ Class A's third source adds nothing to its second on a parsed unit: Kiln
 "`r.how == Adl` implies `S` has `ADL`" (the whole sentence: "For a row `r` of
 an entry with set `S`, in a specialization without errors: `r.how == Adl`
 implies `S` has `ADL` and `r` is not from `S`"; a unit with errors fails its
-parse, `ObserverErrors`, before any survey); a `SpecRef` is recorded only for
+parse and has no facts, §4.1, so it gives no rows); a `SpecRef` is recorded only for
 a `DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup
 is not argument-dependent; and every dependent call whose lookup may be
 argument-dependent has a set, flagged `ADL` (§18.12.2: an unqualified
@@ -4396,10 +4197,11 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   extension 34) instead of freezing the observer. In a bringer holder the
   next round walks every name as WP-398 did: a route dead at a bringer
   kills the anchor. So, in order: (a) the call is spelled as before WP-264
-  and the bringer moves (`wp264_resident_candidate_spelled_after_verify`);
+  and the bringer moves (`wp264_resident_candidate_is_spelled`);
   (b) only if that spelling is refused (a pasted call, `crossing`) does
-  the refusal pin the bringer (WP-398's pin), and the bringer stays
-  (`wp264_resident_pasted_call_pins_its_bringer`). The set only grows, and
+  the refusal pin the bringer (WP-398's pin), and the bringer stays; a run
+  of one pass pins nothing and writes nothing there
+  (`wp264_resident_pasted_call_is_refused`). The set only grows, and
   the input is verify's finding plus Kiln's recorded routes: Slip decides
   no lookup.
   A mover the bringer's new namespace holds was a candidate before too, and
@@ -4842,8 +4644,7 @@ are skipped. A refusal to certify lookup alone admits a provisional candidate
 if its expected binding and exact physical range are known. The ordinary
 refusals still apply to a site with no such candidate or expected binding.
 Before certification, write a provisional candidate only to the judge
-overlay. Only the residue decision can admit its site without a
-certificate. Rung 0 can require a spelling obligation even though it
+overlay. Rung 0 can require a spelling obligation even though it
 writes no replacement bytes.
 
 A **site** is the canonical pre-image file and its content ID and half-open
@@ -4916,21 +4717,13 @@ checks establish that all of that reader's proof inputs are unchanged.
 `slip migrate run --judge-rounds N` takes a nonnegative integer. The default
 is 4. It bounds the number of provisional verify passes for the invocation,
 including passes of later folded bases. Zero uses C-plan alone. A judge pass
-keeps the basis fixed and does not count toward the outer `--max-rounds` fold
-limit. If no eligible rung or budget remains for a site without a certificate,
+keeps the basis fixed. If no eligible rung or budget remains for a site without a certificate,
 follow §11.9. The ordinary final verification may reuse the final judge pass
 when the analyzed image and verification inputs are identical. Final
 verification cannot spend another judge pass to admit a provisional spelling.
 
-After the ladder has exhausted its certified choices and §11.9 has no
-usable pin, §8.3 may admit the site as residue. The ordinary claim and its
-reason remain available for the residue report. Admission keeps the site's
-written bytes when there is no eligible candidate to emit. It starts no
-new spelling attempt by itself. A proposed spelling that was not emitted
-still blocks the plan unless its exact file and range are admitted as residue.
-
 Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
-`refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
+`refuse(macro_body)` (tier 2) or `refuse(crossing)`, by the
 first component whose token `Sites::name_token` refuses, anchored at the
 outermost invocation when the name came from an expansion, else at the range
 the site check gave; a name in a read-only file is the fold's (`h_ro`).
@@ -5030,12 +4823,6 @@ route). Unchanged: a using-declaration of one class, variable or enumerator
 is its class qualifier, not the `UsingDecl` row; an operator
 using-declarator (its piece is keyed, below); and an anchor in a macro body
 (tier 2), whose landings combine by key into one edit of the body.
-
-Residue is recorded separately from spelling obligations. If an
-uncertified candidate is available from the existing ladder and independent
-placement checks permit it, the candidate may be emitted as residue. Its
-bytes carry no certificate of the expected binding. Without such a candidate,
-keep the site as written.
 
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
@@ -5189,7 +4976,7 @@ rooted. A nomination that is not contiguous tier-0 file text has no such
 edit. A directive written by a macro, whole or in part, never reaches this
 point: the directive classification refuses it first (`macro_body`, or
 `crossing` for a macro argument), before any projected session forms. When
-the refusal pins nothing, the run can withhold its readers under §8.3.
+the refusal pins nothing, the run publishes nothing.
 The macro keeps its written spelling.
 
 The plan must deliver the edit as this directive's own claim. The claim
@@ -5332,20 +5119,10 @@ under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
 
-The final `pin none` sites are eligible for the budget in §8.3. A site
-with one or more recorded pins does not become residue because those pins
-failed to make progress.
-
 After D-1 exhausts the rungs or the judge budget, apply this same pin order
-using the site's recorded facts and refusal. Only an ordinary new pin or
-directive fallback triggers another fold. A judge failure without an exact
-site association supplies no pin and cannot spend residue budget. The
-migration preserves the failure under the ordinary verification rules.
-After the pin loop settles, an eligible located `pin none` can fall through
-to D-3 (§8.3). Only the configured residue budget may admit that site. If it
-does, use the lowest admissible unrefuted rung of the site's ladder if
-available, or keep the original bytes as §8.3 permits. D-2 forwarders are
-outside this decision.
+using the site's recorded facts and refusal. A judge failure without an exact
+site association supplies no pin. The migration preserves the failure under
+the ordinary verification rules.
 
 ### 11.10 Floor and placement
 
@@ -5356,11 +5133,6 @@ reparses a replacement at its original written site. If an existing query
 would require floor or placement evidence to establish lexical or structural
 admissibility, establish it before proposing that replacement. A C-post
 certificate answers binding only.
-
-Residue does not relax placement, group, or overlap checks. Keeping a
-site as written requires the accepted edits to preserve that site's bytes.
-If a necessary move would instead break the accepted edit geometry, the
-ordinary refusal stands.
 
 ### 11.11 Counters (K2)
 
@@ -5453,29 +5225,21 @@ requalifier is to call.
   pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
   negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
   benchmark plus lazy per-file part loading verification.
-- `crates/slip_reduce/tests/survey.rs` — 12-section report unit tests (text and
-  `slip.survey.v1` JSON), census aggregation (`slip.census.v1`), closure mover
-  filtering, cross-observer S2 exclusion, uncovered intersection, and content
-  digest rejection for WP-192 blobs.
 - `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set join in
   `reduce`, absorbing `pin none` in both observer orders, absent vs empty
   distinction, unselected-subject refusal/pin dropping, and EDTS 3 omission.
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
-- `crates/slip_refactor/tests/relocate_survey.rs` — 13 tests covering raw-fact
+- `crates/slip_refactor/tests/relocate_survey.rs` — raw-fact
   invariance across all 13 survey fact kinds (`16..=28`) under differing
   policies/stay sets, `survey_directive_table_one_pass`
   (`m4.s0.directive_table_passes == 1`), row-level checks for every kind
   `16..=28` (WA1–WA5, MF1–MF3, SF1–SF3, O1–O6), and variant probes with every
   C++20 TU checked by `clang++-19 -std=c++20 -fsyntax-only`.
-- `crates/slip_cli/tests/migrate_survey.rs` — end-to-end CLI tests for `basis.0`,
-  `census.json`, shard section 40 and `m4.s0.*` counters, round-0 shard reuse on
-  policy change, `--format json`, and both policy errors (exit status 3).
-- `tests/transform/migrate/survey-*` — 20 non-`xfail` pipeline fixtures covering
-  every report section (`survey-<section>`) and every named case of WP-192.
-- `xtask/tests/corpus_survey.rs` — unit tests for `cargo xtask corpus survey`
-  and the LLVM rung-1 owned set.
+- `crates/slip_cli/tests/round0_key.rs` — the reuse rule R and the read gate of
+  §10.1 through `slip migrate run`: every part of the key at every observer, a
+  partial and an interrupted map, a worker of another image, and generated files.
 - `crates/slip_refactor/tests/relocate_blocks.rs` — M4-M1a block disposition
   and rename tests, W1–W4 and SF2 probes plus adversarial variants, owned vs
   read-only macro body votes/refusals, crossing refusals, two-observer identical
@@ -5486,7 +5250,7 @@ requalifier is to call.
   openings, out-of-line members and hidden friends, H failing the map, an
   insertion claim, a macro-written opening and a `replace` at any site but a
   root's tier-0 name token failing the world closed), one `rq_row_class_*` per
-  class of §11.3 (a rebuilt file's rows included) with P0 outcomes (`c1`,
+  class of §11.3 with P0 outcomes (`c1`,
   `c1b`, a using-shadow), the class order, the walk's lexical start side
   and its leader rules (`::`, a two-component rule), an `Out` found side,
   `Split`, the spell's view (`ViewSplit` across namespaces, one namespace over

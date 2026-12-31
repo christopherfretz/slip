@@ -84,8 +84,6 @@ pub struct MigratePlanWorker {
     /// The plan left out no compile of its databases.
     closed_world: bool,
     pre: bool,
-    /// The refusal-chain census (`spec/harness.md` §6.6).
-    pub census: bool,
     placement: Option<placement::Pass>,
     fact_placement: Option<placement::Pass>,
 }
@@ -110,7 +108,7 @@ pub struct MapTask {
     /// `job.base_image` is the same (`spec/edits.md` §8, M4; WP-464).
     kept_base_image: Option<(Digest, Digest, Arc<Overlay>)>,
     /// When set, the map job runs the M4-S0 migration survey under this rule
-    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=29`, `32`, `33`) are
+    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=27`, `29`, `32`, `33`) are
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
@@ -961,10 +959,10 @@ fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
     out
 }
 
-/// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
+/// Map job for round 0 of `slip migrate run`, the survey (WP-192): parses one observer
 /// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
 /// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
-/// `16..=29`, `32`, `33`) reusing that digest output, publishes content-addressed
+/// `16..=27`, `29`, `32`, `33`) reusing that digest output, publishes content-addressed
 /// `FactBlob`s to `store`, and writes section 40 (`facts`), `digests`,
 /// `names`, and the survey counters on an `ok` shard, with section 65 (`made_by`):
 /// this process's own image and the job's `Ownership` blob `files_id` (design 254r2
@@ -1161,12 +1159,6 @@ fn finish_survey(
             cover_records,
         });
         shard.counters.extend(survey_counters(&obs_facts));
-        if obs_facts.bqual_unattributed > 0 {
-            shard.counters.push(Counter {
-                name: "m4.own.bqual_unattributed".to_owned(),
-                value: obs_facts.bqual_unattributed,
-            });
-        }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
@@ -1587,7 +1579,7 @@ fn map_shard_migrate_plan(
                 if mp.physical && mp.judge_sites {
                     pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
                 }
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_as_worker(
                     unit,
                     rule,
                     ownership,
@@ -1596,7 +1588,6 @@ fn map_shard_migrate_plan(
                     &part_loader,
                     &classify_path,
                     mp.judge_sites,
-                    mp.census,
                     (mp.physical, mp.judged, mp.closed_world),
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
@@ -1666,9 +1657,6 @@ fn map_shard_migrate_plan(
         by_name.extend(
             survey_counters(&obs_facts).into_iter().map(|Counter { name, value }| (name, value)),
         );
-        if obs_facts.bqual_unattributed > 0 {
-            by_name.insert("m4.own.bqual_unattributed".to_owned(), obs_facts.bqual_unattributed);
-        }
         shard.counters = by_name.into_iter().map(|(name, value)| Counter { name, value }).collect();
 
         let mut sink = StoreBlobSink { store, published };
@@ -1732,11 +1720,8 @@ fn map_shard_migrate_plan(
                 raw.extend(pasted);
                 ("judge", raw)
             });
-            let census =
-                mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
             for (kind, encoded) in std::iter::once(regular)
                 .chain(judge)
-                .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
                 .chain(refused)
             {
@@ -2085,7 +2070,6 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 judged: args.migrate_judged,
                 closed_world: args.every_compile_planned,
                 pre: args.migrate_pre,
-                census: args.migrate_census,
                 placement,
                 fact_placement,
             }),
@@ -2535,11 +2519,8 @@ int use() { return hdr_a() + hdr_b(); }
     fn wp172_owned_for_map_selects_script_not_rename() {
         use slip_model::hash::content_digest;
         use slip_model::transform::{Ownership, Rename, TargetKind, Transform, TransformKind};
-        let ownership = Ownership {
-            owned: vec![b"/src".to_vec()],
-            readonly: vec![b"/src/dep".to_vec()],
-            rebuilt: Vec::new(),
-        };
+        let ownership =
+            Ownership { owned: vec![b"/src".to_vec()], readonly: vec![b"/src/dep".to_vec()] };
         let want_id = content_digest(&ownership.to_bytes());
         let rename = Transform {
             kind: TransformKind::Rename,
@@ -2901,11 +2882,8 @@ int use() { return hdr_a() + hdr_b(); }
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let ownership = Ownership {
-            owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
-            readonly: vec![],
-            rebuilt: vec![],
-        };
+        let ownership =
+            Ownership { owned: vec![src.to_str().unwrap().as_bytes().to_vec()], readonly: vec![] };
         let store = Store::open(&store_dir, Access::Exclusive).unwrap();
         let mut published = HashSet::new();
 
@@ -3052,7 +3030,6 @@ int use() { return hdr_a() + hdr_b(); }
             let ownership = Ownership {
                 owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
                 readonly: vec![],
-                rebuilt: vec![],
             };
             let store = Store::open(&store_dir, Access::Exclusive).unwrap();
             let mut published = HashSet::new();
