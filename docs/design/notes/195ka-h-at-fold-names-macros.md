@@ -1,5 +1,10 @@
 # Design 195-K addendum (195-Ka): H at the fold, names not rows, macro bodies, generated headers, and the road to a clean lib/Support plan (Fable, 2026-12-02)
 
+> The class of rebuilt files was removed by WP-1021; §5's treatment of
+> generated headers by that class is no longer in force. The input error for
+> unlisted declaring files stays. A file is now owned or read-only
+> (`spec/edits.md` §2.1).
+
 Read: the brief; 195-K whole; 195r whole; WP-194, WP-234, WP-248 (branch `a729c4831`, `requalify/{world,rows}.rs`), WP-249, WP-250; `.build/review-248/findings.md` and the FR1 handback; `.build/inv-111/report.md`; `.build/review-194/f/findings.md`; HANDOFF; Slip `origin/main` `6f268cbc9` (`slip_reduce/src/fold.rs` dispositions and runs, `relocate/blocks.rs` `plan_blocks`/`plan_unit`, `spec/migrate.md` §4.4 and §9, `spec/edits.md` §2.1, design 09 §5 and §10, ledger row 49).
 
 Ran: 5 clang++-19 proof sets, `.build/design-195ka/cxx/` (`sh run.sh` rewrites `RESULTS.txt`). Built nothing; ran no Slip or Kiln code. Every LLVM number below that is not quoted from inv-111 or WP-248 is a prediction, marked as one (§9).

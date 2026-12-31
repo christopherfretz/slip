@@ -9,7 +9,7 @@ const GHOST: Digest = Digest([2; 32]);
 const SAID: &str = "unit_unknown: unit legacy::Y under --from is declared in owned file /src/b.cpp";
 
 fn options(list: bool) -> FoldOptions {
-    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired);
     opts.list_plan_gaps = list;
     opts
 }

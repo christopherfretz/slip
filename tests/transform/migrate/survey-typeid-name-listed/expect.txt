@@ -1,3 +1,0 @@
-## 8. strings, RTTI, symbols
-hits: 1
-  a.cpp:8:58 typeid_name typeid(...).name()

@@ -8,7 +8,7 @@
 //! Clang and GCC check that value before each run and in what it publishes.
 //! The tests named `limit_*` are STATED LIMITS and not wanted behaviour.
 use super::refused_openings::{
-    ALL, ASSUME, ENGINE, End, FN, Files, LADDERS, LISTED, MASK, STANDARDS, header, kept, run,
+    ALL, ASSUME, ENGINE, FN, Files, LADDERS, LISTED, MASK, STANDARDS, header, kept, run,
 };
 use super::wp820_holds::states;
 
@@ -16,7 +16,6 @@ const NAMED: &str = "a.h: Mask (stay_not_honoured, named)";
 const WHOLE: &str = "a.h: Other (stay_not_honoured)";
 const OTHER: &str = "class Other {\npublic:\n  int o = 1;\n};\n";
 const REST: [&str; 3] = ["a.h", "c.h", "m.cpp"];
-const NOTHING: End = ("refusal_free", &[]);
 
 /// The main file: it includes `headers`, defines `parts`, and compares `sum`.
 fn main_file(headers: &[&str], parts: &str, sum: &str, value: u8) -> (&'static str, String) {
@@ -43,10 +42,9 @@ int legacy::size(const Other &m) {{ return m.o; }}\n{parts}"
     files
 }
 
-/// Only `Mask` stays, `rest` is published, and the ordinary mode ends with
-/// `ordinary`.
-fn named(tag: &str, files: &Files, extra: &[&str], rest: &[&str], ordinary: End) {
-    kept(tag, files, extra, &[NAMED], rest, ordinary);
+/// Only `Mask` stays, `rest` is published, with both modes.
+fn named(tag: &str, files: &Files, extra: &[&str], rest: &[&str]) {
+    kept(tag, files, extra, &[NAMED], rest);
 }
 
 fn add(files: &mut Files, name: &'static str, body: &str) {
@@ -68,7 +66,7 @@ const TIED: &str = " + legacy::Tied0().t + legacy::Tied1().t + legacy::Tied2().t
 /// an `#undef`, so that directive needs the placement assumptions.
 #[test]
 fn only_what_shares_a_text_with_a_stayer_stays() {
-    named("shared-directive", &shared(LISTED, OTHER, "", "", 2), &[ASSUME], &REST, NOTHING);
+    named("shared-directive", &shared(LISTED, OTHER, "", "", 2), &[ASSUME], &REST);
     let both = "#define BOTH class Fn; class Mask;\nBOTH\n";
     let mut open = shared(LISTED, OTHER, "", "", 2);
     let list = open.iter_mut().find(|f| f.0 == "list.def").unwrap();
@@ -80,9 +78,9 @@ fn only_what_shares_a_text_with_a_stayer_stays() {
     for (extra, with) in [(&[][..], ""), (&[ASSUME], "-assumed")] {
         let tag = |name: &str| format!("shared-{name}{with}");
         let invocation = shared(both, OTHER, "", "", 2);
-        named(&tag("invocation"), &invocation, extra, &REST, NOTHING);
-        named(&tag("open"), &open, extra, &REST, NOTHING);
-        named(&tag("outside"), &outside, extra, &REST, NOTHING);
+        named(&tag("invocation"), &invocation, extra, &REST);
+        named(&tag("open"), &open, extra, &REST);
+        named(&tag("outside"), &outside, extra, &REST);
     }
 }
 
@@ -94,17 +92,17 @@ fn the_rest_of_a_shared_opening_keeps_its_meaning() {
     let put = [OTHER, "inline int mix(int) { return 1; }\n"].concat();
     let mut overloads = shared(LISTED, &put, "", " + legacy::mix(1) + legacy::mix(1L)", 5);
     add(&mut overloads, "b.h", "inline int mix(long) { return 2; }\n");
-    named("overloads", &overloads, &[ASSUME], &ALL, ("refusal_free", &["a.h", "b.h", "m.cpp"]));
+    named("overloads", &overloads, &[ASSUME], &ALL);
     let bits = OTHER.replace("int o = 1;", "int o = 1, bits = 1;");
     let sum = " + legacy::tell(legacy::Mask()) + legacy::tell(legacy::Other())";
-    named("told", &shared(LISTED, &bits, "", sum, 4), &[ASSUME], &REST, NOTHING);
+    named("told", &shared(LISTED, &bits, "", sum, 4), &[ASSUME], &REST);
     let wrap = "namespace legacy {\nWRAP(Other, Ref)\n}\n";
     let wrapped = shared(LISTED, OTHER, wrap, " + (legacy::unwrap(nullptr) == nullptr)", 3);
-    named("wrapped", &wrapped, &[ASSUME], &REST, NOTHING);
+    named("wrapped", &wrapped, &[ASSUME], &REST);
     let special = "template <> struct Info<Other> { static int id() { return 5; } };\n";
     let special = [OTHER, special].concat();
     let special = shared(LISTED, &special, "", " + legacy::Info<legacy::Other>::id()", 7);
-    named("special", &special, &[ASSUME], &REST, NOTHING);
+    named("special", &special, &[ASSUME], &REST);
 }
 
 /// `put(int)` moves away from the `put(long)` of the dependency, which `call`
@@ -116,7 +114,7 @@ fn an_overload_leaves_a_shared_opening_and_is_still_called() {
     let mut files = shared(LISTED, &body, parts, " + legacy::call()", 3);
     let c = files.iter_mut().find(|f| f.0 == "c.h").unwrap();
     c.1.push_str("namespace legacy {\nint put(int);\nint call();\n}\n");
-    named("put", &files, &[ASSUME], &REST, ("refusal_free", &REST));
+    named("put", &files, &[ASSUME], &REST);
 }
 
 /// `Mask` has another opening, so what is tied to it stays in either step. The
@@ -126,7 +124,7 @@ fn what_is_tied_to_a_class_of_a_shared_text_stays_with_it() {
     let mut files = shared(LISTED, OTHER, "", TIED, 5);
     add(&mut files, "b.h", &tied());
     let stays = format!("{NAMED}, + Tied0, + Tied1, + Tied2");
-    kept("held-tied", &files, &[ASSUME], &[&stays], &REST, NOTHING);
+    kept("held-tied", &files, &[ASSUME], &[&stays], &REST);
 }
 
 /// The engine rejected these two programs when the whole opening stayed:
@@ -140,12 +138,12 @@ class Other : public Base {\npublic:\n  Base *get();\n};\nGET(Other, Base)\n";
     let get =
         "#define GET(C, V) \\\n  inline V *C::get() { V *p = this; return p; }\nnamespace legacy";
     argument[0].1 = argument[0].1.replacen("namespace legacy", get, 1);
-    named("two-scopes", &argument, &[ASSUME], &REST, NOTHING);
+    named("two-scopes", &argument, &[ASSUME], &REST);
     let der = "class Der : public Mask {\npublic:\n  int d = 1;\n};
 template <class T> int of(const T &) { return sizeof(T) == sizeof(Other); }\n";
     let sum = " + legacy::Der().d + legacy::Der().bits + of(legacy::Other())";
     let derived = shared(LISTED, &[OTHER, der].concat(), "", sum, 5);
-    named("derived", &derived, &[ASSUME], &REST, ("refusal_free", &["a.h", "m.cpp"]));
+    named("derived", &derived, &[ASSUME], &REST);
 }
 
 /// The header `other`, which `a.h` precedes or not, declares `Two` and `Six`
@@ -188,24 +186,20 @@ int far(const legacy::Two &);\nint far(const legacy::Six &);\n"
 fn each_opening_of_a_plan_has_its_own_step() {
     let both = "#define BOTH class Fn; class Mask;\nBOTH\n";
     let cut = "stay_not_honoured:placement:conditional_arm_changes_scope";
-    let one: End = ("refusal_free", &["kind.h"]);
-    let late: End = ("refusal_free", &["b.h", "g.h", "kind.h", "m.cpp"]);
-    let early: End = ("refusal_free", &["0.h", "g.h", "kind.h", "m.cpp"]);
-    for (tag, a_first, rest) in [
-        ("two-kinds", false, late),
-        ("two-kinds-turned", true, late),
-        ("two-kinds-whole-first", false, early),
+    for (tag, a_first, other) in [
+        ("two-kinds", false, "b.h"),
+        ("two-kinds-turned", true, "b.h"),
+        ("two-kinds-whole-first", false, "0.h"),
     ] {
-        let other = rest.1[0];
         let whole = format!("{other}: Six ({cut}), {other}: Two ({cut})");
         let mut steps = [NAMED, &whole];
         steps.sort_unstable();
         let changed = ["a.h", "c.h", "kind.h", "m.cpp"];
-        kept(tag, &two_openings(both, other, a_first), &[], &[&steps.join(", ")], &changed, one);
+        kept(tag, &two_openings(both, other, a_first), &[], &[&steps.join(", ")], &changed);
         let mut all = ["a.h", other, "c.h", "g.h", "kind.h", "m.cpp"];
         all.sort_unstable();
         let assumed = two_openings(LISTED, other, a_first);
-        named(&format!("{tag}-assumed"), &assumed, &[ASSUME], &all, rest);
+        named(&format!("{tag}-assumed"), &assumed, &[ASSUME], &all);
     }
 }
 
@@ -225,7 +219,6 @@ int legacy::size(const First &m) { return m.f; }\n";
     let sum = "legacy::size(legacy::Mask()) + legacy::size(legacy::Other()) + \
                legacy::size(legacy::First())";
     let classes = [both, FN, MASK, OTHER].concat();
-    let end: End = ("refusal_free", &["a.h", "m.cpp", "p.h"]);
     for (tag, [a, p]) in [("late-step", ["a.h", "p.h"]), ("late-step-turned", ["p.h", "a.h"])] {
         let one = |name, body: &str| (name, header(body, false).remove(0).1);
         let files = vec![
@@ -237,7 +230,7 @@ int legacy::size(const First &m) { return m.f; }\n";
         let steps = [(p, "First"), (a, "Mask")];
         let steps = steps.map(|(at, class)| format!("{at}: {class} (stay_not_honoured, named)"));
         let steps = steps.each_ref().map(String::as_str);
-        kept(tag, &files, &[], &steps, end.1, end);
+        kept(tag, &files, &[], &steps, &["a.h", "m.cpp", "p.h"]);
     }
 }
 
@@ -263,10 +256,10 @@ fn an_opening_that_is_refused_again_stays_whole() {
     let lists = [LISTED, &LISTED.replace("list.def", "low.def")].concat();
     let mut again = shared(&lists, &[&low(""), OTHER].concat(), "", " + legacy::Low().l", 3);
     again.push(("low.def", "ITEM(Low)\nITEM(Other)\n#undef ITEM\n".into()));
-    kept("again", &again, &[ASSUME], &[&first, WHOLE], &["c.h", "m.cpp"], NOTHING);
+    kept("again", &again, &[ASSUME], &[&first, WHOLE], &["c.h", "m.cpp"]);
     let mut chain = with_high(&lists, &[&low(""), high, OTHER].concat());
     chain.push(("low.def", "ITEM(Low)\nITEM(High)\n#undef ITEM\n".into()));
-    kept("again-named", &chain, &[ASSUME], &[&first, &both], &["c.h", "m.cpp"], NOTHING);
+    kept("again-named", &chain, &[ASSUME], &[&first, &both], &["c.h", "m.cpp"]);
     // WP-820 §3: the plan of the first hold is replaced before a judgment.
     for standard in STANDARDS {
         let run = run("again-holds", &again, standard, &[ENGINE, &[ASSUME]].concat(), &[]);
@@ -285,9 +278,9 @@ fn an_opening_that_is_refused_again_stays_whole() {
     let ghost = low("  friend class Ghost;\n");
     let first = format!("{NAMED}, + Ghost, + Low");
     let friend = shared(LISTED, &[&ghost, OTHER].concat(), "", " + legacy::Low().l", 3);
-    kept("friend", &friend, &[ASSUME], &[&first], &REST, NOTHING);
+    kept("friend", &friend, &[ASSUME], &[&first], &REST);
     let more = with_high(LISTED, &[&ghost, OTHER, high].concat());
-    kept("friend-more", &more, &[ASSUME], &[&first], &REST, NOTHING);
+    kept("friend-more", &more, &[ASSUME], &[&first], &REST);
 }
 
 /// `a.h` is the only opening of `Mask`, so every use keeps its old name and it
@@ -308,7 +301,7 @@ fn named_without_another_opening(sum: &str, value: u8) -> Files {
 fn a_named_class_with_no_other_opening_holds_back_nothing_tied_to_it() {
     let mut files = named_without_another_opening(TIED, 5);
     add(&mut files, "b.h", &tied());
-    kept("named-tied", &files, &[ASSUME], &[WHOLE], &["b.h", "c.h", "m.cpp"], NOTHING);
+    kept("named-tied", &files, &[ASSUME], &[WHOLE], &["b.h", "c.h", "m.cpp"]);
 }
 
 /// Were `Mask` to stay first, `Ghosted` would stay with it. That would divide
@@ -333,14 +326,13 @@ class Third {\npublic:\n  int t = 1;\n};\nclass Fourth {\npublic:\n  int t = 1;\
 int legacy::size(const Fourth &m) { return m.t; }\n";
     main.1 = main.1.replace("int main", &format!("{sizes}int main"));
     let rest = ["c.h", "k.h", "m.cpp", "n.h"];
-    let ordinary: End = ("refusal_free", &["k.h", "m.cpp", "n.h"]);
-    kept("named-next", &files, &[ASSUME], &[WHOLE], &rest, ordinary);
+    kept("named-next", &files, &[ASSUME], &[WHOLE], &rest);
     let n = files.iter_mut().find(|f| f.0 == "n.h").unwrap();
     n.1 = n.1.replace("  friend class Ghost;\n", "").replace(
         "namespace legacy {\n",
         "#define THREE class Ghosted; class Third; class Fourth;\nnamespace legacy {\nTHREE\n",
     );
-    kept("named-next-text", &files, &[ASSUME], &[WHOLE], &rest, NOTHING);
+    kept("named-next-text", &files, &[ASSUME], &[WHOLE], &rest);
 }
 
 /// STATED LIMIT. The directive also declares `Mask` and `Leaf`, whose only
@@ -363,6 +355,5 @@ fn limit_named_classes_with_no_other_opening_keep_the_whole_opening() {
       + legacy::use(legacy::Far())";
     files.push(main_file(&["far.h"], "", sum, 10));
     let step = "a.h: Far (stay_not_honoured), a.h: use(const Far &) (stay_not_honoured)";
-    let ordinary: End = ("refusal_free", &["a.h", "far.h", "m.cpp"]);
-    kept("named-alone", &files, &[ASSUME], &[step], &[], ordinary);
+    kept("named-alone", &files, &[ASSUME], &[step], &[]);
 }

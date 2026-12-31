@@ -134,11 +134,6 @@ pub(super) fn collect(
         }
 
         let e = keys.entity(d);
-        if class == FileClass::Rebuilt && !keys.owned(e) {
-            // `spec/verify.md` §2.1 (R2.2): C-linkage entities in a rebuilt file are read-only,
-            // not owned, so they are skipped just like declarations in `FileClass::ReadOnly`.
-            continue;
-        }
         let Ok(key_id) = keys.key_id(e) else { continue };
 
         // WP-295 D-B (a): an implicit instantiation (or a member of one) is emitted by

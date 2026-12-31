@@ -47,16 +47,8 @@ fn migrated(
         row.push(proc::program(program).status().unwrap().code().unwrap());
         values.borrow_mut().push(row);
     };
-    let (patch, report, summary) = wp343_run_standard(
-        &root,
-        tag,
-        standard,
-        files,
-        &units,
-        false,
-        None,
-        options,
-        &|src, vfs| {
+    let (patch, report, summary) =
+        wp343_run_standard(&root, tag, standard, files, &units, false, options, &|src, vfs| {
             run(&src.join("a.cpp"), None);
             if !vfs.exists() {
                 return;
@@ -78,8 +70,7 @@ fn migrated(
                 fs::copy(contents, image.join(get_str(entry, "name").unwrap())).unwrap();
             }
             run(&image.join("a.cpp"), Some(vfs));
-        },
-    );
+        });
     (patch, report, summary, values.into_inner())
 }
 
@@ -150,14 +141,10 @@ fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() 
             ("engine-40", ENGINE),
             ("ladders", LADDERS),
             ("ladders-20", LADDERS_20),
-            ("ordinary", &[]),
         ] {
             let tag = format!("vanished-attempt-{mode}-{standard}");
             let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
-            let why: &[_] = match mode {
-                "ordinary" => &["verify_rejected"],
-                _ => &["finding: DerivedChanged"; 3],
-            };
+            let why = ["finding: DerivedChanged"; 3];
             assert_eq!(lost(&tag, &summary, &patch), why, "{tag}");
             assert_eq!(values[0], vec![40; gcc.len() + 1], "{tag}");
         }

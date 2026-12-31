@@ -177,6 +177,7 @@ pub fn with_verify_snapshot<T: Send>(
                     placement: None,
                     placement_checks: None,
                     fact_placement: None,
+                    one_policy: std::sync::OnceLock::new(),
                     placement_discovery: std::sync::Mutex::default(),
                     file_names: std::sync::Mutex::default(),
                     outcome: None,

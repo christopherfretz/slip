@@ -38,6 +38,7 @@ pub(super) fn run(tag: &str, source: &str, policy: &str) -> Run {
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    args.extend(one_pass(&[]));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     assert!(out.contains(", 0 #line, 0 line-shifting edit(s),"), "{tag}: {out}");

@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 A11 (row 22): a dependency macro whose body spells the name, invoked in generated gen.h. With both files read-only the entity is a dependency entity.
