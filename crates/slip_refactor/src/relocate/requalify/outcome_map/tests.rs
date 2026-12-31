@@ -83,6 +83,11 @@ namespace legacy { int g(int); template <class T> int t(T); template <> int t(ch
 /// What `sides` says of `a.cpp`, by name and kind: the namespaces that move, the
 /// entities that stay and the specializations that do. `m.h` alone is read-only.
 fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
+    asked(tag, macros, main).unwrap()
+}
+
+/// [`told`], or why `sides` has no answer.
+fn asked(tag: &str, macros: &str, main: &str) -> Result<[Vec<String>; 3], String> {
     let scratch = Scratch::in_test_root_or_temp(&format!("wp996-{tag}")).unwrap();
     let files = [("m.h", macros.as_bytes()), ("a.cpp", main.as_bytes())];
     let tree = Tree::new(&scratch, "case", &files).unwrap();
@@ -98,12 +103,12 @@ fn told(tag: &str, macros: &str, main: &str) -> [Vec<String>; 3] {
         let dependency = |f: FileId| sm.file_name(f).ends_with("m.h");
         let mut keys = Keys::with_read_only(&input, ReadOnly::new(&dependency));
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let sides = sides(ast, &rule, &[], &mut keys).unwrap();
-        [sides.moved, sides.stays, sides.retained].map(|ids| {
+        let sides = sides(ast, &rule, &[], &mut keys)?;
+        Ok([sides.moved, sides.stays, sides.retained].map(|ids| {
             let of =
                 |d| format!("{:?} {}", ast.decls.get(d).kind(), slip_digest::display_name(ast, d));
             ids.into_iter().map(of).collect()
-        })
+        }))
     };
     tree.parse(&observer, &options, of).unwrap().1.unwrap()
 }
@@ -162,5 +167,35 @@ fn wp1037_what_the_namespace_does_not_place_is_on_no_list() {
         assert_eq!(told(first, &declares(first), &main), expected, "{first}");
     }
     let [namespaces, stays, retained] = told("legacy-first", &declares("legacy"), &main);
+    assert_eq!((namespaces, stays.len(), retained), (moved, 2, vec![]), "{stays:?}");
+}
+
+/// WP-1037. An owned `asm` in the namespace is on no list if its text spells what it names.
+/// If the assembler makes names of it, the question whether it moves is asked and has no
+/// answer. At global scope it is not asked, and in a read-only file the `asm` stays.
+#[test]
+fn wp1037_an_asm_that_makes_names_keeps_the_question() {
+    let moved = vec!["Namespace legacy".to_owned()];
+    let inside = |text: &str| format!("namespace legacy {{ int f(); {text} }}\n");
+    for text in [r#"asm("");"#, r#"asm(".globl x");"#, r#"asm("nop\n\tnop");"#] {
+        let expected = [moved.clone(), vec![], vec![]];
+        assert_eq!(told("asm-spells", "", &inside(text)), expected, "{text}");
+    }
+    for text in [
+        r#"asm(".irp p,legacy\n.globl _ZN6\\p\\()1fEv\n.endr");"#,
+        r#"asm(".macro name\n.endm");"#,
+        r#"namespace in { asm(".IRP p,x\n.endr"); }"#,
+        r#"namespace { asm(".irp p,x\n.endr"); }"#,
+        r#"extern "C" { asm(".irp p,x\n.endr"); }"#,
+    ] {
+        let why = asked("asm-makes", "", &inside(text)).unwrap_err();
+        assert!(why.starts_with("no key says whether `legacy::"), "{text}: {why}");
+        assert!(why.ends_with("` moves: ContentKeyed"), "{text}: {why}");
+    }
+    let made = r#"asm(".irp p,x\n.endr");"#;
+    let global = format!("namespace legacy {{ int f(); }}\n{made}\n");
+    assert_eq!(told("asm-global", "", &global), [moved.clone(), vec![], vec![]]);
+    let main = "#include \"m.h\"\nnamespace legacy { int g(); }\n";
+    let [namespaces, stays, retained] = told("asm-read-only", &inside(made), main);
     assert_eq!((namespaces, stays.len(), retained), (moved, 2, vec![]), "{stays:?}");
 }

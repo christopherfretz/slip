@@ -158,8 +158,10 @@ fn sides(
                 // What has no place of its own is on no list. Nor is an owned `using enum` or
                 // `asm`: its key is its content, by which `kept` names no `using enum`. What
                 // it does is judged where that shows, at the names that find an enumerator
-                // and in the unit's `asm` texts.
-                Err(NoKey::NotAUnit | NoKey::ContentKeyed) => continue,
+                // and in the unit's `asm` texts. A name that the assembler makes shows
+                // nowhere, so an `asm` that makes one keeps the question.
+                Err(NoKey::NotAUnit) => continue,
+                Err(NoKey::ContentKeyed) if !slip_digest::asm_makes_names(ast, unit) => continue,
                 Err(why) => {
                     let name = slip_digest::display_name(ast, unit);
                     return Err(format!("no key says whether `{name}` moves: {why:?}"));

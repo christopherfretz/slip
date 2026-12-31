@@ -60,6 +60,11 @@ fn wp1037_a_using_enum_and_an_asm_move_with_their_namespace() {
         ("scoped", "enum class E { a = 4 }; using enum E;", main),
         ("plain", "enum E { a = 4 }; using enum E;", main),
         ("asm", "asm(\"\"); int f() { return 4; }", "int main() { return legacy::f(); }\n"),
+        (
+            "plain-asm",
+            "asm(\".globl other\"); int f() { return 4; }",
+            "int main() { return legacy::f(); }\n",
+        ),
     ] {
         let source = format!("namespace legacy {{ {body} }}\n{main}");
         for standard in ["c++20", "c++23"] {
@@ -152,6 +157,59 @@ fn wp1037_an_asm_that_names_what_moves_is_refused() {
     let source = "namespace legacy { asm(\".globl _ZN6legacy1fEv\"); int f() { return 4; } }\n\
                   int main() { return legacy::f(); }\n";
     assert_eq!(refuses("asm-names", "", source, ""), ["digest_unknown"]);
+}
+
+/// Texts in which the assembler makes the symbol of `legacy::f` of pieces, for `al`.
+const MAKES_THE_SYMBOL: [(&str, &str); 2] = [
+    ("irp", r#"asm(".globl al\n.irp p,legacy\n.set al, _ZN6\\p\\()1fEv\n.endr");"#),
+    (
+        "macro",
+        r#"asm(".macro bind ns, len\n.globl al\n.set al, _ZN\\len\\ns\\()1fEv\n.endm\nbind legacy, 6");"#,
+    ),
+];
+const CALLS_AL: &str = "extern \"C\" int al();\nint main() { return al(); }\n";
+
+/// §1. The assembler makes the name of a function that moves, so no text spells it. The
+/// image does not link. The `asm` is in the namespace, and nothing says whether it moves.
+#[test]
+fn wp1037_an_asm_in_the_namespace_that_makes_a_name_is_refused() {
+    for (tag, text) in MAKES_THE_SYMBOL {
+        let source = format!("namespace legacy {{ int f() {{ return 4; }}\n{text} }}\n{CALLS_AL}");
+        let root = test_root(&format!("stay-list-makes-{tag}"));
+        let rounds = root.join("rounds");
+        let options = ["--rounds-dir", rounds.to_str().unwrap()];
+        let ended = wp343_migrate(&root, "c++20", &[("a.cpp", &source)], &["a.cpp"], &options);
+        let (main, program) = (root.join("src/a.cpp"), root.join("program"));
+        assert_eq!(clang_runs_standard("c++20", &main, &program, None), 4, "{tag}");
+        assert_eq!(causes_of(&root, &ended), ["digest_unknown"], "{tag}");
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        let reasons = get_field(&summary, "digest_unknown_reasons").and_then(Value::as_array);
+        let reasons = reasons.unwrap().iter().map(|of| get_str(of, "reason").unwrap());
+        let reasons: Vec<_> = reasons.collect();
+        let [reason] = reasons[..] else { panic!("{tag}: {reasons:?}") };
+        assert!(reason.contains("moves: ContentKeyed"), "{tag}: {reason}");
+    }
+}
+
+/// A name that the assembler composes is not seen by the text check at global scope. The
+/// failure is loud, at link: decided a stated limit (§1).
+#[test]
+fn known_limit_asm_composed_name_at_global_scope() {
+    for (tag, text) in MAKES_THE_SYMBOL {
+        let source = format!("namespace legacy {{ int f() {{ return 4; }} }}\n{text}\n{CALLS_AL}");
+        let root = test_root(&format!("stay-list-global-{tag}"));
+        let (code, said) = wp343_migrate(&root, "c++20", &[("a.cpp", &source)], &["a.cpp"], &[]);
+        assert_eq!(code, 0, "{tag}: {said}");
+        let (main, program) = (root.join("src/a.cpp"), root.join("program"));
+        assert_eq!(clang_runs_standard("c++20", &main, &program, None), 4, "{tag}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("\n+namespace acme { int f() { return 4; } }\n"), "{tag}: {patch}");
+        let mut link = oracle::oracle().link();
+        link.arg("-std=c++20").arg("-ivfsoverlay").arg(root.join("vfs.json"));
+        let linked = link.arg(&main).arg("-o").arg(&program).output().unwrap();
+        let message = String::from_utf8_lossy(&linked.stderr);
+        assert!(!linked.status.success() && message.contains("legacy::f()"), "{tag}: {message}");
+    }
 }
 
 /// `app::f` tells whether `legacy::cf` can be called with one argument.
