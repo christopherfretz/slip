@@ -276,9 +276,10 @@ fn user(name: &str) -> String {
     )
 }
 
-/// The items of all readers but the one with a plan gap, the count of accepted readers, and
-/// what the run says of the placement assumptions.
-fn others(ran: &Ran) -> (Vec<String>, u64, String) {
+/// The items of all readers but the one with a plan gap, the count of accepted readers, what
+/// the run says of the placement assumptions, and the count of readers that the digest decides.
+/// A reader whose text and headers do not change is not one of those.
+fn others(ran: &Ran) -> (Vec<String>, u64, String, u64) {
     let list = ran.list();
     let root = ran.root.canonicalize().unwrap();
     let others = items(&list).iter().filter(|i| get_str(i, "class") != Some("plan"));
@@ -291,7 +292,8 @@ fn others(ran: &Ran) -> (Vec<String>, u64, String) {
     });
     let line = ran.said.lines().find(|line| line.starts_with("migrate run: ")).unwrap();
     let assumed = line.split("assumptions=").nth(1).unwrap().to_owned();
-    (others.collect(), count(&list, "accepted"), assumed)
+    let judged = get_u64(&list, "decided_by_digest").unwrap();
+    (others.collect(), count(&list, "accepted"), assumed, judged)
 }
 
 /// Adds the empty file `x.S` to the database, with the command of `m.cpp` but for its
@@ -328,6 +330,9 @@ fn wp1028_the_placement_assumptions_are_as_without_the_unit() {
             assert_eq!(with.0.join("\n"), without.0.join("\n"), "{at}");
             // The unit itself is the one reader more that accepts nothing.
             assert_eq!(with.1 + 1, without.1, "{at}");
+            // The two users of the header are judged only if it moves.
+            assert_eq!(with.3, without.3, "{at}");
+            assert!(tag != "placed" || with.3 == 2, "{at}: {}", with.3);
         }
     }
 }
@@ -351,13 +356,14 @@ fn wp1028_an_excluded_entry_keeps_the_placement_assumptions_too() {
     // The file is `x.S`, which is below an owned directory.
     let on = "on(withheld 1 files, 0 macros)";
     assert!(without.2.starts_with(on), "{}", without.2);
-    // An item that is there only if the header moves, for which the assumptions are needed.
-    assert!(without.0.iter().any(|item| item.contains("digest_unknown")), "{:?}", without.0);
+    // Its two users are judged only if the header moves, for which the assumptions are needed.
+    assert_eq!(without.3, 2, "{:?}", without.0);
     for (name, main) in [("unparsed", BROKEN), ("refused", REFUSED)] {
         let with = seen(name, main);
         assert!(with.2.starts_with(on), "{name}: {}", with.2);
         assert_eq!(with.0.join("\n"), without.0.join("\n"), "{name}");
         assert_eq!(with.1 + 1, without.1, "{name}");
+        assert_eq!(with.3, 2, "{name}");
     }
 }
 
