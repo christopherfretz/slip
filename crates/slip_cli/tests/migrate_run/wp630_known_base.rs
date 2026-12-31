@@ -620,9 +620,9 @@ fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
 /// file, whether the template or what the argument names is in the namespace that moves.
 #[test]
 fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
-    let _judge = by_digest();
     const X: &str = "template <class T> struct X { static int k() { return sizeof(T); } };";
     const IN: &str = "namespace In { struct Tg { char c[3]; }; inline Tg mk() { return {}; } }";
+    let _judge = by_digest();
     for (moves, before, argument, after) in [
         ("template", format!("namespace legacy {{ {X} }}\n{IN}\nusing legacy::X;\n"), "In", "In"),
         ("argument", format!("namespace legacy {{ {IN} }}\n{X}\n"), "legacy::In", "acme::In"),
