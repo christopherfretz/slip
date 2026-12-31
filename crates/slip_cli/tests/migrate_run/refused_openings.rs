@@ -16,10 +16,13 @@ use super::*;
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 pub(super) const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
-pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
+/// The one pass, which the outcome digest judges.
+pub(super) const ENGINE: &[&str] =
+    &["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"];
 /// The engine with its first image alone: a stay would answer the rejection, and
 /// no judgment is left for its plan (`budget_exhausted`).
-pub(super) const FIRST: &[&str] = &["--judged-control", "--judge-rounds", "1"];
+pub(super) const FIRST: &[&str] =
+    &["--judged-control", "--outcome-digest", "only", "--judge-rounds", "1"];
 pub(super) const ASSUME: &str = "--placement-assumptions";
 
 /// Read-only. It declares `Fn` and the primary `Info`, so a definition of `Fn`
