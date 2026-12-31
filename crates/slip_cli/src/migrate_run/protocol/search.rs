@@ -90,6 +90,8 @@ pub fn run<D: Driver>(
         // A reader outside the set that rejects the first image has to
         // accept a later one like any other.
         search.readers.extend(judgment.readers.keys());
+        let mut first = first;
+        search.driver.settled(&mut first);
         let mut control = Control { image: first, id, judgment, accepted: BTreeSet::new() };
         search.forward(&mut control)?;
         // A failed retry invalidates the trial, never the earlier whole
@@ -281,7 +283,7 @@ impl<D: Driver> Search<'_, D> {
             trial.declined = Some(reason);
             Ok(true)
         };
-        let Some(image) = self.driver.project(control, batch)? else {
+        let Some(mut image) = self.driver.project(control, batch)? else {
             return decline("projection_unavailable");
         };
         let id = self.driver.identity(&image);
@@ -328,6 +330,7 @@ impl<D: Driver> Search<'_, D> {
             generation.untargeted += self.observe(&judgment);
             let accepted = control.accepted.clone();
             self.out.ledger.commit(control, batch, &judgment, self.driver.files(&image));
+            self.driver.settled(&mut image);
             let prior = replace(control, image, id, judgment);
             if self.before.is_none() && batch.iter().any(|unit| unit.whole) {
                 self.before = Some((Control { accepted, ..prior }, self.advertised));

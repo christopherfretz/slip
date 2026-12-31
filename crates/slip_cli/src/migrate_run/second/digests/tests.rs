@@ -6,7 +6,7 @@ use slip_verify::run::migration::{JudgedRow, RowClass};
 
 use super::super::settle_by_digest;
 use super::super::tests::{observer as made_observer, over_of};
-use super::super::{NOT_CLOSED, OpenRows, Over, Overruled, Reader, Refusing, Said, Verdict};
+use super::super::{NOT_CLOSED, OpenRows, Opened, Over, Overruled, Refusing, Said, Verdict};
 use super::*;
 
 fn observer(main: &str) -> Observer {
@@ -100,9 +100,9 @@ fn ask_of(
         verdict.undecided.insert(id, rows);
         verdict.unaccepted.insert(id);
     }
-    let edits = BTreeMap::from([("/s/a.h".into(), Vec::new())]);
-    let file = if changes { "/s/a.h" } else { "/s/b.h" };
-    let readers = [Reader { observer: &observer, inputs: Some([file.into()].into()) }];
+    let edits = BTreeSet::from(["/s/a.h".into()]);
+    let inputs = BTreeSet::from([if changes { b"/s/a.h" } else { b"/s/b.h" }.to_vec()]);
+    let readers = [Opened { observer: &observer, inputs: Some(&inputs) }];
     let how = (uses, closed_world, hold);
     let settled = settle_by_digest(how, &mut digests, (&readers, &edits), &mut verdict);
     assert_eq!(settled.unread.contains(&id), !changes);

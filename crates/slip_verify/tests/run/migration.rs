@@ -610,7 +610,7 @@ fn wp609_the_unit_of_a_definition_of_one_image_is_listed() {
 }
 
 #[test]
-fn migration_file_readers_preserve_indeterminate_outcomes() {
+fn an_indeterminate_reader_of_a_file_counts_as_reparsed() {
     let mut report = report(false, false);
     add_parse(
         &mut report,
@@ -621,7 +621,6 @@ fn migration_file_readers_preserve_indeterminate_outcomes() {
     let judged = report.migration_verdicts(input(&[])).unwrap();
     assert!(judged.unattributed.is_empty());
     assert!(judged.reparsed_file(FILE, [d(1)].into_iter()));
-    assert_eq!(report.migration_file_readers(FILE).collect::<Vec<_>>(), [d(1)]);
 }
 
 #[test]
@@ -1365,10 +1364,11 @@ fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_tr
         // that none does, whether the reader is in scope or not (WP-798).
         let expected = if changed { SiteAnswer::Unobserved } else { SiteAnswer::Confirmed };
         assert_eq!(judge(&trial), expected);
-        trial.readers.as_mut().unwrap().insert(d(2), CandidateReading::BaseInputs);
+        trial.readers.as_mut().unwrap().extend_with([d(2)], CandidateReading::BaseInputs);
         assert_eq!(report.migration_base_readers().contains(&d(2)), !changed);
         assert_eq!(judge(&trial), expected);
-        trial.readers.as_mut().unwrap().insert(d(1), CandidateReading::Answer(SiteAnswer::Refuted));
+        let refuted = CandidateReading::Answer(SiteAnswer::Refuted);
+        trial.readers.as_mut().unwrap().extend_with([d(1)], refuted);
         assert_eq!(judge(&trial), SiteAnswer::Refuted);
     }
 }

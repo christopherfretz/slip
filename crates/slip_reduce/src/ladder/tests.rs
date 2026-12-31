@@ -89,7 +89,7 @@ fn wp462_disagreement_is_rank_then_bytes_in_every_observer_order() {
     for order in [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
         let mut ls = run(order);
         assert_eq!(ls, reference);
-        assert_eq!(ls.sites[&s].subjects, BTreeSet::from([key(1), key(2), key(4)]));
+        assert_eq!(*ls.sites[&s].subjects, BTreeSet::from([key(1), key(2), key(4)]));
         assert_eq!(ls.sites[&s].rungs().len(), 4);
         assert_eq!(
             ls.sites[&s].chosen(),

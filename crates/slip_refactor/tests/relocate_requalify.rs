@@ -8293,9 +8293,10 @@ int main() { return client::h(); }
     }
 }
 
-/// WP-973 (`spec/landed/migrate/WP-973.md` §1): the bare `name<...>` of a dependent call has a
-/// path when it stands in text that moves, and what its definition found needs one and is in one
-/// namespace on one side. No other call has it, and the row stays class A without a site.
+/// WP-973 (`spec/landed/migrate/WP-973.md` §1) and WP-1038: the bare callee of a dependent call,
+/// with template arguments or without, has a path when it stands in text that moves, and what its
+/// definition found needs one and is in one namespace on one side. No other call has it, and the
+/// row stays class A without a site.
 #[test]
 fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let lib = "namespace legacy {\n\
@@ -8330,7 +8331,9 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         }\n\
         namespace legacy { template <class A> long goes(long v) { return v; }\n\
         template <class T> long stays(T v) { return goes<int>(v); }\n\
-        }\n";
+        namespace proj { template <class T> long idle(T v) { return same(v); }\n\
+        inline long uses(long v) { return plain(v); }\n\
+        } }\n";
     let case = Case {
         name: "wp973-callees",
         files: &[("dep/lib.h", lib), ("a.cpp", main)],
@@ -8349,7 +8352,10 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let paths = s.rows.iter().filter(|r| r.class == RowClass::A && r.template_id);
     let paths = paths.filter(|r| r.proposal_text.starts_with("spell"));
     let lines: Vec<_> = paths.map(|r| r.line).collect();
-    assert_eq!(lines, [6], "{d}");
+    // A plain name has one only where an instance needs it: `idle` has none.
+    assert_eq!(lines, [6, 7], "{d}");
+    let row = s.row(23, "same");
+    assert_eq!((row.class, row.template_id), (RowClass::A, false), "{d}");
     // The text that stays has a path into the new namespace, and keeps the name.
     let row = s.row(22, "goes");
     assert_eq!((row.class, row.proposal_text.as_str()), (RowClass::A, "spell_m"), "{d}");

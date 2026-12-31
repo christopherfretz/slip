@@ -11,7 +11,7 @@ use super::wp636_stays::control;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
-const MODES: [&[&str]; 3] = [JUDGED, LADDERS, &[]];
+const MODES: [&[&str]; 2] = [JUDGED, LADDERS];
 
 const OUT: &str = "#pragma once
 namespace legacy::out { inline int o1() { return 1; } inline int o2() { return 2; } struct O { int v; }; }
@@ -31,10 +31,10 @@ struct Program<'a>(&'a str, &'a [(&'a str, &'a str)], &'a str);
 /// How a run ends: its stop reason and how many units move.
 type End<'a> = (&'a str, u64);
 
-/// Migrates `program` as C++23 in every mode, and as C++20 in the first one. `ends` is in the
+/// Migrates `program` as C++23 in both modes, and as C++20 in the first one. `ends` is in the
 /// order of [`MODES`]. Returns the runs as C++23.
 #[track_caller]
-fn ends(tag: &str, program: &Program<'_>, ends: [End<'_>; 3]) -> [Run; 3] {
+fn ends(tag: &str, program: &Program<'_>, ends: [End<'_>; 2]) -> [Run; 2] {
     let Program(main, files, policy) = *program;
     let mut all = vec![("o.h", OUT), ("c.cpp", OUT_UNIT)];
     all.extend(files);
@@ -49,11 +49,11 @@ fn ends(tag: &str, program: &Program<'_>, ends: [End<'_>; 3]) -> [Run; 3] {
         run
     };
     run("c++20", 0);
-    [0, 1, 2].map(|i| run("c++23", i))
+    [0, 1].map(|i| run("c++23", i))
 }
 
-fn all(movers: u64) -> [End<'static>; 3] {
-    [("refusal_free", movers); 3]
+fn all(movers: u64) -> [End<'static>; 2] {
+    [("refusal_free", movers); 2]
 }
 
 /// What stays, by name.
@@ -83,14 +83,14 @@ fn offset(text: &str, of: &str) -> u64 {
 
 /// `b.cpp` reads the header alias without the part of its target that moves, so there the new
 /// namespace has no declaration. The alias keeps its target, and with it stays the one unit
-/// that the alias holds. `main` publishes 3 movers of the first program in every mode.
+/// that the alias holds. `main` publishes 3 movers of the first program in both modes.
 #[test]
 fn a_header_alias_that_one_unit_cannot_follow_holds_what_it_reaches() {
     let _back_out = back_out::back_out();
     let units =
         [("dep/d.h", PART), ("h.h", OWNED), ("al.h", ALIAS), ("b.cpp", "#include \"al.h\"\n")];
     let main = "#include \"h.h\"\n#include \"al.h\"\nint main() { return L::f(); }\n";
-    let [judged, ladders, _] = ends("unseen", &Program(main, &units, ""), all(3));
+    let [judged, ladders] = ends("unseen", &Program(main, &units, ""), all(3));
     for run in [&judged, &ladders] {
         assert_eq!(held(run), ["legacy::in::f()"]);
         assert!(!run.patch.contains("namespace L"), "{}", run.patch);
@@ -105,7 +105,7 @@ fn a_header_alias_that_one_unit_cannot_follow_holds_what_it_reaches() {
     let units =
         [("dep/d.h", PART), ("h.h", owned), ("al.h", ALIAS), ("b.cpp", "#include \"al.h\"\n")];
     let main = "#include \"h.h\"\n#include \"al.h\"\nint main() { return L::f() + L::z() - 3; }\n";
-    let moved = [("refusal_free", 5), ("refusal_free", 4), ("refusal_free", 5)];
+    let moved = [("refusal_free", 5), ("refusal_free", 4)];
     let [judged, ..] = ends("several", &Program(main, &units, ""), moved);
     assert_eq!(held(&judged), ["legacy::in::f()"]);
     assert_eq!(kept_aliases(&judged), [("legacy::in::f()", "al.h", at)]);
@@ -138,7 +138,7 @@ fn an_alias_beside_one_that_keeps_its_target_moves() {
 }
 
 /// `b.cpp` has an empty opening of what moves. The finding there is that the alias names
-/// another namespace, at no edited place. `main` publishes 3 movers in every mode.
+/// another namespace, at no edited place. `main` publishes 3 movers in both modes.
 #[test]
 fn a_header_alias_that_one_unit_sees_with_an_empty_opening_holds_what_it_reaches() {
     let _back_out = back_out::back_out();
@@ -149,7 +149,7 @@ fn a_header_alias_that_one_unit_sees_with_an_empty_opening_holds_what_it_reaches
     let main = "#include \"al.h\"\n#include \"m.h\"\nint t();\n\
                 int main() { return L::f() == 7 ? t() : 1; }\n";
     let program = Program(main, &units, "stay legacy::in::st()\n");
-    let [judged, ladders, _] = ends("empty", &program, all(3));
+    let [judged, ladders] = ends("empty", &program, all(3));
     for run in [&judged, &ladders] {
         assert_eq!(held(run), ["legacy::in::f()", "legacy::in::st()"]);
     }
@@ -172,7 +172,7 @@ fn limit_the_ladders_keep_the_movers_of_a_unit_that_sees_only_an_empty_opening()
     let policy = "stay legacy::in::st()\n";
     let end = |movers| ("refusal_free", movers);
     let program = Program(main, &files, policy);
-    let [judged, ladders, _] = ends("empty-own", &program, [end(5), end(3), end(3)]);
+    let [judged, ladders] = ends("empty-own", &program, [end(5), end(3)]);
     assert_eq!(held(&judged), ["legacy::in::f()", "legacy::in::st()"]);
     let kept = ["legacy::bb::p()", "legacy::bb::r()", "legacy::in::f()", "legacy::in::st()"];
     let all = [("o.h", OUT), ("c.cpp", OUT_UNIT)].into_iter().chain(files).collect::<Vec<_>>();
@@ -186,7 +186,7 @@ fn limit_the_ladders_keep_the_movers_of_a_unit_that_sees_only_an_empty_opening()
 
 /// The target leaves out an inline namespace on its path, or goes through one of the root.
 /// Where no spelling is found the refusal names the unit that the alias holds. `main`
-/// publishes 3 movers of each program in every mode.
+/// publishes 3 movers of each program in both modes.
 #[test]
 fn an_alias_target_past_an_inline_namespace_moves_or_holds_its_own_unit() {
     let _back_out = back_out::back_out();
@@ -194,10 +194,9 @@ fn an_alias_target_past_an_inline_namespace_moves_or_holds_its_own_unit() {
                  inline int f() { return 7; } } } }\n";
     let above = "#pragma once\nnamespace legacy { inline namespace in { namespace w { \
                  inline int f() { return 7; } } } }\n";
-    let moved = [("refusal_free", 4), ("refusal_free", 4), ("refusal_free", 3)];
     for (tag, header, target, value, end) in [
-        ("below", below, "legacy::in::w", "L::f()", moved),
-        ("above", above, "legacy::w", "L::f()", moved),
+        ("below", below, "legacy::in::w", "L::f()", all(4)),
+        ("above", above, "legacy::w", "L::f()", all(4)),
         ("unused", below, "legacy::in::w", "legacy::in::w::f()", all(3)),
     ] {
         let main = format!(
@@ -232,7 +231,7 @@ fn template(member: &str) -> String {
 
 /// A specialization outside its namespace has no opening. It moves by the edit that respells
 /// the name it is declared through: its own qualifier, or the target of the alias. `main`
-/// publishes 3 movers through the alias in every mode, and ends with an internal error for
+/// publishes 3 movers through the alias in both modes, and ends with an internal error for
 /// the plain name.
 #[test]
 fn a_specialization_moves_by_what_respells_its_name() {
@@ -256,8 +255,7 @@ fn a_specialization_moves_by_what_respells_its_name() {
 }
 
 /// A specialization whose name is in the body of an owned macro moves with that name: a site
-/// of the ladders writes it, which no edit of the plan does. The ordinary mode has no such
-/// site, and there the template and the specialization stay.
+/// of the ladders writes it, which no edit of the plan does.
 #[test]
 fn a_specialization_that_a_macro_body_names_moves_with_the_body() {
     let (_, member, _, _) = SPECIAL[0];
@@ -268,13 +266,12 @@ fn a_specialization_that_a_macro_body_names_moves_with_the_body() {
     );
     let program = Program(&main, &[("h.h", &template(member))], "");
     let end = |movers| ("refusal_free", movers);
-    let [judged, ladders, ordinary] = ends("macro-body", &program, [end(5), end(5), end(3)]);
-    for run in [judged, ladders] {
+    let runs = ends("macro-body", &program, [end(5), end(5)]);
+    for run in runs {
         let line = format!("+#define DEF(T) {}", body.replace("legacy", "acme"));
         assert!(run.patch.contains(&line), "{}", run.patch);
         assert_eq!(held(&run), [""; 0], "{}", run.patch);
     }
-    assert!(!ordinary.patch.contains("#define"), "{}", ordinary.patch);
 }
 
 /// The body of the macro has the friend too: the write of its name moves both. `main` ends
@@ -298,7 +295,7 @@ fn a_friend_in_a_macro_body_moves_with_the_specialization_that_the_body_names() 
         );
         let program = Program(&main, &[("h.h", &template(member))], "");
         let end = |movers| ("refusal_free", movers);
-        ends(&format!("macro-body-{tag}"), &program, [end(6), end(6), end(3)]);
+        ends(&format!("macro-body-{tag}"), &program, [end(6), end(6)]);
     }
 }
 
@@ -323,12 +320,10 @@ fn a_specialization_that_a_stringized_argument_names_stays() {
                 template <> struct N<char> { int v = 7; };\nDEF(legacy::in::B)\n\
                 int main() { return legacy::in::B<char>{}.v; }\n";
     let program = Program(main, &[("h.h", &template(member))], "");
-    for (i, run) in ends("macro-string", &program, all(3)).iter().enumerate() {
+    for run in &ends("macro-string", &program, all(3)) {
         let [name] = rows(&run.summary, "unwritten_names") else { panic!("{:?}", run.summary) };
         assert_eq!(get_str(name, "name"), Some("legacy::in::B<char>"));
-        if !MODES[i].is_empty() {
-            assert_eq!(held(run), ["legacy::in::B", "legacy::in::B<char>"], "{}", run.patch);
-        }
+        assert_eq!(held(run), ["legacy::in::B", "legacy::in::B<char>"], "{}", run.patch);
     }
 }
 
@@ -399,7 +394,7 @@ fn a_specialization_behind_a_directive_with_a_split_target_moves_by_the_inserted
         let line = "+namespace q { using namespace ::legacy::in; using namespace ::acme::in; }";
         assert!(run.patch.contains(line), "{}", run.patch);
     }
-    for run in &runs[..2] {
+    for run in &runs {
         assert_eq!(held(run), ["legacy::in::s()"], "{}", run.patch);
     }
 }
@@ -459,15 +454,15 @@ fn a_specialization_with_a_hidden_friend_does_not_end_the_run() {
     for (tag, before, by) in [PLAIN, THROUGH] {
         let main = special(before, FRIEND_FUNCTION, by);
         let program = Program(&main, &[("h.h", &header)], "");
-        for run in &ends(&format!("friend-{tag}"), &program, all(6))[..2] {
+        for run in &ends(&format!("friend-{tag}"), &program, all(6)) {
             assert_eq!(held(run), [""; 0], "{}", run.patch);
         }
     }
 }
 
-/// The same for a friend function and a friend class behind an alias, in all three modes.
+/// The same for a friend function and a friend class behind an alias.
 ///
-/// `main` publishes 3 movers in each of the three, for both friends.
+/// `main` publishes 3 movers in both modes, for both friends.
 #[test]
 fn a_specialization_with_a_friend_through_an_alias_does_not_end_the_run() {
     let header = template(CLASS);
@@ -557,8 +552,7 @@ fn what_the_text_of_a_specialization_declares_moves_with_it() {
 fn a_friend_that_an_opening_declares_too_stays_on_one_side_with_the_specialization() {
     let _back_out = back_out::back_out();
     let later = |member: &str| format!("namespace legacy::in {{ {member} }}\n");
-    let ends_of =
-        |engine, ladders, ordinary| [engine, ladders, ordinary].map(|n| ("refusal_free", n));
+    let ends_of = |engine, ladders| [engine, ladders].map(|n| ("refusal_free", n));
     let declared = "template <> struct Q::B<char> { friend int fr(B); };";
     let before_function = format!("{CLASS} int fr(B<char>);");
     let before_class = format!("struct Zed; {CLASS}");
@@ -568,10 +562,10 @@ fn a_friend_that_an_opening_declares_too_stays_on_one_side_with_the_specializati
             CLASS,
             (declared, FRIEND_FUNCTION.1),
             later("int fr(B<char>) { return 7; }"),
-            ends_of(6, 6, 3),
+            all(6),
         ),
-        ("class-later", CLASS, FRIEND_CLASS, later("struct Zed { int z; };"), ends_of(6, 6, 3)),
-        ("function-before", &before_function, FRIEND_FUNCTION, String::new(), ends_of(3, 6, 3)),
+        ("class-later", CLASS, FRIEND_CLASS, later("struct Zed { int z; };"), all(6)),
+        ("function-before", &before_function, FRIEND_FUNCTION, String::new(), ends_of(3, 6)),
         ("class-before", &before_class, FRIEND_CLASS, String::new(), all(6)),
     ] {
         for (by_tag, before, by) in [PLAIN, THROUGH] {
@@ -602,17 +596,15 @@ fn a_friend_of_a_specialization_whose_name_is_not_respelled_stays_with_it() {
         );
         for (by, main) in [("using", through), ("string", string)] {
             let program = Program(&main, &[("h.h", &header)], "");
-            for (i, run) in ends(&format!("kept-{by}-{tag}"), &program, all(3)).iter().enumerate() {
+            for run in &ends(&format!("kept-{by}-{tag}"), &program, all(3)) {
                 let names = rows(&run.summary, "unwritten_names");
                 let listed: BTreeSet<_> =
                     names.iter().map(|name| get_str(name, "name").unwrap()).collect();
                 assert_eq!(listed, BTreeSet::from(["legacy::in::B<char>", friend]));
                 assert_eq!(names[0].get("site"), names[1].get("site"));
-                if !MODES[i].is_empty() {
-                    let census = run.summary.get("stayer_census").unwrap();
-                    let causes = census.get("pinned_by_class").unwrap();
-                    assert_eq!(get_u64(causes, "unwritten_name"), Some(2), "{census:?}");
-                }
+                let census = run.summary.get("stayer_census").unwrap();
+                let causes = census.get("pinned_by_class").unwrap();
+                assert_eq!(get_u64(causes, "unwritten_name"), Some(2), "{census:?}");
             }
         }
         let main = special("", text, "legacy::in");
@@ -630,7 +622,7 @@ fn limit_a_specialization_named_through_a_using_declaration_stays() {
     let main = special("namespace q { using legacy::in::B; }", (text, value), "q");
     let program = Program(&main, &[("h.h", &template(member))], "");
     let lo = offset(&main, "q::B<char> {");
-    for (i, run) in ends("using-declaration", &program, all(3)).iter().enumerate() {
+    for run in &ends("using-declaration", &program, all(3)) {
         let [name] = rows(&run.summary, "unwritten_names") else { panic!("{:?}", run.summary) };
         assert_eq!(get_str(name, "name"), Some("legacy::in::B<char>"));
         let site = name.get("site").unwrap();
@@ -641,9 +633,6 @@ fn limit_a_specialization_named_through_a_using_declaration_stays() {
         let text = fs::read_to_string(run.root.join("stdout")).unwrap();
         let line = format!("stays legacy::in::B<char>: unwritten_name at {path}+{lo}..{hi}\n");
         assert!(text.contains(&line), "{text}");
-        if MODES[i].is_empty() {
-            continue;
-        }
         assert_eq!(held(run), ["legacy::in::B", "legacy::in::B<char>"]);
         let census = run.summary.get("stayer_census").unwrap();
         let causes = census.get("pinned_by_class").unwrap();
@@ -673,15 +662,14 @@ fn a_directive_through_an_alias_in_a_moved_opening_is_written_once() {
                 int main() { using namespace legacy::L; return f(); }\n";
     let program = Program(main, &[("h.h", OWNED)], "");
     let moved = ("refusal_free", 5);
-    let [judged, ladders, _] = ends("joined", &program, [moved, moved, ("refusal_free", 3)]);
+    let [judged, ladders] = ends("joined", &program, [moved, moved]);
     for run in [&judged, &ladders] {
         assert!(run.patch.contains("+int main() { using namespace acme::L;"), "{}", run.patch);
     }
 }
 
 /// A STATED LIMIT, not wanted behaviour. After a leading `::` the two edits of such a directive
-/// do not begin at one place, and only the ordinary mode publishes the rest. The same before
-/// aliases moved.
+/// do not begin at one place. The same before aliases moved.
 #[test]
 fn limit_a_directive_through_an_alias_in_a_moved_opening_publishes_nothing() {
     let _back_out = back_out::back_out();
@@ -689,12 +677,12 @@ fn limit_a_directive_through_an_alias_in_a_moved_opening_publishes_nothing() {
                 int main() { using namespace ::legacy::L; return f(); }\n";
     let stopped = ("pass_abandoned", 0);
     let program = Program(main, &[("h.h", OWNED)], "");
-    ends("buried", &program, [stopped, stopped, ("refusal_free", 3)]);
+    ends("buried", &program, [stopped; 2]);
 }
 
 /// There is no alias here: after the move the directive brings a namespace `L` of the
 /// destination beside the program's own. No unit can be kept back for that, and the judged
-/// control writes `::L::f` (WP-896). The other modes keep `f`.
+/// control writes `::L::f` (WP-896). The site ladders keep `f`.
 #[test]
 fn a_directive_that_brings_a_namespace_of_the_destination_gets_the_path_written() {
     let dep = "#pragma once\nnamespace acme { namespace L { inline int f() { return 50; } } }\n";
@@ -702,7 +690,7 @@ fn a_directive_that_brings_a_namespace_of_the_destination_gets_the_path_written(
                 using namespace legacy;\nint main() { return L::f(); }\n";
     let files = [("dep/d.h", dep), ("h.h", OWNED)];
     let kept = ("refusal_free", 3);
-    ends("brings", &Program(main, &files, ""), [("refusal_free", 4), kept, kept]);
+    ends("brings", &Program(main, &files, ""), [("refusal_free", 4), kept]);
 }
 
 /// The target is the inline namespace itself, which the new target names too.
@@ -718,22 +706,20 @@ fn an_alias_of_an_inline_namespace_moves() {
 }
 
 /// A function that stays has a directive through an alias of a turned alias. The name that the
-/// directive brought is written in full. The ordinary mode keeps `f` instead.
+/// directive brought is written in full.
 #[test]
 fn a_directive_through_a_chain_in_a_function_that_stays_writes_the_names() {
     let main = "#include \"h.h\"\nnamespace L = legacy::in;\nnamespace M = L;\n\
                 namespace legacy::app { int z() { using namespace M; return f(); } }\n\
                 int main() { return legacy::app::z(); }\n";
     let program = Program(main, &[("h.h", OWNED)], "stay legacy::app::z()\n");
-    let moved = ("refusal_free", 4);
-    let [judged, ladders, _] = ends("chain-stays", &program, [moved, moved, ("refusal_free", 3)]);
-    for run in [&judged, &ladders] {
+    for run in ends("chain-stays", &program, all(4)) {
         assert!(run.patch.contains("return ::acme::in::f();"), "{}", run.patch);
     }
 }
 
-/// The new namespace is not declared before the alias, which keeps its target. The ordinary
-/// mode and the site ladders keep back only the unit that the alias holds.
+/// The new namespace is not declared before the alias, which keeps its target. Both modes
+/// keep back only the unit that the alias holds.
 #[test]
 fn a_refused_alias_target_holds_its_own_unit_only() {
     let _back_out = back_out::back_out();

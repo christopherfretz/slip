@@ -163,15 +163,88 @@ fn wp526_forwarded_argument_moves() {
     moves("wp526-forward", &forwarded, BOTH, Some((1, 0)));
 }
 
-/// A lost move, not a wrong image: the front end gives no proof for a use
-/// inside a lambda, so the edit is refused and the program stays as it is.
+/// The front end does not prove what reads the text of an argument in `files`. The one
+/// pass publishes all the same, since the digest of the code differs in the text alone
+/// (`spec/landed/migrate/WP-982.md`), and lists the one text, of `name` in `tu`. `moved` is
+/// a new line of the patch. Gives what the program prints before and after.
+fn publishes_a_text(
+    tag: &str,
+    files: &[(&str, &str)],
+    tu: &str,
+    name: &str,
+    moved: &str,
+) -> [String; 2] {
+    let root = test_root(tag);
+    let (code, said) = wp343_migrate(&root, "c++20", files, &[tu], &ONE_PASS);
+    assert_eq!(code, 0, "{tag}: {said}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {said}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.lines().any(|line| line.strip_prefix('+') == Some(moved)), "{tag}: {patch}");
+    let texts = summary.get("accepted_spelled_text").unwrap();
+    let items = texts.get("items").unwrap().as_array().unwrap();
+    let names: Vec<_> = items.iter().map(|item| get_str(item, "name").unwrap()).collect();
+    assert_eq!(names, [name], "{tag}: {texts:?}");
+    [None, Some(root.join("vfs.json"))].map(|vfs| output(&root, &[tu], "c++20", vfs.as_deref()))
+}
+
+/// The front end gives no proof for a use inside a lambda.
 #[test]
-fn wp526_lost_move_lambda_in_a_pattern() {
+fn limit_a_text_of_a_name_in_a_lambda_of_a_pattern() {
     let text = source("auto f = [] { return @; }; return f();", USE);
+    let moved = r#"template <class T> struct P { int run() { auto f = [] { return ONE(hw<T>(acme::S("123"))); }; return f(); } };"#;
     let files = [("a.h", HEADER), ("a.cpp", text.as_str())];
-    let (patch, _, summary) = migrated_as("wp526-lambda", &files, &["a.cpp"], "c++20", &[ORDINARY]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{patch}");
-    assert!(!patch.contains("acme::S"), "{patch}");
+    let printed = publishes_a_text("limit-wp526-lambda", &files, "a.cpp", "P<int>::run()", moved);
+    // The program prints the text.
+    assert_eq!(printed, ["hw<T>(legacy::S(\"123\"))\n", "hw<T>(acme::S(\"123\"))\n"]);
+}
+
+/// WP-547. The function that receives the text of an argument, where the front end does not
+/// prove that it reads no length (`Unknown`).
+fn text_for_an_unknown_receiver(tag: &str, receiver: &str) {
+    let lookup = "namespace legacy::detail { inline int fixed() { return 0; } }
+using namespace legacy;
+using namespace detail;
+";
+    let source = format!(
+        "#include \"dep/lookup.h\"
+#define CAT0(a,b) a##b
+#define CAT(a,b) CAT0(a,b)
+namespace legacy::detail {{
+struct S {{}};
+int f(S) {{ return 1; }}
+}}
+int CAT(marker_,__LINE__);
+{receiver}#define EXPECT(expr) EXPECT_IMPL(expr, #expr)
+int main() {{ return EXPECT(detail::f(S{{}})) - 1 + marker_8; }}
+namespace legacy {{ int unrelated() {{ return 0; }} }}
+"
+    );
+    let moved =
+        "int main() { return EXPECT(::acme::detail::f(::acme::detail::S{})) - 1 + marker_8; }";
+    let files = [("m.cpp", source.as_str()), ("dep/lookup.h", lookup)];
+    // The receiver drops the text, and the program returns 0 before and after.
+    assert_eq!(publishes_a_text(tag, &files, "m.cpp", "main()", moved), ["", ""]);
+}
+
+#[test]
+fn limit_a_text_that_a_member_function_receives() {
+    text_for_an_unknown_receiver(
+        "limit-wp547-member",
+        "struct Checker { int check(int value, const char *) const { return value; } };
+#define EXPECT_IMPL(expr, diagnostic) Checker{}.check((expr), diagnostic)
+",
+    );
+}
+
+#[test]
+fn limit_a_text_that_a_constexpr_function_receives() {
+    text_for_an_unknown_receiver(
+        "limit-wp547-constexpr",
+        "constexpr int check(int value, const char *) { return value; }
+#define EXPECT_IMPL(expr, diagnostic) check((expr), diagnostic)
+",
+    );
 }
 
 const GTEST: &str = include_str!("../gstr/gtest_llvm19.h");

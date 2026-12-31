@@ -7,14 +7,13 @@
 //!   without args, and with `SLIP_HARNESS=0`), naming `N-D2` in stderr.
 //! - `slip migrate run` is absent from `slip --help` and `slip migrate --help`.
 //! - `--write` is rejected cleanly both with and without `SLIP_HARNESS=1`.
-//! - Multi-round pin loop runs survey -> fold -> plan -> reduce -> pin -> round 2,
-//!   writes per-round JSON records, unified patch, clang VFS overlay JSON, `DECL`
-//!   container, and run summary JSON without mutating any source file.
+//! - The one pass runs survey -> fold -> plan -> reduce -> judge and writes a JSON
+//!   record of its plan, unified patch, clang VFS overlay JSON, `DECL` container,
+//!   and run summary JSON without mutating any source file.
 //! - End-to-end 5-TU fixture corpus exercising all five real outcomes against
 //!   real `slip migrate run`, real `clang++ -fsyntax-only -ivfsoverlay`, and real
 //!   `slip verify --overlay`:
 //!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
-//! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
 #[path = "../../../tests/common/built.rs"]
 mod built;
@@ -91,10 +90,8 @@ fn run_slip_once(
     let mut cmd = proc::program(slip_bin());
     cmd.args(run_progress::given(args));
     cmd.env_remove("SLIP_HARNESS");
-    // The refusal-chain census is off unless a test turns it on
-    // (`migrate_run/requal_chains.rs`).
-    cmd.env_remove("SLIP_REQUAL_CENSUS");
-    // So is the trial switch (`migrate_run/wp827_friend_lines.rs`).
+    // The trial switch is off unless a test turns it on
+    // (`migrate_run/wp827_friend_lines.rs`).
     cmd.env_remove("SLIP_TRIAL_FRIEND_LINES");
     if let Some(v) = friend_lines {
         cmd.env("SLIP_TRIAL_FRIEND_LINES", v);
@@ -650,66 +647,6 @@ fn wp464_migrate_run_checks_flatten_i4() {
     assert_eq!(fs::read_to_string(src.join("a.cpp")).unwrap(), source);
 }
 
-#[test]
-fn migrate_run_respects_max_rounds_cap() {
-    let root = test_root("max-rounds");
-    let src = root.join("src");
-    let dep = src.join("dep");
-    let store = root.join("store");
-    let rounds_dir = root.join("rounds");
-    let summary_path = root.join("summary.json");
-    fs::create_dir_all(&dep).unwrap();
-
-    fs::write(
-        dep.join("keep.h"),
-        "#pragma once\nnamespace legacy { inline namespace v1 { int dep_anchor(); } }\n",
-    )
-    .unwrap();
-    // The stayer needs a cut through an inline namespace, which P-open refuses.
-    // The first round pins the mover and the cap stops before the cure.
-    fs::write(
-        src.join("mixed.cpp"),
-        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 1; }\n}\n",
-    )
-    .unwrap();
-    let clangxx = oracle::oracle();
-    let cdb = write_cdb(&src, clangxx.as_command_word(), &["mixed.cpp"]);
-
-    let (code, stdout, stderr) = run_slip_env(
-        &[
-            "migrate".into(),
-            "run".into(),
-            "--db".into(),
-            cdb.into(),
-            "--from".into(),
-            "legacy".into(),
-            "--to".into(),
-            "acme".into(),
-            "--owned".into(),
-            src.clone().into(),
-            "--readonly".into(),
-            dep.into(),
-            "--store".into(),
-            store.into(),
-            "--max-rounds".into(),
-            "1".into(),
-            "--rounds-dir".into(),
-            rounds_dir.clone().into(),
-            "--summary".into(),
-            summary_path.clone().into(),
-            "-j".into(),
-            "1".into(),
-        ],
-        Some("1"),
-    );
-    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
-    let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(1));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_rounds"));
-    assert!(rounds_dir.join("round-1.json").is_file());
-    assert!(!rounds_dir.join("round-2.json").is_file());
-}
-
 fn strs(v: &Value, key: &str) -> Vec<String> {
     match get_field(v, key) {
         Some(Value::Array(xs)) => xs
@@ -724,16 +661,8 @@ fn strs(v: &Value, key: &str) -> Vec<String> {
 /// (`spec/landed/migrate/WP-942.md`).
 const ONE_PASS: [&str; 4] = ["--judged-control", "--closed-world", "--outcome-digest", "only"];
 
-/// Not a flag. It marks a run of a test as one of the old loop, which goes with
-/// that loop.
-const ORDINARY: &str = "(the old loop)";
-
-/// `options`, and [`ONE_PASS`] if they name no search. Those with [`ORDINARY`] are
-/// the old loop.
+/// `options`, and [`ONE_PASS`] if they name no search.
 fn one_pass(options: &[&str]) -> Vec<OsString> {
-    if options.contains(&ORDINARY) {
-        return options.iter().filter(|o| **o != ORDINARY).map(OsString::from).collect();
-    }
     let named = options.iter().any(|o| ["--judged-control", "--site-ladders"].contains(o));
     let search: &[&str] = if named { &[] } else { &ONE_PASS };
     os(&[options, search].concat())
@@ -1283,7 +1212,7 @@ struct Value {
     assert_eq!(get_u64(round, "movers"), Some(1));
     assert_eq!(get_u64(round, "stayers"), Some(1));
     assert_eq!(get_u64(round, "pins_added"), Some(0));
-    assert_eq!(site_fields(round), site_fields_of(&[], &[], 0, [0, 0, 0]));
+    assert_eq!(get_field(round, "sites_by_reason"), Some(&Value::Object(Vec::new())));
     let mapped = unit(&summary, "/value.cpp");
     assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
     assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
@@ -1298,7 +1227,7 @@ struct Value {
     assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
 }
 
-fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, options: &[&str]) {
+fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str) {
     let root = test_root(name);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -1311,7 +1240,7 @@ fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, options: 
         .output()
         .unwrap();
     assert!(pre.status.success(), "pre: {}", String::from_utf8_lossy(&pre.stderr));
-    let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), options);
+    let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), &[]);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = rounds_of(&summary);
     assert!(rounds.iter().all(|round| get_u64(round, "unparsed") == Some(0)));
@@ -1425,18 +1354,7 @@ fn wp336_destructor_alias_and_class_share_the_nested_qualifier() {
         wp336_refused("wp336-dtor-nested-prefix", SOURCE, stay),
         ["sema_dtor_name_undeclared value.cpp:2"]
     );
-    wp336_destructor_alias_case("wp336-dtor-nested-prefix-moves", SOURCE, "", &[]);
-}
-
-#[test]
-fn wp336_destructor_alias_in_the_object_class_needs_no_separate_placement() {
-    wp336_destructor_alias_case(
-        "wp336-dtor-member-alias",
-        "namespace legacy { struct Impl { ~Impl() {} using Alias = Impl; }; }\n\
-         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
-        "stay legacy::Impl\n",
-        &[ORDINARY],
-    );
+    wp336_destructor_alias_case("wp336-dtor-nested-prefix-moves", SOURCE, "");
 }
 
 #[test]
@@ -1633,135 +1551,9 @@ fn r_loop_sources(root: &Path) -> (PathBuf, Vec<(PathBuf, Vec<u8>)>) {
     (cdb, tree)
 }
 
-struct RLoop {
-    _root: case_scratch::Scratch,
-    continuing: Value,
-    stopping: Value,
-    capped: Value,
-    continue_pin_explanations: [String; 2],
-}
-
-/// The three R-loop controls read the same sources and round-zero survey.
-/// Run them once in order, keeping each summary and the continued run's pin
-/// explanations before another command writes to the shared store.
-fn r_loop_shared() -> &'static RLoop {
-    static RUNS: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
-    RUNS.get_or_init(|| {
-        let root = test_root("rloop");
-        let (cdb, _) = r_loop_sources(&root);
-        let (continuing, _) = run_r_loop(&root, ("--db", cdb.as_os_str()), "continue", "", &[]);
-        let plan = std::ffi::OsStr::new(get_str(&continuing, "plan").unwrap());
-        let continue_pin_explanations = [1, 2].map(|round| {
-            fs::read_to_string(root.join(format!("store/pins-explain.{round}"))).unwrap()
-        });
-        let stays = "stay legacy::m()\n";
-        let (stopping, _) = run_r_loop(&root, ("--plan", plan), "stop", stays, &[]);
-        let (capped, _) = run_r_loop(&root, ("--plan", plan), "cap", "", &["--max-pins", "0"]);
-        RLoop { _root: root, continuing, stopping, capped, continue_pin_explanations }
-    })
-}
-
-/// A round's site and pin-split fields (WP-295, conv-plan-2 §2), each `None` when
-/// absent: `sites_by_reason`, `pin_none_by_reason`, `pin_none_files` and
-/// `[pins_per_use, pins_hf_only, hf_roots]`.
-type SiteFields = (Option<Value>, Option<Value>, Option<u64>, [Option<u64>; 3]);
-fn site_fields(round: &Value) -> SiteFields {
-    (
-        get_field(round, "sites_by_reason").cloned(),
-        get_field(round, "pin_none_by_reason").cloned(),
-        get_u64(round, "pin_none_files"),
-        ["pins_per_use", "pins_hf_only", "hf_roots"].map(|k| get_u64(round, k)),
-    )
-}
-fn site_fields_of(
-    sites: &[(&str, i128)],
-    pin_none: &[(&str, i128)],
-    files: u64,
-    split: [u64; 3],
-) -> SiteFields {
-    let counts = |items: &[(&str, i128)]| {
-        Value::Object(items.iter().map(|(k, n)| ((*k).to_owned(), Value::Int(*n))).collect())
-    };
-    (Some(counts(sites)), Some(counts(pin_none)), Some(files), split.map(Some))
-}
-
 fn rounds_of(summary: &Value) -> &[Value] {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("no rounds") };
     rounds
-}
-
-/// R-loop (WP-295): a round whose refusals include a `pin none` site and that
-/// still offers a new pin joins it and plans again (the loop stopped at round 1
-/// before). Round 2 has no new pin and holds its reader for the final check.
-#[test]
-fn loop_pin_none_with_new_pins_continues() {
-    let fixture = r_loop_shared();
-    let summary = &fixture.continuing;
-    let rounds = rounds_of(summary);
-    let stops: Vec<&str> = rounds.iter().filter_map(|r| get_str(r, "stop_reason")).collect();
-    assert_eq!(stops, ["continue", "continue", "base_verified"], "{summary:?}");
-    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1));
-    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(0));
-    assert_eq!(get_u64(&rounds[1], "pins_total"), Some(1));
-    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
-    assert_eq!(get_u64(summary, "pins_added"), Some(1));
-    // WP-295 (conv-plan-2 §2): round 1 refuses `m()` (one per-use pin) and `s()`
-    // (`pin none`); round 2, with `m` pinned, keeps both sites as its floor. The plain
-    // reopening refuses `inline_mismatch` (`inline_unknown` before WP-298).
-    assert_eq!(
-        site_fields(&rounds[0]),
-        site_fields_of(
-            &[("inline_mismatch", 1), ("inline_view", 2)],
-            &[("inline_view", 1)],
-            1,
-            [1, 0, 0]
-        ),
-        "{summary:?}"
-    );
-    assert_eq!(
-        site_fields(&rounds[1]),
-        site_fields_of(&[("inline_view", 2)], &[("inline_view", 2)], 1, [0, 0, 0]),
-        "{summary:?}"
-    );
-    // The pin dump has a line per refused site: cause, reason, file, pins.
-    for (round, want) in [
-        (
-            1,
-            vec![
-                "site_refused inline_mismatch a.cpp pins=1",
-                "site_refused inline_view a.cpp pins=0",
-                "site_refused inline_view a.cpp pins=1",
-            ],
-        ),
-        (2, vec!["site_refused inline_view a.cpp pins=0", "site_refused inline_view a.cpp pins=0"]),
-    ] {
-        let text = &fixture.continue_pin_explanations[round - 1];
-        let mut sites: Vec<String> = text
-            .lines()
-            .filter(|l| l.starts_with("site\t"))
-            .map(|l| {
-                let c: Vec<&str> = l.split('\t').collect();
-                assert_eq!(c.len(), 12, "{l}");
-                let file = c[3].rsplit('/').next().unwrap();
-                format!("{} {} {file} {}", c[1], c[2], c[7])
-            })
-            .collect();
-        sites.sort();
-        assert_eq!(sites, want, "round {round}: {text}");
-    }
-}
-
-/// The reader is bounded even when the first round has no pin.
-#[test]
-fn loop_pin_none_without_new_pins_withholds_the_reader() {
-    let summary = &r_loop_shared().stopping;
-    let rounds = rounds_of(summary);
-    assert_eq!(rounds.len(), 2, "{summary:?}");
-    assert_eq!(get_str(&rounds[0], "stop_reason"), Some("continue"));
-    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0));
-    assert_eq!(get_u64(&rounds[0], "frozen_added"), Some(1));
-    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
-    assert_eq!(get_str(summary, "plan_state"), Some("partial"));
 }
 
 /// No image of the R-loop is written, whether `m` may move or not.
@@ -1779,196 +1571,6 @@ fn loop_never_applies_refused_set() {
             assert_eq!(&fs::read(path).unwrap(), bytes, "{name}: {}", path.display());
         }
     }
-}
-
-/// History fields (WP-295, D-C): every round records the movers and stayers its
-/// basis gives and the stay set by first rule; the summary records the pins added
-/// and the budget (2% of round 1's movers, rounded up). `--max-pins` stops the run
-/// with `max_pins` before the pins in force pass it.
-#[test]
-fn migrate_run_records_movers_and_enforces_max_pins() {
-    let fixture = r_loop_shared();
-    let summary = &fixture.continuing;
-    let rounds = rounds_of(summary);
-    // Round 1: `m` and `u`'s block... `s` stays by policy (S3), `m` moves.
-    assert_eq!(get_u64(&rounds[0], "movers"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[0], "stayers"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "movers"), Some(0), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "stayers"), Some(2), "{summary:?}");
-    let Some(Value::Object(seeds)) = get_field(&rounds[1], "stay_seeds_by_rule") else {
-        panic!("no seeds: {summary:?}")
-    };
-    let total: u64 =
-        seeds.iter().map(|(_, n)| if let Value::Int(n) = n { *n as u64 } else { 0 }).sum();
-    assert_eq!(total, get_u64(&rounds[1], "stay_set_size").unwrap(), "{summary:?}");
-    assert_eq!(get_u64(summary, "pin_budget"), Some(1));
-    assert_eq!(get_field(summary, "pins_over_budget"), Some(&Value::Bool(false)));
-
-    // The same run with `--max-pins 0`: round 1's new pin passes it.
-    let summary = &fixture.capped;
-    assert_eq!(get_str(summary, "stop_reason"), Some("max_pins"), "{summary:?}");
-    assert_eq!(get_u64(summary, "rounds_run"), Some(1));
-    assert_eq!(get_field(summary, "overlay"), Some(&Value::Null));
-}
-
-/// WP-407 + S2 linkage-identity guard: in round 1 `dead(P)` stays via S2
-/// without S4 holding `P`, so `stay-explain.1` records `adl_reach_lost`. Then
-/// the plan-time S2 linkage-identity guard pins `P` so linking against the
-/// unseen provider of `dead` stays intact, leaving `summary.json`'s final
-/// `adl_reach_lost` at 0.
-fn assert_dead_reach_lost(root: &Path, text: &str) {
-    let lost: Vec<Vec<&str>> = text
-        .lines()
-        .filter(|l| l.starts_with("adl_reach_lost\t"))
-        .map(|l| l.split('\t').collect())
-        .collect();
-    assert_eq!(lost.len(), 1, "{text}");
-    assert_eq!(lost[0].len(), 5, "{text}");
-    assert_eq!(lost[0][1], "legacy::dead(legacy::P)", "{text}");
-    assert!(lost[0][3].starts_with("from=legacy::P="), "{text}");
-    assert!(lost[0][4].starts_with("at=") && lost[0][4].contains("h.h@"), "{text}");
-    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
-    assert!(
-        pins.lines().any(|l| l.contains("\tlinkage_identity\t") && l.contains("legacy::P")),
-        "expected round-1 linkage_identity pin for legacy::P:\n{pins}"
-    );
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(0));
-}
-
-/// The stay explanation (WP-295, `spec/harness.md` §6.6): each round writes
-/// `stay-explain.<round>` to the store, a line per stay-set entry with its first rule,
-/// the arm that fired and what it came through: a namespace-scope function declared
-/// only (S2 `declared_only`), a class held by a used declared-only member (S2
-/// `member[…]`), the primary template of a declared-only explicit specialization (S7,
-/// `dependent_to_primary`) and the policy (S3). A declared-only free function over a
-/// class (`dead(P)`) stays without holding the class: its lost reach has an
-/// `adl_reach_lost` line and the summary counts it (WP-407).
-#[test]
-fn migrate_run_writes_stay_explanation() {
-    let root = test_root("stay-explain");
-    let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    let h = "#pragma once\nnamespace legacy {\n\
-             struct C { int f(); int g() { return 1; } };\n\
-             int only();\n\
-             template <class T> int t(T) { return 0; }\n\
-             template <> int t<char>(char);\n\
-             inline int s() { return 0; }\n\
-             struct P {};\n\
-             int dead(P);\n}\n";
-    let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
-             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s()\n\
-                 + legacy::dead({}) + legacy::t<char>('x'); }\n";
-    fs::write(src.join("h.h"), h).unwrap();
-    fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-    let policy = root.join("policy.txt");
-    fs::write(&policy, "stay legacy::s()\n").unwrap();
-    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
-    args.push(cdb.into());
-    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
-    args.push(src.into());
-    for (flag, path) in [
-        ("--policy", policy),
-        ("--store", root.join("store")),
-        ("--summary", root.join("summary.json")),
-    ] {
-        args.push(flag.into());
-        args.push(path.into());
-    }
-    args.extend(os(&["-j", "1"]));
-    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
-    let text = fs::read_to_string(root.join("store").join("stay-explain.1")).unwrap();
-    assert_dead_reach_lost(&root, &text);
-    // Each line without its key column and with the `at` file reduced to its name.
-    let lines: Vec<String> = text
-        .lines()
-        .filter(|l| !l.starts_with("adl_reach_lost\t"))
-        .map(|l| {
-            let mut cols: Vec<&str> = l.split('\t').collect();
-            assert_eq!(cols.len(), 6, "{l}");
-            cols.remove(3);
-            let (prefix, rest) = cols[4]
-                .strip_prefix("decl=")
-                .map_or(("at", cols[4].trim_start_matches("at=")), |r| ("decl", r));
-            let loc = rest.rsplit('/').next().unwrap_or("");
-            let via = cols[3].split(':').next().unwrap();
-            format!("{} {} {} {via} {prefix}={loc}", cols[0], cols[1], cols[2])
-        })
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "S2 declared_only legacy::dead(legacy::P) via=0 decl=h.h",
-            "S2 declared_only legacy::only() via=0 decl=h.h",
-            "S2 declared_only legacy::t<char>(char) via=0 decl=h.h",
-            "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 decl=h.h",
-            "S3 policy legacy::s() via=0 at=",
-            "S7 dependent_to_primary legacy::t via=1 at=",
-        ],
-        "{text}"
-    );
-    // WP-404 (F5): the census counts per rule and arm, without the arm's per-unit
-    // detail: `legacy::C`'s `member[…]` is `S2:member`.
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    let Some(Value::Object(by_rule)) =
-        get_field(&summary, "stayer_census").and_then(|c| get_field(c, "by_rule"))
-    else {
-        panic!("{summary:?}")
-    };
-    assert!(by_rule.iter().all(|(k, _)| !k.contains('[')), "{by_rule:?}");
-    assert!(by_rule.iter().any(|(k, _)| k == "S2:member"), "{by_rule:?}");
-    // The S7 line names the specialization it came from.
-    let t = text.lines().find(|l| l.starts_with("S7\t")).unwrap();
-    assert!(t.contains("\tvia=1:legacy::t<char>(char)="), "{t}");
-    // Sorted by (rule, arm, name, key), so the bytes do not depend on fold order (a
-    // second run was the check; this keeps the binary's CPU within budget).
-    let sort_key = |l: &&str| {
-        let c: Vec<&str> = l.split('\t').collect();
-        (c[0].to_owned(), c[1].to_owned(), c[2].to_owned(), c[3].to_owned())
-    };
-    let entries: Vec<&str> = text
-        .lines()
-        .filter(|l| !l.starts_with("incomplete_use\t") && !l.starts_with("adl_reach_lost\t"))
-        .collect();
-    assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
-    // The round's pins by refusal class sit next to it, well formed and as deterministic.
-    assert_pins_explain_well_formed(&root.join("store").join("pins-explain.1"));
-}
-
-/// The lines of a `pins-explain.<round>` (`spec/harness.md` §6.6): class lines, then
-/// site lines (WP-295, conv-plan-2 §2), then pin lines, then adopted lines; all but
-/// the site lines sorted. Each pin line's key has an adopted line.
-fn assert_pins_explain_well_formed(path: &Path) {
-    let pins = fs::read_to_string(path).unwrap();
-    let kind = |l: &str| {
-        let cols: Vec<&str> = l.split('\t').collect();
-        match cols[0] {
-            "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
-            "site" => assert!(cols.len() == 12 && cols[7].starts_with("pins="), "{l}"),
-            "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
-            "adopted" => assert!(cols.len() == 8 && cols[3].starts_with("source="), "{l}"),
-            _ => panic!("{l}"),
-        }
-        ["class", "site", "pin", "adopted"].iter().position(|k| *k == cols[0]).unwrap()
-    };
-    let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
-    assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
-    assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
-    let pinned: Vec<&str> = pins
-        .lines()
-        .filter(|l| l.starts_with("pin\t"))
-        .map(|l| l.split('\t').nth(1).unwrap())
-        .collect();
-    let mut adopted: Vec<&str> = pins
-        .lines()
-        .filter(|l| l.starts_with("adopted\t"))
-        .map(|l| l.split('\t').nth(1).unwrap())
-        .collect();
-    adopted.dedup();
-    assert_eq!(adopted, pinned, "{pins}");
 }
 
 /// WP-407: a defined free function held by policy (`stay legacy::dead(legacy::P)`)
@@ -2129,7 +1731,6 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
         // without pinning them or unrelated directive movers (`formatv`).
         assert_eq!(rounds.len(), 1, "{tag}: {summary:?}");
         assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0), "{tag}: {summary:?}");
-        assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
         assert!(
             get_u64(&rounds[0], "movers").is_some_and(|movers| movers >= if two { 5 } else { 4 }),
             "{tag}: {summary:?}"
@@ -2863,8 +2464,8 @@ mod wp366_tier1_gstr;
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
 
-#[path = "migrate_run/wp382_macro_line.rs"]
-mod wp382_macro_line;
+#[path = "migrate_run/wp382_macro_field.rs"]
+mod wp382_macro_field;
 
 #[path = "migrate_run/wp387_head_sites.rs"]
 mod wp387_head_sites;
@@ -2889,9 +2490,6 @@ mod wp397_policy_asked;
 
 #[path = "migrate_run/wp397_witness_e2e.rs"]
 mod wp397_witness_e2e;
-
-#[path = "migrate_run/residue_budget.rs"]
-mod residue_budget;
 
 #[path = "migrate_run/wp406_paired_routes.rs"]
 mod wp406_paired_routes;
@@ -3057,9 +2655,6 @@ int use() { return marker() + keep(); }
 #[path = "migrate_run/pin_adoption.rs"]
 mod pin_adoption;
 
-#[path = "migrate_run/requal_chains.rs"]
-mod requal_chains;
-
 #[path = "migrate_run/block_scope_links.rs"]
 mod block_scope_links;
 #[path = "migrate_run/preferred_type.rs"]
@@ -3084,9 +2679,6 @@ mod wp499_readers;
 
 #[path = "migrate_run/wp539_using_definition.rs"]
 mod wp539_using_definition;
-
-#[path = "migrate_run/wp547_stringized_unknown.rs"]
-mod wp547_stringized_unknown;
 
 #[path = "migrate_run/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
@@ -3278,71 +2870,6 @@ fn assert_unpublished(summary: &Value, stop: &str) -> u64 {
     n
 }
 
-#[test]
-fn wp496_capped_fold_withholds_all_three_owned_units() {
-    for (tag, options, stop) in [
-        ("plain", &["--max-rounds", "1"][..], "max_rounds"),
-        ("judge", &["--max-rounds", "1", "--judge-rounds", "10"], "max_rounds"),
-        ("pins", &["--max-pins", "0"], "max_pins"),
-        ("success", &[], "refusal_free"),
-        ("invalid", &["--max-rounds", "0"], "usage"),
-    ] {
-        let root = test_root(&format!("wp496-{tag}"));
-        let src = root.join("src");
-        fs::create_dir(&src).unwrap();
-        fs::write(src.join("a.cpp"), "namespace legacy{int x,y;} namespace legacy{int z;}\n")
-            .unwrap();
-        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-        fs::write(root.join("policy"), "stay legacy::x\n").unwrap();
-        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-        for (k, p) in [
-            ("--db", cdb),
-            ("--owned", src),
-            ("--store", root.join("store")),
-            ("--policy", root.join("policy")),
-            ("--patch", root.join("patch")),
-            ("--summary", root.join("summary")),
-            ("--rounds-dir", root.join("rounds")),
-        ] {
-            args.push(k.into());
-            args.push(p.into());
-        }
-        args.extend(os(options));
-        let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
-        if stop == "usage" {
-            assert_eq!(code, 2);
-            assert!(!root.join("summary").exists() && !root.join("patch").exists());
-            continue;
-        }
-        assert_eq!(code, 0, "{stdout} {stderr}");
-        let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
-        let patch = fs::read(root.join("patch")).unwrap();
-        let sides = summary.get("sides").unwrap();
-        let last = rounds_of(&summary).last().unwrap();
-        if tag == "success" {
-            assert!(!patch.is_empty());
-            assert_eq!((strs(sides, "movers").len(), strs(sides, "stayers").len()), (1, 2));
-            assert_eq!(
-                summary.get("stayer_census").unwrap().get("moved_pct"),
-                Some(&Value::Float(33.3))
-            );
-            assert!(last.get("attempted").is_none());
-            assert!(!stdout.contains("moved 0/"));
-        } else {
-            assert!(patch.is_empty());
-            assert!(stdout.contains(&format!("moved 0/3 ({stop})")));
-            assert_eq!(assert_unpublished(&summary, stop), 3);
-            assert_eq!(strs(sides, "stayers").len(), 3);
-            assert_eq!(get_u64(last.get("attempted").unwrap(), "movers"), Some(2));
-            assert_eq!(get_u64(&summary, "pin_budget"), Some(1));
-            assert_eq!(
-                &json::parse(&fs::read(root.join("rounds/round-1.json")).unwrap()).unwrap(),
-                last
-            );
-        }
-    }
-}
-
 /// A judged run lists the reader that does not parse (WP-1028); the others are kept alike.
 #[test]
 fn wp496_failed_reader_keeps_other_readers_owned_and_local_units() {
@@ -3378,28 +2905,6 @@ fn wp496_failed_reader_keeps_other_readers_owned_and_local_units() {
         assert_eq!(strs(summary.get("sides").unwrap(), "stayers").len(), 3);
         assert!(rounds_of(&summary)[0].get("attempted").is_none());
     }
-}
-
-#[test]
-fn wp496_move_request_is_held_by_the_stop() {
-    let root = test_root("wp496-policy");
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("a.cpp"), "namespace legacy{int x,y;} namespace legacy{int z;}\n").unwrap();
-    let summary = run_migrate(
-        &root,
-        &src,
-        &["a.cpp"],
-        Some("stay legacy::x\nmoves legacy::z\n"),
-        &["--max-rounds", "1", ORDINARY],
-    );
-    assert_eq!(assert_unpublished(&summary, "max_rounds"), 3);
-    let entries = summary.get("policy").unwrap().as_array().unwrap();
-    let asked = entries.iter().find(|e| get_str(e, "asked") == Some("move")).unwrap();
-    assert_eq!(get_u64(asked, "achieved"), Some(0));
-    let held = &asked.get("held").unwrap().as_array().unwrap()[0];
-    assert_eq!(get_str(held, "rule"), Some("stop"));
-    assert_eq!(get_str(held, "arm"), Some("max_rounds"));
 }
 
 #[test]
@@ -3458,6 +2963,7 @@ fn wp496_patch_failure_preserves_the_last_round() {
     fs::write(src.join("a.cpp"), "namespace legacy { int x; }\n").unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    args.extend(one_pass(&[]));
     for (k, p) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -3508,6 +3014,8 @@ mod wp827_friend_lines;
 
 #[path = "migrate_run/c_linkage_in_unnamed_namespace.rs"]
 mod c_linkage_in_unnamed_namespace;
+#[path = "migrate_run/completed_below.rs"]
+mod completed_below;
 #[path = "migrate_run/conflict_list.rs"]
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]

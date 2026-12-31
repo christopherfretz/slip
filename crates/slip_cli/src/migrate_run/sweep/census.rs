@@ -231,7 +231,7 @@ impl Census {
                     // A refusal may address the opening keyword rather
                     // than its namespace token. It records the subjects
                     // whose declaration could not be written there.
-                    for &key in &ladder.subjects {
+                    for &key in &*ladder.subjects {
                         reasons.entry((file, key, span.0)).or_insert(reason.name());
                     }
                 }
@@ -425,12 +425,9 @@ mod tests {
             refutations: vec![],
             held: BTreeMap::new(),
             winner: Some(Winner {
-                carried: None,
                 set_id: slip_model::hash::content_digest(&set.to_bytes()),
                 set,
                 final_image: None,
-                sites: BTreeSet::new(),
-                rejected: None,
             }),
             stop: "refusal_free".into(),
             pins: BTreeSet::new(),

@@ -195,7 +195,7 @@ fn text_switched(
     if !limit.is_empty() {
         args.extend(os(&["--judge-rounds", limit]));
     }
-    args.extend(os(options).into_iter().filter(|option| option != ORDINARY));
+    args.extend(os(options));
     let policy_file = root.join("policy");
     fs::write(&policy_file, policy).unwrap();
     for (flag, path) in [
@@ -217,28 +217,6 @@ fn text_switched(
     (code, format!("{out}\n{err}"))
 }
 
-fn count(summary: &Value, name: &str) -> u64 {
-    get_field(summary, "rounds")
-        .and_then(Value::as_array)
-        .unwrap()
-        .iter()
-        .filter_map(|round| get_u64(round, name))
-        .sum()
-}
-
-#[test]
-fn wp438_without_a_judge_a_dependent_call_keeps_its_names() {
-    let disabled = test_root("wp438-judge-disabled");
-    let summary = run_with_options(&disabled, "0", SOURCE, "", &[], &[ORDINARY]);
-    assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(get_u64(&summary, "pins_added").is_some_and(|count| count > 0), "{summary:?}");
-    let patch = fs::read_to_string(disabled.join("final.patch")).unwrap();
-    assert!(!patch.contains("acme::pick") && !patch.contains("namespace acme {"), "{patch}");
-}
-
 #[test]
 fn wp438_judges_a_dependent_call_after_static_conditional_lookup() {
     let root = test_root("wp438-judge-enabled");
@@ -258,56 +236,6 @@ fn wp438_judges_a_dependent_call_after_static_conditional_lookup() {
         "{patch}"
     );
     wp343_compile_image("wp438", &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
-}
-
-#[test]
-fn wp438_post_parse_certifies_a_dependent_overload_set() {
-    let source = "namespace legacy {
-template<class T> int pick(T t) { return int(t); }
-int pick(int t) { return t; }
-}
-template<class T> int call(T t) { return legacy::pick(t); }
-int main() { return call(42) - 42; }
-";
-    let disabled = test_root("wp438-kj1-disabled");
-    let baseline = run_with_options(&disabled, "0", source, "", &[], &[ORDINARY]);
-    assert_eq!(count(&baseline, "m4.rq.cert.post"), 0, "{baseline:?}");
-
-    let enabled = test_root("wp438-kj1-enabled");
-    let summary = run_with_options(&enabled, "4", source, "", &[], &[ORDINARY]);
-    assert_eq!(count(&summary, "m4.rq.cert.post"), 1, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.refuted"), 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let [round] = rounds else {
-        panic!("{summary:?}");
-    };
-    let passes = get_field(round, "judge_passes").unwrap().as_array().unwrap();
-    let [pass] = passes else {
-        panic!("{summary:?}");
-    };
-    let classes = get_field(pass, "sites_by_class").unwrap();
-    assert_eq!(get_u64(classes, "spell_rejected:anchor_unnamed"), Some(1), "{summary:?}");
-    let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
-    let store = Store::open(&enabled.join("store"), Access::Shared).unwrap();
-    let overlay =
-        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
-    let [binding] = overlay.spelling_roles.as_slice() else {
-        panic!("expected one definition-time obligation, got {:?}", overlay.spelling_roles);
-    };
-    assert_eq!(binding.role, slip_model::overlay::SpellingRole::DEFINITION_CANDIDATES);
-    assert!(binding.candidate_only);
-    assert_eq!(&source[binding.pre_lo as usize..binding.pre_hi as usize], "legacy::pick");
-    let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
-    assert!(patch.contains("return acme::pick(t);"), "{patch}");
-    wp343_compile_image(
-        "wp438-kj1",
-        &enabled.join("src"),
-        &enabled.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
 }
 
 #[test]
@@ -517,33 +445,6 @@ fn wp483_a_nearer_acme_does_not_capture_the_calls() {
     let main = root.join("src/m.cpp");
     for vfs in [None, Some(root.join("vfs.json"))] {
         assert_eq!(clang_runs_fixture(&main, &root.join("run"), vfs.as_deref()), 0, "{patch}");
-    }
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn wp483_ordinary_snapshots_start_on_the_second_actual_pass() {
-    let source = CAPTURED;
-    let two = source.replace("struct acme {};", "");
-    let one =
-        two.replace("namespace acme::detail { inline int pick(int t) { return t + 1; } }", "");
-    for (tag, src, n) in [
-        ("wp483-once", one.as_str(), 1),
-        ("wp483-twice", two.as_str(), 2),
-        ("wp483-judge", source, 3),
-    ] {
-        let jobs = snapshot_passes(tag, src, &[ORDINARY]);
-        assert_eq!(jobs.len(), n, "{tag}: {jobs:?}");
-        assert!(jobs[0].iter().any(|w| w.frontend_runs == 2));
-        assert!(jobs[0].iter().all(|w| w.snapshot_bytes == 0 && !w.pre_cached), "{tag}: {jobs:?}");
-        if n >= 2 {
-            assert!(jobs[1].iter().any(|w| w.snapshot_bytes > 32));
-            assert!(jobs[1].iter().all(|w| !w.pre_cached));
-        }
-        if n == 3 {
-            assert_eq!(jobs[2].iter().filter(|w| w.pre_cached).count(), 1);
-            assert!(jobs[2].iter().all(|w| w.snapshot_bytes == 0));
-        }
     }
 }
 

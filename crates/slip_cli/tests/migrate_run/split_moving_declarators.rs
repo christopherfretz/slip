@@ -1,7 +1,6 @@
 //! Out-of-line moving declarators across refused openings and split/wrapped
 //! headers: deferral behind refused openings and split-session certification
 //! under real Clang and strict `slip verify`.
-use super::wp438_judge::run_with_options;
 use super::*;
 
 const BASE_RO: &str = "#pragma once
@@ -290,63 +289,6 @@ int main() {
     assert!(patch.contains("+int legacy::yaml::Fixed::run()"), "{patch}");
     assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");
     wp343_verified("ro-control", &report, &patch);
-}
-
-#[test]
-fn repeated_opening_refusal_caps_declarator_retry_at_one() {
-    const PERSISTENT: &str = "#pragma once
-#define namespace namespace
-#undef namespace
-struct Opaque;
-#define CONVERSIONS(T) \\
-  inline T *unwrap(Opaque *p) { return reinterpret_cast<T *>(p); } \\
-  inline Opaque *wrap(const T *p) { return reinterpret_cast<Opaque *>(const_cast<T *>(p)); }
-namespace legacy {
-struct Buffer {};
-CONVERSIONS(Buffer)
-int unrelated();
-namespace yaml {
-struct Other {};
-}
-}
-";
-    const IO_H: &str = "#pragma once
-#include \"dep/base.h\"
-namespace legacy {
-namespace yaml {
-struct IO { void set(int x); };
-}
-}
-";
-    const CPP: &str = "#include \"persistent.h\"
-#include \"io.h\"
-using namespace legacy;
-void yaml::IO::set(int x) { (void)x; }
-int main() { yaml::IO io; io.set(1); return 0; }
-";
-    let root = test_root("split-moving-retry-cap");
-    let summary = run_with_options(
-        &root,
-        "0",
-        CPP,
-        "stay legacy::Buffer\n",
-        &[("dep/base.h", BASE_RO), ("persistent.h", PERSISTENT), ("io.h", IO_H)],
-        &[],
-    );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert!(rounds.len() >= 2, "{summary:?}");
-    assert!(
-        get_u64(&rounds[0], "lookup_retries").is_some_and(|n| n >= 1),
-        "declarator defers in round 1: {summary:?}"
-    );
-    assert_eq!(
-        get_u64(&rounds[1], "lookup_retries"),
-        Some(0),
-        "retry is strictly capped at one per refused opening: {summary:?}"
-    );
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("acme::yaml::IO"), "never publishes uncertified edit:\n{patch}");
 }
 
 #[test]

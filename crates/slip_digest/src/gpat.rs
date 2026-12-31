@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
-use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
+use slip_kiln::kiln::ast::expr::{BinaryOp, ExprDeps, ExprKind, UnaryOp};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, NnsId, StmtId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
 use slip_kiln::kiln::ast::stmt::StmtKind;
@@ -144,6 +144,49 @@ pub(crate) fn callee_form(ast: &Ast, e: ExprId) -> Option<CalleeForm> {
         (false, Some(q)) if names_a_namespace(ast, q) => Some(CalleeForm::Path),
         _ => None,
     }
+}
+
+/// The callee of the dependent call `call` with its function, where it is written
+/// with a path to a namespace and the front end has taken the one function that is
+/// there at the definition (WP-1038). The bare name keeps its set until an
+/// instantiation.
+pub(crate) fn resolved_callee(ast: &Ast, call: ExprId) -> Option<(ExprId, DeclId)> {
+    let n = ast.exprs.get(call);
+    if n.kind() != ExprKind::CallExpr || !n.deps().contains(ExprDeps::INSTANTIATION) {
+        return None;
+    }
+    let callee = ExprId::try_new(n.a())?;
+    let c = ast.exprs.get(callee);
+    if c.kind() != ExprKind::DeclRefExpr {
+        return None;
+    }
+    let qualifier = ast.exprs.decl_ref_extra(callee)?.qualifier?;
+    let function = ast.strip_shadow(DeclId::try_new(c.a())?);
+    (names_a_namespace(ast, qualifier) && is_plain_function(ast, function))
+        .then_some((callee, function))
+}
+
+/// Whether `d` is a function that is no template, no member and no specialization.
+fn is_plain_function(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).kind() == DeclKind::Function && ast.spec_info(d).is_none()
+}
+
+/// Whether the set `decls` is one plain function, and each of `rows` selects it.
+pub(crate) fn selects_the_only_function(
+    ast: &Ast,
+    decls: &[DeclId],
+    entries: &[(u8, WrittenRefId)],
+    specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
+) -> bool {
+    let entity = |d: DeclId| ast.entity_key(ast.strip_shadow(d));
+    let [only] = decls else { return false };
+    let only = entity(*only);
+    is_plain_function(ast, only)
+        && entries
+            .iter()
+            .filter_map(|(_, entry)| specs_by_entry.get(entry))
+            .flatten()
+            .all(|&row| ast.written_refs.spec(row).entity.is_some_and(|d| entity(d) == only))
 }
 
 /// Whether the qualifier `q` names a namespace; every prefix of it does then.
