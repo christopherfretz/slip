@@ -1654,7 +1654,7 @@ impl Check<'_, '_> {
                     whole = Some((Spelling::Fails { found, found_name }, row));
                 }
                 continue;
-            };
+            }
             // One of the spelling's members is this expansion's. Another entity
             // refutes each of them: which one was meant here is not known.
             let one = of.clone().find(|&m| found == Some(ob.members[m].1));
