@@ -1,7 +1,7 @@
 //! WP-1091 (`spec/landed/migrate/WP-1091.md`). A run writes the list of causes after each
 //! judgment, so that one that is stopped leaves that of its last judgment. Nothing that is
 //! judged or published depends on it.
-use super::conflict_list::{items, readers, strings, what};
+use super::conflict_list::{id, items, readers, strings, what};
 use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -46,7 +46,7 @@ int c() { named<legacy::U>(); return 0; }
 const LISTS: [&str; 2] = ["conflicts.json", "conflicts.txt"];
 const STEPS: [&str; 2] = ["steps.proposed", "steps.next"];
 
-/// `first`, and a `main` that returns 0 if `terms` are 7 and what the others return.
+/// `first`, and a `main` that returns 0 if `g()` and `others` add up to `value`.
 fn main_of(first: &str, others: &str, value: i32) -> String {
     format!("{first}int b(); int c();\nint main() {{ return g(){others} - {value}; }}\n")
 }
@@ -131,14 +131,14 @@ fn mains(list: &Value) -> Vec<Vec<&str>> {
         .collect()
 }
 
-/// (1), (2), (5): a run with one refused reader of two has the list of its judgment. It is the
-/// final list, but for what only the end of the search says, and that one is as it was.
+/// (1), (2), (5): a run with one refused reader of two has the list of each judgment. The search
+/// ends on the image of the second, whose list is the final one but for what only the end says.
 #[test]
 fn wp1091_a_judgment_leaves_its_list() {
     let root = test_root("wp1091-one");
     let ran = run(&root, &main_of(FINE, " + b()", 9), &[PICK, TAKEN], "", Some("3"));
-    ran.conflicts(1);
-    assert_eq!(of_judgments(&root), first(1), "{}", ran.said);
+    ran.conflicts(2);
+    assert_eq!(of_judgments(&root), first(2), "{}", ran.said);
     let judged = ran.list("conflicts.judgment-1.json");
     assert_eq!(get_u64(&judged, "of_judgment"), Some(1), "{judged:?}");
     assert_eq!(get_str(&judged, "search"), Some("went_on"), "{judged:?}");
@@ -153,16 +153,17 @@ fn wp1091_a_judgment_leaves_its_list() {
         assert_eq!(last.get(name), None, "{last:?}");
     }
     assert!(!text(&root, "conflicts.txt").contains("of judgment"), "{last:?}");
-    let tried = |list: &Value| -> Vec<_> {
-        items(list).iter().map(|item| without(item, &["tried", "search"])).collect()
+    assert_eq!(id(item), id(&items(&last)[0]));
+    let judged = ran.list("conflicts.judgment-2.json");
+    let but_tried = |list: &Value| -> Vec<_> {
+        items(list).iter().map(|item| without(item, &["tried"])).collect()
     };
-    assert_eq!(tried(&judged), tried(&last));
+    assert_eq!(but_tried(&judged), but_tried(&last));
     // The header counts the same readers, by the same judge.
-    let header = |list| {
-        without(list, &["items", "of_judgment", "search", "why_stopped", "tool_gaps", "look_past"])
-    };
+    let header = |list| without(list, &["items", "of_judgment", "search", "why_stopped"]);
     assert_eq!(header(&judged), header(&last));
-    assert!(STEPS.iter().all(|name| root.join("rounds").join(name).exists()));
+    assert_eq!(text(&root, STEPS[0]), "rename legacy::pick pick_legacy function\n");
+    assert!(root.join("rounds").join(STEPS[1]).exists());
 }
 
 /// Two judgments have two lists. The first names the reader that the second accepts.
@@ -209,7 +210,8 @@ fn wp1091_without_a_rounds_directory_nothing_is_written() {
         .map(|file| file.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort_unstable();
-    assert_eq!(left, ["exit", "policy", "src", "stdout", "store", "summary.json"]);
+    // `prog` is the program that the test built.
+    assert_eq!(left, ["exit", "policy", "prog", "src", "stdout", "store", "summary.json"]);
     assert!(!ran.said.contains("conflicts.judgment"), "{}", ran.said);
 }
 
@@ -233,8 +235,9 @@ fn wp1091_the_list_of_a_judgment_accepts_nothing() {
         assert_eq!(items(plain), items(judged), "{judged:?}");
         assert!(mains(judged).concat().contains(&"c.cpp"), "{judged:?}");
     }
-    // The final list has the line.
-    assert_ne!(items(end), items(waived));
+    // The final list applies the line.
+    let of_text = |list| mains(list).concat().contains(&"c.cpp");
+    assert_eq!((of_text(end), items(end) == items(waived)), (true, false), "{waived:?}");
 
     // Alone, the line publishes, once the search has ended.
     let root = test_root("wp1091-waived-alone");
@@ -257,7 +260,8 @@ fn wp1091_a_run_removes_the_lists_of_the_one_before() {
     for name in others.iter().chain(&["conflicts.judgment-41.json"]) {
         fs::write(root.join("rounds").join(name), "{}\n").unwrap();
     }
-    run(&root, &main_of(FINE, " + b()", 9), &[PICK, TAKEN], "", Some("3")).conflicts(1);
+    // It may judge once.
+    run(&root, &main_of(FINE, " + b()", 9), &[PICK, TAKEN], "", Some("1")).conflicts(1);
     let mut left = first(1);
     left.extend(others.map(str::to_owned));
     left.sort_unstable();
