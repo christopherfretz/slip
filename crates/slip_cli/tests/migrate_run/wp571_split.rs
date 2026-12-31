@@ -2,6 +2,7 @@
 //! name still parses, and each reader can agree with its own pre-image.
 //! Only the program fails to link. Verify's stale row names the entity.
 use super::conflict_list::strings;
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::{run_configured, run_to_end};
 use super::wp463_ladders::rows;
 use super::*;
@@ -54,12 +55,12 @@ pub(super) fn with_one_pass(
     (written, [moved, stayed], code): (&[&str], [u64; 2], i32),
 ) {
     for standard in ["c++17", "c++20", "c++23"] {
-        for mode in ["--judged-control", "--site-ladders"] {
-            let tag = format!("{tag}-one-pass-{standard}{mode}");
-            let first = (mode == "--judged-control")
-                .then(|| listed_first(standard, &tag, main, extra, policy, &[mode], stay));
+        for mode in [ONE_PASS, &["--site-ladders"]] {
+            let tag = format!("{tag}-one-pass-{standard}{}", mode[0]);
+            let first = (mode == ONE_PASS)
+                .then(|| listed_first(standard, &tag, main, extra, policy, mode, stay));
             let policy = first.as_ref().map_or(policy, |(_, lines)| lines);
-            let run = migrate_at(standard, &tag, main, extra, policy, &[mode], None);
+            let run = migrate_at(standard, &tag, main, extra, policy, mode, None);
             let stop = if written.is_empty() { "base_verified" } else { "refusal_free" };
             assert_eq!((run.stop(), run.code), (stop, code), "{tag}: {:?}", run.summary);
             let kept = first.as_ref().map_or(&run.summary, |(summary, _)| summary);

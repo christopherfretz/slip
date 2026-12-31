@@ -76,8 +76,9 @@ pub(super) fn run_between(
     run_with(names, tag, files, policy, &JUDGED, standard)
 }
 
-/// The options of the judged engine.
-pub(super) const JUDGED: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
+/// The options of the one pass that the digest judges.
+pub(super) const JUDGED: [&str; 5] =
+    ["--judged-control", "--outcome-digest", "only", "--judge-rounds", "40"];
 
 /// A run with the options `mode`.
 pub(super) fn run_with(
@@ -128,7 +129,7 @@ pub(super) fn run_to_end(
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
-    command.args(mode);
+    command.args(one_pass::given(&os(mode)));
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),

@@ -6,7 +6,9 @@
 //! With `--records-only` both modes publish nothing of a program that verify refuses,
 //! wrong or right. Without it the compiler of the reader's own command decides
 //! (`unrelated_function`, and `closed_world_limits.rs`).
-//! The one pass is asked of the programs with a failed operand.
+//! The one pass has no `--records-only`. Of the programs that it refuses too the list
+//! is asserted ([`check_lists`]). A family of which it publishes a program is still
+//! asked with `--back-out` (`docs/wp/WP-1070.md`).
 //! No result depends on the standard. Each program runs at C++20, and one of
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
@@ -15,7 +17,8 @@ use super::failed_lookup_programs::{
     self as programs, BY_OUTCOME, Program, ROW, UNRESOLVED, VERIFIED,
 };
 use super::lost_calls::{one_pass_changes_the_value_with_gcc, one_pass_refuses};
-use super::wp438_judge::run_with_standard;
+use super::one_pass_lists::{List, list_of, one_pass_in};
+use super::wp438_judge::{run_text, run_with_standard};
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
 use super::wp636_stays::lost;
@@ -39,8 +42,12 @@ fn check(family: &str, programs: &[Program]) {
 /// Migrates each program in each mode. A program that verify refuses is left
 /// as it is, and of the others the images have the values of the moved one.
 fn check_at(standard: &str, family: &str, programs: &[Program]) {
+    check_in(&MODES, standard, family, programs);
+}
+
+fn check_in(modes: &[Mode], standard: &str, family: &str, programs: &[Program]) {
     for p in programs {
-        for (mode, options) in MODES {
+        for &(mode, options) in modes {
             let at = format!("failed-lookup-{family}-{}-{mode}-{standard}", p.name);
             let root = test_root(&at);
             let main = p.main.replace("HEADER", "dep/dep.h");
@@ -79,8 +86,36 @@ fn check_at(standard: &str, family: &str, programs: &[Program]) {
     }
 }
 
+/// The one pass ends with a list and publishes nothing of any program. `causes` has
+/// the name of each with what its list names. The ladders are asked as [`check_at`]
+/// does. The first program runs in `others` too.
+fn check_lists(family: &str, programs: &[Program], causes: &[(&str, &[&str])], others: &[&str]) {
+    let names: Vec<_> = programs.iter().map(|p| &*p.name).collect();
+    assert_eq!(names, causes.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+    let first = others.iter().map(|standard| (*standard, 0));
+    for (standard, n) in (0..programs.len()).map(|n| ("c++20", n)).chain(first) {
+        let p = &programs[n];
+        check_in(&MODES[1..], standard, family, &programs[n..=n]);
+        let at = format!("failed-lookup-{family}-{}-one-pass-{standard}", p.name);
+        assert_eq!(list(&at, p, standard).causes, causes[n].1, "{at}");
+    }
+}
+
+/// The list with which the one pass ends for `p`.
+fn list(at: &str, p: &Program, standard: &str) -> List {
+    let root = test_root(at);
+    let options = one_pass_in(&root, &[]);
+    let options: Vec<_> = options.iter().map(String::as_str).collect();
+    let main = p.main.replace("HEADER", "dep/dep.h");
+    let dep = [("dep/dep.h", &*p.dep)];
+    let ended = run_text(&root, "40", &main, "", &dep, (&options, standard), |_| {});
+    list_of(&root, &ended)
+}
+
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 9. For `plain` and
 /// `destructor` Clang would go to 9 as well.
+///
+/// one pass publishes: see WP-1070. It refuses `plain` and `destructor` only.
 #[test]
 fn a_function_declared_behind_the_use_is_not_published() {
     let _back_out = back_out::back_out();
@@ -89,6 +124,8 @@ fn a_function_declared_behind_the_use_is_not_published() {
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 9.
+///
+/// one pass publishes: see WP-1070. It publishes each of them.
 #[test]
 fn a_function_declared_behind_the_use_is_not_published_however_it_is_declared() {
     let _back_out = back_out::back_out();
@@ -97,6 +134,8 @@ fn a_function_declared_behind_the_use_is_not_published_however_it_is_declared() 
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50. The one pass
 /// publishes the two with a constraint, which the next test has, and no other.
+///
+/// one pass publishes: see WP-1070. Those two are why this test keeps `--back-out`.
 #[test]
 fn a_function_behind_a_failed_operand_is_not_published() {
     let mut programs = programs::behind_a_failed_operand();
@@ -136,8 +175,18 @@ fn limit_other_compiler_a_function_behind_a_failed_operand_of_a_constraint_is_pu
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
 #[test]
 fn an_operator_of_the_destination_beside_a_built_in_one_is_not_published() {
-    let _back_out = back_out::back_out();
-    check("operators", &programs::built_in_operators(false));
+    // Each operator has a line of its own, and its check is on the next one.
+    let lines = |first: usize, last: usize| -> Vec<_> {
+        let lines = (first..=last).step_by(2);
+        lines.map(|line| format!("DerivedIndeterminate dep/dep.h:{line}")).collect()
+    };
+    let lines = [lines(14, 24), lines(12, 16), lines(34, 82)];
+    let lines = lines.each_ref().map(|all| all.iter().map(String::as_str).collect::<Vec<_>>());
+    let [comparisons, scoped, plain] = &lines;
+    let causes =
+        [("comparisons", &comparisons[..]), ("scoped", &scoped[..]), ("plain", &plain[..])];
+    let programs = programs::built_in_operators(false);
+    check_lists("operators", &programs, &causes, &["c++17", "c++23"]);
 }
 
 /// Every compiler would go from 7 to 50. A run stops with `fold_error` at a
@@ -145,15 +194,23 @@ fn an_operator_of_the_destination_beside_a_built_in_one_is_not_published() {
 /// dependency, so only verify can show the row of those.
 #[test]
 fn a_lookup_that_many_directives_lead_to_is_not_published() {
-    let _back_out = back_out::back_out();
     let mut programs = programs::many_routes();
     programs.retain(|p| p.name.starts_with("complete"));
     assert_eq!(programs.len(), 2);
-    check("routes", &programs);
+    let complete: &[_] = &[
+        "DerivedIndeterminate dep/dep.h:21",
+        "DerivedOnlyPost dep/dep.h:16",
+        "SideEffectUnplaced dep/dep.h:17",
+    ];
+    let causes =
+        [("complete", complete), ("complete_order", &["DerivedIndeterminate dep/dep.h:22"])];
+    check_lists("routes", &programs, &causes, &["c++17", "c++23"]);
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50, and to 9 where
 /// the class is completed behind the use.
+///
+/// one pass publishes: see WP-1070. It publishes `completed_base`.
 #[test]
 fn a_function_in_another_namespace_of_the_move_is_not_published() {
     let _back_out = back_out::back_out();
@@ -162,6 +219,9 @@ fn a_function_in_another_namespace_of_the_move_is_not_published() {
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 50 to 7, and in the
 /// programs that declare the function behind the use from 9 to 7.
+///
+/// one pass publishes: see WP-1070. It publishes the four
+/// programs whose name starts with `late`.
 #[test]
 fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
     let _back_out = back_out::back_out();
@@ -175,6 +235,9 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 /// The other 9 are not published since Kiln WP-5745: an operand behind the one
 /// that failed has no account any more. That refuses right images too
 /// (`wp907_known_loss_an_unrelated_function_in_the_destination`).
+///
+/// one pass publishes: see WP-1070. Of the 9 it publishes
+/// `later_alias` and `later_class`.
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
     let _back_out = back_out::back_out();
@@ -207,44 +270,49 @@ const HELD: [&str; 9] = [
 /// anything, with or without `--judge-rounds`. The front end's certificate would
 /// bring the images back.
 ///
-/// `compared` gets each run of the engine in which the compiled code decides about
-/// the row (WP-799).
-fn unrelated_function(name: &str, compared: impl Fn(&str, &Path, &str, &Value)) {
+/// The engine refuses it for `causes` there. `judged` gets the program, for the one
+/// pass, in which the digest decides about the row.
+fn unrelated_function(name: &str, causes: &[&str], judged: impl Fn(&str, &Program, &str)) {
     let [engine, ladders] = MODES;
-    let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40")];
     let mut p = programs::known_wrong().into_iter().find(|p| p.name == name).unwrap();
     let line =
         |l: &str| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() };
     p.dep = p.dep.lines().map(line).collect::<Vec<_>>().join("\n") + "\n";
     assert!(p.dep.contains("int hat("), "{}", p.dep);
     let main = p.main.replace("HEADER", "dep/dep.h");
+    let dep = [("dep/dep.h", &*p.dep)];
     for standard in ["c++17", "c++20", "c++23"] {
-        let run = |mode: &str, options: &[&str], rounds: &str| {
-            let at = format!("failed-lookup-unrelated-{name}-{mode}{rounds}-{standard}");
-            let root = test_root(&at);
-            let dep = [("dep/dep.h", &*p.dep)];
-            let summary = run_with_standard(&root, rounds, &main, "", &dep, options, standard);
-            (at, root, summary)
-        };
-        for ((mode, options), rounds) in runs {
-            let (at, root, summary) = run(mode, options, rounds);
+        for rounds in ["", "40"] {
+            let at = |mode| format!("failed-lookup-unrelated-{name}-{mode}{rounds}-{standard}");
+            let at_ladders = at(ladders.0);
+            let root = test_root(&at_ladders);
+            let summary = run_with_standard(&root, rounds, &main, "", &dep, ladders.1, standard);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            assert_eq!(lost(&at, &summary, &patch), ["finding: DerivedChanged"], "{at}");
+            assert_eq!(lost(&at_ladders, &summary, &patch), ["finding: DerivedChanged"]);
+            // The digest and `--records-only` exclude each other.
+            let at_engine = at(engine.0);
+            let root = test_root(&at_engine);
+            let list = root.join("rounds").into_os_string().into_string().unwrap();
+            let options = [engine.1, &["--rounds-dir", &list]].concat();
+            let ended = run_text(&root, rounds, &main, "", &dep, (&options, standard), |_| {});
+            assert_eq!(list_of(&root, &ended).causes, causes, "{at_engine}");
         }
-        let (at, root, summary) = run("compared", &["--judged-control"], "40");
-        compared(&at, &root, standard, &summary);
+        judged(&format!("failed-lookup-unrelated-{name}-one-pass-{standard}"), &p, standard);
     }
 }
 
 #[test]
 fn wp802_an_unrelated_function_and_a_later_class_are_published() {
-    let _back_out = back_out::back_out();
-    unrelated_function("later_class", |at, root, standard, summary| {
-        assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{at}");
-        let image = published(root);
+    unrelated_function("later_class", &["DerivedChanged dep/dep.h:10"], |at, p, standard| {
+        let root = test_root(at);
+        let main = p.main.replace("HEADER", "dep/dep.h");
+        let dep = [("dep/dep.h", &*p.dep)];
+        let summary = run_with_standard(&root, "40", &main, "", &dep, &ONE_PASS, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
+        let image = published(&root);
         let gcc = gcc("a right image beside an unrelated function").map(|gcc| with_linker(&gcc));
         for compiler in [oracle::oracle().link()].into_iter().chain(gcc) {
-            assert_eq!(code_at(standard, root, compiler, &image), Some(7), "{at}");
+            assert_eq!(code_at(standard, &root, compiler, &image), Some(7), "{at}");
         }
     });
 }
@@ -254,18 +322,12 @@ fn wp802_an_unrelated_function_and_a_later_class_are_published() {
 /// the reader stays refused though its code is equal (WP-907 §1 rule 1).
 #[test]
 fn wp907_known_loss_an_unrelated_function_in_the_destination() {
-    let _back_out = back_out::back_out();
-    unrelated_function("alias", |at, root, _, summary| {
-        assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{at}");
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-        assert_eq!(patch, "", "{at}");
-        let [reader] = wp463_ladders::rows(summary, "unconfirmed") else {
-            panic!("{at}: {summary:?}")
-        };
-        let why = "the compiler emits nothing that is written with a moved name, and 1 row(s) \
-                   differ in more than the sets of lookups: derived_changed `";
-        let reason = get_str(reader, "reason").unwrap();
-        assert!(reason.starts_with(why), "{at}: {reason}");
+    let causes = &["DerivedChanged dep/dep.h:8"];
+    unrelated_function("alias", causes, |at, p, standard| {
+        let list = list(at, p, standard);
+        // The digest is equal: no item is its own.
+        assert_eq!(list.causes, causes, "{at}");
+        assert_eq!(list.said, ["DerivedChanged: bindings in alias al<legacy::E>"], "{at}");
     });
 }
 
@@ -273,19 +335,52 @@ fn wp907_known_loss_an_unrelated_function_in_the_destination() {
 /// 7 (`source_start`). One image only defines the static member.
 #[test]
 fn a_trial_with_a_side_effect_is_not_published() {
-    let _back_out = back_out::back_out();
-    check_at("c++20", "trial", &programs::a_trial_with_a_side_effect());
+    let causes: [(_, &[_]); 2] = [
+        ("ordinary_lookup_start", &["DerivedOnlyPost dep/dep.h:2"]),
+        ("source_start", &["DerivedOnlyPre dep/dep.h:2"]),
+    ];
+    check_lists("trial", &programs::a_trial_with_a_side_effect(), &causes, &[]);
 }
 
 /// Every compiler would go from 7 to 9.
 #[test]
 fn a_check_that_flips_with_every_compiler_is_not_published() {
-    let _back_out = back_out::back_out();
-    check_at("c++20", "flips", &programs::declared_before_the_use());
+    let causes: [(_, &[_]); 4] = [
+        (
+            "deduction_first",
+            &[
+                "DerivedChanged dep/dep.h:13",
+                "DerivedChanged dep/dep.h:15",
+                "digest_different dep/dep.h:15",
+            ],
+        ),
+        ("requires_first", &["DerivedChanged dep/dep.h:13", "digest_different dep/dep.h:13"]),
+        (
+            "later_class_first",
+            &[
+                "DerivedChanged dep/dep.h:10",
+                "DerivedChanged dep/dep.h:11",
+                "DerivedChanged dep/dep.h:9",
+                "digest_different dep/dep.h:13",
+            ],
+        ),
+        (
+            "later_alias_first",
+            &[
+                "DerivedChanged dep/dep.h:10",
+                "DerivedChanged dep/dep.h:9",
+                "digest_different dep/dep.h:13",
+            ],
+        ),
+    ];
+    check_lists("flips", &programs::declared_before_the_use(), &causes, &[]);
 }
 
 /// Right images that are not published, a stated limit (`spec/verify.md` §8).
 /// Every compiler keeps 7.
+///
+/// one pass publishes: see WP-1070. It publishes `late_empty`,
+/// and the image is right.
 #[test]
 fn a_right_image_is_not_published_if_a_dependency_opens_the_destination() {
     let _back_out = back_out::back_out();
