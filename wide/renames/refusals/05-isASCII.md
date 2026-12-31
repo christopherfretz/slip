@@ -2,6 +2,8 @@
 
 130 readers not accepted; 2091501 findings. Of the 8320 listed (at most 64 a reader): 8320 with equal pre and post hashes.
 
+Findings of a reason other than a substitution: 1 in each of 127 readers, 3 in each of 3 readers.
+
 Why the rule for fresh names does not hold:
 
 - 127 readers: all four conditions hold, but the rule decided no keys: it takes a reader only when every finding is a substitution; other reasons here: `unaccounted.kiln.spec_row_miss`

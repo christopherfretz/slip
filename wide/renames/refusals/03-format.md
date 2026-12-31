@@ -2,6 +2,8 @@
 
 42 readers not accepted; 325424 findings. Of the 2688 listed (at most 64 a reader): 2688 with equal pre and post hashes.
 
+Findings of a reason other than a substitution: 0 in each of 42 readers.
+
 Why the rule for fresh names does not hold:
 
 - 42 readers: records fails: the preprocessor consumed the name, `format` at src/third-party/unittest/googletest/include/gtest/internal/gtest-port.h:755

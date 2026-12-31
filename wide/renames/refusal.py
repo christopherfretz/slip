@@ -18,8 +18,10 @@ import sys
 out, slip, root = sys.argv[1:4]
 r = json.load(open(out + '/report.json'))
 ok = {x['observer'] for x in r.get('verified_by_outcome') or []}
-fresh = {x['observer']: x for x in r.get('fresh_name') or []}
-off, pairs, total = [], collections.Counter(), 0
+fresh = {}
+for x in r.get('fresh_name') or []:  # one entry for each rename of the run
+    fresh.setdefault(x['observer'], []).append(x)
+off, pairs, total, others = [], collections.Counter(), 0, collections.Counter()
 held = sorted((x for x in r['not_verified'] if x['observer'] not in ok), key=lambda x: x['main'])
 rows, whole, kinds, equal, why = [], collections.Counter(), collections.Counter(), collections.Counter(), collections.Counter()
 
@@ -39,6 +41,7 @@ for x in held:
     if not sum(here.values()) == d['verdict']['total'] == x['findings']:
         off.append((short(x['main']), sum(here.values()), d['verdict']['total']))
     whole.update(here)
+    others[sum(v for k, v in here.items() if not k.startswith('unaccounted.substitution'))] += 1
     total += x['findings']
     pairs.update((g['kind'], cause.get(i, 'none')) for i, g in enumerate(listed))
     equal.update('equal' if g['pre'] == g['post'] else 'different' for g in listed)
@@ -46,15 +49,16 @@ for x in held:
     for w in x['not_waived']:
         n[(w['cause'], w['kind'])] += w['keys']
         kinds[(w['rule'], w['cause'], w['kind'])] += w['keys']
-    q = fresh.get(x['observer'])
+    qs = fresh.get(x['observer'], [])
+    keys = sorted({s['keys'] for s in d.get('fresh_names') or [d.get('fresh_name') or {'keys': 0}]})
     held_by = []
-    for c in ('n1', 'n2', 'n3', 'records'):
-        if q and q[c]['state'] != 'holds':
-            held_by.append('%s %s: %s, `%s` at %s:%s' % (
-                c, q[c]['state'], q[c].get('why'), q[c].get('name'), short(q[c].get('file') or '?'), q[c].get('line')))
-    if q and not held_by:
+    for q, c in ((q, c) for q in qs for c in ('n1', 'n2', 'n3', 'records')):
+        if q[c]['state'] != 'holds':
+            held_by.append('%s%s %s: %s, `%s` at %s:%s' % (
+                '`%s`: ' % q['was'] if len(qs) > 1 else '', c, q[c]['state'], q[c].get('why'), q[c].get('name'), short(q[c].get('file') or '?'), q[c].get('line')))
+    if qs and not held_by:
         held_by = ['all four conditions hold, but the rule decided %s keys: it takes a reader only when every '
-                   'finding is a substitution; other reasons here: %s' % (d['fresh_name']['keys'] or 'no', ', '.join(
+                   'finding is a substitution; other reasons here: %s' % (keys[-1] or 'no', ', '.join(
                        '`%s`' % k for k in sorted(here) if not k.startswith('unaccounted.substitution')) or 'none')]
     for h in held_by or ['the shard has no fresh-name record']:
         why[h] += 1
@@ -66,6 +70,8 @@ print('%d readers not accepted; %d findings. Of the %d listed (at most 64 a read
     len(held), total, sum(equal.values()), ', '.join('%d with %s pre and post hashes' % (v, k) for k, v in equal.items())))
 if off:
     print('Counters and total differ (reader, counters, total): %s\n' % off)
+print('Findings of a reason other than a substitution: %s.\n' % ', '.join(
+    '%d in each of %d readers' % kv for kv in sorted(others.items())))
 print('Why the rule for fresh names does not hold:\n')
 for k, v in why.most_common():
     print('- %d readers: %s' % (v, k))

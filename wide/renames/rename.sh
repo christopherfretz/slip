@@ -10,6 +10,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(realpath "$1")"; OUT="$(realpath -m "$2")"; S="$(realpath "$3")"; OLD="$4" NEW="$5" KIND="$6"; shift 6
 declare -F tm_build >/dev/null || { echo "rename.sh: source the recipe env.sh first" >&2; exit 2; }
 [ ! -e "$OUT" ] || { echo "rename.sh: $OUT exists" >&2; exit 2; }
+what=(--from "$OLD" --to "$NEW" --kind "$KIND")
+# Several renames in one run: OLD is @FILE (a file for --renames); NEW and KIND are then not read.
+case "$OLD" in @*) what=(--renames "$(realpath "${OLD#@}")") ;; esac
 mkdir -p "$OUT"; cd "$OUT"
 owned=()
 while read -r d; do owned+=(--owned "$d"); done < "$ROOT/wide/owned.txt"
@@ -21,7 +24,7 @@ echo "plan $plan, $(($(date +%s) - t0)) s"
 python3 -I "$here/watch-rename.py" "$S" "$OUT/store" samples.tsv top.pid 0 5 &
 watcher=$!
 rc=0
-tm_build /usr/bin/time -v -o rename.time "$S" rename --from "$OLD" --to "$NEW" --kind "$KIND" \
+tm_build /usr/bin/time -v -o rename.time "$S" rename "${what[@]}" \
   --free-in llvm --write --candidate-patch "$OUT/candidate.patch" --relative-to "$ROOT" \
   --plan "$plan" --store "$OUT/store" "${owned[@]}" --memory "${RENAME_MEMORY:-72G}" --report "$OUT/report.json" "$@" \
   > rename.out 2> rename.err || rc=$?

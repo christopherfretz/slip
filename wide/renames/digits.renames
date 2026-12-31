@@ -1,0 +1,3 @@
+# Two names in one run (WP-1005).
+rename clang::isDigit isDigit_clang function
+rename clang::isHexDigit isHexDigit_clang function
