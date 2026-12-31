@@ -1168,6 +1168,9 @@ impl Walk<'_> {
         if n.kind() != DeclKind::CXXRecord
             || n.has(DeclFlags::IMPLICIT)
             || ast.definition(d) == Some(d)
+            // An explicit specialisation is a `CXXRecord` too. No test tells this line: no
+            // digest and no list showed a difference without it, since the key of a
+            // specialisation is that of its template, which is asked by itself (WP-1058).
             || ast.templ_link(d).get().is_some()
         {
             return false;
