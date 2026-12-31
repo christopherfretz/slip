@@ -19,6 +19,8 @@ pub mod rejected;
 pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
+#[cfg(test)]
+pub(super) use s2_linkage::PREPARED;
 mod spell;
 pub(super) mod udir;
 pub mod world;
