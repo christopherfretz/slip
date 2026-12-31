@@ -174,11 +174,9 @@ fn differing<'a>(root: &'a Path, standard: &'a str) -> Program<'a> {
     }
 }
 
-/// The lines that accept every item. None can name the item of the digest, which has no
-/// evidence.
+/// The lines that accept every item.
 fn all(word: &str, items: &[Value]) -> String {
-    let named = items.iter().filter(|item| text(item, "kind") != "digest_different");
-    named.map(|item| line(word, item, "equal code, reviewed")).collect()
+    items.iter().map(|item| line(word, item, "equal code, reviewed")).collect()
 }
 
 fn states(items: &[Value]) -> Vec<&str> {
@@ -186,6 +184,7 @@ fn states(items: &[Value]) -> Vec<&str> {
 }
 
 const NOT_COMPARED: &str = "not compared: no judge of compiled code ran on it and found it equal";
+const DIFFERS: &str = "not waivable: a row of the item differs, or is not shown to be equal";
 const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
                              entity; this tool has none yet; nothing is published";
 
@@ -245,7 +244,11 @@ fn wp952_a_line_without_a_refusal_is_stale() {
     let mut program = equal(&root, "c++17", "other");
     program.options.clear();
     let (out, _) = program.published("");
-    assert!(out.starts_with("moved 2/2, declared stays 0, waived 0; "), "{out}");
+    let first = "moved 2/2, declared stays 0, waived 0; 1 reader(s) accepted on the front end's \
+                 reading alone; the command's compiler was not asked; decided by the outcome \
+                 digest: 1 equal, 0 equal_in_core, 0 refused_over_records, 0 \
+                 records_accept_digest_unknown";
+    assert_eq!(out.lines().next(), Some(first), "{out}");
     let line = "waive 0123456789abcdef 01234567 \"left over\"\n";
     program.fails(line, "stale: the judge accepts every reader");
 }
@@ -254,14 +257,15 @@ fn wp952_a_line_without_a_refusal_is_stale() {
 /// run ends before a judgment, without what an earlier run published.
 #[test]
 fn wp952_a_row_that_differs_is_accepted_by_no_line() {
+    // With the digest as judge no reader is found equal by a compiler, and the line fails
+    // for that, since no row of the item says that it differs.
+    let _judge = by_compiler();
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-differs-{standard}"));
         let program = differing(&root, standard);
         let items = program.refused("");
-        let kinds: Vec<_> = items.iter().map(|i| text(i, "kind")).collect();
-        assert_eq!(kinds, ["DerivedChanged", "digest_different"], "{items:?}");
-        assert!(get_str(&items[1], "evidence").is_none(), "{items:?}");
-        program.fails(&all("waive", &items), NOT_COMPARED);
+        assert_eq!(items.len(), 1, "{items:?}");
+        program.fails(&all("waive", &items), DIFFERS);
         let sources = || ["m.cpp", "asks.h"].map(|f| fs::read(root.join("src").join(f)).unwrap());
         let before = sources();
         program.fails(&all("accept-change", &items), NOT_AVAILABLE);
@@ -401,6 +405,9 @@ impl Program<'_> {
 /// list, and what it finds is another start-up order.
 #[test]
 fn wp952_a_compiled_difference_beside_a_differing_row_is_not_published() {
+    // It is about the comparison of the compiled code, and no line can name the item of
+    // the digest.
+    let _judge = by_compiler();
     for compiler in gccs("a start-up order").into_iter().map(Rc::new) {
         let root = test_root(&format!("wp952-order-{}", compiler.name));
         let main = ORDER.replace("BODY", "constexpr int v = pik(T{}); return v;");
@@ -411,6 +418,9 @@ fn wp952_a_compiled_difference_beside_a_differing_row_is_not_published() {
 /// §3: the same where the comparison cannot compare.
 #[test]
 fn wp952_a_comparison_that_cannot_compare_is_not_published() {
+    // It is about the comparison of the compiled code, and no line can name the item of
+    // the digest.
+    let _judge = by_compiler();
     for compiler in gccs("a start-up order").into_iter().map(Rc::new) {
         let root = test_root(&format!("wp952-cannot-{}", compiler.name));
         let main = ORDER.replace("BODY", "return pik(t);");

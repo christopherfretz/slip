@@ -1,5 +1,6 @@
 //! WP-584. Programs whose wrong images build, or fail only at the link. The
 //! judged control publishes an image that keeps the program's value, or none.
+use super::one_pass::by_digest;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_within};
 use super::wp584_control::migrate;
@@ -1520,6 +1521,7 @@ fn directive(name: &str, files: &[(&str, &str)], body: &str) -> Run {
 
 #[test]
 fn wp584_a_directive_that_can_follow_its_target_is_published() {
+    let _judge = by_digest();
     directives(|end| matches!(end, Moves));
 }
 
@@ -1534,6 +1536,7 @@ fn wp584_a_directive_that_cannot_follow_its_target_freezes_no_reader() {
 /// target is written with the new name.
 #[test]
 fn wp584_an_alias_behind_a_directive_in_a_moving_opening_moves_with_its_target() {
+    let _judge = by_digest();
     let body = "using namespace llvm::sys::z;
 namespace S = sys::fs;
 int main() { return S::f(); }";

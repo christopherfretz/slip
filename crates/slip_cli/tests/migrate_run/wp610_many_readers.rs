@@ -1,6 +1,7 @@
 //! WP-610. More programs with one macro text for several readers. Each of
 //! them runs at C++17, C++20 and C++23, and returns the same value before and
 //! after ([`migrate_at`]).
+use super::one_pass::by_digest;
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
@@ -205,6 +206,7 @@ const WRAPPERS: &str = "#define OUTER(E) EXPECT(E + 1)
 /// makes no string.
 #[test]
 fn wp610_an_expansion_through_another_macro() {
+    let _judge = by_digest();
     for (name, b) in [
         ("second", "int b() { return SECOND(1L) + SECOND(1); }\n"),
         ("plain", "int b() { return PLAIN(EXPECT_TAKE(1L)) + PLAIN(SECOND(1)); }\n"),
@@ -281,6 +283,7 @@ fn wp610_a_nested_call_with_a_better_match() {
 /// functions. The new text has to start at the global namespace.
 #[test]
 fn wp610_a_nested_namespace_with_the_name_of_the_destination() {
+    let _judge = by_digest();
     let shadow = |ty: &str| {
         format!(
             "namespace q {{ namespace acme {{ namespace detail {{
@@ -312,6 +315,7 @@ const SHOW: &str = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::d
 /// The two texts are in two functions, see the test after this one.
 #[test]
 fn wp610_a_string_of_another_macro_without_the_call() {
+    let _judge = by_digest();
     Program {
         name: "show",
         header: &format!("{STR}{TWO}{SHOW}"),
@@ -420,6 +424,7 @@ fn wp610_two_names_in_one_text() {
 /// same for readers that select different overloads.
 #[test]
 fn wp610_a_qualifier_is_added_for_readers_of_different_overloads() {
+    let _judge = by_digest();
     let overloads = "namespace legacy {
 inline int Take(int) { return 3; }
 inline int Take(long) { return 4; }
@@ -578,6 +583,8 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
 /// `wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay`.
 #[test]
 fn wp610_a_header_function_that_calls_another_overload_in_each_reader() {
+    // Judged by the compiler: with the digest the readers' texts are joined (WP-1055), so
+    // the first text is right for each of them and there is no second step.
     let header = format!(
         "{STR}namespace legacy {{ namespace detail {{
 #ifdef ALT

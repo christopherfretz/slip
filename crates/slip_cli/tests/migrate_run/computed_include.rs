@@ -4,6 +4,7 @@
 //! the same header written out, and the readers of the library are published.
 //! Where the plan leaves a command of the database out, every such directive keeps
 //! the reader back, and so does an operand that owned text defines in either.
+use super::one_pass::by_digest;
 use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
 use super::*;
@@ -195,6 +196,7 @@ fn wp901_known_limit_operand_of_the_command_line() {
 /// as they did before WP-901 (limit (ii)).
 #[test]
 fn wp901_known_limit_written_choice_in_a_skipped_group() {
+    let _judge = by_digest();
     let head = "#ifndef OWN_X\n#define S 1\n#endif\n#ifndef S\n#include \"a.h\"\n#else\n\
                 #include \"b.h\"\n#endif\n";
     for world in [LEFT_OUT, WHOLE] {

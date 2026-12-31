@@ -5,6 +5,7 @@
 //! Each program is one unit of one run, so each has its own reader, and that
 //! reader has to be rejected by its own row. The answers of the image that
 //! the run refused are checked with Clang.
+use super::one_pass::by_digest;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{Then, first_answer, stays};
@@ -638,6 +639,7 @@ fn moves_together(standard: &str, names: &[&str]) {
 
 #[test]
 fn wp584_a_class_that_moves_with_its_functions_is_published() {
+    let _judge = by_digest();
     let names = [
         "hash-generic",
         "member-operator-base",

@@ -1,5 +1,6 @@
 //! WP-820. The ledger of a run: each hold with its origin, its plan, and
 //! whether it cured what it answered (`spec/landed/migrate/WP-820.md`).
+use super::one_pass::by_digest;
 use super::wp463_ladders::rows;
 use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, listed_first, migrate_limited};
 use super::wp636_rejected_readers::{ALONE, chain};
@@ -213,6 +214,7 @@ fn wp820_the_census_says_which_hold_keeps_an_entity() {
 /// rule that the fold gives it, so its cause is in no class of `pinned_by_class`.
 #[test]
 fn wp820_a_tie_cause_is_in_no_class() {
+    let _judge = by_digest();
     let tied = "struct Gl {};\n\
                 namespace legacy { struct F { friend Gl; friend void f(); }; }\n";
     let main = format!(
