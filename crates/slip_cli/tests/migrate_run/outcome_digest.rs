@@ -22,8 +22,9 @@ int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }\n";
 const UNNAMED_MEMBER: &str =
     "namespace legacy { struct S { union { int i; char c; } u; }; inline int g() { return 7; } }
 int main() { legacy::S s{{0}}; return legacy::g() - 7 + s.u.i; }\n";
-/// An object at namespace scope does not give its type a linkage name.
-const UNNAMED_CLASS: &str = "static union { int i; char c; } u;
+/// The front end keys the unnamed type by `u`. It does not where the type is the first to
+/// declare a class, `Q` (WP-1078).
+const UNNAMED_CLASS: &str = "static union { struct Q *p; int i; } u;
 namespace legacy { inline int g() { return 7; } }
 int main() { return legacy::g() - 7 + u.i; }\n";
 
@@ -722,6 +723,9 @@ mod wp1055;
 
 #[path = "outcome_digest/wp1061.rs"]
 mod wp1061;
+
+#[path = "outcome_digest/wp1078.rs"]
+mod wp1078;
 
 #[path = "outcome_digest/wp1080.rs"]
 mod wp1080;

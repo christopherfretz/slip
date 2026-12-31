@@ -1,7 +1,6 @@
 //! WP-1073 (`spec/landed/migrate/WP-1073.md`): a qualified name directly after a line splice
-//! (a backslash and a newline), with no blank between them. The front end's range of the name's
-//! first token holds the splice (`docs/requests/KL2-token-start-after-a-splice.md`), so the
-//! place is no site, and the tests of the wanted end are ignored until the front end answers.
+//! (a backslash and a newline), with no blank between them. The front end's written range starts
+//! at the name (`docs/requests/KL2-token-start-after-a-splice.md`), so the place is a site.
 use super::conflict_list::{at, items, what};
 use super::emitted_images::{Compiler, Ran, gccs};
 use super::equal_undecided::{Case, moved};
@@ -68,16 +67,23 @@ legacy::app::trace::Sink::the().out()
 ";
 const UNDECLARED: [&str; 2] = ["spelling", "sema_undeclared_var_use"];
 
-/// Program a today: the name after `if (` is edited and the one after the splice is not. That
-/// image does not parse, so nothing is published. This test goes when the front end answers.
+/// Program a, the whole tree: the two names of the macro have their new path, the opening is
+/// moved, and no other byte changes. So each line splice stays where it was.
 #[test]
-fn wp1073_until_the_front_end_answers_the_name_is_an_item() {
-    listed(&case("today", TWO_NAMES, MAIN, &[]), UNDECLARED, ("t.h", 11, 45));
+fn wp1073_an_edit_after_a_splice_changes_no_other_byte() {
+    let case = case("whole", TWO_NAMES, MAIN, &[]);
+    published(&case, &[], 4);
+    each(&case, |_, _, _, ran| {
+        let text = |tree: &str, file: &str| fs::read_to_string(ran.root.join(tree).join(file));
+        let want = format!("{SINK}{}", TWO_NAMES.replace("legacy::", "::acme::"))
+            .replace("namespace legacy ", "namespace acme ");
+        assert_eq!(text("image", "t.h").unwrap(), want, "{}", ran.at);
+        assert_eq!(text("image", "m.cpp").unwrap(), MAIN, "{}", ran.at);
+    });
 }
 
 /// Program a: both names of the `#define` are respelled.
 #[test]
-#[ignore = "needs: Kiln, a written range that starts at the name after a line splice (request KL2)"]
 fn wp1073_a_name_after_a_splice_in_a_macro_body_is_edited() {
     let lines =
         ["if (::acme::app::trace::Sink::the().live()) \\", "::acme::app::trace::Sink::the().out()"];
@@ -86,7 +92,6 @@ fn wp1073_a_name_after_a_splice_in_a_macro_body_is_edited() {
 
 /// Program b: the name is the first token of the body.
 #[test]
-#[ignore = "needs: Kiln, a written range that starts at the name after a line splice (request KL2)"]
 fn wp1073_a_name_that_starts_the_body_after_a_splice_is_edited() {
     let define = "#define TRACE_OUT \\\nlegacy::app::trace::Sink::the().out()\n";
     published(&case("first", define, MAIN, &[]), &["::acme::app::trace::Sink::the().out()"], 4);
@@ -94,7 +99,6 @@ fn wp1073_a_name_that_starts_the_body_after_a_splice_is_edited() {
 
 /// Program c: two names, each directly after a splice.
 #[test]
-#[ignore = "needs: Kiln, a written range that starts at the name after a line splice (request KL2)"]
 fn wp1073_two_names_after_two_splices_are_edited() {
     let define = "#define TRACE_OUT \\\nlegacy::app::trace::Sink::the().live(); \\
 legacy::app::trace::Sink::the().out()\n";
@@ -105,7 +109,6 @@ legacy::app::trace::Sink::the().out()\n";
 
 /// Program d: a function-like macro uses its parameter after the name.
 #[test]
-#[ignore = "needs: Kiln, a written range that starts at the name after a line splice (request KL2)"]
 fn wp1073_a_name_after_a_splice_before_a_parameter_is_edited() {
     let define = "#define TRACE_PUT(v) \\\nlegacy::app::trace::Sink::the().put(v)\n";
     let main = "#include \"t.h\"\nint main() { return TRACE_PUT(5); }\n";
@@ -116,8 +119,9 @@ fn wp1073_a_name_after_a_splice_before_a_parameter_is_edited() {
 /// The other forms of the place: two splices in a row, one that ends in CR LF, one with a blank
 /// after its backslash, and one before a leading `::`.
 #[test]
-#[ignore = "needs: Kiln, a written range that starts at the name after a line splice (request KL2)"]
 fn wp1073_the_other_splices_before_a_name_are_edited() {
+    const OUT: &str = "::acme::app::trace::Sink::the().out()";
+    let mut failed = Vec::new();
     for (tag, before) in [
         ("twice", "\\\n\\\nlegacy::"),
         ("cr", "\\\r\nlegacy::"),
@@ -125,17 +129,21 @@ fn wp1073_the_other_splices_before_a_name_are_edited() {
         ("rooted", "\\\n::legacy::"),
     ] {
         let define = format!("#define TRACE_OUT {before}app::trace::Sink::the().out()\n");
-        published(&case(tag, &define, MAIN, &[]), &[], 4);
+        let run = || published(&case(tag, &define, MAIN, &[]), &[OUT], 4);
+        if std::panic::catch_unwind(run).is_err() {
+            failed.push(tag);
+        }
     }
+    assert!(failed.is_empty(), "each form has its own message above: {failed:?}");
 }
 
-/// The name in the argument of a macro: nothing edits it either.
+/// The name in the argument of a macro.
 #[test]
-#[ignore = "needs: Kiln, a written range that starts at the name after a line splice (request KL2)"]
 fn wp1073_a_name_after_a_splice_in_an_argument_is_edited() {
     let main =
         "#include \"t.h\"\nint main() { return ID( \\\nlegacy::app::trace::Sink::the().out()); }\n";
-    published(&case("argument", "#define ID(x) x\n", main, &[]), &[], 3);
+    let line = "acme::app::trace::Sink::the().out()); }";
+    published(&case("argument", "#define ID(x) x\n", main, &[]), &[line], 3);
 }
 
 /// Program e, a control: with a blank between the splice and the name it is a site.
@@ -158,16 +166,20 @@ fn wp1073_a_macro_of_a_read_only_header_is_an_item() {
     listed(&case("read-only", "", &main, &more), UNDECLARED, ("m.h", 3, 5));
 }
 
-/// Program g: outside a macro the name is edited. The text of the line end is not asserted: the
-/// front end's range holds the splice, so today the edit joins the two lines.
+/// Program g: outside a macro. The splice stays, and the name keeps its line.
 #[test]
 fn wp1073_a_name_after_a_splice_outside_a_macro_is_edited() {
     let main = "#include \"t.h\"\nint f(const \\\nlegacy::app::trace::Sink& s) { return s.out(); }
 int main() { return f(legacy::app::trace::Sink::the()); }\n";
     let case = case("file", "", main, &[]);
-    published(&case, &["int main() { return f(acme::app::trace::Sink::the()); }"], 3);
+    let lines = [
+        "acme::app::trace::Sink& s) { return s.out(); }",
+        "int main() { return f(acme::app::trace::Sink::the()); }",
+    ];
+    published(&case, &lines, 3);
     each(&case, |_, _, _, ran| {
-        assert!(ran.patch.contains("acme::app::trace::Sink& s) {"), "{}", ran.patch);
+        let image = fs::read_to_string(ran.root.join("image/m.cpp")).unwrap();
+        assert_eq!(image, main.replace("legacy", "acme"), "{}", ran.at);
     });
 }
 
@@ -192,4 +204,63 @@ fn wp1073_a_name_that_a_splice_cuts_outside_a_macro_is_written_whole() {
         "#include \"t.h\"\nint main() { return lega\\\ncy::app::trace::Sink::the().out(); }\n";
     let line = "int main() { return acme::app::trace::Sink::the().out(); }";
     published(&case("cut-file", "", main, &[]), &[line], 3);
+}
+
+/// The other forms outside a macro, each with its end: the name is published without the
+/// splice where the splice is inside a name of a namespace, and is an item otherwise.
+#[test]
+fn wp1078_a_splice_in_a_qualified_name_outside_a_macro() {
+    const FUN: &str = "#pragma once\nnamespace legacy { namespace app { \
+                       inline int fun() { return 3; } } }\n";
+    let mut failed = Vec::new();
+    for (tag, name, edited) in [
+        ("in-root", "lega\\\ncy::app::fun", true),
+        ("in-middle", "legacy::a\\\npp::fun", true),
+        ("in-last", "legacy::app::fu\\\nn", false),
+        ("before-colons", "legacy\\\n::app::fun", false),
+        ("after-colons", "legacy::\\\napp::fun", false),
+        ("after-last-colons", "legacy::app::\\\nfun", false),
+        ("after-colons-blank", "legacy::\\\n app::fun", false),
+    ] {
+        let main = format!("#include \"f.h\"\nint main() {{ return {name}(); }}\n");
+        let files = [("f.h", FUN), ("m.cpp", &*main)];
+        let case = Case::new(&format!("wp1078-{tag}"), &files);
+        let run = || {
+            if edited {
+                published(&case, &["int main() { return acme::app::fun(); }"], 3);
+            } else {
+                listed(&case, UNDECLARED, ("m.cpp", 2, 21));
+            }
+        };
+        if std::panic::catch_unwind(run).is_err() {
+            failed.push(tag);
+        }
+    }
+    assert!(failed.is_empty(), "each form has its own message above: {failed:?}");
+}
+
+/// A later `__LINE__` of `main`: the splice before a name stays, so the line is the same and the
+/// unit is published. A name that a splice cuts is written whole, the line is another one, and
+/// the unit is an item.
+#[test]
+fn wp1078_a_later_line_number_is_kept_where_the_splice_is_before_the_name() {
+    let main = |name: &str| {
+        format!(
+            "#include \"t.h\"\nint main() {{ int a = {name}::app::trace::Sink::the().out();
+  return a + __LINE__; }}\n"
+        )
+    };
+    let kept = case("line-kept", "", &main("\\\nlegacy"), &[]);
+    published(&kept, &["acme::app::trace::Sink::the().out();"], 7);
+    let cut = case("line-cut", "", &main("lega\\\ncy"), &[]);
+    listed(&cut, ["proof", "Changed"], ("m.cpp", 4, 14));
+}
+
+/// In a macro's body `:` stands before the splice. The name would need a leading `::`, and the
+/// three colons would be read as `::` and `:`. So it is not edited.
+#[test]
+fn wp1078_a_rooted_name_does_not_join_the_colon_before_the_splice() {
+    let define = "#define PICK(c) c?0:\\\nlegacy::app::trace::Sink::the().out()\n";
+    let main = "#include \"t.h\"\nint main(int n, char **) { return PICK(n > 5); }\n";
+    listed(&case("joins", define, main, &[]), UNDECLARED, ("t.h", 10, 21));
 }
