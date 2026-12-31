@@ -2009,7 +2009,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `frozen_added` and `frozen_total` (after joining any new failures),
   `s8_units` (S8-only stayers in the round's basis),
   `movers` and `stayers` (the owned units under `--from` its basis moves and
-  keeps, with the final-round publication rule below) and
+  keeps, with the final-round publication rule below),
+  `unnamed_splits` (the units with no entity key that have copies on both
+  sides; `migrate.md` §2.2, Collision) and
   `stay_seeds_by_rule` (the stay set's entries, each counted once under its
   lowest rule: `S1` … `S7`, `S1g`). The summary records `pins_added` over
   every plan, and the last round's `policy` report and `sides` (§6.6.2, WP-397). Each round also records

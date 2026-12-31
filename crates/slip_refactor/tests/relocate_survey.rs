@@ -38,7 +38,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, Wraps, fold};
+use slip_reduce::fold::{FoldContext, FoldOptions, FoldOutput, FoldRule, Wraps, fold};
 use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -2796,8 +2796,8 @@ int use() { legacy::S s{1}; return ro_adl(s) + ro_dep<legacy::S>() + ro_dt(s) + 
     );
 }
 
-/// Review 243 SF-2: the fold reads content-key collisions only in a round with no block
-/// refusal (WP-243). `x.h` holds a true collision (block 1's `static_assert` stays beside
+/// Review 243 SF-2: a unit on two sides is no obstacle to a round that refuses (WP-243;
+/// since WP-1074 to no round). `x.h` holds a true collision (block 1's `static_assert` stays beside
 /// `S`, block 3's moves with `k`) behind block 2's `macro_body` refusal at `SM`: round 0
 /// folds without an error and refuses, so its pins can be added. The control (no copy in
 /// block 3) refuses the same way.
@@ -2840,8 +2840,8 @@ fn round0_refusal_goes_before_a_content_key_collision() {
 }
 
 /// The premise of the test above: its `x.h` does hold a collision. Without block 2 no
-/// block is refused, and the fold fails at the two copies, in the order staying, moving;
-/// without the copy in block 3 it folds.
+/// block is refused, and the fold lists the unit with its staying and its moving copy;
+/// without the copy in block 3 the list is empty.
 #[test]
 fn round0_fixture_collides_once_nothing_refuses() {
     let x = "#pragma once\n\
@@ -2858,18 +2858,15 @@ fn round0_fixture_collides_once_nothing_refuses() {
         let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
         opts.policy = Policy::parse("stay legacy::S\n").unwrap();
         let x_path = format!("{}/x.h", fx.tree.root().to_string_lossy()).into_bytes();
-        (fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).map(|_| ()), x_path)
+        let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
+        (out.unnamed_splits, x_path)
     };
     let (collision, x_path) = fold_of("collision", x);
     let at = |n| x.match_indices("static_assert(").nth(n).unwrap().0 as u64;
-    match collision {
-        Err(FoldError::ContentKeySplit { staying, moving, .. }) => {
-            assert_eq!(staying, (x_path.clone(), at(0)), "the staying copy");
-            assert_eq!(moving, (x_path, at(1)), "the moving copy");
-        }
-        other => panic!("two copies on two sides: {other:?}"),
-    }
-    assert_eq!(fold_of("control", x_ctl).0, Ok(()), "one copy");
+    let [split] = &collision[..] else { panic!("two copies on two sides: {collision:?}") };
+    assert_eq!(split.staying, (x_path.clone(), at(0)), "the staying copy");
+    assert_eq!(split.moving, (x_path, at(1)), "the moving copy");
+    assert_eq!(fold_of("control", x_ctl).0, [], "one copy");
 }
 
 /// The range-for comparison is an implicit lookup. Its kind-7 route is the
