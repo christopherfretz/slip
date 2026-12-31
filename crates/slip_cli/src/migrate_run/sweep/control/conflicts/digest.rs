@@ -163,11 +163,19 @@ impl Judged<'_> {
         Some(Digested { kind: Some(said.against()?), ..said.clone() })
     }
 
+    /// Whether a name finds another entity than it did and a step ends that: the two collide, or
+    /// one of them alone moves, so that a rename or a `stay` of it does. The class does not say
+    /// the second where no record has the unit of the other one.
+    fn compete(&self, row: &Row) -> bool {
+        let moves = || row.subjects.iter().filter(|unit| self.image.1.contains(unit)).count();
+        row.class == Class::Binding || row.kind == DENOTES_OTHER && moves() == 1
+    }
+
     /// Gives each reader that the digest refuses its rows of the digest in place of those of
     /// the records. The result has the rows as they were; `None`: nothing changed. A reader
     /// that did not parse keeps its errors, and one that only a name's text refuses its line.
-    /// Two entities that compete for a name are a conflict with a step that ends it, so they
-    /// keep their item, and that of the digest comes after it.
+    /// Two entities that compete for a name ([`Self::compete`]) keep their item, and that of the
+    /// digest comes after it.
     pub(super) fn under_digest(
         &self,
         refused: &BTreeSet<Digest>,
@@ -194,7 +202,7 @@ impl Judged<'_> {
             let Some(reader) = row.reader.filter(|reader| judged.contains_key(reader)) else {
                 return true;
             };
-            if row.class == Class::Binding {
+            if self.compete(row) {
                 bound.insert(reader);
                 return true;
             }

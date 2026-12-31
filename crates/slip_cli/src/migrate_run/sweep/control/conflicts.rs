@@ -803,7 +803,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
         .filter_map(|(_, row)| row.reader)
         .collect();
     let mut bindings = BTreeSet::new();
-    for (id, row) in rows.iter().filter(|(_, row)| row.class == Class::Binding) {
+    for (id, row) in rows.iter().filter(|(_, row)| row.kind == DENOTES_OTHER) {
         if let Some(reader) = row.reader.filter(|reader| digest.contains(reader)) {
             bindings.insert(id.clone());
             roots.entry(reader).or_insert_with(|| (None, id.clone()));
@@ -1358,7 +1358,7 @@ impl Judged<'_> {
                 let site = index.names.get(&(&f.path[..], f.at)).copied();
                 let lo = site.map_or(f.at, |at| coordinates(at).1);
                 let class = if self.collides(f) { Class::Binding } else { Class::Proof };
-                let mut row = Row::new(Some(reader), class, "denotes_other");
+                let mut row = Row::new(Some(reader), class, DENOTES_OTHER);
                 row.at = Some(self.at(&f.path, lo));
                 row.image = Some((f.path.clone(), f.image));
                 let [before, after] =
@@ -2916,6 +2916,9 @@ const STEP: &str = "step";
 /// How many of the items of a list have it, and how many there are.
 const NO_STEPS: &str = "items_without_a_step";
 const ALL_ITEMS: &str = "items_total";
+
+/// The kind of an item of a name that finds another entity in the image.
+const DENOTES_OTHER: &str = "denotes_other";
 
 /// What says that an item has no step, and what in the tool is missing for one.
 fn no_step_of(gap: &str) -> (&'static str, Value) {
