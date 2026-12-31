@@ -55,7 +55,7 @@ fn moved_whole(main: &str) -> String {
             format!(" {line}\n")
         }
     });
-    format!("--- m.cpp\n+++ m.cpp\n@@ -1,{n} +1,{n} @@\n{}", lines.collect::<String>())
+    format!("--- m.cpp\n+++ m.cpp\n@@ -1,{n} +1,{n} @@\n{}", lines.collect::<Vec<_>>().concat())
 }
 
 struct Ran {
@@ -239,8 +239,9 @@ fn macro_list_whose_entries_stay_stays_whole() {
     let directive = "using namespace reg; int NAME##_entry = add(CODE);";
     let main = listed(directive, true);
     let reg = ["legacy::proj::reg::add(int)", "legacy::proj::reg::registered"];
-    let lines: String =
+    let stays: Vec<_> =
         IN_UNNAMED.iter().chain(&reg).map(|entry| format!("stay {entry}\n")).collect();
+    let lines = stays.concat();
     for standard in STANDARDS {
         let ran = run("list-stays", standard, &lines, &main, &[("list.h", LIST)]);
         assert_eq!((ran.code, ran.stop()), (0, "base_verified"), "{standard}: {}", ran.said);
