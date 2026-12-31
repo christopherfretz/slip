@@ -225,7 +225,7 @@ fn with_threads_within<T>(tokens: &Pool, refill: Duration, f: impl FnOnce(usize)
 }
 
 /// The most threads that read a round's shards. As many decoded shards are held at once.
-const READERS: usize = 12;
+const READERS: usize = 8;
 
 /// How long a step over a round's shards waits for one more slot. A jobserver may keep
 /// few of its free slots in the pipe and look only now and then whether they are gone.

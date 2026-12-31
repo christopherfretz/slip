@@ -7,8 +7,8 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 struct Shared<T> {
     /// The next item to make: `..started` have been handed out.
     started: usize,
-    /// The items before this one have been used.
-    used: usize,
+    /// How many items have been used and dropped.
+    dropped: usize,
     ready: BTreeMap<usize, T>,
     /// Used items: a maker drops them, for that is much of an item's cost.
     spent: Vec<T>,
@@ -51,8 +51,8 @@ impl<T> Drop for Leave<'_, T> {
 ///
 /// At most `threads` threads run, the caller's among them: `make` has the others. With one
 /// it runs on the caller's, just before the item's use. An item is begun only when fewer
-/// than `threads` begun before it are unused, so that is how many there are at once, and
-/// as many again that were used and that no thread has dropped yet.
+/// than `threads` begun before it are left, one in use or not dropped yet included. So
+/// there are never more than `threads` at once.
 ///
 /// # Errors
 ///
@@ -68,28 +68,29 @@ pub fn in_order<T: Send, E>(
         return (0..count).try_for_each(|i| each(i, &mut make(i)));
     }
     let shared =
-        Shared { started: 0, used: 0, ready: BTreeMap::new(), spent: Vec::new(), stop: false };
+        Shared { started: 0, dropped: 0, ready: BTreeMap::new(), spent: Vec::new(), stop: false };
     let desk = Desk { shared: Mutex::new(shared), wake: Condvar::new() };
     let work = || {
         let _leave = Leave { desk: &desk, maker: true };
         let mut held = desk.lock();
         while !held.stop {
-            let spent = std::mem::take(&mut held.spent);
             let i = held.started;
-            let free = i < count && i < held.used + threads;
-            if !free && spent.is_empty() {
+            if let Some(item) = held.spent.pop() {
+                drop(held);
+                drop(item);
+                held = desk.lock();
+                held.dropped += 1;
+            } else if i < count && i < held.dropped + threads {
+                held.started += 1;
+                drop(held);
+                let item = make(i);
+                held = desk.lock();
+                held.ready.insert(i, item);
+            } else {
                 held = desk.wait(held);
                 continue;
             }
-            held.started += usize::from(free);
-            drop(held);
-            drop(spent);
-            let item = free.then(|| make(i));
-            held = desk.lock();
-            if let Some(item) = item {
-                held.ready.insert(i, item);
-                desk.wake.notify_all();
-            }
+            desk.wake.notify_all();
         }
     };
     std::thread::scope(|scope| {
@@ -111,9 +112,7 @@ pub fn in_order<T: Send, E>(
             };
             drop(held);
             each(i, &mut item)?;
-            let mut held = desk.lock();
-            held.used = i + 1;
-            held.spent.push(item);
+            desk.lock().spent.push(item);
             desk.wake.notify_all();
         }
         Ok(())
@@ -136,19 +135,24 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
-    fn items_are_used_in_order_and_few_wait() {
+    fn items_are_used_in_order_and_few_are_there() {
+        struct Item<'a>(usize, &'a AtomicUsize);
+        impl Drop for Item<'_> {
+            fn drop(&mut self) {
+                self.1.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
         for threads in [0, 1, 2, 7, 64] {
             for count in [0, 1, 2, 50] {
-                let (begun, used) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                let there = AtomicUsize::new(0);
                 let mut seen = Vec::new();
                 let make = |i| {
-                    let ahead = begun.fetch_add(1, Ordering::SeqCst) - used.load(Ordering::SeqCst);
-                    assert!(ahead < threads.max(1), "{ahead} of {threads}");
-                    i * i
+                    let others = there.fetch_add(1, Ordering::SeqCst);
+                    assert!(others < threads.max(1), "{others} of {threads}");
+                    Item(i * i, &there)
                 };
                 let done = in_order(threads, count, make, |i, item| {
-                    seen.push((i, *item));
-                    used.fetch_add(1, Ordering::SeqCst);
+                    seen.push((i, item.0));
                     Ok::<_, ()>(())
                 });
                 assert_eq!(done, Ok(()));
