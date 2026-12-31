@@ -3714,20 +3714,6 @@ impl RoleGap {
             _ => return None,
         })
     }
-
-    /// The reason as a note prints it.
-    pub const fn name(self) -> &'static str {
-        match self {
-            RoleGap::NameElsewhere => "name_elsewhere",
-            RoleGap::BraceElsewhere => "brace_elsewhere",
-            RoleGap::SpansInclusions => "spans_inclusions",
-            RoleGap::LinkageBlock => "linkage_block",
-            RoleGap::WholeMacroNested => "whole_macro_nested",
-            RoleGap::Bounds => "bounds",
-            RoleGap::NoPath => "no_path",
-            RoleGap::OffsetShared => "offset_shared",
-        }
-    }
 }
 
 /// The role one reading gives one namespace-definition whose keyword lies in

@@ -26,20 +26,19 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
-    AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveWitnessRecord, DirectivesFact,
-    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
-    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
-    MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact, RootEntitiesFact,
-    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason, StringsRttiFact,
-    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind,
+    DirectiveScope, DirectiveTableFact, DirectiveTokenClass, DirectiveWitnessRecord,
+    DirectivesFact, FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE,
+    FACT_KIND_DIRECTIVES, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact,
+    RootEntitiesFact, ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason,
+    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldContext, FoldOptions, FoldRule, Wraps, fold};
-use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
+use slip_reduce::fold::{FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, Wraps, fold};
 use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -125,6 +124,15 @@ struct SurveyFixture {
 }
 
 impl SurveyFixture {
+    /// Folds the fixture's shards as round 0 does, with `rules` beside the built-in ones.
+    fn fold_round0(&self, policy: &str, rules: Vec<Box<dyn FoldRule>>) -> FoldOutput {
+        let mut opts = FoldOptions::new(rule(), self.ownership.clone(), Wraps::Unwired);
+        opts.policy = Policy::parse(policy).unwrap();
+        opts.rules.extend(rules);
+        fold(&self.shards, &self.blobs, &self.files_map, &mut opts)
+            .unwrap_or_else(|e| panic!("round 0 folds: {e}"))
+    }
+
     fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> SurveyFixture {
         Self::build_with_readonly(name, files, observers, &["dep", "gen"])
     }
@@ -355,6 +363,14 @@ fn key_of_entity(fx: &SurveyFixture, obs_idx: usize, rel_file: &str, needle: &st
         .key
 }
 
+/// The entities associated with the uses of `op` in `rows`. Every such use calls the
+/// `callee` named.
+fn assoc_of_op(rows: &[AdlUseEntry], op: &str, callee: &str) -> BTreeSet<Digest> {
+    let of_op: Vec<_> = rows.iter().filter(|u| u.op_spelling == op).collect();
+    assert!(of_op.iter().all(|u| u.callee_name.starts_with(callee)), "{callee}: {of_op:#?}");
+    of_op.iter().flat_map(|u| u.assoc_entities.iter().copied()).collect()
+}
+
 const ALL_12_FIXTURE_FILES: &[(&str, &str)] = &[
     ("gen/frag.inc", "inline int generated_helper() { return 7; }\n"),
     (
@@ -548,16 +564,9 @@ fn raw_fact_invariance_all_12_survey_kinds() {
     );
 
     // Fold with 3 genuinely different policies -> 3 distinct stay sets over identical raw facts.
-    let fold_with = |fx: &SurveyFixture, pol: &str| {
-        let h = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-        opts.policy = Policy::parse(pol).unwrap();
-        opts.rules.push(Box::new(SurveyCollector::new(h)));
-        fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap().stay_set.entries
-    };
-    let stay_empty = fold_with(&f1, "");
-    let stay_pin = fold_with(&f2, "stay legacy::pinned_fn()\n");
-    let stay_moves = fold_with(&f2, "moves legacy::decl_only_fn()\n");
+    let stay_empty = f1.fold_round0("", Vec::new()).stay_set.entries;
+    let stay_pin = f2.fold_round0("stay legacy::pinned_fn()\n", Vec::new()).stay_set.entries;
+    let stay_moves = f2.fold_round0("moves legacy::decl_only_fn()\n", Vec::new()).stay_set.entries;
     assert_ne!(stay_empty, stay_pin, "stay policy must change stay set");
     assert_ne!(stay_empty, stay_moves, "moves policy must override S2 on decl_only_fn()");
     assert_ne!(stay_pin, stay_moves, "stay and moves policies must yield distinct stay sets");
@@ -702,17 +711,6 @@ int g() {
             obs.directive_table_passes
         );
     }
-
-    let census = collect_census(&fx.shards, None).unwrap();
-    assert_eq!(census.max_directive_table_passes, 1);
-
-    let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
-    let snap = handle.take().unwrap();
-    let report = build_report(&out, &snap, census, &[], None);
-    assert_eq!(report.census.max_directive_table_passes, 1);
 }
 
 /// Kind 16 (`signatures`) row-level tests and variant probes (MF1):
@@ -2245,9 +2243,8 @@ fn survey_kind_24_unrelated_aliases_in_two_tus_stay_distinct() {
     assert_eq!(b.reached, vec![g], "b.cpp's GL reaches g only");
 }
 
-/// SF-c2 (re-check c of fix round 2): report section 9 (operator bridges) lists an operator
-/// use whose associated set is unknown, with a staying callee, as "operator, file: set
-/// unknown, check by hand"; it dropped such rows while calling itself complete.
+/// SF-c2 (re-check c of fix round 2): an operator use whose associated set is unknown, with
+/// a staying callee, keeps its kind 17 row and says so.
 ///
 /// The reviewer's case: `legacy::operator<(E, Any)` in a dependency, owned moving enums
 /// `E1`, `E2`, `E3`, and `((E1::a < a) && ...)` expanded for `all(E2::b, E3::c)`. The pack
@@ -2255,13 +2252,13 @@ fn survey_kind_24_unrelated_aliases_in_two_tus_stay_distinct() {
 /// `assoc_unknown`. Clang-19 rejects the post image without the bridge (`invalid operands
 /// to binary expression ('acme::E1' and 'acme::E3')`) and accepts it with
 /// `using legacy::operator<;` in `acme`. Written outside a template (`one2`, `one3`) every
-/// set is known and the section suggests the bridge itself. (In a template's
+/// set is known, and the fold holds `E1` and `E3` with the staying operator. (In a template's
 /// instantiation, `template<class T> bool one(T a) { return E1::a < a; }` with
 /// `one(E2::b)`, the row is `assoc_unknown` as well: `operator_exprs` finds Kiln's set and
 /// the walk's different there and fails the expression closed. Noted for WP-176's owner in
-/// fix round 3; such a row is listed here the same way.)
+/// fix round 3.)
 #[test]
-fn survey_section_9_lists_unknown_operator_rows() {
+fn survey_kind_17_unknown_operator_rows_and_the_stay_set_of_known_ones() {
     let ops_h = "#pragma once\nnamespace legacy { struct Any { template<class E> Any(E) {} }; template<class E> bool operator<(E, Any) { return false; } }\n";
     for (tag, call) in [("pack", "all(E2::b, E3::c)"), ("known", "one2(E2::b) + one3(E3::c)")] {
         let a_cpp = format!(
@@ -2273,45 +2270,24 @@ fn survey_section_9_lists_unknown_operator_rows() {
         let lt_rows: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator<").collect();
         assert!(!lt_rows.is_empty(), "{tag}: kind 17 has the operator< rows: {uses:#?}");
 
-        let census = collect_census(&fx.shards, None).unwrap();
-        let handle = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-        opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-        let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
-        let snap = handle.take().unwrap();
-        let root = fx.tree.root().to_string_lossy().into_owned();
-        let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
-        let s9 = &report.operator_bridges;
-        let text = report.render_text();
+        let out = fx.fold_round0("", Vec::new());
         if tag == "pack" {
-            assert!(lt_rows.iter().any(|u| u.assoc_unknown), "pack: an unknown row: {lt_rows:#?}");
-            assert_eq!(s9.unknown.len(), 1, "pack: {s9:#?}");
-            assert_eq!(s9.unknown[0].operator, "operator<");
-            assert_eq!(s9.unknown[0].file, "a.cpp");
-            assert!(
-                text.contains("unknown: 1 uses\n  operator<, a.cpp: set unknown, check by hand\n"),
-                "pack: section 9 text:\n{text}"
-            );
-            let json = report.render_json().unwrap();
-            assert!(
-                json.contains(
-                    "\"unknown\": [\n      {\n        \"operator\": \"operator<\",\n        \"file\": \"a.cpp\"\n      }\n    ]"
-                ),
-                "pack: section 9 JSON:\n{json}"
-            );
+            let unknown: BTreeSet<&str> =
+                uses.iter().filter(|u| u.assoc_unknown).map(|u| u.op_spelling.as_str()).collect();
+            assert_eq!(unknown, BTreeSet::from(["operator<"]), "pack: {uses:#?}");
         } else {
             assert!(
                 lt_rows.iter().all(|u| !u.assoc_unknown),
                 "known: every set known: {lt_rows:#?}"
             );
-            assert!(s9.unknown.is_empty(), "known: {s9:#?}");
-            assert!(!text.contains("set unknown, check by hand"), "known:\n{text}");
             let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
             let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
             let e3 = key_of_entity(&fx, 0, "a.cpp", "legacy::E3");
-            // WP-234 Ruling #3: `E1` and `E3` are held solely by `StayReason::S4Adl` while
-            // `E2` moves; section 9 lists all three and distinguishes the held enums from
-            // the mover.
+            let named = assoc_of_op(&uses, "operator<", "legacy::operator<");
+            for (name, key) in [("E1", e1), ("E2", e2), ("E3", e3)] {
+                assert!(named.contains(&key), "known: no operator< row names {name}: {lt_rows:#?}");
+            }
+            // `E1` and `E3` are held solely by `StayReason::S4Adl` while `E2` moves.
             assert_eq!(
                 out.stay_set.get(&e1),
                 Some(&[StayReason::S4Adl][..]),
@@ -2325,40 +2301,14 @@ fn survey_section_9_lists_unknown_operator_rows() {
                 out.stay_set
             );
             assert!(!out.stay_set.contains(&e2), "known: E2 moves: {:#?}", out.stay_set);
-            let enums: Vec<&str> = s9.enums.iter().map(|e| e.enum_name.as_str()).collect();
-            assert!(enums.contains(&"legacy::E1"), "known: E1 needs the bridge: {s9:#?}");
-            assert!(enums.contains(&"legacy::E2"), "known: E2 needs the bridge: {s9:#?}");
-            assert!(enums.contains(&"legacy::E3"), "known: E3 needs the bridge: {s9:#?}");
-            for row in &s9.enums {
-                let want_held = row.enum_name != "legacy::E2";
-                assert_eq!(
-                    row.held_by_adl, want_held,
-                    "known: held_by_adl mismatch for {}: {s9:#?}",
-                    row.enum_name
-                );
-            }
-            assert!(
-                text.contains("  enum legacy::E1 (held by ADL): operator<\n"),
-                "known: E1 marked held in text:\n{text}"
-            );
-            assert!(
-                text.contains("  enum legacy::E2: operator<\n"),
-                "known: E2 printed as mover in text:\n{text}"
-            );
-            assert!(
-                s9.suggested_bridge_lines.contains(&"using legacy::operator<;".to_owned()),
-                "known: {s9:#?}"
-            );
         }
     }
 }
 
-/// WP-234 Ruling #3: an owned `--from` enum held by `StayReason::S4Adl` AND any other stay
-/// reason (here `S5Collision` added in the same fixpoint step) is NOT listed in section 9,
-/// because adding a pre-image operator bridge alone would not free it. Kills the mutant that
-/// treats any `S4Adl`-containing stay reason set as listable.
+/// An owned `--from` enum that `S4Adl` holds and another rule holds too (here `S5Collision`,
+/// added in the same fixpoint step) carries both reasons in the stay set.
 #[test]
-fn survey_section_9_s4_adl_plus_other_reason_not_listed() {
+fn s4_adl_reason_stands_beside_another_rules_reason() {
     struct AlsoStay(Digest, StayReason);
     impl FoldRule for AlsoStay {
         fn name(&self) -> &'static str {
@@ -2387,79 +2337,32 @@ fn survey_section_9_s4_adl_plus_other_reason_not_listed() {
     let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", a_cpp)];
     let fx = SurveyFixture::build("wp234-r3-s4-plus-other", files, &[("a.cpp", &[])]);
     let mask_key = key_of_entity(&fx, 0, "a.cpp", "legacy::PinnedMask");
-    let census = collect_census(&fx.shards, None).unwrap();
-    let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-    opts.rules.push(Box::new(AlsoStay(mask_key, StayReason::S5Collision)));
-    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
-    let snap = handle.take().unwrap();
-
+    let out = fx.fold_round0("", vec![Box::new(AlsoStay(mask_key, StayReason::S5Collision))]);
     let reasons = out.stay_set.get(&mask_key).expect("PinnedMask stays");
     assert!(
         reasons.contains(&StayReason::S5Collision) && reasons.contains(&StayReason::S4Adl),
         "PinnedMask must carry BOTH S5Collision and S4Adl: {reasons:#?}"
     );
-
-    let root = fx.tree.root().to_string_lossy().into_owned();
-    let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
-    assert!(
-        report.operator_bridges.enums.is_empty(),
-        "S4Adl+S5Collision enum must not appear in section 9: {:#?}",
-        report.operator_bridges
-    );
-    assert!(report.operator_bridges.suggested_bridge_lines.is_empty());
-    let text = report.render_text();
-    assert!(text.contains("## 9. operator bridges\nbridges: none\n"), "text:\n{text}");
 }
 
-/// WP-234 Ruling #3: when a tree has BOTH a moving enum and an `S4Adl`-only enum used with
-/// staying dependency operators, section 9 lists both and distinguishes them in the struct,
-/// text output (`(held by ADL)`), and JSON (`"held_by_adl": true|false`). Kills the mutant
-/// that drops the held marking.
+/// Two enums compared by a staying dependency operator: `S4Adl` alone holds the first and
+/// lets the second move.
 #[test]
-fn survey_section_9_mover_and_s4_adl_only_distinguished() {
+fn s4_adl_holds_one_enum_of_a_comparison_and_the_other_moves() {
     let ops_h = "#pragma once\nnamespace legacy {\n  struct Any { template<class E> Any(E) {} };\n  template<class E> bool operator<(E, Any) { return false; }\n}\n";
     let a_cpp = "#include \"dep/ops.h\"\nnamespace legacy { enum class E1 { a }; enum class E2 { b }; }\nbool cmp(legacy::E2 b) { return legacy::E1::a < b; }\n";
     let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", a_cpp)];
     let fx = SurveyFixture::build("wp234-r3-mover-vs-held", files, &[("a.cpp", &[])]);
-    let census = collect_census(&fx.shards, None).unwrap();
-    let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
-    let snap = handle.take().unwrap();
+    let out = fx.fold_round0("", Vec::new());
 
     let e1 = key_of_entity(&fx, 0, "a.cpp", "legacy::E1");
     let e2 = key_of_entity(&fx, 0, "a.cpp", "legacy::E2");
+    // The one comparison names both, the held one and the one that moves.
+    let uses = fx.adl_uses(0, "a.cpp").uses;
+    let named = assoc_of_op(&uses, "operator<", "legacy::operator<");
+    assert!(named.contains(&e1) && named.contains(&e2), "{uses:#?}");
     assert_eq!(out.stay_set.get(&e1), Some(&[StayReason::S4Adl][..]));
     assert!(!out.stay_set.contains(&e2));
-
-    let root = fx.tree.root().to_string_lossy().into_owned();
-    let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
-    let s9 = &report.operator_bridges;
-    assert_eq!(s9.enums.len(), 2, "{s9:#?}");
-    assert_eq!(s9.enums[0].enum_name, "legacy::E1");
-    assert!(s9.enums[0].held_by_adl, "E1 must be marked held_by_adl: {s9:#?}");
-    assert_eq!(s9.enums[1].enum_name, "legacy::E2");
-    assert!(!s9.enums[1].held_by_adl, "E2 moves and must not be marked held_by_adl: {s9:#?}");
-
-    let text = report.render_text();
-    assert!(
-        text.contains(
-            "## 9. operator bridges\nbridges: 2 enums\n  enum legacy::E1 (held by ADL): operator<\n  enum legacy::E2: operator<\n"
-        ),
-        "text must distinguish held vs mover:\n{text}"
-    );
-    let json = report.render_json().unwrap();
-    assert!(
-        json.contains("\"enum\": \"legacy::E1\"") && json.contains("\"held_by_adl\": true"),
-        "JSON must mark E1 held_by_adl=true:\n{json}"
-    );
-    assert!(
-        json.contains("\"enum\": \"legacy::E2\"") && json.contains("\"held_by_adl\": false"),
-        "JSON must mark E2 held_by_adl=false:\n{json}"
-    );
 }
 
 /// N-c6 (re-check c of fix round 2): kind 17 records no `operator new` or `operator delete`
@@ -2893,17 +2796,13 @@ int use() { legacy::S s{1}; return ro_adl(s) + ro_dep<legacy::S>() + ro_dt(s) + 
     );
 }
 
-/// Review 243 SF-2: the survey folds round 0 once, with no pins. WP-243 reads content-key
-/// collisions only in a round with no block refusal, so on a tree where round 0 refuses
-/// anywhere the survey saw no collision at all (design 232r §5.4's CS-1 trigger could
-/// never fire). The refused round now records the collisions it reads
-/// (`FoldOutput::provisional_collisions`) and the report notes them, without an error.
-/// `x.h` holds a true collision (block 1's `static_assert` stays beside `S`, block 3's
-/// moves with `k`) behind block 2's `macro_body` refusal at `SM`: the survey's round 0
-/// returns `Ok`, refuses, and reports the pair with both offsets. The control (no copy
-/// in block 3) refuses the same way and notes nothing.
+/// Review 243 SF-2: the fold reads content-key collisions only in a round with no block
+/// refusal (WP-243). `x.h` holds a true collision (block 1's `static_assert` stays beside
+/// `S`, block 3's moves with `k`) behind block 2's `macro_body` refusal at `SM`: round 0
+/// folds without an error and refuses, so its pins can be added. The control (no copy in
+/// block 3) refuses the same way.
 #[test]
-fn survey_reports_provisional_collision_behind_round0_refusal() {
+fn round0_refusal_goes_before_a_content_key_collision() {
     let x = "#pragma once\n\
              #define SM struct P { int p; }; struct Q { int q; };\n\
              namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
@@ -2919,13 +2818,7 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
     for (tag, xh) in [("collision", x), ("control", x_ctl)] {
         let files: &[(&str, &str)] = &[("x.h", xh), ("m.cpp", m)];
         let fx = SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])]);
-        let census = collect_census(&fx.shards, None).unwrap();
-        let handle = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-        opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
-        opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-        let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts)
-            .unwrap_or_else(|e| panic!("{tag}: the survey's round 0 must not fail: {e}"));
+        let out = fx.fold_round0("stay legacy::S\nstay legacy::P\n", Vec::new());
         let kinds: Vec<_> = out
             .file_parts
             .values()
@@ -2943,89 +2836,40 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
             ],
             "{tag}: round 0"
         );
-        let snap = handle.take().unwrap();
-        let root = fx.tree.root().to_string_lossy().into_owned();
-        let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
-        let text = report.render_text();
-        let json = report.render_json().unwrap();
-        let at = |n| xh.match_indices("static_assert(").nth(n).unwrap().0 as u64;
-        if tag == "control" {
-            assert!(
-                out.provisional_collisions.is_empty(),
-                "{tag}: {:?}",
-                out.provisional_collisions
-            );
-            assert!(!text.contains("content_key_split"), "{tag}:\n{text}");
-            continue;
-        }
-        let c = match out.provisional_collisions.as_slice() {
-            [c] => c,
-            other => panic!("{tag}: one provisional collision: {other:?}"),
-        };
-        let x_path = format!("{root}/x.h").into_bytes();
-        assert_eq!(c.staying, (x_path.clone(), at(0)), "{tag}: the staying copy");
-        assert_eq!(c.moving, (x_path, at(1)), "{tag}: the moving copy");
-        let note = format!(
-            "content_key_split provisional: 1 in a refused round (not an error; read again \
-             once its refusals' pins are added): unit {} stays at x.h@{} and moves at x.h@{}",
-            c.id,
-            at(0),
-            at(1)
-        );
-        assert!(report.notes.contains(&note), "{tag}: {:?}", report.notes);
-        let (_, notes) = text.split_once("\nnotes:\n").expect("survey notes section");
-        assert!(
-            notes.lines().take_while(|line| line.starts_with("  ")).any(|line| line[2..] == note),
-            "{tag}:\n{text}"
-        );
-        assert!(json.contains(&note), "{tag}:\n{json}");
     }
 }
 
-/// Review 243 SF-2, the note's bound: seven true collisions behind round 0's refusal
-/// (seven distinct `static_assert`s, each beside the staying `S` and again in the moving
-/// block 3). The fold records all seven, in id order; the note counts seven, names the
-/// first five and ends `; and 2 more`.
+/// The premise of the test above: its `x.h` does hold a collision. Without block 2 no
+/// block is refused, and the fold fails at the two copies, in the order staying, moving;
+/// without the copy in block 3 it folds.
 #[test]
-fn survey_provisional_collision_note_names_first_five() {
-    let asserts: String = (1..=7)
-        .map(|n| format!("static_assert(sizeof(long) >= {n});"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let x = format!(
-        "#pragma once\n\
-         #define SM struct P {{ int p; }}; struct Q {{ int q; }};\n\
-         namespace legacy {{ struct S {{ int s; }}; {asserts} }}\n\
-         namespace legacy {{ SM }}\n\
-         namespace legacy {{ {asserts} constexpr int k() {{ return 1; }} }}\n"
-    );
+fn round0_fixture_collides_once_nothing_refuses() {
+    let x = "#pragma once\n\
+             namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+             namespace legacy { static_assert(sizeof(long) >= 4); constexpr int k() { return 1; } }\n";
+    let x_ctl = "#pragma once\n\
+                 namespace legacy { struct S { int s; }; static_assert(sizeof(long) >= 4); }\n\
+                 namespace legacy { constexpr int k() { return 1; } }\n";
     let m = "#include \"x.h\"\n\
-             int use() { return legacy::S{1}.s + legacy::P{2}.p + legacy::Q{3}.q + legacy::k(); }\n";
-    let files: &[(&str, &str)] = &[("x.h", &x), ("m.cpp", m)];
-    let fx = SurveyFixture::build("review243-sf2-bound", files, &[("m.cpp", &[])]);
-    let census = collect_census(&fx.shards, None).unwrap();
-    let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
-    opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
-    opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
-    let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
-    let all = &out.provisional_collisions;
-    assert_eq!(all.len(), 7, "{all:?}");
-    assert!(all.windows(2).all(|w| w[0].id < w[1].id), "id order: {all:?}");
-    let snap = handle.take().unwrap();
-    let root = fx.tree.root().to_string_lossy().into_owned();
-    let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
-    let note = report
-        .notes
-        .iter()
-        .find(|n| n.starts_with("content_key_split provisional: 7 in a refused round"))
-        .unwrap_or_else(|| panic!("{:?}", report.notes));
-    assert_eq!(note.matches(" stays at x.h@").count(), 5, "{note}");
-    assert!(note.ends_with("; and 2 more"), "{note}");
-    for c in &all[..5] {
-        assert!(note.contains(&format!("unit {} stays at", c.id)), "{note}");
+             int use() { return legacy::S{1}.s + legacy::k(); }\n";
+    let fold_of = |tag: &str, xh: &str| {
+        let files: &[(&str, &str)] = &[("x.h", xh), ("m.cpp", m)];
+        let fx = SurveyFixture::build(&format!("round0-premise-{tag}"), files, &[("m.cpp", &[])]);
+        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired);
+        opts.policy = Policy::parse("stay legacy::S\n").unwrap();
+        let x_path = format!("{}/x.h", fx.tree.root().to_string_lossy()).into_bytes();
+        (fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).map(|_| ()), x_path)
+    };
+    let (collision, x_path) = fold_of("collision", x);
+    let at = |n| x.match_indices("static_assert(").nth(n).unwrap().0 as u64;
+    match collision {
+        Err(FoldError::ContentKeySplit { staying, moving, .. }) => {
+            assert_eq!(staying, (x_path.clone(), at(0)), "the staying copy");
+            assert_eq!(moving, (x_path, at(1)), "the moving copy");
+        }
+        other => panic!("two copies on two sides: {other:?}"),
     }
-    assert!(!note.contains(&all[5].id.to_string()), "{note}");
+    assert_eq!(fold_of("control", x_ctl).0, Ok(()), "one copy");
 }
 
 /// The range-for comparison is an implicit lookup. Its kind-7 route is the
