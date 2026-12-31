@@ -159,7 +159,8 @@ impl FreshCondition {
 
 /// The section: the conditions of the fresh-name rule in one reader's parse
 /// of the image, and the written names that it leaves out because no parser
-/// received them, or only a token made of them.
+/// received them, or only a token made of them, or because they are a feature
+/// test's operand.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FreshName {
     /// How many findings the reader has, when each is a key that both images
@@ -191,6 +192,9 @@ pub struct FreshName {
     /// Those that the rename did not write and that a macro pastes to tokens
     /// of which none is A or B. One of both kinds counts in both.
     pub pasted: u64,
+    /// Those that are the operand of a feature test (`__has_attribute(A)`) and
+    /// that the rename did not write (WP-1079).
+    pub feature_test: u64,
 }
 
 impl FreshName {

@@ -5949,6 +5949,9 @@ impl Report {
                     f.facts.stringized, f.facts.pasted
                 );
             }
+            if f.facts.feature_test > 0 {
+                let _ = writeln!(out, "  operand of a feature test: {}", f.facts.feature_test);
+            }
         }
         let more = decidable().skip(TEXT_MAX).count();
         if more > 0 {
@@ -5987,6 +5990,7 @@ impl Report {
             fields.push(("dropped_argument", uv(f.facts.dropped_argument)));
             fields.push(("stringized", uv(f.facts.stringized)));
             fields.push(("pasted", uv(f.facts.pasted)));
+            fields.push(("feature_test", uv(f.facts.feature_test)));
             obj(fields)
         });
         Value::Array(rows.collect())

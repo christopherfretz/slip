@@ -22,6 +22,7 @@ fn decided(obs: u8, total: u64) -> Shard {
         dropped_argument: 0,
         stringized: 0,
         pasted: 0,
+        feature_test: 0,
     });
     s.validate().unwrap();
     s
@@ -75,6 +76,21 @@ fn wp970_the_report_counts_the_names_only_in_a_made_token() {
         let line = format!("  only in a made token: stringized {stringized}, pasted {pasted}\n");
         assert!(text.contains(&line), "{text}");
         assert_eq!(counts, [stringized, pasted]);
+    }
+}
+
+/// The operands of feature tests are counted beside them (WP-1079).
+#[test]
+fn wp1079_the_report_counts_the_operands_of_feature_tests() {
+    let mut s = decided(1, 3);
+    for count in [0, 7] {
+        s.fresh_name.as_mut().unwrap().feature_test = count;
+        let r = report(true, &s);
+        let line = format!("  operand of a feature test: {count}\n");
+        assert_eq!(r.to_text().contains(&line), count > 0, "{}", r.to_text());
+        let j = r.to_json();
+        let row = &j.get("fresh_name").unwrap().as_array().unwrap()[0];
+        assert_eq!(row.get("feature_test").unwrap().as_u64(), Some(count));
     }
 }
 
