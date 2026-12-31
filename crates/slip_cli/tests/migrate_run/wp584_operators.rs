@@ -5,7 +5,6 @@
 //! Each program is one unit of one run, so each has its own reader, and that
 //! reader has to be rejected by its own row. The answers of the image that
 //! the run refused are checked with Clang.
-use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{Then, first_answer, stays};
@@ -467,7 +466,7 @@ struct Ran {
 }
 
 fn run(tag: &str, standard: &str, programs: &[Program], split: bool) -> Ran {
-    run_within("40", tag, standard, programs, split)
+    run_within("40", tag, standard, programs, split, &[])
 }
 
 fn run_within(
@@ -476,11 +475,12 @@ fn run_within(
     standard: &str,
     programs: &[Program],
     split: bool,
+    options: &[&str],
 ) -> Ran {
     let root = test_root(&format!("wp584-operators-{tag}-{standard}"));
     let Files { units, main, policy } = files(programs, split);
     let extra: Vec<_> = units.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
-    let options = ["--judged-control", "-j", "4"];
+    let options = [&["--judged-control", "-j", "4"], options].concat();
     let summary =
         run_with_standard(&root, judge_rounds, &main, &policy, &extra, &options, standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -542,21 +542,29 @@ pub(super) fn write_image(root: &Path, overlay: &str) -> PathBuf {
 
 /// Every reader is rejected by its own row, and Clang gives the image that
 /// the run refused the answers that the row stands for. The run has one
-/// judgment, so no unit can stay (WP-636).
-fn refused(standard: &str, programs: &[Program]) {
-    let ran = run_within("1", "split", standard, programs, true);
+/// judgment, so no unit can stay (WP-636). With the comparison of the compiled
+/// code (`compared`) a reader is rejected for every program that answers
+/// otherwise, and is accepted only for one that answers the same.
+fn refused(standard: &str, programs: &[Program], compared: bool) {
+    let (tag, options): (_, &[&str]) =
+        if compared { ("split-compared", &[]) } else { ("split", &["--records-only"]) };
+    let ran = run_within("1", tag, standard, programs, true, options);
     assert_eq!(get_u64(ran.control(), "judgments"), Some(1));
     let rejected = ran.rejected("budget_exhausted");
     let image = judged_image(&ran.root, &ran.summary);
-    let mut wrong = String::new();
+    let (mut wrong, mut accepted) = (String::new(), vec![]);
     for (i, p) in programs.iter().enumerate() {
-        let rows = rejected.get(&unit(i)).unwrap_or_else(|| panic!("{} is accepted", p.name));
+        let Some(rows) = rejected.get(&unit(i)) else {
+            assert!(compared, "{} is accepted", p.name);
+            accepted.push(p.name.as_str());
+            continue;
+        };
         let own = |&(reason, kind, _): &(&str, &str, &str)| match p.row {
             Changed => (reason, kind) == ("finding", "DerivedChanged"),
             Pattern { .. } => (reason, kind) == ("finding", "Changed"),
             Diagnostic => reason == "diagnostic",
         };
-        assert!(rows.iter().any(own), "{} {standard}: {rows:?}", p.name);
+        assert!(compared || rows.iter().any(own), "{} {standard}: {rows:?}", p.name);
         let same = p.row == Pattern { same_answer: true };
         if p.row == Diagnostic {
             // Take a right answer for it, so that the others can link.
@@ -571,7 +579,7 @@ fn refused(standard: &str, programs: &[Program]) {
         }
     }
     // `m.cpp` only calls the programs.
-    assert_eq!(rejected.len(), programs.len(), "{rejected:?}");
+    assert_eq!(rejected.len() + accepted.len(), programs.len(), "{rejected:?}");
     let answers = answer(&ran.root, standard, &sources(&image, programs.len()), false);
     assert_eq!(answers, (50, wrong), "{standard}");
 }
@@ -581,12 +589,13 @@ fn wp584_a_class_split_from_its_functions_is_refused() {
     let _back_out = back_out::back_out();
     let programs = all();
     assert_eq!(programs.len(), 80);
-    refused("c++23", &programs);
+    refused("c++23", &programs, false);
+    refused("c++23", &programs, true);
     // C++20 has the same results. One program keeps watch: `<utility>` is the
     // cheapest of the standard headers here.
     let watch: Vec<_> = programs.into_iter().filter(|p| p.name == "equal-base-pair").collect();
     assert_eq!(watch.len(), 1);
-    refused("c++20", &watch);
+    refused("c++20", &watch, false);
 }
 
 /// The image of the first split is refused. The function that lost its class
@@ -661,22 +670,21 @@ pub(super) fn print_conversion() -> [String; 2] {
 /// `<algorithm>` and `<iterator>` have substitutions that verify cannot
 /// account for. Every row is one of these, equal before and after. No other
 /// row stands in the way of this image (WP-619). No edit is the cause, so all
-/// that the reader reads stays, and nothing is left to publish. In the closed
-/// world the comparison decides the reader (`closed_world_limits.rs`).
+/// that the reader reads stays, and nothing is left to publish.
+/// `--records-only`: the comparison of the compiled code decides the reader
+/// (`closed_world_limits.rs`).
 #[test]
 fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     let _back_out = back_out::back_out();
     let programs = prints();
     let run = |rounds: u64, mark: &str| {
         let tag = format!("substitution-{mark}");
-        run_within(&rounds.to_string(), &tag, "c++23", &programs, false)
+        run_within(&rounds.to_string(), &tag, "c++23", &programs, false, &["--records-only"])
     };
-    let stay = format!(
-        "unaccounted substitution/unaccounted; {NOT_CLOSED}: all that u00.cpp reads: \
-         legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
-         legacy::right00()"
-    );
-    let then = Then { stop: "base_verified", stays: &[&stay], value: 7 };
+    let stay = "unaccounted substitution/unaccounted: all that u00.cpp reads: \
+                legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
+                legacy::right00()";
+    let then = Then { stop: "base_verified", stays: &[stay], value: 7 };
     let ran = first_answer("c++23", &then, |ran: &Ran| (&ran.root, &ran.summary), run);
     let rejected = ran.rejected("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);

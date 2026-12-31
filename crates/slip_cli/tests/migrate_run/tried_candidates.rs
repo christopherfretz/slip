@@ -13,7 +13,6 @@ use super::equal_undecided::{
 };
 use super::*;
 
-const CLOSED: &str = "--closed-world";
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 /// The first printer whose `PrintValue` takes a `T`. Reduced from real code.
@@ -187,7 +186,7 @@ fn a_candidate_that_a_match_drops_is_decided_by_the_code() {
     each(STANDARDS, |compiler, standard, mode| {
         for (case, program) in cases.iter().zip([&program, &whole]) {
             assert_eq!(program.values(compiler, standard), [2, 2]);
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             moved(&ran, compiler, standard, [2, 2]);
             // The library's own candidate for a stream that is no lvalue has a
             // constraint without a whole account.
@@ -228,7 +227,7 @@ fn what_a_dropped_candidate_instantiates_is_refused() {
     let (compiler, standard) = (clang(), "c++17");
     for (case, program, after, sees) in &programs {
         assert_eq!(program.values(&compiler, standard), [2, *after]);
-        let ran = case.run(&compiler, standard, &[ENGINE, CLOSED]);
+        let ran = case.run(&compiler, standard, &[ENGINE]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         let decided = decided(&ran);
         assert!(decided.contains(&defined), "{}: {decided:?}", ran.at);
@@ -253,11 +252,11 @@ fn another_operator_that_a_match_selects_is_refused() {
         assert_eq!(silent.values(compiler, standard), [2, 2]);
         assert_eq!(another.values(compiler, standard), [2, 1]);
         let [first, second] = &cases;
-        let ran = first.run(compiler, standard, &[mode, CLOSED]);
+        let ran = first.run(compiler, standard, &[mode]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         found_another(&ran, "/m.cpp", FOUND);
         assert_eq!(decided(&ran), std::slice::from_ref(&prints), "{}", ran.at);
-        let ran = second.run(compiler, standard, &[mode, CLOSED]);
+        let ran = second.run(compiler, standard, &[mode]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(decided(&ran), [(Changed, "main()".into()), prints.clone()], "{}", ran.at);
     });
@@ -272,7 +271,7 @@ fn another_match_that_a_match_makes_is_refused() {
     let case = Case::new("match-made", &program.files());
     each(STANDARDS, |compiler, standard, mode| {
         assert_eq!(program.values(compiler, standard), [3, 2]);
-        let ran = case.run(compiler, standard, &[mode, CLOSED]);
+        let ran = case.run(compiler, standard, &[mode]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         let definition = format!("{CLASS}::<definition>");
         let mut derived = decided(&ran);
@@ -362,7 +361,7 @@ fn another_constructor_of_a_braced_list_is_not_accepted_by_verify() {
             let tells = [("dep/lib.h", BRACED), ("m.cpp", &*tells)];
             assert_eq!(by_hand(&tells, compiler, standard), [1, 2]);
             for case in &cases {
-                let ran = case.run(compiler, standard, &[mode, CLOSED]);
+                let ran = case.run(compiler, standard, &[mode]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 let (counters, findings) = judged(&ran, "/m.cpp");
                 let mut findings: Vec<_> = findings.iter().map(|(k, n)| (*k, n.as_str())).collect();
@@ -410,7 +409,7 @@ template <class T> requires C<T> struct S<T> { enum { v = 1 }; };",
         let case = Case::new(&format!("list-value-{tag}"), &files);
         each(standards, |compiler, standard, mode| {
             assert_eq!(by_hand(&files, compiler, standard), [1, 2]);
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             assert_eq!(ran.patch, "", "{}", ran.at);
             assert!(judged(&ran, "/m.cpp").1.iter().any(|(_, name)| name == DROPPED), "{}", ran.at);
             if mode == ENGINE {

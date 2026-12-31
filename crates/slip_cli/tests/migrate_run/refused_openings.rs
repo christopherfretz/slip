@@ -288,7 +288,6 @@ pub(super) fn command(
     let commands = fs::read_to_string(&cdb).unwrap();
     fs::write(&cdb, commands.replace("\"-c\"", &format!("\"{include}\", \"-c\""))).unwrap();
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    args.extend(os(&["--closed-world"]));
     args.extend(os(options));
     for (flag, path) in [
         ("--db", cdb),

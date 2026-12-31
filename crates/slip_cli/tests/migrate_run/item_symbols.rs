@@ -28,7 +28,7 @@ fn program(members: &[&str], with_f: bool) -> String {
 fn item(tag: &str, main: &str, compiler: &Compiler) -> (Value, String) {
     let root = test_root(&format!("wp968-{tag}-{}", compiler.name));
     let rounds = root.join("rounds");
-    let options = ["--judged-control", "--closed-world", "--rounds-dir", rounds.to_str().unwrap()];
+    let options = ["--judged-control", "--rounds-dir", rounds.to_str().unwrap()];
     let path = compiler.path.display().to_string();
     let parse = (&options[..], "gnu++23");
     let (code, said, _) = run_to_end(&root, "", main, "", &[], parse, |db| compiled_by(db, &path));

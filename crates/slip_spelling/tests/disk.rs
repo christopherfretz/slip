@@ -173,6 +173,26 @@ fn folding_volume_gives_the_listed_spelling() {
     }
 }
 
+/// `spec/edits.md` §2.1 (WP-1059): a directory removed and made again at one path, then
+/// reached by another spelling: the names of the new one decide, not the old listing.
+#[test]
+fn s2_1_a_directory_remade_at_one_path_is_listed_again() {
+    // test-scratch: one case owner: the hosted job links this path to its volume that folds case.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("folding");
+    let t = root.is_dir().then(|| Scratch::new(&root, "remade").unwrap());
+    let Some(t) = t.filter(|t| folds(&t.write("d/g.g"), &t.0.join("D/g.g"))) else {
+        eprintln!("skipped: no volume that folds here");
+        return;
+    };
+    let old = t.0.join("d/g.g");
+    t.write("d/h.h");
+    assert_eq!(real_path(&old).unwrap(), old);
+    // Renamed away, so its inode stays taken and the new `d` gets another.
+    std::fs::rename(t.0.join("d"), t.0.join("gone")).unwrap();
+    let new = t.write("d/H.h");
+    assert_eq!(real_path(&t.0.join("D/h.h")).unwrap(), new);
+}
+
 /// Review S5 (S18): `respelled` respells a path only when it is its own
 /// real path; one through a link (here `lnk`, to `dir`) is kept as given,
 /// another case and all, as the records that keep a path as given want.

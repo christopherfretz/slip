@@ -216,8 +216,7 @@ fn wp396_only_wildcard_inline_segment_written() {
 /// namespace.
 #[test]
 fn wp396_only_tu_local_units_stay() {
-    let compiled = ["--judged-control", "--closed-world"];
-    let stays = verified_by("only-tu-local-units-stay", &compiled);
+    let stays = verified_by("only-tu-local-units-stay", &["--judged-control"]);
     assert_eq!(
         stays,
         [

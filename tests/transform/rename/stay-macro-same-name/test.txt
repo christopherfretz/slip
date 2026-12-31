@@ -1,6 +1,8 @@
-# A macro named like the old name, in a file that does not see the function: its definition and its use are no references; the definition's name is residue `not_compiled` (edits §8.4: a macro definition), so the run is verified with residue and writes under `allow: residue`.
+# A macro named like the old name, in a file that does not see the function: its definition and its use are no references; the definition's name is residue (edits §8.4: a macro definition), listed as a place that is left, so the run is verified with residue, writes, and exits 0.
 spec: edits §4.2
 spec: edits §8.4
 run: rename --from a::f --to g
 state: verified_with_residue
 allow: residue
+exit: 0
+oracle: no-verify the run gives each place that no build compiles its class (edits §8.4), and `slip check` does not

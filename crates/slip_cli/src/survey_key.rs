@@ -703,7 +703,6 @@ pub(crate) mod tests {
 
     pub(crate) fn plan_of(observers: Vec<Observer>) -> Plan {
         Plan {
-            closed_world: false,
             tool_slip: String::new(),
             tool_kiln: String::new(),
             configurations: Vec::new(),

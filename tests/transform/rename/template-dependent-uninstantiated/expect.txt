@@ -23,4 +23,5 @@ residue: dependent 1, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state verified_with_residue
 written 1 file(s)
-residue dependent: a.cpp:2:45
+renamed 2 places; 0 written unjudged; 1 left
+place a.cpp:2:45: dependent, left

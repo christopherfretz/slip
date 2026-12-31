@@ -69,7 +69,7 @@ fn run_within(
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "app", "--to", "lib", "-j", "1"]);
-    command.args(["--closed-world", "--judged-control", "--judge-rounds", rounds]);
+    command.args(["--judged-control", "--judge-rounds", rounds]);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),

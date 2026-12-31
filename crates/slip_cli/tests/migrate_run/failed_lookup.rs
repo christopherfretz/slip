@@ -3,7 +3,9 @@
 //! of `common/failed_lookup.rs`, which has their values. `verify` asks for the
 //! reason of each refusal (`verify/failed_lookup.rs`).
 //!
-//! Both modes publish nothing of a program that verify refuses, wrong or right.
+//! With `--records-only` both modes publish nothing of a program that verify refuses,
+//! wrong or right. Without it the compiler of the reader's own command decides
+//! (`unrelated_function`, and `closed_world_limits.rs`).
 //! The one pass is asked of the programs with a failed operand.
 //! No result depends on the standard. Each program runs at C++20, and one of
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
@@ -20,7 +22,10 @@ use super::wp636_stays::lost;
 use super::*;
 
 type Mode = (&'static str, &'static [&'static str]);
-const MODES: [Mode; 2] = [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"])];
+const MODES: [Mode; 2] = [
+    ("engine", &["--judged-control", "--records-only"]),
+    ("ladders", &["--site-ladders", "--records-only"]),
+];
 
 /// Asks the engine and the ladders at C++20, and of the first program at C++17
 /// and C++23 too.
@@ -198,13 +203,13 @@ const HELD: [&str; 9] = [
 /// lookup does not ask for. Every compiler returns 7 for the program, and for the
 /// image that was published until Kiln WP-5745. An operand behind the failed one
 /// has no account since then, so the row of the alias, or of the match of `Y`, is
-/// compared with the namespace in it, and differs. No mode publishes anything
-/// without a closed world, with or without `--judge-rounds`. The front end's
-/// certificate would bring the images back.
+/// compared with the namespace in it, and differs. By the records no mode publishes
+/// anything, with or without `--judge-rounds`. The front end's certificate would
+/// bring the images back.
 ///
-/// `closed` gets each run of the engine in a closed world, where the compiled code
-/// decides about the row (WP-799).
-fn unrelated_function(name: &str, closed: impl Fn(&str, &Path, &str, &Value)) {
+/// `compared` gets each run of the engine in which the compiled code decides about
+/// the row (WP-799).
+fn unrelated_function(name: &str, compared: impl Fn(&str, &Path, &str, &Value)) {
     let [engine, ladders] = MODES;
     let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40")];
     let mut p = programs::known_wrong().into_iter().find(|p| p.name == name).unwrap();
@@ -226,13 +231,13 @@ fn unrelated_function(name: &str, closed: impl Fn(&str, &Path, &str, &Value)) {
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             assert_eq!(lost(&at, &summary, &patch), ["finding: DerivedChanged"], "{at}");
         }
-        let (at, root, summary) = run("closed", &["--judged-control", "--closed-world"], "40");
-        closed(&at, &root, standard, &summary);
+        let (at, root, summary) = run("compared", &["--judged-control"], "40");
+        compared(&at, &root, standard, &summary);
     }
 }
 
 #[test]
-fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world() {
+fn wp802_an_unrelated_function_and_a_later_class_are_published() {
     let _back_out = back_out::back_out();
     unrelated_function("later_class", |at, root, standard, summary| {
         assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{at}");
@@ -246,7 +251,7 @@ fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world
 
 /// The code of this program has no moved name, and the row that differs is a
 /// `derived_changed` one: it may stand for another choice in an instantiation, so
-/// the reader stays refused in a closed world too (WP-907 §1 rule 1).
+/// the reader stays refused though its code is equal (WP-907 §1 rule 1).
 #[test]
 fn wp907_known_loss_an_unrelated_function_in_the_destination() {
     let _back_out = back_out::back_out();

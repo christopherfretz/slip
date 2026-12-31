@@ -76,7 +76,6 @@ fn run_cases(
             "legacy",
             "--to",
             "acme",
-            "--closed-world",
             // The outcome digest decides nothing while a unit stays in an unnamed
             // namespace: the compiler of the commands judges.
             "--judged-control",

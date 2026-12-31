@@ -28,9 +28,12 @@ struct Then<'a> {
     moves: &'a [&'a str],
 }
 
+/// No comparison of compiled code: what verify cannot decide stays undecided.
+const RECORDS: &str = "--records-only";
+
 /// `cause` is in the library's header. The test file uses the library and its
 /// own function and, if `shared`, a function that the other files have too.
-fn check(name: &str, cause: &str, shared: bool, world: &[&str], then: &Then) {
+fn check(name: &str, cause: &str, shared: bool, more: &[&str], then: &Then) {
     let lib =
         format!("#pragma once\n{cause}namespace legacy {{ inline int lib() {{ return 5; }} }}\n");
     let (include, value) = if shared { ("#include \"a.h\"\n", "f() - 1") } else { ("", "2") };
@@ -47,10 +50,9 @@ return lib() + {value}; }} }}\nint t() {{ return legacy::q(); }}\n"
         ("t.cpp", &test),
     ];
     for standard in ["c++20", "c++23"] {
-        let closed = if world.is_empty() { "" } else { "-closed" };
-        let tag = format!("wp636-library-{name}-{shared}-{standard}{closed}");
+        let tag = format!("wp636-library-{name}-{shared}-{standard}{}", more.concat());
         let root = test_root(&tag);
-        let options = [&["--judged-control"], world].concat();
+        let options = [&["--judged-control"], more].concat();
         let summary = run_configured(&root, "", MAIN, "", &files, &options, |db| {
             let raw = fs::read_to_string(db).unwrap();
             let flags = format!("\"-std={standard}\", \"-DLIB_RTTI=0\"");
@@ -85,27 +87,25 @@ fn wp636_nothing_stays_for_a_skipped_include_of_a_system_header() {
 }
 
 /// The header has something without a digest, before the edits as after them.
-/// Without the closed world all that the file reads stays, so its input does
+/// With `--records-only` all that the file reads stays, so its input does
 /// not change, and it is `unchanged` (WP-623). What the file does not read is
-/// published. In the closed world the compiler decides the file, and all of it
-/// moves (WP-794).
+/// published. Otherwise the compiler decides the file, and all of it moves
+/// (WP-794).
 #[test]
 fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
     let _back_out = back_out::back_out();
-    let open = "the plan is not of a closed world, and another build may use what no command here \
-                emits: all that t.cpp reads";
     for (name, cause, what) in [
         ("array", ARRAY, "unsupported TypeView/VariableArray"),
         ("closure", CLOSURE, "unsupported local/closure-owner"),
     ] {
-        let own = [&*format!("{what}; {open}: legacy::q()")];
-        let shared = [&*format!("{what}; {open}: legacy::f(); legacy::q()")];
+        let own = [&*format!("{what}: all that t.cpp reads: legacy::q()")];
+        let shared = [&*format!("{what}: all that t.cpp reads: legacy::f(); legacy::q()")];
         let then = |stays, moves| Then { stop: "refusal_free", stays, moves };
-        check(name, cause, false, &[], &then(&own, &["legacy::f()", "legacy::g()"]));
-        check(name, cause, true, &[], &then(&shared, &["legacy::g()"]));
+        check(name, cause, false, &[RECORDS], &then(&own, &["legacy::f()", "legacy::g()"]));
+        check(name, cause, true, &[RECORDS], &then(&shared, &["legacy::g()"]));
         let all = then(&[], &["legacy::f()", "legacy::g()", "legacy::q()"]);
-        check(name, cause, false, &["--closed-world"], &all);
-        check(name, cause, true, &["--closed-world"], &all);
+        check(name, cause, false, &[], &all);
+        check(name, cause, true, &[], &all);
     }
 }
 
@@ -147,7 +147,8 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
 /// holds no moved name, and the judge would accept an image in which `g` moves. A
 /// build with `LIB_OWN` would then return 45 and not 12: `lib` finds the function
 /// of the library and not that of `b.h`. Before WP-242 that image was published,
-/// a known wrong one. WP-242 cured it: the include refuses the run whatever stays.
+/// a known wrong one. WP-242 cured it: the include refuses the run whatever stays, where
+/// a command of the database is left out, which can be that build.
 fn a_skipped_include_publishes_nothing(name: &str, include: &str, call: &str, stays: &[&str]) {
     let lib = "#pragma once\nnamespace legacy { inline int g(...) { return 40; } }
 #if LIB_OWN\n#include \"../b.h\"\nnamespace legacy { inline int lib() { return g(1) - 2; } }
@@ -167,11 +168,19 @@ int t() {{ return legacy::q(); }}\n"
     let main = "#include \"b.h\"\nint t();\nint main() { return legacy::g(1) + t(); }\n";
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("wp636-library-{name}-{standard}"));
-        let options = ["--judged-control"];
+        let options = ["--judged-control", "--allow-not-compiled=cl"];
         let summary = run_configured(&root, "", main, "", &files, &options, |db| {
             let raw = fs::read_to_string(db).unwrap();
             let flags = format!("\"-std={standard}\", \"-DLIB_OWN=0\"");
-            fs::write(db, raw.replace("\"-std=c++20\"", &flags)).unwrap();
+            let raw = raw.replace("\"-std=c++20\"", &flags);
+            // Slip does not read this command, so the run does not see every build.
+            let src = root.join("src").display().to_string();
+            let left_out = format!(
+                ",{{\"directory\":\"{src}\",\"file\":\"left.cpp\",\
+                 \"arguments\":[\"cl\",\"/c\",\"left.cpp\"]}}]\n"
+            );
+            let raw = raw.trim_end().strip_suffix(']').unwrap().to_owned();
+            fs::write(db, raw + &left_out).unwrap();
         });
         let first = ["t.cpp: unverified: Indeterminate"];
         answered(&root, &summary, &first, "gate_rejected", stays);
@@ -253,7 +262,9 @@ const INFO_H: &str = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\
 
 /// What the printer tries first differs, and a deduction has no digest in
 /// either image. The file's own function stays, which cures neither. Then all
-/// that the file reads stays, and the file that is independent of it moves.
+/// that the file reads stays, and the file that is independent of it moves. This is
+/// by the records alone: the comparison finds the same code, and `Info` moves too
+/// (`skipped_includes.rs`).
 #[test]
 fn wp636_all_that_a_file_reads_stays_last_when_it_has_a_difference() {
     let _back_out = back_out::back_out();
@@ -264,7 +275,7 @@ int main() { return legacy::q(); }\n";
     let files = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H), ("a.h", INFO_H), ("z.cpp", other)];
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp636-difference-last-{standard}"));
-        let options = ["--judged-control"];
+        let options = ["--judged-control", RECORDS];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let stays = [
@@ -296,7 +307,7 @@ int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
     ];
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp636-class-not-read-{standard}"));
-        let options = ["--judged-control"];
+        let options = ["--judged-control", RECORDS];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let cause = "finding: DerivedChanged: all that m.cpp reads: ";

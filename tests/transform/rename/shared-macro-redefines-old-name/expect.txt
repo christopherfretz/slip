@@ -22,4 +22,5 @@ spellings: passed 0, failed 0
 residue: dependent 0, not_compiled 1, not_planned 0; mentions 0
 result <id>
 state not_verified
-residue not_compiled: two.cpp:1:9
+renamed 2 places; 0 written unjudged; 1 left
+place two.cpp:1:9: other, left

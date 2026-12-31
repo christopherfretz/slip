@@ -22,4 +22,5 @@ spellings: passed 0, failed 1
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
+renamed 3 places; 0 written unjudged; 0 left
 spelling unseen: b.h:5:10: meant e63138b08232d30a (0 observer(s))

@@ -45,9 +45,6 @@ impl HarnessRun {
     }
 }
 
-/// [`ONE_PASS`] of a run that names `--closed-world` itself.
-const SEARCH: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
-
 /// `slip migrate run` over `files` (`readonly` read-only, the rest owned),
 /// then the final verify of its image as the harness runs it. A run that
 /// publishes nothing has no final verify: its report is null.
@@ -69,7 +66,7 @@ fn harness_run(
     fs::write(&policy, "").unwrap();
     let cdb = write_cdb(&root, oracle::oracle().as_command_word(), units);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    args.extend(os(&["--closed-world", "--placement-assumptions"]));
+    args.extend(os(&["--placement-assumptions"]));
     args.extend(scope.iter().cloned());
     for (flag, path) in [
         ("--db", cdb.clone()),
@@ -165,7 +162,7 @@ fn wp469_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
              return legacy::hash_combine(x);\n}\n";
     let files = [("apint.h", APINT), ("hashing.h", HASHING), ("a.cpp", a), ("b.cpp", HASHING_B)];
     let tag = "wp469-overload-set";
-    let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], &SEARCH);
+    let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], &ONE_PASS);
     let moved = run
         .patch
         .lines()
@@ -185,7 +182,7 @@ fn wp469_a_using_declaration_of_one_class_keeps_its_key() {
     let a = "#include \"code.h\"\nint use_a() { return legacy::detail::read(); }\n";
     let files = [("code.h", h), ("a.cpp", a)];
     let tag = "wp469-one-class";
-    let run = harness_run(tag, &files, &[], &["a.cpp"], &SEARCH);
+    let run = harness_run(tag, &files, &[], &["a.cpp"], &ONE_PASS);
     assert!(run.patch.contains("\n+using ::acme::Code;\n"), "{tag}: {}", run.patch);
     assert_eq!(run.obligations_in("code.h", "using ::acme::Code;"), 1, "{tag}");
     run.assert_final_verified(tag);

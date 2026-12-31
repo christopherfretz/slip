@@ -131,7 +131,7 @@ pub(crate) fn run_survey_pool(
         worker.args.push("--survey-cover-records".into());
     }
     if key.closed_world {
-        worker.args.push("--closed-world-declared".into());
+        worker.args.push("--every-compile-planned".into());
     }
     if let Some(sites) = sites {
         worker.args.push("--migrate-sites-dir".into());
