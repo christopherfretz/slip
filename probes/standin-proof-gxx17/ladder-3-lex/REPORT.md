@@ -345,3 +345,152 @@ counts shared objects once.
 | ClangSupportTests | 457 | 95 | 466 |
 | ClangDriverTests | 464 | 95 | 473 |
 | RewriteTests | 505 | 95 | 514 |
+
+## Turn 4
+
+**Two judgments completed. No conflict list was written.** The first
+judgment began at 7,227.09 s (120 min 27 s), finished verification at
+7,697.02 s and wrote its decision record at 7,708.10 s. The second
+record followed at 8,819.41 s. Both verifications covered all 356
+readers. The memory guard sent SIGTERM at 8,880.02 s, before the
+150-minute limit. The process did not exit on its own. The wrapper
+returned 241 after 8,880.63 s. The last progress report was **16 of
+229 readers** with four running in definition-set re-read 4, 30.17 s
+into that step. There was no summary or patch. Item, conflict, gap,
+blocked-reader, acceptance and root-label counts are unavailable.
+
+Slip `8c7e7c25cff38d670e1305ee0da43c609f01e774` pinned Kiln
+`58f15ae50cba7a6a2ea77d9627c485bd3b71878d`. The [turn 3](turn-3/REPORT.md)
+command matched after substituting the binary and output paths. The
+356-unit database, 914 owned inputs, four rename checks, compiler
+wrapper, four workers, 9 GiB setting and memory guard were unchanged.
+The stand-in retained the definition order adjustment in
+`ParentMapContext.cpp`. Neither run used `--rebuilt` or enabled
+`SLIP_TRIAL_REACH_HOLDS`. Input checks matched again after the stop.
+The three plans recorded provisional mover counts of 5,177, 4,694
+and 4,693. No decisions were applied.
+
+### Resident memory
+
+The first pre-image map completed all 356 units. At the old stop
+point of 32 shards, coordinator RSS fell from 10.383 to 1.707 GiB.
+The later peak came during the second judgment's compiled comparison
+step, which had zero compiler readers. Coordinator RSS reached
+12.305 GiB at 8,819.66 s, within a second of the second decision
+record. The samples establish the timing, without identifying a
+particular allocation. Pool use less inactive file pages was 14.188
+and 14.214 GiB on consecutive minute checks. The kernel OOM kill
+count did not increase. All 16 job slots were available after exit.
+
+The table uses GiB and the same sampling rules as turn 3. Phase-end
+measurements use the last sample inside the phase. The basis and
+shard values use the nearest sample. Simultaneous sums may count
+shared pages more than once. Each peak is measured independently.
+
+| Point | Turn 3 | Turn 4 |
+|---|---:|---:|
+| Coordinator, Qualified survey end | 0.461 | 0.307 |
+| Coordinator, First basis written | 2.074 | 0.440 |
+| Coordinator, End of map.1 | 2.202 | 0.543 |
+| Coordinator, First sample after pre-image start | 10.398 | 1.707 |
+| Coordinator, Pre-image shard 1 | 10.381 | 1.707 |
+| Coordinator, Pre-image shard 10 | 10.383 | 1.707 |
+| Coordinator, Pre-image shard 20 | 10.383 | 1.707 |
+| Coordinator, Pre-image shard 32 | 10.383 | 1.707 |
+| Coordinator peak, minute samples | 10.383 | 11.706 |
+| Coordinator peak, one-second samples | 10.456 | 12.305 |
+| Coordinator peak VmHWM | 10.473 | 12.305 |
+| Largest worker VmHWM | 1.718 | 1.975 |
+| Simultaneous RSS peak, minute samples | 11.434 | 12.244 |
+| Simultaneous RSS peak, one-second samples | 13.322 | 13.302 |
+
+### Phase times
+
+Seconds from the stored worker phases allow a direct comparison. The
+turn 3 pre-image duration covers only 32 completed shards. The gap
+between map.1 and pre-image start fell from 135.92 to 63.79 seconds.
+A dash indicates that turn 3 never reached the phase.
+
+| Worker phase | Turn 3 s | Turn 4 s | Turn 4 completed |
+|---|---:|---:|---:|
+| Initial survey | 804.40 | 847.18 | 356 / 356 |
+| Survey discovery | 186.57 | 189.70 | 356 / 356 |
+| Survey check | 168.97 | 169.15 | 356 / 356 |
+| Survey rediscovery | 37.89 | 38.27 | 83 / 83 |
+| Qualified survey | 2,058.36 | 662.70 | 356 / 356 |
+| Plan 1 discovery | 318.94 | 315.66 | 356 / 356 |
+| Plan 1 check | 178.18 | 177.84 | 356 / 356 |
+| Plan 1 rediscovery | 104.87 | 104.20 | 122 / 122 |
+| Plan 1 map | 4,405.24 | 876.62 | 356 / 356 |
+| First pre-image map | 91.76 | 425.36 | 356 / 356 |
+| Plan 2 discovery | — | 314.22 | 356 / 356 |
+| Plan 2 check | — | 178.03 | 356 / 356 |
+| Plan 2 rediscovery | — | 105.77 | 126 / 126 |
+| Plan 2 map | — | 860.23 | 356 / 356 |
+| Plan 3 discovery | — | 315.20 | 356 / 356 |
+| Plan 3 check | — | 176.90 | 356 / 356 |
+| Plan 3 rediscovery | — | 105.31 | 126 / 126 |
+| Plan 3 map | — | 866.05 | 356 / 356 |
+| Verify 1 | — | 469.57 | 356 / 356 |
+| Verify 2 | — | 590.27 | 356 / 356 |
+
+### Turn 4 step log
+
+These are the tool's own elapsed times, including setup and closing
+work around worker phases. The last row is partial. RSS is the
+coordinator reading at the end of each step. The comparison rows ran
+with zero compiler readers.
+
+| Step | Seconds | RSS (MiB) |
+|---|---:|---:|
+| steps file | 0.017 | 9 |
+| store | 0.002 | 9 |
+| database | 0.132 | 16 |
+| compilers | 0.702 | 17 |
+| survey | 847.463 | 20 |
+| survey, read | 14.632 | 256 |
+| survey, placement discover | 189.764 | 297 |
+| survey, placement check | 169.192 | 313 |
+| survey, placement rediscover | 38.311 | 315 |
+| survey, with placements | 664.027 | 352 |
+| fold 1 | 5.973 | 451 |
+| plan, placement discover | 315.737 | 512 |
+| plan, placement check | 177.862 | 552 |
+| plan, placement rediscover | 104.357 | 556 |
+| plan 1 | 878.835 | 557 |
+| plan 1, read | 27.372 | 1,351 |
+| reduce 1 | 34.200 | 1,749 |
+| plain map | 425.362 | 1,749 |
+| plain map, read 1 | 7.684 | 1,749 |
+| fold 2 | 6.319 | 1,720 |
+| plan, placement discover | 314.303 | 1,720 |
+| plan, placement check | 178.066 | 1,720 |
+| plan, placement rediscover | 105.960 | 1,720 |
+| plan 2 | 863.261 | 1,720 |
+| plan 2, read | 28.388 | 1,720 |
+| reduce 2 | 33.157 | 1,801 |
+| plain map, read 2 | 6.333 | 1,801 |
+| fold 3 | 6.817 | 1,801 |
+| plan, placement discover | 315.397 | 1,801 |
+| plan, placement check | 176.954 | 1,801 |
+| plan, placement rediscover | 105.569 | 1,801 |
+| plan 3 | 868.896 | 1,801 |
+| plan 3, read | 30.271 | 1,801 |
+| reduce 3 | 33.452 | 1,801 |
+| plain map, read 3 | 6.898 | 1,801 |
+| definition sets, re-read 1 | 201.023 | 1,801 |
+| image 1 | 44.400 | 3,677 |
+| judgment 1 | 469.935 | 4,135 |
+| judgment 1, read | 5.305 | 5,982 |
+| compiled comparison 1 | 10.220 | 8,052 |
+| reduce 4 | 19.851 | 8,052 |
+| definition sets, re-read 2 | 207.157 | 8,052 |
+| image 2 | 7.899 | 8,052 |
+| reduce 5 | 18.705 | 8,052 |
+| definition sets, re-read 3 | 240.426 | 8,052 |
+| image 3 | 7.614 | 8,052 |
+| judgment 2 | 590.852 | 8,048 |
+| judgment 2, read | 6.867 | 9,001 |
+| compiled comparison 2 | 14.551 | 11,503 |
+| reduce 6 | 23.398 | 11,504 |
+| definition sets, re-read 4 | 30.172 | 11,504 |
