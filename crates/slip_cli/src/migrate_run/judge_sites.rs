@@ -254,6 +254,7 @@ pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
             .uv(u64::from(rung.lo))
             .uv(u64::from(rung.hi))
             .bytes(&rung.text)
+            .bool(rung.late)
             .bool(rung.call_end.is_some());
         if let Some(end) = rung.call_end {
             e.uv(u64::from(end));
@@ -357,6 +358,7 @@ fn decode(
             return Err("empty judge replacement".into());
         }
         let text = text.to_vec();
+        let late = d.bool().map_err(wire_error)?;
         let call_end = if d.bool().map_err(wire_error)? {
             let end = d.uv().map_err(wire_error)?;
             if end < u64::from(site.hi) || end >= site.file.size {
@@ -367,7 +369,7 @@ fn decode(
             None
         };
         let row = next.entry(site).or_default();
-        row.texts.insert(text);
+        if late { &mut row.late } else { &mut row.texts }.insert(text);
         row.call_ends.extend(call_end);
     }
     while d.remaining() != 0 {
@@ -449,6 +451,9 @@ pub(super) struct Offers {
 #[derive(Clone, Default)]
 struct Next {
     texts: BTreeSet<Vec<u8>>,
+    /// Those of a name that keeps its text unless a judgment refuses it
+    /// ([`NextRung::late`]).
+    late: BTreeSet<Vec<u8>>,
     /// [`NextRung::call_end`]. The readers of one text can parse it in two ways.
     call_ends: BTreeSet<u64>,
 }
@@ -941,12 +946,12 @@ pub(super) type Asked<'a> = (&'a Observer, BTreeSet<DefinitionSite>);
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
-        for (site, Next { texts, .. }) in &self.next {
+        for (site, Next { texts, late, .. }) in &self.next {
             let rank = 1 + JudgeRung::Rooted as u32;
             let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
             proposals.add(Proposal {
                 site: site.physical(),
-                rungs: texts.iter().map(rung).collect(),
+                rungs: texts.iter().chain(late).map(rung).collect(),
                 subjects: Vec::new(),
                 unit: Vec::new(),
             });
@@ -995,6 +1000,13 @@ impl Offers {
                 });
             }
         }
+    }
+
+    /// The names that keep their text until a judgment refuses it, and have a path for
+    /// then (WP-1038). A name whose path another reader has for the first form is none.
+    pub(super) fn names_first(&self) -> BTreeSet<slip_reduce::ladder::Site> {
+        let first = |next: &Next| next.texts.is_empty() && !next.late.is_empty();
+        self.next.iter().filter(|(_, next)| first(next)).map(|(site, _)| site.physical()).collect()
     }
 
     /// The callees of dependent calls, each with where its call ends. A call that

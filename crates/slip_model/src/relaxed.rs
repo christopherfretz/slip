@@ -250,6 +250,10 @@ pub struct RelaxedUnit {
     pub digest: Digest,
     /// `H("slip.relaxed.v1", lp(stream') ‖ lp(list') ‖ lp(sel))`.
     pub relaxed: Digest,
+    /// The same with no row in `sel` for a callee that is a plain name (WP-1038): what
+    /// a pair compares where such a callee is bare in one image and has a path in the
+    /// other. Equal to `relaxed` in a unit without one.
+    pub open: Digest,
     /// `H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))`, through
     /// [`frame_with_forms`].
     pub frame: Digest,

@@ -454,6 +454,9 @@ struct Index<'a> {
     /// The callees that a path is written for and that go back to their name
     /// (`Ladder::goes_to_name`), by the unit whose declaration holds them.
     callees: BTreeMap<Digest, BTreeSet<&'a Site>>,
+    /// The callees that keep their name and have a path for the next form
+    /// (`Ladder::goes_from_name`).
+    names: BTreeSet<&'a Site>,
 }
 
 impl<'a> Index<'a> {
@@ -471,8 +474,12 @@ impl<'a> Index<'a> {
             image,
             movers,
             callees: BTreeMap::new(),
+            names: BTreeSet::new(),
         };
         for (site, ladder) in &ladders.sites {
+            if ladder.goes_from_name() {
+                this.names.insert(site);
+            }
             if ladder.goes_to_name() {
                 for &unit in &ladder.subjects {
                     this.callees.entry(unit).or_default().insert(site);
@@ -652,6 +659,14 @@ impl<'a> Index<'a> {
                 Kind::Range | Kind::Note | Kind::Expansion | Kind::StringizedToken => continue,
             };
             self.add(&mut found, at, rank);
+        }
+        // WP-1038: an error at a callee that kept its name and has another form is an error of
+        // the name, unless a write is there too. The instantiation it comes from is no cause.
+        if !found.edited.contains_key(&0)
+            && let Some(at) = found.unchanged.get(&0)
+            && let [name] = at.iter().filter(|at| self.names.contains(at)).collect::<Vec<_>>()[..]
+        {
+            return Target::Unedited(name.clone());
         }
         found.resolve()
     }

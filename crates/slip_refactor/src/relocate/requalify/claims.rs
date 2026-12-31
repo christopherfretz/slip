@@ -1613,8 +1613,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             head: false,
                             missing_session: std::cell::Cell::new(false),
                         };
-                        if let Some((path, bare)) = spell::dependent_callee(&ask, keys, side, view)
-                        {
+                        // WP-1038: where the arguments find it, the name is not edited, and
+                        // the path is for a judgment that refuses the name.
+                        let forms = spell::dependent_callee(&ask, keys, side, view);
+                        if row.name_first {
+                            if let Some(path) = forms.and_then(|(path, _)| path.bytes()) {
+                                let at = plain_at(site);
+                                let mut claim = Claim::one(row.id, at, Stance::Keep, false);
+                                claim.next_rung = Some(path);
+                                claims.push(claim);
+                                continue;
+                            }
+                        } else if let Some((path, bare)) = forms {
                             let stance = Stance::Replace {
                                 pieces: path.pieces,
                                 rung: path.rung,
@@ -1959,8 +1969,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 )
         });
         // A view through an unnamed namespace is refused, and its path is an offer.
+        let late = matches!(c.stance, Stance::Keep);
         let next_rung = c.next_rung.filter(|_| match &c.stance {
             Stance::Replace { .. } => true,
+            Stance::Keep => !taken,
             Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
             _ => false,
         });
@@ -2112,7 +2124,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         {
             let calls = calls.get_or_insert_with(|| dependent_calls(unit));
             let call_end = calls.get(&(c.at.file, lo)).copied();
-            builder.next_rungs.push(NextRung { file, lo, hi, text, call_end });
+            builder.next_rungs.push(NextRung { file, lo, hi, text, late, call_end });
         }
         if let (Some(offer), Some(sites)) = (offer, &mut builder.judge_sites)
             && let (Some(file), Ok(lo), Ok(hi)) =
@@ -4533,6 +4545,7 @@ using namespace legacy::fs;
                 past_bringer: false,
                 definition_only: None,
                 template_id: None,
+                name_first: false,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));

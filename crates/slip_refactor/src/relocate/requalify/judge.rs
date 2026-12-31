@@ -54,6 +54,9 @@ pub struct NextRung {
     pub lo: u32,
     pub hi: u32,
     pub text: Vec<u8>,
+    /// Whether the name is not edited by a claim and `text` is its path (WP-1038): the
+    /// judged search tries it once the image refutes the name.
+    pub late: bool,
     /// Where the closing parenthesis of the dependent call stands that the range is
     /// the callee of, in the same file. `None` for any other name.
     pub call_end: Option<u32>,

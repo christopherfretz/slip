@@ -1373,6 +1373,19 @@ fn forms_pass(
     Ok(Some(SitePass::SetsOnly { gained: pre.path, lost: post.path }))
 }
 
+/// Whether the relaxed digests of a pair are equal. Where a callee has a path in one
+/// image alone, that image can have no record of what the instantiations selected
+/// there. So the digests without the rows of the plain callees are compared, and
+/// [`forms_pass`] compares the rows of each (WP-1038).
+fn one_digest(pre: &RelaxedUnit, post: &RelaxedUnit) -> bool {
+    let two_forms = |(p, q): (&RelaxedSite, &RelaxedSite)| {
+        p.call.zip(q.call).is_some_and(|(p, q)| p.path != q.path)
+    };
+    pre.sites.len() == post.sites.len()
+        && (pre.relaxed == post.relaxed
+            || (pre.open == post.open && pre.sites.iter().zip(&post.sites).any(two_forms)))
+}
+
 /// Whether the set of `has` has an element that the one of `lacks` has not.
 fn has_more(has: &RelaxedSite, lacks: &RelaxedSite) -> bool {
     has.elems.iter().any(|e| lacks.elems.iter().all(|o| o.ref_bytes != e.ref_bytes))
@@ -1505,8 +1518,7 @@ fn assertion_pair(
     // Step 2r on the pair. What it accepts for one key is not accepted here:
     // the pair goes to the comparison of the compiled code all the same.
     if [gone, new].iter().any(|k| alt_keys.binary_search(k).is_ok())
-        || pre_u.relaxed != post_u.relaxed
-        || pre_u.sites.len() != post_u.sites.len()
+        || !one_digest(pre_u, post_u)
     {
         return Err(PairRefusal::Step);
     }
@@ -1564,7 +1576,7 @@ fn try_step_2r(
         return Ok(Step2r::Refused);
     };
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
-    if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
+    if !one_digest(pre_u, post_u) {
         stats.refused += 1;
         stats.refused_digest += 1;
         return Ok(Step2r::Refused);

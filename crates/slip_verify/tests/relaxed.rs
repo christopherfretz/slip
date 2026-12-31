@@ -93,6 +93,7 @@ fn relaxed_unit(
         key: d(key),
         digest: d(dig),
         relaxed: relaxed_digest(sp, b"", b"sel"),
+        open: relaxed_digest(sp, b"", b"open"),
         frame: frame_digest(sp, b""),
         sites,
         name: format!("unit_{key}"),

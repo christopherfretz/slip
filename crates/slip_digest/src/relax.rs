@@ -790,6 +790,7 @@ enum Callee {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelaxedDraft {
     pub relaxed: Digest,
+    pub open: Digest,
     pub frame: Digest,
     pub sites: Vec<RelaxedSite>,
 }
@@ -900,7 +901,7 @@ impl UnitRelax {
         let sel = encode_sel(&self.set_sels);
         let frame = frame_digest(&stream_prime, &self.list_prime);
         let relaxed = relaxed_digest(&stream_prime, &self.list_prime, &sel);
-        Some(UnitRelaxOut::Ready(RelaxedDraft { relaxed, frame, sites: self.sites }))
+        Some(UnitRelaxOut::Ready(RelaxedDraft { relaxed, open: relaxed, frame, sites: self.sites }))
     }
 }
 
@@ -1606,6 +1607,7 @@ pub(crate) fn collect_relaxed(
                 key: u.key,
                 digest: u.digest,
                 relaxed: draft.relaxed,
+                open: draft.open,
                 frame: draft.frame,
                 sites: draft.sites,
                 entity: u.code_of(),
@@ -1644,6 +1646,9 @@ fn finalize_pending_unit(
     let mut has_stream_site = false;
     // The flags of a call stand before the set of its callee.
     let callees = callee_sites(w, pending, scope);
+    // The places in `set_sels` of the callees that are a plain name.
+    let mut plain = Vec::new();
+    let is_plain = |e: ExprId, ast: &Ast| !ast.templates.expr_targs.contains(e);
 
     for edit in &pending.edits {
         match edit {
@@ -1695,6 +1700,9 @@ fn finalize_pending_unit(
                         st.sites_sets += 1;
                     }
                     stream_prime.push(1);
+                    if callee.is_some_and(|(callee, _)| is_plain(callee, w.ast)) {
+                        plain.push(set_sels.len());
+                    }
                     sites.push(site);
                     set_sels.push(sel_rows);
                     has_stream_site = true;
@@ -1723,6 +1731,7 @@ fn finalize_pending_unit(
                     stream_prime.push(crate::expr_core::FORM_LEFT_OUT);
                     stream_prime.extend_from_slice(name.as_bytes());
                     stream_prime.extend_from_slice(&[1, crate::expr_core::FORM_LEFT_OUT]);
+                    plain.push(set_sels.len());
                     sites.push(site);
                     set_sels.push(sel_rows);
                     has_stream_site = true;
@@ -1863,7 +1872,15 @@ fn finalize_pending_unit(
     let sel = encode_sel(&set_sels);
     let frame = frame_with_forms(frame_digest(&stream_prime, &list_prime), &sites);
     let relaxed = relaxed_digest(&stream_prime, &list_prime, &sel);
-    Some(RelaxedDraft { relaxed, frame, sites })
+    let open = if plain.is_empty() {
+        relaxed
+    } else {
+        for at in plain {
+            set_sels[at].clear();
+        }
+        relaxed_digest(&stream_prime, &list_prime, &encode_sel(&set_sels))
+    };
+    Some(RelaxedDraft { relaxed, open, frame, sites })
 }
 
 /// The sites of the callees of `pending` with their selection rows, each with
@@ -1884,26 +1901,22 @@ fn callee_sites(
         }
     }
     for edit in &pending.edits {
-        let (e, path, sole, plain, site) = match edit {
+        let (e, path, sole, site) = match edit {
             PendingEdit::Candidate { start, end, decls, join, callee: Some((e, path)) } => {
                 let payload = &pending.strict_stream[*start..*end];
                 let sole = matches!(join, SetJoin::Pattern { entries, .. }
                     if crate::gpat::selects_the_only_function(w.ast, decls, entries, specs_by_entry));
-                let plain = !w.ast.templates.expr_targs.contains(*e);
                 let site = finalize_set_site(w, payload, decls, join, rule_scope, specs_by_entry);
-                (*e, *path, sole, plain, site)
+                (*e, *path, sole, site)
             }
             PendingEdit::Resolved { callee, function, .. } => {
-                (*callee, true, true, true, resolved_site(w, *function).map(|s| (s, Vec::new())))
+                (*callee, true, true, resolved_site(w, *function).map(|s| (s, Vec::new())))
             }
             _ => continue,
         };
-        let Some((mut site, mut sel_rows)) = site else { continue };
+        let Some((mut site, sel_rows)) = site else { continue };
         let spelling = spelling_digest(parts.get(&e).into_iter().flatten().copied());
         let rows = picks_digest(&encode_sel(std::slice::from_ref(&sel_rows)));
-        if plain {
-            sel_rows.clear();
-        }
         site.call = Some(CallForm { path, spelling, picks: CallPicks { rows, sole } });
         out.insert(e, (site, sel_rows));
     }

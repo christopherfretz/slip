@@ -458,6 +458,12 @@ impl Ladder {
         })
     }
 
+    /// WP-1038: whether the text of the source is chosen, and a proposed form comes
+    /// after it.
+    pub fn goes_from_name(&self) -> bool {
+        self.chosen() == &Rung::Base && self.current + 1 < self.proposed
+    }
+
     pub fn chosen(&self) -> &Rung {
         &self.rungs[self.current].1
     }
