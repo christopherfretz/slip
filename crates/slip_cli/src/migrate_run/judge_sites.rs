@@ -72,7 +72,11 @@ pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
             .digest(&rung.file.content)
             .uv(u64::from(rung.lo))
             .uv(u64::from(rung.hi))
-            .bytes(&rung.text);
+            .bytes(&rung.text)
+            .bool(rung.call_end.is_some());
+        if let Some(end) = rung.call_end {
+            e.uv(u64::from(end));
+        }
     }
     e.into_bytes()
 }
@@ -110,7 +114,7 @@ fn wire_error(error: slip_model::wire::Error) -> String {
 fn decode(
     bytes: &[u8],
     pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
-    next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    next: &mut BTreeMap<Site, Next>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
@@ -170,7 +174,19 @@ fn decode(
         if text.is_empty() {
             return Err("empty judge replacement".into());
         }
-        next.entry(site).or_default().insert(text.to_vec());
+        let text = text.to_vec();
+        let call_end = if d.bool().map_err(wire_error)? {
+            let end = d.uv().map_err(wire_error)?;
+            if end < u64::from(site.hi) || end >= site.file.size {
+                return Err("invalid end of a call".into());
+            }
+            Some(end)
+        } else {
+            None
+        };
+        let row = next.entry(site).or_default();
+        row.texts.insert(text);
+        row.call_ends.extend(call_end);
     }
     while d.remaining() != 0 {
         let path = d.bytes().map_err(wire_error)?;
@@ -242,7 +258,15 @@ pub(super) struct Offers {
     /// It is not asked there, as a reader that never had a key (WP-798).
     pub unkeyed: Unkeyed,
     /// Spellings to try after a site's claim, with no binding to check.
-    next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    next: BTreeMap<Site, Next>,
+}
+
+/// What the readers say of a site with a form that has no binding to check.
+#[derive(Clone, Default)]
+struct Next {
+    texts: BTreeSet<Vec<u8>>,
+    /// [`NextRung::call_end`]. The readers of one text can parse it in two ways.
+    call_ends: BTreeSet<u64>,
 }
 
 impl Offers {
@@ -658,7 +682,7 @@ pub(super) type Asked<'a> = (&'a Observer, BTreeSet<DefinitionSite>);
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
-        for (site, texts) in &self.next {
+        for (site, Next { texts, .. }) in &self.next {
             let rank = 1 + JudgeRung::Rooted as u32;
             let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
             proposals.add(Proposal {
@@ -712,6 +736,17 @@ impl Offers {
                 });
             }
         }
+    }
+
+    /// The callees of dependent calls, each with where its call ends. A call that
+    /// two readers end at two places is none of them.
+    pub(super) fn calls(&self) -> BTreeMap<slip_reduce::ladder::Site, u64> {
+        let calls = self.next.iter().filter_map(|(site, next)| {
+            let mut ends = next.call_ends.iter();
+            let end = ends.next().filter(|_| ends.next().is_none())?;
+            Some((site.physical(), *end))
+        });
+        calls.collect()
     }
 
     /// The place of each offer, with its file and the key of what a reader bound.

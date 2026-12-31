@@ -43,6 +43,8 @@ pub(super) struct Survey {
     /// WP-898: the names that the plan of any reader refused at a place.
     pub refused_names: BTreeMap<Site, BTreeSet<Vec<u8>>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
+    /// WP-1038: the callees of dependent calls, each with where its call ends.
+    pub calls: BTreeMap<Site, u64>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     /// Invocation file, invocation offset and member key for each
@@ -592,7 +594,7 @@ impl<'a> Index<'a> {
                 // or a frame but above a bare unit. Never extend a caret
                 // match to the entire invocation.
                 if let Some(sites) = self.deliveries.get(&(at.path, member.lo, member.key)) {
-                    found.edited.entry(2).or_default().extend(sites.iter().copied().cloned());
+                    found.edited.entry(3).or_default().extend(sites.iter().copied().cloned());
                 }
                 found.units.insert(member.key);
             }
@@ -616,8 +618,13 @@ impl<'a> Index<'a> {
                 continue;
             }
             let rank = match site.kind {
-                Kind::Subject | Kind::Caret => 0,
-                Kind::Frame => 1,
+                Kind::Subject | Kind::Caret => {
+                    if let Some(callee) = self.callee_around(at) {
+                        found.edited.entry(1).or_default().insert(callee.clone());
+                    }
+                    0
+                }
+                Kind::Frame => 2,
                 Kind::Declaration => {
                     // A later conflict can point only to the import in
                     // a declaration note. The import is an actual edit
@@ -627,7 +634,7 @@ impl<'a> Index<'a> {
                             && self.survey.alias_slots.contains(row.site)
                             && at.names(row.lo, row.hi)
                         {
-                            found.edited.entry(2).or_default().insert(row.site.clone());
+                            found.edited.entry(3).or_default().insert(row.site.clone());
                         }
                     }
                     self.declaration(&mut found, at);
@@ -638,6 +645,20 @@ impl<'a> Index<'a> {
             self.add(&mut found, at, rank);
         }
         found.resolve()
+    }
+
+    /// WP-1038: the callee of the innermost dependent call whose arguments hold `at`, a place of
+    /// the image, if it has a path and can go back to its name. The path may have taken away the
+    /// function that an instantiation needs. The front end says so at the argument that the
+    /// function of the path cannot take, not at the name.
+    fn callee_around(&self, at: Address<'_>) -> Option<&'a Site> {
+        let offset = before(self.image, at.path, at.lo);
+        let around = self.survey.calls.iter().filter(|&(site, &end)| {
+            let (path, _, hi, _) = coordinates(site);
+            path == at.path && (hi..end).contains(&offset)
+        });
+        let (callee, _) = around.max_by_key(|(site, _)| coordinates(site).1)?;
+        self.callees.values().find_map(|callees| callees.get(callee).copied())
     }
 
     /// WP-898: the places without an edit that begin, in the image, exactly
@@ -1644,6 +1665,28 @@ mod tests {
         assert_eq!(callees(OUTER), BTreeSet::from([range(4)]));
         assert_eq!(callees(INNER), BTreeSet::from([range(4)]));
         assert_eq!(callees(KEY), BTreeSet::new());
+    }
+
+    /// WP-1038: an error at an argument leads to the callee that can go back to its name, before
+    /// the instantiation around it. One behind the call does not, nor one of a callee whose call
+    /// no reader has an end for.
+    #[test]
+    fn wp1038_an_error_at_an_argument_is_put_on_the_callee() {
+        let (mut survey, image, ladders, movers) = callee_of_two();
+        let target = |survey: &Survey, caret: u32| {
+            let index = Index::new(survey, &image, &ladders, &movers);
+            index.diagnostic(&diag(&[(Kind::Caret, caret), (Kind::Frame, 2)]))
+        };
+        assert_eq!(target(&survey, 9), Target::Edited(range(0)));
+        survey.calls.insert(range(4), 6);
+        assert_eq!(target(&survey, 9), Target::Edited(range(4)));
+        assert_eq!(target(&survey, 10), Target::Edited(range(0)));
+        assert_eq!(target(&survey, 5), Target::Edited(range(0)));
+        // The callee has no other form.
+        let (_, _, ladders, _) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let error = diag(&[(Kind::Caret, 9), (Kind::Frame, 2)]);
+        assert_eq!(index.diagnostic(&error), Target::Edited(range(0)));
     }
 
     /// WP-973 §4: only a declaration that differs, or that one image alone has, leads to the

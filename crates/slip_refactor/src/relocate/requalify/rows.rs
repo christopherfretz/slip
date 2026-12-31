@@ -289,10 +289,11 @@ pub struct Row {
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
     /// Where the name of a written template-id stands, by Kiln's record (`spec/ast.md`
-    /// §18.18), if it is plain tier-0 text of an owned file, in a declaration that
-    /// moves. In class A it is the bare callee `name<...>` of a call whose function an
-    /// argument can find. That gets the path that the row proposes, for the judged
-    /// search alone (`spec/landed/migrate/WP-973.md`).
+    /// §18.18), or the plain callee of a dependent call ([`Classifier::plain_callee`]),
+    /// if it is plain tier-0 text of an owned file, in a declaration that moves. In
+    /// class A it is the bare callee of a call whose function an argument can find. That
+    /// gets the path that the row proposes, for the judged search alone
+    /// (`spec/landed/migrate/WP-973.md`, `spec/landed/migrate/WP-1038.md`).
     pub template_id: Option<Site>,
 }
 
@@ -432,6 +433,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// Pattern entries with a `SpecRef` whose lookup was argument-dependent
     /// (built once).
     spec_adl: HashSet<WrittenRefId>,
+    /// Pattern entries with a `SpecRef` whose function ordinary lookup found, alone
+    /// or beside the argument's (built once).
+    spec_found: HashSet<WrittenRefId>,
     /// Each namespace alias's and using-directive's target name: the terminal
     /// row of role `ns-alias` or `using-directive` the declaration holds
     /// (`enclosing`, Kiln §18.3), built once (design 253r2 §3).
@@ -698,6 +702,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
+        let spec_found = spec_found_entries(&ast.written_refs);
         let targets = targets(ast);
         let declarators = declarators(ast);
         Classifier {
@@ -706,6 +711,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             rule,
             tokens: unit.tokens(),
             spec_adl,
+            spec_found,
             targets,
             declarators,
             udirs,
@@ -1210,7 +1216,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
         // signature of a declaration that stays, and no unit that moves leads back from it.
         let moves = start == Start::Holder(Some(Side::M));
-        let named = self.ast.written_refs.template_id_recognition(terminal).is_some();
+        let named = self.ast.written_refs.template_id_recognition(terminal).is_some()
+            || self.plain_callee(terminal);
         let template_id = classes[last].1.filter(|_| moves && named);
         Ok(Named {
             classes,
@@ -1227,6 +1234,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
             definition_only,
             template_id,
         })
+    }
+
+    /// WP-1038: whether `id` is the callee of a dependent call, by Kiln's record of
+    /// these (`spec/ast.md` §18.12.8), and its path can be the first form. It is not
+    /// where the instances of this unit selected only what their arguments found: the
+    /// path has none of that, so the name stays as it is.
+    fn plain_callee(&self, id: WrittenRefId) -> bool {
+        let callee = self.ast.written_refs.get(id).held_by_mangled_type().is_some();
+        callee && (self.spec_found.contains(&id) || !self.spec_adl.contains(&id))
     }
 
     /// Where the walk of a name starts that is written from `first` to the row `last`.
@@ -3489,6 +3505,12 @@ fn spell_toward(side: Side, views: impl IntoIterator<Item = Option<DeclId>>) -> 
 /// was argument-dependent.
 fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
     wr.specs().filter(|(_, s)| s.how == RefLookup::Adl).map(|(_, s)| s.entry).collect()
+}
+
+/// Entries with a per-specialisation row whose function ordinary lookup found.
+fn spec_found_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
+    let found = |how| matches!(how, RefLookup::Unqualified | RefLookup::Both);
+    wr.specs().filter(|(_, s)| found(s.how)).map(|(_, s)| s.entry).collect()
 }
 
 /// The records `v` took from `mark` on (a name's own share), sorted, each once.

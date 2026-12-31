@@ -553,7 +553,10 @@ pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         // Never past this name's qualifier.
         w.ns_refs.pending = None;
     }
-    w.relax_callee_part(s, e, start, crate::expr_core::FORM_LEFT_OUT);
+    // A plain name is left out with the rest of its node (WP-1038).
+    if targs.is_some() {
+        w.relax_callee_part(s, e, start, crate::expr_core::FORM_LEFT_OUT);
+    }
     // oper_lookups: record OperLookups, whose one `in` row `by_expr` is
     // `ref*sorted?`: the declarations of the candidates (`decl`; `found`
     // is `out`), absent when the expression has no set. Kiln's

@@ -16,8 +16,9 @@
 //! (every candidate gets byte `0`, so no `RelaxedUnit` is ever produced and no
 //! verdict changes). Tests drive the splice via [`Relax::with_predicate`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
+use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId, StringLitId};
 use slip_kiln::kiln::pp::PpRecord;
@@ -26,8 +27,8 @@ use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 pub use slip_model::relaxed::{CallForm, Gap, RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
-    SCOPED_UNRELATED, frame_digest, frame_with_forms, payload_digest, relaxed_digest,
-    set_payload_digest_checked, spelling_digest, text_digest,
+    CallPicks, SCOPED_UNRELATED, frame_digest, frame_with_forms, payload_digest, picks_digest,
+    relaxed_digest, set_payload_digest_checked, spelling_digest, text_digest,
 };
 use slip_model::wire::Encoder;
 
@@ -660,6 +661,15 @@ pub(crate) enum PendingEdit {
         callee: ExprId,
         mark: u8,
     },
+    /// The callee of a dependent call that the front end resolved at the definition
+    /// to `function`, by its path (WP-1038). It is a site like the bare callee, of
+    /// which `stream'` has the name and the set alone.
+    Resolved {
+        start: usize,
+        end: usize,
+        callee: ExprId,
+        function: DeclId,
+    },
     /// The operator list of a dependent range-for (WP-876).
     Statement {
         start: usize,
@@ -756,7 +766,22 @@ pub(crate) struct UnitRelax {
     has_pending_site: bool,
     /// The callees of the calls written so far whose set can be a site
     /// (production G-pat mode).
-    callees: HashSet<ExprId>,
+    callees: HashMap<ExprId, Callee>,
+}
+
+/// What of a callee `stream'` leaves out.
+#[derive(Clone, Copy, Debug)]
+enum Callee {
+    /// With written template arguments: the qualifier and whether it is open.
+    TemplateId,
+    /// A plain name: the whole node but the name and the set, since with a path it
+    /// can be another node (WP-1038).
+    Plain {
+        /// The function, if the front end has resolved the callee.
+        resolved: Option<DeclId>,
+        /// Where what is left out next starts.
+        start: Option<usize>,
+    },
 }
 
 /// Finalized relaxed digests and sites of a unit (before class/key/digest are
@@ -784,7 +809,7 @@ impl UnitRelax {
             pending_facts: Vec::new(),
             pending_list_due: false,
             has_pending_site: false,
-            callees: HashSet::new(),
+            callees: HashMap::new(),
         }
     }
 
@@ -1116,6 +1141,9 @@ impl Walk<'_> {
             let callee = path.map(|path| (expr, path));
             let join = self.eval_production_set_join(kind, expr, decls, s6);
             let Some(ur) = &mut self.unit.relax else { return };
+            if let Some(Callee::Plain { start: from, .. }) = ur.callees.get_mut(&expr) {
+                *from = Some(end);
+            }
             match join {
                 SetJoin::NotSite | SetJoin::NotAdmitted => {
                     ur.pending_edits.push(PendingEdit::Strict { start, end });
@@ -1169,7 +1197,7 @@ impl Walk<'_> {
 
     /// Whether `e` is the callee of a call that the unit's own stream has.
     fn is_relax_callee(&self, e: ExprId) -> bool {
-        self.unit.relax.as_ref().is_some_and(|ur| ur.callees.contains(&e))
+        self.unit.relax.as_ref().is_some_and(|ur| ur.callees.contains_key(&e))
     }
 
     /// Records that the flags of a call whose callee is `callee` are at the end
@@ -1178,20 +1206,74 @@ impl Walk<'_> {
         if !self.relax_in_unit_stream(s) {
             return;
         }
-        if let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) {
-            ur.callees.insert(callee);
-            self.relax_callee_part(s, callee, start, mark);
+        let ast = self.ast;
+        let resolved = (ast.exprs.get(callee).kind() == ExprKind::DeclRefExpr)
+            .then(|| DeclId::try_new(ast.exprs.get(callee).a()).map(|d| ast.strip_shadow(d)))
+            .flatten();
+        // A resolved callee is no candidate that `join_set_entries` sees.
+        if resolved.is_some()
+            && (self.is_s6_excluded()
+                || self.relax.as_ref().is_none_or(|r| !r.config.tables.has_set_tables()))
+        {
+            return;
+        }
+        let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) else { return };
+        let plain = !ast.templates.expr_targs.contains(callee);
+        let what = if plain { Callee::Plain { resolved, start: None } } else { Callee::TemplateId };
+        ur.callees.insert(callee, what);
+        let end = s.as_bytes().len();
+        ur.pending_edits.push(PendingEdit::CallForm { start, end, callee, mark });
+    }
+
+    /// Called where the rows of `e` start. Whether it is a callee that is a plain
+    /// name, for which [`Walk::relax_callee_end`] is called where they end.
+    pub(crate) fn relax_callee_start(&mut self, s: &Stream, e: ExprId) -> bool {
+        if !self.is_relax_callee(e) || !self.relax_in_unit_stream(s) {
+            return false;
+        }
+        match self.unit.relax.as_mut().and_then(|ur| ur.callees.get_mut(&e)) {
+            Some(Callee::Plain { start, .. }) => {
+                *start = Some(s.as_bytes().len());
+                true
+            }
+            _ => false,
         }
     }
 
+    /// [`Walk::relax_callee_start`]
+    pub(crate) fn relax_callee_end(&mut self, s: &Stream, e: ExprId) {
+        let end = s.as_bytes().len();
+        let Some(ur) = &mut self.unit.relax else { return };
+        let Some(Callee::Plain { resolved, start: Some(start) }) = ur.callees.get(&e).copied()
+        else {
+            return;
+        };
+        ur.has_pending_site |= resolved.is_some();
+        ur.pending_edits.push(match resolved {
+            Some(function) => PendingEdit::Resolved { start, end, callee: e, function },
+            None => {
+                let mark = crate::expr_core::FORM_LEFT_OUT;
+                PendingEdit::CallForm { start, end, callee: e, mark }
+            }
+        });
+    }
+
     /// As [`Walk::relax_call`], for a part of the expression `e` itself, if it is
-    /// such a callee.
+    /// such a callee. Of a plain name everything is left out before its name, which
+    /// follows `is_open`, and after its set.
     pub(crate) fn relax_callee_part(&mut self, s: &Stream, e: ExprId, start: usize, mark: u8) {
         if !self.is_relax_callee(e) || !self.relax_in_unit_stream(s) {
             return;
         }
         let end = s.as_bytes().len();
         let Some(ur) = &mut self.unit.relax else { return };
+        let start = match ur.callees.get_mut(&e) {
+            Some(Callee::Plain { start: from, .. }) => match from.take() {
+                Some(from) => from,
+                None => return,
+            },
+            _ => start,
+        };
         ur.pending_edits.push(PendingEdit::CallForm { start, end, callee: e, mark });
     }
 
@@ -1625,6 +1707,30 @@ fn finalize_pending_unit(
                 }
                 cursor = *end;
             }
+            PendingEdit::Resolved { start, end, callee, function } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                if let Some((site, sel_rows)) = callees.get(callee).cloned() {
+                    if let Some(st) = &mut w.relax {
+                        st.sites_sets += 1;
+                    }
+                    let mut name = Stream::new();
+                    w.write_name(&mut name, *function);
+                    // What stays of a bare callee: the name and the mark of its set.
+                    stream_prime.push(crate::expr_core::FORM_LEFT_OUT);
+                    stream_prime.extend_from_slice(name.as_bytes());
+                    stream_prime.extend_from_slice(&[1, crate::expr_core::FORM_LEFT_OUT]);
+                    sites.push(site);
+                    set_sels.push(sel_rows);
+                    has_stream_site = true;
+                } else {
+                    stream_prime.extend_from_slice(&strict[*start..*end]);
+                }
+                cursor = *end;
+            }
             PendingEdit::Statement { start, end, decls, st } => {
                 assert!(
                     *start >= cursor && *end >= *start && *end <= strict.len(),
@@ -1771,27 +1877,48 @@ fn callee_sites(
     let Some((rule_scope, specs_by_entry)) = scope else { return out };
     let mut parts: HashMap<ExprId, Vec<&[u8]>> = HashMap::new();
     for edit in &pending.edits {
-        if let PendingEdit::CallForm { start, end, callee, .. } = edit {
+        if let PendingEdit::CallForm { start, end, callee, .. }
+        | PendingEdit::Resolved { start, end, callee, .. } = edit
+        {
             parts.entry(*callee).or_default().push(&pending.strict_stream[*start..*end]);
         }
     }
     for edit in &pending.edits {
-        if let PendingEdit::Candidate { start, end, decls, join, callee: Some((e, path)) } = edit
-            && let Some((mut site, sel_rows)) = finalize_set_site(
-                w,
-                &pending.strict_stream[*start..*end],
-                decls,
-                join,
-                rule_scope,
-                specs_by_entry,
-            )
-        {
-            let spelling = spelling_digest(parts.get(e).into_iter().flatten().copied());
-            site.call = Some(CallForm { path: *path, spelling });
-            out.insert(*e, (site, sel_rows));
+        let (e, path, sole, plain, site) = match edit {
+            PendingEdit::Candidate { start, end, decls, join, callee: Some((e, path)) } => {
+                let payload = &pending.strict_stream[*start..*end];
+                let sole = matches!(join, SetJoin::Pattern { entries, .. }
+                    if crate::gpat::selects_the_only_function(w.ast, decls, entries, specs_by_entry));
+                let plain = !w.ast.templates.expr_targs.contains(*e);
+                let site = finalize_set_site(w, payload, decls, join, rule_scope, specs_by_entry);
+                (*e, *path, sole, plain, site)
+            }
+            PendingEdit::Resolved { callee, function, .. } => {
+                (*callee, true, true, true, resolved_site(w, *function).map(|s| (s, Vec::new())))
+            }
+            _ => continue,
+        };
+        let Some((mut site, mut sel_rows)) = site else { continue };
+        let spelling = spelling_digest(parts.get(&e).into_iter().flatten().copied());
+        let rows = picks_digest(&encode_sel(std::slice::from_ref(&sel_rows)));
+        if plain {
+            sel_rows.clear();
         }
+        site.call = Some(CallForm { path, spelling, picks: CallPicks { rows, sole } });
+        out.insert(e, (site, sel_rows));
     }
     out
+}
+
+/// The site of a callee that the front end resolved to `function`: the set that its
+/// bare name finds at the definition. No element has a class by which another set
+/// could pass.
+fn resolved_site(w: &mut Walk<'_>, function: DeclId) -> Option<RelaxedSite> {
+    let mut set = Stream::new();
+    w.write_refs_sorted(&mut set, &[function]);
+    let payload = payload_digest(set.as_bytes());
+    let elems = set_elems(w, &[function], payload, |_, _, _| SCOPED_UNRELATED)?;
+    Some(RelaxedSite { kind: SiteKind::Set, elems, ..RelaxedSite::member(payload) })
 }
 
 /// The member list of a class with its assertions as sites (`spec/digest.md`

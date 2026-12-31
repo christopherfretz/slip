@@ -116,6 +116,8 @@ pub(crate) enum Item {
     /// The end of an instantiation-dependent node's items
     /// (`UnitState::dependent`).
     LeaveDependent,
+    /// The end of a callee that is a plain name (`Walk::relax_callee_end`).
+    EndCallee(ExprId),
     /// `n` consecutive zero bytes (`<= 32`, WP-210): fast path for empty
     /// `ColdExprData` and `TemplateTables::expr_maps`.
     ZeroBytes(u8),
@@ -371,6 +373,7 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
             Item::LeaveDependent => {
                 w.unit.expr.dependent -= 1;
             }
+            Item::EndCallee(e) => w.relax_callee_end(s, e),
             Item::ZeroBytes(n) => {
                 const ZEROS: [u8; 32] = [0; 32];
                 s.raw(&ZEROS[..usize::from(n)]);
@@ -471,6 +474,7 @@ fn write_node(
     }
     // The holders of a written type (`operands.rs`).
     crate::operands::expr_node(w, e);
+    let plain_callee = w.relax_callee_start(s, e);
     let n = node(w, e);
     let row = expr_kind::row(&n.kind);
     s.tag(row);
@@ -534,6 +538,9 @@ fn write_node(
     #[cfg(test)]
     if tests::NEST.with(std::cell::Cell::get) {
         out.push(Item::Exec(tests::nest, e));
+    }
+    if plain_callee {
+        out.push(Item::EndCallee(e));
     }
     if dependent {
         out.push(Item::LeaveDependent);

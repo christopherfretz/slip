@@ -944,8 +944,15 @@ fn s6_2_call_set_grows_accepted() {
 fn callee_pair(pre: &str, post: &str, more: &str, rest: &str) -> (bool, bool) {
     let lib = "namespace lib { struct A {}; struct B {};\n\
                template <class X> constexpr long conv(long v) { return v; }\n\
+               constexpr int one(int v) { return v; }\n\
+               constexpr int two(int v) { return v; }\n\
+               constexpr long two(long v) { return v; }\n\
+               template <class X> constexpr X tm(X v) { return v; }\n\
                struct S { template <class X> static constexpr long conv(long v) { return v; } }; }\n\
                namespace other { struct Tag { constexpr operator long() const { return 1; } };\n\
+               constexpr char one(Tag) { return 7; }\n\
+               constexpr char two(Tag) { return 7; }\n\
+               constexpr char tm(Tag) { return 7; }\n\
                template <class X> constexpr char conv(Tag) { return 7; } }\n";
     let image = |ns: &str, call: &str, more: &str| {
         format!(
@@ -996,6 +1003,56 @@ fn wp973_a_callee_with_and_without_its_path_is_marked() {
             assert_eq!(callee_pair(bare, path, "", rest), (true, true), "{bare} -> {path}");
             assert_eq!(callee_pair(path, bare, "", rest), (true, true), "{path} -> {bare}");
             assert_eq!(callee_pair(path, path, "", rest), (false, false), "{path}");
+        }
+    }
+}
+
+/// WP-1038 (§8.1): the same for a plain name, of one function, of overloads and of a template.
+/// The front end takes the one function of a path at the definition, so that row has no set.
+#[test]
+fn wp1038_a_plain_callee_with_and_without_its_path_is_marked() {
+    let used = "long use() { return f(5L); }\n";
+    for rest in ["", used] {
+        for name in ["one", "two", "tm"] {
+            let (bare, path) = (format!("{name}(t)"), format!("::lib::{name}(t)"));
+            assert_eq!(callee_pair(&bare, &path, "", rest), (true, true), "{bare} -> {path}");
+            assert_eq!(callee_pair(&path, &bare, "", rest), (true, true), "{path} -> {bare}");
+            assert_eq!(callee_pair(&path, &path, "", rest), (false, false), "{path}");
+            assert_eq!(callee_pair(&bare, &bare, "", rest), (false, false), "{bare}");
+        }
+    }
+}
+
+/// WP-1038 (§8.1): the mark covers the path of a plain name alone. Another function, another
+/// set, another call and a callee in parentheses are none. An instantiation that selects a
+/// function of its argument is none either, whatever needs it, for each kind of set.
+#[test]
+fn wp1038_no_other_difference_of_a_plain_callee_is_marked() {
+    let more = "namespace lib { constexpr long one(const char *) { return 3; } }\n";
+    for (pre, post, more) in [
+        ("one(t)", "::lib::one(t)", more),
+        ("::lib::one(t)", "::lib::one(t)", more),
+        ("one(t)", "::lib::two(t)", ""),
+        ("::lib::one(t)", "::lib::two(t)", ""),
+        ("one(t)", "::lib::one(t + 1)", ""),
+        ("one(t)", "(one)(t)", ""),
+        ("tm(t)", "::lib::tm<long>(t)", ""),
+    ] {
+        assert_eq!(callee_pair(pre, post, more, ""), (true, false), "{pre} -> {post}");
+        if more.is_empty() {
+            assert_eq!(callee_pair(post, pre, more, ""), (true, false), "{post} -> {pre}");
+        }
+    }
+    for name in ["one", "two", "tm"] {
+        let (bare, path) = (format!("{name}(t)"), format!("::lib::{name}(t)"));
+        for place in
+            ["sizeof(f(other::Tag{}))", "sizeof(decltype(f(other::Tag{})) *)", "f(other::Tag{})"]
+        {
+            let used = format!("inline long use() {{ return {place}; }}\n");
+            assert_eq!(callee_pair(&bare, &path, "", &used), (true, false), "{name} {place}");
+            assert_eq!(callee_pair(&path, &bare, "", &used), (true, false), "{name} {place}");
+            let used = format!("{used}long both() {{ return f(5L); }}\n");
+            assert_eq!(callee_pair(&bare, &path, "", &used), (true, false), "{name} {place}");
         }
     }
 }

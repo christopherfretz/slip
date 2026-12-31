@@ -1348,8 +1348,9 @@ fn forms_pass(
         _ => return Err(SiteRefusal::Other),
     };
     let one_set = pre_s.payload == post_s.payload;
+    let one_choice = pre.picks.rows == post.picks.rows;
     if pre.path == post.path {
-        let as_it_was = pre.spelling == post.spelling && (one_set || !pre.path);
+        let as_it_was = pre.spelling == post.spelling && one_choice && (one_set || !pre.path);
         return if as_it_was { Ok(None) } else { Err(SiteRefusal::Other) };
     }
     let known = |s: &RelaxedSite| {
@@ -1358,7 +1359,9 @@ fn forms_pass(
             && s.elems.iter().all(|e| e.key.is_some())
             && set_payload_digest_checked(&s.elems) == Some(s.payload)
     };
-    if !one_set || !known(pre_s) || !known(post_s) {
+    // The rows of a function that the definition already took are not recorded.
+    let one_choice = one_choice || (pre.picks.sole && post.picks.sole);
+    if !one_set || !one_choice || !known(pre_s) || !known(post_s) {
         return Err(SiteRefusal::Other);
     }
     if pre_s.keep || post_s.keep {

@@ -184,6 +184,21 @@ pub struct CallForm {
     pub path: bool,
     /// The digest of what the strict stream has of the form, and `stream'` not.
     pub spelling: Digest,
+    /// What the instantiations selected at the callee.
+    pub picks: CallPicks,
+}
+
+/// What the instantiations selected at a callee, which the relaxed digest of its
+/// unit has none of where the callee is a plain name (`spec/digest.md` §8.1,
+/// WP-1038).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallPicks {
+    /// The digest of the selection rows.
+    pub rows: Digest,
+    /// The set is one function that is no template, and every row selects it.
+    /// With a path the front end has resolved such a callee at the definition, and
+    /// there are no rows.
+    pub sole: bool,
 }
 
 impl RelaxedSite {
@@ -374,6 +389,11 @@ pub fn spelling_digest<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> Digest 
         e.bytes(part);
     }
     tagged_digest(RELAXED_CALL_TAG, e.as_bytes())
+}
+
+/// [`CallPicks::rows`] of the encoded selection rows of one site.
+pub fn picks_digest(rows: &[u8]) -> Digest {
+    tagged_digest(RELAXED_CALL_TAG, rows)
 }
 
 /// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).
