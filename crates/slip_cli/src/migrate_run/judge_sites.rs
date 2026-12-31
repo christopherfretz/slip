@@ -623,8 +623,11 @@ impl Offers {
             }
         }
         self.shards.extend(&part.shards);
-        for (site, texts) in &part.next {
-            self.next.entry(shared(site)).or_default().extend(texts.iter().cloned());
+        for (site, next) in &part.next {
+            let held = self.next.entry(shared(site)).or_default();
+            held.texts.extend(next.texts.iter().cloned());
+            held.late.extend(next.late.iter().cloned());
+            held.call_ends.extend(&next.call_ends);
         }
         let (mut bodies, mut joins) = (HashMap::new(), BTreeMap::<_, Change>::new());
         for (site, given) in &part.by_site {
