@@ -254,6 +254,15 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
             .any(|row| get_str(row, "record").is_some_and(|record| record.contains("A6_SCOPE"))),
         "{a8:?}"
     );
+    // `spec/landed/migrate/WP-1025.md` §4: standard error counts what was read.
+    let stderr = fs::read_to_string(out.store.with_file_name("stderr")).unwrap();
+    let waived = "slip: migrate run: waived findings: ";
+    let lines: Vec<_> = stderr.lines().filter_map(|line| line.strip_prefix(waived)).collect();
+    let [line] = lines[..] else { panic!("one line: {stderr}") };
+    let read = line.strip_prefix("3 findings carry 6 cuts, 2 distinct; 2 keys held; ");
+    let (bytes, rest) =
+        read.and_then(|read| read.split_once(" bytes read in 1 files; ")).expect(line);
+    assert!(bytes.parse::<u64>().unwrap() > 0 && rest.ends_with(" s"), "{line}");
 }
 
 /// `spec/landed/migrate/WP-1026.md` §4: with `-v` standard error has the count
@@ -268,7 +277,8 @@ fn wp1026_a_run_says_how_many_answers_its_check_holds() {
     let lines: Vec<_> = stderr.lines().filter(|line| line.contains("] check: ")).collect();
     assert!(!lines.is_empty(), "{stderr}");
     for line in lines {
-        assert!(line.starts_with("slip: [") && line.contains(" cuts asked, 2 units, "), "{line}");
+        assert!(line.starts_with("slip: ["), "{line}");
+        assert!(line.contains("] check: 2 cuts asked, 2 units, "), "{line}");
     }
 }
 

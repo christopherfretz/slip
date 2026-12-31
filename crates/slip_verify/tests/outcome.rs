@@ -213,6 +213,45 @@ fn s4_step5_the_census_is_deterministic_and_keeps_16_templates() {
     assert_eq!(again.run().unwrap(), b);
 }
 
+/// `spec/model.md` §8, section 49: a name of at most 4,096 bytes is stored as it
+/// is. A longer one ends in a digest of the whole name.
+#[test]
+fn wp1042_only_a_template_name_over_the_limit_is_cut_and_marked() {
+    for name in ["", "kit::Head_base", &"H".repeat(4095), &"H".repeat(4096)] {
+        assert_eq!(outcome::clip_template(name), name);
+    }
+    let (at, wide) = ("H".repeat(4097), "é".repeat(2049));
+    // `é` has two bytes, and the 4,078 bytes before the mark end between two.
+    for (name, kept) in [(&at, 4078), (&wide, 4078), (&format!("H{wide}"), 4077)] {
+        let stored = outcome::clip_template(name);
+        let digest = slip_model::hash::content_digest(name.as_bytes()).to_string();
+        assert_eq!(stored, format!("{} #{}", &name[..kept], &digest[..16]));
+        assert!(stored.len() <= 4096, "{}", stored.len());
+    }
+}
+
+#[test]
+fn wp1042_two_long_templates_with_one_beginning_are_two_rows() {
+    let long = "H".repeat(4200);
+    let names = [format!("{long}_a"), format!("{long}_b")];
+    let mut c = Case::good();
+    for keys in [&mut c.pre, &mut c.post] {
+        for (key, name) in keys.iter_mut().zip(&names) {
+            key.template.clone_from(name);
+        }
+    }
+    let rows = |c: &Case| c.run().unwrap().templates;
+    let mut want = names.each_ref().map(|name| outcome::clip_template(name));
+    want.sort();
+    assert_eq!(rows(&c), want.map(|name| WaivedTemplate { name, keys: 1 }));
+    // One name is one row, however long it is.
+    for keys in [&mut c.pre, &mut c.post] {
+        keys[1].template.clone_from(&names[0]);
+    }
+    let name = outcome::clip_template(&names[0]);
+    assert_eq!(rows(&c), [WaivedTemplate { name, keys: 2 }]);
+}
+
 #[test]
 fn s4_step5_no_finding_is_not_the_tier() {
     let mut c = Case::good();

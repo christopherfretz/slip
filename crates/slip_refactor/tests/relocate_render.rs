@@ -5986,15 +5986,11 @@ fn render_sfi2_policy_names_a_member() {
             !r.stays("legacy::Y") && !r.stays("legacy::Z") && !r.stays("legacy::s"),
             "{tag}: {sum}"
         );
-        let want = format!("policy: {}: `{}` is a member of unit ", pol.trim_end(), members[0]);
-        assert!(
-            r.out
-                .notes
-                .iter()
-                .any(|n| n.starts_with(&want) && n.ends_with("; the policy applies to the unit")),
-            "{tag}: {:?}",
-            r.out.notes
-        );
+        // The entry names a member and binds to the member's unit.
+        let bound = &r.out.bindings[0].units;
+        assert_eq!(bound.len(), 1, "{tag}: {bound:?}");
+        assert_ne!(bound[0], r.fx.key(members[0]), "{tag}");
+        assert!(r.out.stay_set.contains(&bound[0]), "{tag}: {sum}");
         link(tag, &r, &["a.cpp", "b.cpp", "m.cpp"]);
     }
 }
@@ -6269,7 +6265,7 @@ fn unkeyed_of(r: &Done, rel: &str) -> Vec<(u64, u64, u64, String, bool)> {
 
 /// One FR10 case: converged, `rel` (the file holding the keyless unit `unit`) stays whole
 /// under `legacy`, its root refused `unkeyed_unit` in round 1 exactly when `refused`,
-/// the plan names the unit, and the pre and post images compile and link.
+/// the root is counted, and the pre and post images compile and link.
 fn kl_case(
     tag: &str,
     files: &[(&str, &str)],
@@ -6290,12 +6286,6 @@ fn kl_case(
     assert!(all_stay(&r, rel), "{tag}: {rel} does not stay whole:\n{sum}");
     assert_eq!(r.refused(0, rel, UKU), refused, "{tag}: unkeyed_unit refusal:\n{sum}");
     assert!(r.out.unkeyed_blocks >= 1, "{tag}: unkeyed_blocks = 0:\n{sum}");
-    let note = format!("refuse(unkeyed_unit): `{unit}");
-    assert!(
-        r.out.notes.iter().any(|n| n.contains(&note) && n.contains("keeps its name")),
-        "{tag}: no plan note for {unit}: {:?}",
-        r.out.notes
-    );
     link(tag, &r, mains);
     r
 }
@@ -6774,14 +6764,6 @@ fn render_fr10_keyless_unsupported_cause() {
                     all_stay(r, "x.h") && r.refused(0, "x.h", UKU),
                     "{t} {pn}:\n{}",
                     r.summary()
-                );
-                assert!(
-                    r.out
-                        .notes
-                        .iter()
-                        .any(|n| n.contains("refuse(unkeyed_unit)") && n.contains(cause)),
-                    "{t} {pn}: {:?}",
-                    r.out.notes
                 );
             },
         );

@@ -403,7 +403,8 @@ fn published_value_changes_with_gcc(
 
 /// The one pass publishes the image, and says that a row stayed undecided. The
 /// program returns 7 as written. As published it returns 7 with Clang and 50 with
-/// each GCC. The database names Clang, or `compiler`.
+/// each GCC. The patch gives that same image. The database names Clang, or
+/// `compiler`.
 pub(super) fn one_pass_changes_the_value_with_gcc(
     tag: &str,
     dep: &str,
@@ -426,7 +427,10 @@ pub(super) fn one_pass_changes_the_value_with_gcc(
             stayed undecided; 0 accepted by the compiled comparison; 0 refused";
         assert!(said.lines().any(|line| line == undecided), "{at}: {said}");
         assert!(!said.contains("records overruled"), "{at}: {said}");
-        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (published(&root), 50)] {
+        let image = published(&root);
+        let read = |file: &Path| fs::read_to_string(file).unwrap();
+        assert_eq!(read(&patched(&at, &root)), read(&image), "{at}: the patch");
+        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (image, 50)] {
             let value = code_at(standard, &root, oracle::oracle().link(), &file);
             assert_eq!(value, Some(7), "{at}, Clang");
             for gcc in &gccs {
@@ -435,6 +439,22 @@ pub(super) fn one_pass_changes_the_value_with_gcc(
             }
         }
     }
+}
+
+/// `m.cpp` of a copy of the sources with `final.patch` applied.
+fn patched(at: &str, root: &Path) -> PathBuf {
+    let applied = root.join("applied");
+    fs::create_dir_all(applied.join("dep")).unwrap();
+    for file in ["m.cpp", "dep/dep.h"] {
+        fs::copy(root.join("src").join(file), applied.join(file)).unwrap();
+    }
+    // In a repository `git apply` skips, with success, what is outside the
+    // current directory.
+    let mut git = proc::tool("git");
+    git.current_dir(&applied).env("GIT_CEILING_DIRECTORIES", root);
+    let out = git.args(["apply", "-p0"]).arg(root.join("final.patch")).output().unwrap();
+    assert!(out.status.success(), "{at}: {}", String::from_utf8_lossy(&out.stderr));
+    applied.join("m.cpp")
 }
 
 /// The one pass ends with `conflicts` and publishes nothing. The result is its
