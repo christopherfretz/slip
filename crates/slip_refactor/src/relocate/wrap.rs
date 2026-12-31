@@ -858,7 +858,8 @@ fn write_directives(
         if !ownership.is_owned(&path) {
             continue;
         }
-        let Ok(key) = keys.content_key_id(d) else { continue };
+        // One in a block has a key too (WP-1076), so its forms go to the judge as well.
+        let Ok(key) = keys.directive_key(d) else { continue };
         let guard = ast
             .using_target(d)
             .is_some_and(|target| super::requalify::udir::guardable(unit, ns.rule, d, target));

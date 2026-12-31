@@ -3110,3 +3110,6 @@ mod written_stays;
 
 #[path = "migrate_run/wp1054_opening_with_a_list.rs"]
 mod wp1054_opening_with_a_list;
+
+#[path = "migrate_run/wp1076_block_directive.rs"]
+mod wp1076_block_directive;
