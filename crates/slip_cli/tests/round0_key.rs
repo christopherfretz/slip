@@ -19,8 +19,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Access, Store};
+use slip_model::json::{self, Value};
 use slip_model::migrate::FactBlob;
-use slip_model::{Phase, Plan, Shard};
+use slip_model::{Phase, Plan, RunRecord, Shard};
 
 /// The one pass.
 const ONE_PASS: [&str; 6] =
@@ -236,6 +237,33 @@ fn map_runs(store_dir: &Path, plan: &slip_model::Digest) -> usize {
     dir.filter_map(Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with("map.0."))
         .count()
+}
+
+/// Every map of round 0 in `store_dir`, oldest first: its plan, and the main files of the
+/// units it mapped, by name. Read from the run records.
+fn maps(store_dir: &Path) -> Vec<(slip_model::Digest, Vec<String>)> {
+    let entries = |dir: PathBuf| fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    let mut names = std::collections::BTreeMap::new();
+    for plan in entries(store_dir.join("plans")) {
+        for o in Plan::from_bytes(&fs::read(plan).unwrap()).unwrap().observers {
+            let path = PathBuf::from(String::from_utf8(o.main.path).unwrap());
+            names.insert(o.id, path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    let mut maps = Vec::new();
+    for path in entries(store_dir.join("runs")).flat_map(entries) {
+        if path.file_name().unwrap().to_string_lossy().starts_with("map.0.") {
+            let record = RunRecord::from_bytes(&fs::read(path).unwrap()).unwrap();
+            let mut units: Vec<_> =
+                record.jobs.iter().map(|j| names[&j.observer].clone()).collect();
+            units.sort();
+            // A unit whose worker crashed has a job for each attempt.
+            units.dedup();
+            maps.push((record.run.started_unix_ns, record.run.plan, units));
+        }
+    }
+    maps.sort();
+    maps.into_iter().map(|(_, plan, units)| (plan, units)).collect()
 }
 
 /// The images that made the round-0 shards of `observers`, without repeats.
@@ -578,6 +606,8 @@ struct SeededKeyMatrix {
     cold: String,
     plan: slip_model::Digest,
     observers: Vec<(slip_model::Digest, Vec<u8>)>,
+    /// The round-0 shard of each observer before the poison.
+    clean: Vec<Vec<u8>>,
 }
 
 static KEY_MATRIX_SEED_COUNT: std::sync::atomic::AtomicUsize =
@@ -600,6 +630,11 @@ impl SeededKeyMatrix {
         let cold = tree.patch(&seeded);
         let (plan, observers) = plan_of(&seeded);
         assert_eq!(map_runs(&seeded, &plan), 1, "seed");
+        let clean = {
+            let store = Store::open(&seeded, Access::Shared).unwrap();
+            let read = |o| store.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+            observers.iter().map(|(o, _)| read(o)).collect()
+        };
         for (o, _) in &observers {
             edit_shard(&seeded, &plan, o, poison_facts);
         }
@@ -611,7 +646,7 @@ impl SeededKeyMatrix {
         };
         // Drop `tree` immediately so the `OnceLock` owns no live directory on disk.
         drop(tree);
-        Self { tree: layout, snapshot, initial_src, seeded, cold, plan, observers }
+        Self { tree: layout, snapshot, initial_src, seeded, cold, plan, observers, clean }
     }
 }
 
@@ -696,6 +731,13 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
     let store = t.store(&format!("case-{}-{pos}", part.name()));
     let _ = fs::remove_dir_all(&store);
     copy_dir(&m.seeded, &store);
+    // Only the shard that the case makes stale is poisoned: the others are read (WP-1031).
+    {
+        let store = Store::open(&store, Access::Exclusive).unwrap();
+        for (other, (id, _)) in m.observers.iter().enumerate().filter(|(i, _)| *i != pos) {
+            fs::write(store.shard_path(&plan, Phase::Map, 0, id), &m.clean[other]).unwrap();
+        }
+    }
     let stem = Path::new(std::ffi::OsStr::new(std::str::from_utf8(main).unwrap()))
         .file_stem()
         .unwrap()
@@ -735,8 +777,13 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
             let store_h = Store::open(&store, Access::Exclusive).unwrap();
             let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
             let shard = Shard::from_bytes(&bytes).unwrap();
-            let blob = shard.facts.unwrap().blobs[0];
-            fs::remove_file(store_h.blob_path(&blob)).unwrap();
+            // A blob that no other shard has, so that this shard alone is stale.
+            let of = |bytes: &[u8]| Shard::from_bytes(bytes).unwrap().facts.unwrap().blobs;
+            let others = m.clean.iter().enumerate().filter(|(i, _)| *i != pos);
+            let others: Vec<_> = others.flat_map(|(_, bytes)| of(bytes)).collect();
+            let blobs = shard.facts.unwrap().blobs;
+            let blob = blobs.iter().find(|b| !others.contains(b)).expect("a blob of its own");
+            fs::remove_file(store_h.blob_path(blob)).unwrap();
         }
         KeyPart::StatusNotOk => edit_shard(&store, &plan, o, |s, _| {
             s.outcome = slip_model::Outcome {
@@ -796,7 +843,9 @@ fn run_key_matrix_cell(m: &SeededKeyMatrix, part: KeyPart, pos: usize) {
         KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
     };
     let got = t.patch(&store);
-    assert_eq!(map_runs(&store, &plan), 2, "{case}: round 0 is mapped again");
+    let maps = maps(&store);
+    assert_eq!(maps.len(), 2, "{case}: round 0 is mapped again");
+    assert_eq!(maps[1], (plan, vec![format!("{stem}.cpp")]), "{case}: the stale unit alone");
     assert_eq!(got, want, "{case}: the run must equal a cold store's");
     if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
         assert_ne!(want, m.cold, "{case}: the change reaches the patch");
@@ -1566,4 +1615,231 @@ fn round0_shard_counters() {
         .sum();
     assert!(owned > 0);
     assert_eq!(get("m4.survey.owned_refs_bytes"), Some(owned as u64));
+}
+
+// ---------------------------------------------------------------------------
+// WP-1031: only the units whose stored shard is stale are mapped again
+
+/// What a run leaves for its user: the exit code, standard output, the patch and every file
+/// of the rounds directory (with the list), and the summary. Without the measured times and
+/// memory, and without the log.
+#[derive(Debug, PartialEq)]
+struct Left {
+    code: i32,
+    out: String,
+    files: Vec<(PathBuf, String)>,
+}
+
+impl Left {
+    fn list(&self) -> Option<&str> {
+        let list = self.files.iter().find(|(path, _)| path.ends_with("conflicts.json"));
+        list.map(|(_, text)| text.as_str())
+    }
+
+    fn patch(&self) -> Option<&str> {
+        let patch = self.files.iter().find(|(path, _)| path.ends_with("final.patch"));
+        patch.map(|(_, text)| text.as_str())
+    }
+}
+
+/// `value` without what is measured.
+fn unmeasured(value: &Value) -> Value {
+    const MEASURED: [&str; 5] =
+        ["wall_ns", "verify_cpu_ns", "peak_rss_max", "peak_rss_sum", "seconds"];
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(unmeasured).collect()),
+        Value::Object(fields) => {
+            let kept = fields.iter().filter(|(name, _)| !MEASURED.contains(&name.as_str()));
+            Value::Object(kept.map(|(name, value)| (name.clone(), unmeasured(value))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+const FOUR: [&str; 4] = ["a", "b", "c", "d"];
+const ALL_FOUR: [&str; 4] = ["a.cpp", "b.cpp", "c.cpp", "d.cpp"];
+
+impl KeyTree {
+    /// One pass on `store` with its outputs, and its standard error. The outputs of every
+    /// run go to the same place, since the list names it.
+    fn run_to(&self, store: &Path, to: &str) -> (Left, String) {
+        let out = self.root.join("out");
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).unwrap();
+        let mut args = self.args(store, &[]);
+        for (flag, value) in [("--patch", out.join("final.patch")), ("--to", to.into())] {
+            let at = args.iter().position(|a| a == flag).unwrap();
+            args[at + 1] = value.into();
+        }
+        args.extend(["--summary".into(), out.join("summary.json").into()]);
+        args.extend(["--rounds-dir".into(), out.join("rounds").into()]);
+        let (code, said, err) = run_slip(&args);
+        let mut files = Vec::new();
+        for (path, bytes) in snapshot_dir(&out) {
+            if path.ends_with("run.log") || path.ends_with("run-times.json") {
+                continue;
+            }
+            let text = if path.extension().is_some_and(|e| e == "json") {
+                json::write_pretty(&unmeasured(&json::parse(&bytes).unwrap())).unwrap()
+            } else {
+                String::from_utf8(bytes).unwrap()
+            };
+            files.push((path, text));
+        }
+        assert!(files.iter().any(|(path, _)| path.ends_with("summary.json")), "{err}");
+        (Left { code, out: said, files }, err)
+    }
+
+    /// One pass on `store`, which maps exactly `mapped` in round 0 (no map if it is empty)
+    /// and leaves what a run on an empty store leaves. Gives that and its standard error.
+    #[track_caller]
+    fn maps_only(&self, store: &Path, to: &str, mapped: &[&str]) -> (Left, String) {
+        let before = maps(store).len();
+        let (warm, err) = self.run_to(store, to);
+        let new: Vec<_> = maps(store).split_off(before).into_iter().map(|(_, m)| m).collect();
+        let want: Vec<_> = if mapped.is_empty() { vec![] } else { vec![mapped.to_vec()] };
+        assert_eq!(new, want, "{err}");
+        let empty = self.store("empty");
+        let _ = fs::remove_dir_all(&empty);
+        let (cold, said) = self.run_to(&empty, to);
+        assert_eq!(maps(&empty)[0].1, ALL_FOUR, "{said}");
+        assert!(!said.contains("stale round-0"), "a cold store has nothing stale: {said}");
+        assert_eq!(warm, cold);
+        (warm, err)
+    }
+
+    fn append(&self, file: &str, text: &str) {
+        let path = self.src.join(file);
+        fs::write(&path, fs::read_to_string(&path).unwrap() + text).unwrap();
+    }
+}
+
+/// A file that one unit reads is changed: that unit is mapped, and the others are not.
+#[test]
+fn wp1031_a_changed_file_of_one_unit_maps_that_unit_alone() {
+    let t = KeyTree::new("one-changed", &FOUR);
+    let store = t.store("store");
+    let (first, _) = t.run_to(&store, "acme");
+    assert_eq!(first.code, 0, "{first:?}");
+    t.append("c.h", "namespace legacy { int added(); }\n");
+    let (then, err) = t.maps_only(&store, "acme", &["c.cpp"]);
+    assert_eq!(then.code, 0, "{err}");
+    assert_ne!(then.patch(), first.patch(), "the change reaches the patch");
+    let line = format!(
+        "slip: migrate survey: 1 stale round-0 shard(s), first {}: input {} changed; \
+         1 of 4 units are mapped again\n",
+        t.src.join("c.cpp").display(),
+        t.src.join("c.h").display()
+    );
+    assert!(err.contains(&line), "{err}");
+}
+
+/// A header that two of the units read is changed: these two are mapped.
+#[test]
+fn wp1031_a_changed_header_maps_its_readers_alone() {
+    let t = KeyTree::new("two-changed", &FOUR);
+    fs::write(t.src.join("pair.h"), "#pragma once\nnamespace legacy { int pair(); }\n").unwrap();
+    for header in ["b.h", "d.h"] {
+        t.append(header, "#include \"src/pair.h\"\n");
+    }
+    let store = t.store("store");
+    let (first, _) = t.run_to(&store, "acme");
+    t.append("pair.h", "namespace legacy { int added(); }\n");
+    let (then, err) = t.maps_only(&store, "acme", &["b.cpp", "d.cpp"]);
+    assert_eq!((first.code, then.code), (0, 0), "{err}");
+    assert_ne!(then.patch(), first.patch(), "the change reaches the patch");
+    assert!(err.contains("2 stale round-0 shard(s), first"), "{err}");
+    assert!(err.contains("; 2 of 4 units are mapped again\n"), "{err}");
+}
+
+/// A unit that cannot be read has no shard that can be taken again. Each run maps it, and
+/// it alone. One that the front end refuses is the one item of the list both times. One
+/// with an error ends the run without a list, both times in the same way.
+#[test]
+fn wp1031_a_unit_that_does_not_parse_is_mapped_again_alone() {
+    // The case of WP-1007: a lookup that is not whole.
+    let refused = "namespace legacy { struct Node { void f() {} void f() const {} }; }\n\
+        namespace legacy { int check(int); }\n\
+        template<class T> int check(void (T::*)()) { return 7; }\n\
+        int k() { return check(&legacy::Node::f); }\n";
+    for (tag, text, lists) in
+        [("refused", refused, true), ("diagnosed", "int broken = nothing;\n", false)]
+    {
+        let t = KeyTree::new(&format!("unparsed-{tag}"), &FOUR);
+        t.append("b.cpp", text);
+        let store = t.store("store");
+        let (first, _) = t.run_to(&store, "acme");
+        assert_eq!(first.code, 1, "{tag}: {first:?}");
+        for _ in 0..2 {
+            let (then, err) = t.maps_only(&store, "acme", &["b.cpp"]);
+            assert_eq!(then, first, "{tag}");
+            assert!(err.contains("the shard is not ok; 1 of 4 units are mapped again\n"), "{err}");
+        }
+        assert_eq!(first.list().is_some(), lists, "{tag}: {first:?}");
+        if let Some(list) = first.list() {
+            let list = json::parse(list.as_bytes()).unwrap();
+            assert_eq!(list.get("items").unwrap().as_array().unwrap().len(), 1, "{list:?}");
+        }
+    }
+}
+
+/// Nothing is stale: no map. Every shard is stale, by another image or another rule: all
+/// units are mapped.
+#[test]
+fn wp1031_nothing_stale_maps_none_and_everything_stale_maps_all() {
+    let t = KeyTree::new("none-or-all", &FOUR);
+    let store = t.store("store");
+    t.run_to(&store, "acme");
+    let (_, err) = t.maps_only(&store, "acme", &[]);
+    assert!(!err.contains("mapped again"), "{err}");
+    let (plan, observers) = plan_of(&store);
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, |s, st| {
+            poison_facts(s, st);
+            restamp_other_tool(s);
+        });
+    }
+    let (_, err) = t.maps_only(&store, "acme", &ALL_FOUR);
+    assert!(err.contains("4 stale round-0 shard(s), first"), "{err}");
+    assert!(err.contains("another slip binary; 4 of 4 units are mapped again\n"), "{err}");
+    let (_, err) = t.maps_only(&store, "other", &ALL_FOUR);
+    assert!(err.contains("another rule; 4 of 4 units are mapped again\n"), "{err}");
+}
+
+/// A unit without a shard is mapped, and the text does not count it as stale.
+#[test]
+fn wp1031_a_removed_shard_is_mapped_and_not_counted_as_stale() {
+    let t = KeyTree::new("removed", &FOUR);
+    let store = t.store("store");
+    t.run_to(&store, "acme");
+    let (plan, observers) = plan_of(&store);
+    let remove = |main: &str| {
+        let (id, _) = observers.iter().find(|(_, path)| path.ends_with(main.as_bytes())).unwrap();
+        let open = Store::open(&store, Access::Exclusive).unwrap();
+        fs::remove_file(open.shard_path(&plan, Phase::Map, 0, id)).unwrap();
+    };
+    remove("/c.cpp");
+    let (_, err) = t.maps_only(&store, "acme", &["c.cpp"]);
+    assert!(!err.contains("stale round-0"), "{err}");
+    // Beside a stale one: one is counted, two are mapped.
+    remove("/a.cpp");
+    t.append("d.h", "namespace legacy { int added(); }\n");
+    let (_, err) = t.maps_only(&store, "acme", &["a.cpp", "d.cpp"]);
+    assert!(err.contains("1 stale round-0 shard(s), first"), "{err}");
+    assert!(err.contains("; 2 of 4 units are mapped again\n"), "{err}");
+}
+
+/// The limit: the plan holds the content of each main file, and the shards lie under the id
+/// of the plan. So a changed main file leads to a place without shards, and all units are
+/// mapped. A unit that takes shards from another plan turns this test.
+#[test]
+fn wp1031_a_changed_main_file_is_another_plan_and_maps_all() {
+    let t = KeyTree::new("main-changed", &FOUR);
+    let store = t.store("store");
+    t.run_to(&store, "acme");
+    t.append("b.cpp", "// changed\n");
+    let (_, err) = t.maps_only(&store, "acme", &ALL_FOUR);
+    assert!(!err.contains("stale round-0"), "{err}");
+    let maps = maps(&store);
+    assert_ne!(maps[0].0, maps[1].0, "another plan");
 }
