@@ -11,6 +11,9 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod stay_roots;
+pub use stay_roots::{StayRoot, StayRoots};
+
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
 type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 

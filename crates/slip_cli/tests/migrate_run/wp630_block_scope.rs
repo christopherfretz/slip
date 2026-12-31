@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` whose first component is
 //! declared in a block. Kiln gives the function as the scope of such a route, not a
 //! namespace. Slip reads the declaration found and the steps to it, never the scope.
+use super::one_pass::by_digest;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
@@ -60,6 +61,7 @@ fn moves(
 /// name behind it is written with the new namespace.
 #[test]
 fn wp630_a_qualifier_through_a_block_scope_alias_moves() {
+    let _judge = by_digest();
     let namespaces = format!("#include \"dep/dep.h\"\nnamespace legacy {{\n{TYPES}}}\n");
     let body = "namespace Z = legacy;\nreturn @Z::B::m();";
     for (carrier, source) in programs(&namespaces, "legacy::B", body) {
@@ -74,6 +76,7 @@ fn wp630_a_qualifier_through_a_block_scope_alias_moves() {
 /// written.
 #[test]
 fn wp630_a_qualifier_through_a_block_scope_using_declaration_moves() {
+    let _judge = by_digest();
     let namespaces = format!(
         "namespace legacy {{\n{TYPES}typedef B Def;\nusing Al = B;\n\
          template <class T> using AT = TB<T>;\n}}\n"
@@ -98,6 +101,7 @@ fn wp630_a_qualifier_through_a_block_scope_using_declaration_moves() {
 /// from `legacy::B` (4), the rest from `other::B` (50), so 4 * 10 + 50. The engine.
 #[test]
 fn wp630_blocks_of_one_function_keep_their_own_names() {
+    let _judge = by_digest();
     let namespaces = format!(
         "#include \"dep/dep.h\"\nnamespace legacy {{\n{TYPES}}}\n\
          namespace other {{ struct B {{ int m() {{ return 50; }} }}; }}\n"
@@ -134,6 +138,7 @@ fn wp630_blocks_of_one_function_keep_their_own_names() {
 /// (`alias_targets.rs`), without a template too.
 #[test]
 fn wp630_a_block_scope_alias_of_a_whole_moving_namespace_moves_with_it() {
+    let _judge = by_digest();
     let namespaces = format!("namespace legacy {{\n{TYPES}}}\n");
     let body = "namespace Z = legacy;\nreturn @Z::B::m();";
     let plain = format!(

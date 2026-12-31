@@ -400,7 +400,7 @@ impl Basis<'_> {
                 sites,
             },
             BTreeSet::new(),
-            (self.fold, self.tracks),
+            ((self.fold, self.tracks), self.args.judged_control),
         )?;
         if let Some(evidence) = evidence {
             let reports = (&report, &checked);

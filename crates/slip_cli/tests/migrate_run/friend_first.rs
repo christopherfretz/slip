@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use super::one_pass::by_digest;
 use super::wp438_judge::run_with_standard;
 use super::wp631_friend::exit;
 use super::*;
@@ -321,6 +322,7 @@ fn apply(root: &Path) {
 
 #[test]
 fn friend_first_the_name_goes_with_the_class_that_writes_it() {
+    let _judge = by_digest();
     for program in programs() {
         for std in STANDARDS {
             let mut published = BTreeSet::new();
