@@ -475,7 +475,7 @@ pub fn tier_with_sites(
     }
     b.waived.sort_by(|x, y| (&x.cause, &x.kind).cmp(&(&y.cause, &y.kind)));
     for (name, &n) in &decided.templates {
-        let name = clip(name);
+        let name = outcome::clip_template(name);
         match b.templates.iter_mut().find(|t| t.name == name) {
             Some(t) => t.keys += n,
             None => b.templates.push(WaivedTemplate { name, keys: n }),
@@ -504,6 +504,42 @@ pub fn split(findings: &[Finding], decided: &Decided) -> (u64, Vec<Finding>) {
 mod tests {
     use super::*;
     use slip_model::FileRef;
+
+    /// The rows of the tier and those of the declared sites have one form of a long
+    /// name (`spec/model.md` §8, section 49): one name is one row, two names are two.
+    #[test]
+    fn wp1042_long_templates_of_the_tier_and_of_the_sites_have_one_form() {
+        let long = "H".repeat(4200);
+        let [a, b] = ["_a", "_b"].map(|end| format!("{long}{end}"));
+        let finding = |key| Finding {
+            kind: FindingKind::DerivedChanged,
+            key: Some(Digest([key; 32])),
+            file: Vec::new(),
+            pre: None,
+            post: None,
+            name: String::new(),
+            location: None,
+        };
+        let decided = Decided {
+            accepted: [1, 2].map(|key| (Digest([key; 32]), vec![0])).into(),
+            by_site: [("site".to_owned(), 2)].into(),
+            templates: [(a.clone(), 1), (b.clone(), 1)].into(),
+            ..Decided::default()
+        };
+        let row = |name: &str, keys| WaivedTemplate { name: outcome::clip_template(name), keys };
+        let tier = |rest: &[Finding]| {
+            assert_eq!(rest.len(), 1);
+            Some(Ok(ByOutcome {
+                keys: 1,
+                waived: Vec::new(),
+                templates: vec![row(&a, 1)],
+                templates_more: 0,
+                nominations: Vec::new(),
+            }))
+        };
+        let got = tier_with_sites(&[1, 2, 3].map(finding), &decided, tier).unwrap().unwrap();
+        assert_eq!((got.keys, got.templates), (3, vec![row(&a, 2), row(&b, 1)]));
+    }
 
     #[test]
     fn wp478_scope_includes_a_fragment_read_in_either_image() {
