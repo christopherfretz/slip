@@ -2464,6 +2464,9 @@ mod wp366_tier1_gstr;
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
 
+#[path = "migrate_run/wp382_macro_field.rs"]
+mod wp382_macro_field;
+
 #[path = "migrate_run/wp387_head_sites.rs"]
 mod wp387_head_sites;
 
