@@ -463,13 +463,6 @@ pub enum FoldError {
     /// while `FoldOptions::unlisted_readonly` is `false`. Lists the canonical
     /// paths of every such file, sorted ascending.
     UnlistedDeclaringFiles { files: Vec<Vec<u8>> },
-    /// WP-232 (design 232r §5.5, the fallback): two content-keyed units of one unit id
-    /// `id` lie across a stay/move split. Verify maps a key to one side, and a pin or a
-    /// kept root can change a using-directive's side through the stay fixed point, where
-    /// no record lists the directive's users, so the fold settles no collision. Names a
-    /// staying and a moving copy by `(file, offset)`. Raised only in a round with no block
-    /// refusal (WP-243).
-    ContentKeySplit { id: Digest, staying: (Vec<u8>, u64), moving: (Vec<u8>, u64) },
 }
 
 impl FoldError {
@@ -609,16 +602,6 @@ impl fmt::Display for FoldError {
                     list.join(", ")
                 )
             }
-            FoldError::ContentKeySplit { id, staying, moving } => write!(
-                f,
-                "fold: content_key_split: unit {id} stays at {}@{} and moves at {}@{}, and the \
-                 fold settles no such split (design 232r §5.5): remove one copy by hand, or \
-                 make the two blocks end on one side by policy",
-                String::from_utf8_lossy(&staying.0),
-                staying.1,
-                String::from_utf8_lossy(&moving.0),
-                moving.1,
-            ),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
@@ -774,6 +757,9 @@ pub struct FoldOutput {
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
+    /// WP-1074: the units with no entity key that have copies on both sides, by id.
+    /// Diagnostic: each copy goes with its place, and none is in `stay_set`.
+    pub unnamed_splits: Vec<UnnamedSplit>,
     /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
     /// opening at, or whose readings disagree on the name token),
     /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading) and
@@ -829,6 +815,15 @@ pub struct T2Entity {
     pub declaration: Vec<u8>,
 }
 
+/// A unit with no entity key (a using-directive, a `static_assert`) that has a copy in text
+/// that stays and one in text that moves: the first `(file, offset)` of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnnamedSplit {
+    pub id: Digest,
+    pub staying: (Vec<u8>, u64),
+    pub moving: (Vec<u8>, u64),
+}
+
 /// Per-opening intermediate fold state before Pass 5b's cross-file content-key
 /// collision check (WP-232, design 232r Rule C).
 struct PendingOpening<'a> {
@@ -863,40 +858,26 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
                 .any(|other| other.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi)))
 }
 
-/// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
-/// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
-/// shown to leave every using-directive on its side (a pin spreads through the stay
-/// fixed point into other roots, re-check c WA 1), so in a round with no refusal the
-/// first collision (the smallest colliding id) fails the fold with
-/// `FoldError::ContentKeySplit`. Refusing the minimum is design work (232r CS-1).
-/// The error names the first staying and the first moving copy of that id.
-fn unnamed_collision(files: &[PendingFile<'_>]) -> Option<FoldError> {
+/// Pass 5b (`spec/migrate.md` §2.2, Collision): every unit id with a copy that stays and
+/// a copy that moves, with the first place of each, by id. Each copy keeps the side of its
+/// place; nothing decides by this list but what Pass 5c exports.
+fn unnamed_splits(files: &[PendingFile<'_>]) -> Vec<UnnamedSplit> {
     let mut staying: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     for (fi, pf) in files.iter().enumerate() {
         for op in &pf.openings {
             for u in &op.acc.unnamed {
-                let id = u.unit_id(pf.file);
                 let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
-                side.entry(id).or_insert((fi, u.lo));
+                side.entry(u.unit_id(pf.file)).or_insert((fi, u.lo));
             }
         }
     }
-    moving.iter().find_map(|(id, &(mf, mlo))| {
-        let &(sf, slo) = staying.get(id)?;
-        Some(FoldError::ContentKeySplit {
-            id: *id,
-            staying: (files[sf].file.clone(), slo),
-            moving: (files[mf].file.clone(), mlo),
-        })
-    })
-}
-
-/// Whether the round refuses: some opening of some file records a block refusal (its
-/// `BlockDecision::refusals`, the fold's only refusals). Such a round applies nothing; the
-/// driver pins its refusals' keys and folds again (`spec/migrate.md` §4.4, WP-243).
-fn round_refuses(files: &[PendingFile<'_>]) -> bool {
-    files.iter().any(|pf| pf.openings.iter().any(|op| !op.refusal_map.is_empty()))
+    let place = |(fi, lo): (usize, u64)| (files[fi].file.clone(), lo);
+    let split = |(id, &stays): (&Digest, &(usize, u64))| {
+        let moves = *moving.get(id)?;
+        Some(UnnamedSplit { id: *id, staying: place(stays), moving: place(moves) })
+    };
+    staying.iter().filter_map(split).collect()
 }
 
 struct BlockAcc {
@@ -2832,13 +2813,18 @@ fn fold_from_summary(
                 // subtree movers so the whole block stays intact (`09` §5.3). WP-193 K3
                 // An owned macro header can keep its spelling through a checked
                 // file cut. Without such a cut these braces pin the root's movers.
+                // WP-1077: when every view has its root opening in an includer, the name
+                // to edit is there and this file needs no edit: its text moves whole.
+                let root_elsewhere = acc.views.iter().all(|(_, inc)| *inc);
                 if macro_cut[root_of[i]].is_none()
                     && !physical
                         .as_ref()
                         .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
                     && (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
-                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
+                        || (disposition == BlockDisposition::AllMovers
+                            && enclosing[i].is_none()
+                            && !root_elsewhere))
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
@@ -3235,8 +3221,14 @@ fn fold_from_summary(
                 // The census needs *every* declaration, including a root
                 // where no reader will propose a write. A nested namespace
                 // moves with the outer component selected by the rule.
+                // WP-1077: a block that moves whole under a root of its includers has
+                // no name to write here. Their rows list its units.
+                let written_elsewhere = dispositions[r] == BlockDisposition::AllMovers
+                    && !block_refused[r]
+                    && ordered[r].1.views.iter().all(|(_, inc)| *inc);
                 if let Some(table) = &mut physical
                     && !subtree_movers[r].is_empty()
+                    && !written_elsewhere
                 {
                     let (open, acc) = ordered[r];
                     let sites = if let Some(at) = first_cut {
@@ -3353,25 +3345,13 @@ fn fold_from_summary(
         }
     }
 
-    // Pass 5b (WP-232, design 232r §5.5): content-key collisions across every file and
-    // opening, decided from the extract's records only (no lookup, no name). In a round
-    // with no block refusal, any collision fails the fold, so no colliding id reaches an
-    // applied plan. WP-243 (check d N-1): a round with a block refusal applies nothing,
-    // and its sides are provisional (for example, a unit in a refused span or a
-    // `block_refused` opening reads as moving, although its refusal's pins keep it in
-    // place next round; and a pin reaches other blocks through the stay fixed point), so
-    // its collisions are not read: the driver adds the pins and folds again, and the first
-    // round with no block refusal is checked. A refusal the map writes (`inline_mismatch`)
-    // is no block refusal, so such a round is still checked: it fails closed (review 243
-    // SF-1).
-    if !round_refuses(&pending_files)
-        && let Some(e) = unnamed_collision(&pending_files)
-    {
-        return Err(e);
-    }
+    // Pass 5b (WP-1074): the units whose copies are on two sides, from the extract's
+    // records only (no lookup, no name).
+    let unnamed_splits = unnamed_splits(&pending_files);
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, scope_file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
+    // A split unit has no one side to export.
     let mut macro_block_pins = BTreeMap::<_, BTreeSet<_>>::new();
     for pf in pending_files {
         let stays: Vec<Vec<bool>> = pf
@@ -3386,6 +3366,9 @@ fn fold_from_summary(
                     continue;
                 }
                 let id = u.unit_id(pf.file);
+                if unnamed_splits.binary_search_by_key(&id, |split| split.id).is_ok() {
+                    continue;
+                }
                 entries_map.entry(id).or_insert_with(|| vec![StayReason::S7Primary]);
                 prov.entry((id, StayReason::S7Primary)).or_insert_with(|| Prov {
                     at: Some((pf.file.clone(), u.lo)),
@@ -3578,6 +3561,7 @@ fn fold_from_summary(
         pin_names,
         macro_block_pins,
         unkeyed_blocks,
+        unnamed_splits,
         stay_why,
         local_movers: local_entities
             .into_keys()

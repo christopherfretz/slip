@@ -1868,8 +1868,8 @@ fn adl_hold_closure_bringer_and_macro_using() {
 
 /// Ruling #2 test A (also kills mutant #15 "explicit directive keyed instead of pinned"!):
 /// an explicit `using namespace ::ext;` in an opening alongside a moving `struct M`, used by
-/// `f()` calling `ext::h(1)`. Ruling #2 pins the directive (`d = UnitRef::Pinned` +
-/// `ties.unkeyed_by_text`), which pins `M` (sound over-pin) and keeps `f()` (`S4Adl`);
+/// `f()` calling `ext::h(1)`. The row names the directive `UnitRef::Pinned`, which keeps
+/// `f()` (`S4Adl`). Until WP-1074 the directive also pinned `M`; now `M` moves with it.
 /// `slip verify` accepts and `clang++-19` exits 0! Unrelated `K` in another opening still moves!
 #[test]
 fn adl_hold_ruling2_directive_with_moving_struct() {
@@ -1890,11 +1890,7 @@ fn adl_hold_ruling2_directive_with_moving_struct() {
         &r,
         &["x.h h_ent holder=legacy::f() routes=[ord_ns(pinned)]"],
     );
-    assert!(
-        stays_either(&r, "legacy::M") && r.reasons("legacy::M").contains(&StayReason::S6Pin),
-        "{}",
-        r.summary()
-    );
+    assert!(!stays_either(&r, "legacy::M"), "{}", r.summary());
     assert!(
         stays_either(&r, "legacy::f") && r.reasons("legacy::f").contains(&StayReason::S4Adl),
         "{}",

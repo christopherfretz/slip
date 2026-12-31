@@ -212,7 +212,7 @@ pub fn image_lookups_are_whole(
 enum ResolvedUnit {
     Ref(UnitRef),
     /// Content-keyed unit under `--from` (`unit_key_why == Err(None)`).
-    ContentKeyed(DeclId),
+    ContentKeyed,
     /// Held by no declaration (`Holder::Text`).
     Text,
 }
@@ -239,9 +239,8 @@ impl LookupFacts {
 /// Extracts `FACT_KIND_LOOKUP_HOLDS` (kind 7) rows per canonical file path from Kiln's
 /// written-reference tables (`spec/migrate.md` §2.2, Design 227r §2).
 ///
-/// Must run before `members::collect` because §2.5 records `unkeyed` entries into
-/// `ties` for content-keyed / `Holder::Text` holders (and content-keyed namespace-scope
-/// directives under `--from`) whose rows have no ADL route.
+/// A holder or a directive without a unit key is `pinned` in its row. It holds no opening:
+/// the digest of the image judges the call (WP-1074).
 ///
 /// # Errors
 ///
@@ -523,7 +522,7 @@ fn collect_adl_bringers(
         }
         let found = match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, d) {
             ResolvedUnit::Ref(unit) => unit,
-            ResolvedUnit::ContentKeyed(_) | ResolvedUnit::Text => {
+            ResolvedUnit::ContentKeyed | ResolvedUnit::Text => {
                 return Err(format!(
                     "lookup_unknown: function {} is held by no keyed or keyless unit \
                      (`spec/migrate.md` §2.2, kind 7)",
@@ -756,17 +755,12 @@ fn collect_ordinary_definition(
         let found = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, candidate)
             .map_err(|cause| refuses(&cause))?;
         // The units of the route's directives. A namespace-scope directive under
-        // `--from` is content-keyed: it stays (`pinned`) with an `unkeyed` entry at
-        // its text, as kind 7 records it.
+        // `--from` is content-keyed: the row names it `pinned`, as kind 7 does.
         let mut directives: Vec<UnitRef> = Vec::with_capacity(udirs.len());
-        let mut pinned_texts: Vec<DeclId> = Vec::new();
         for &udir in &udirs {
             match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, udir) {
                 ResolvedUnit::Ref(unit) => directives.push(unit),
-                ResolvedUnit::ContentKeyed(text) => {
-                    pinned_texts.push(text);
-                    directives.push(UnitRef::Pinned);
-                }
+                ResolvedUnit::ContentKeyed => directives.push(UnitRef::Pinned),
                 ResolvedUnit::Text => {
                     return Err(refuses(
                         "definition lookup uses a directive held by no declaration",
@@ -817,12 +811,6 @@ fn collect_ordinary_definition(
             }
             // Kind 7's `ord_udir(found, {d1..dn}, holder)`: the candidate, every
             // directive of the path and the holder on one side (WP-245, WP-346).
-            for &text in &pinned_texts {
-                ties.unkeyed_by_text.entry(text).or_default().insert((
-                    slip_digest::display_name(ast, candidate),
-                    "definition lookup through a using-directive under --from".to_owned(),
-                ));
-            }
             holds.entry(file.clone()).or_default().push(HoldRow {
                 class: HoldClass::HDep,
                 site,
@@ -1117,10 +1105,9 @@ fn process_row(
     };
 
     for holder_val in holder_values {
-        let mut pin_holder: Option<Option<DeclId>> = None;
         let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, holder_val) {
             ResolvedUnit::Ref(u) => u,
-            ResolvedUnit::ContentKeyed(w) => {
+            ResolvedUnit::ContentKeyed => {
                 // Design 227r §2.5: content-keyed holder.
                 if !adl_routes.is_empty() {
                     let (file, site) = resolve_site(sm, main_file, file_cache, row.site_loc)?;
@@ -1139,7 +1126,6 @@ fn process_row(
                         row_label(ast, row),
                     ));
                 }
-                pin_holder = Some(Some(w));
                 UnitRef::Pinned
             }
             ResolvedUnit::Text => {
@@ -1161,15 +1147,12 @@ fn process_row(
                         row_label(ast, row),
                     ));
                 }
-                pin_holder = Some(None);
                 UnitRef::Pinned
             }
         };
 
         let mut ord_routes: Vec<HoldRoute> = Vec::with_capacity(ord_pending.len());
-        let mut pin_udirs: Vec<DeclId> = Vec::new();
         let mut always_alive = false;
-        let mut always_alive_without_udir_pin = false;
 
         for (f, passes_bold, udirs) in &ord_pending {
             let (f, passes_bold) = (*f, *passes_bold);
@@ -1177,7 +1160,6 @@ fn process_row(
                 if f == UnitRef::Fixed {
                     if is_constant(h) {
                         always_alive = true;
-                        always_alive_without_udir_pin = true;
                         break;
                     }
                     ord_routes
@@ -1185,7 +1167,6 @@ fn process_row(
                 } else {
                     if f == h || (is_constant(f) && is_constant(h)) {
                         always_alive = true;
-                        always_alive_without_udir_pin = true;
                         break;
                     }
                     ord_routes.push(HoldRoute { found: f, kind: ModelRouteKind::OrdNs });
@@ -1193,21 +1174,19 @@ fn process_row(
             } else {
                 // Every directive of the path, entry first (WP-245).
                 let mut ds: Vec<UnitRef> = Vec::with_capacity(udirs.len());
-                let mut route_pins: Vec<DeclId> = Vec::new();
                 let mut dropped = false;
                 for &udir_decl in udirs {
                     match resolve_decl_unit(
                         ast, sm, keys, ns_cache, file_cache, params, ties, udir_decl,
                     ) {
                         ResolvedUnit::Ref(u) => ds.push(u),
-                        ResolvedUnit::ContentKeyed(w) => {
+                        ResolvedUnit::ContentKeyed => {
                             if !adl_routes.is_empty() {
                                 // Stricter disjunction: drop this ordinary directive route when an
-                                // ADL route already exists rather than pinning the directive's root.
+                                // ADL route already exists.
                                 dropped = true;
                                 break;
                             }
-                            route_pins.push(w);
                             ds.push(UnitRef::Pinned);
                         }
                         ResolvedUnit::Text => {
@@ -1223,7 +1202,6 @@ fn process_row(
                 if dropped {
                     continue;
                 }
-                pin_udirs.extend(route_pins);
                 let all_one = |u: UnitRef| ds.iter().all(|&d| d == u);
                 let all_constant = ds.iter().all(|&d| is_constant(d));
                 if f == UnitRef::Fixed && passes_bold {
@@ -1258,29 +1236,6 @@ fn process_row(
                         kind: ModelRouteKind::OrdUdir { directives: ds },
                     });
                 }
-            }
-        }
-
-        // Commit `unkeyed` pins for content-keyed / `Holder::Text` holders (§2.5) and
-        // content-keyed namespace-scope using-directives under `--from` whose `Pinned`
-        // assumption was relied upon.
-        let label = row_label(ast, row);
-        if let Some(opt_w) = pin_holder {
-            let cause = "ordinary lookup hold for a holder with no unit key".to_owned();
-            match opt_w {
-                Some(w) => {
-                    ties.unkeyed_by_text.entry(w).or_default().insert((label.clone(), cause));
-                }
-                None => {
-                    ties.unkeyed_at.push((row.site_loc, label.clone(), cause));
-                }
-            }
-        }
-        if !always_alive_without_udir_pin {
-            for w in pin_udirs {
-                let cause =
-                    "ordinary lookup hold through a using-directive under --from".to_owned();
-                ties.unkeyed_by_text.entry(w).or_default().insert((label.clone(), cause));
             }
         }
 
@@ -1681,7 +1636,7 @@ fn resolve_found(
     };
     match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, decl) {
         ResolvedUnit::Ref(u) => Ok(u),
-        ResolvedUnit::Text | ResolvedUnit::ContentKeyed(_) => Err(format!(
+        ResolvedUnit::Text | ResolvedUnit::ContentKeyed => Err(format!(
             "found declaration {} is held by no keyed or keyless unit",
             slip_digest::display_name(ast, decl),
         )),
@@ -1702,7 +1657,7 @@ fn resolve_bringer(
 ) -> Result<UnitRef, String> {
     match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, bringer) {
         ResolvedUnit::Ref(u) => Ok(u),
-        ResolvedUnit::Text | ResolvedUnit::ContentKeyed(_) => Err(format!(
+        ResolvedUnit::Text | ResolvedUnit::ContentKeyed => Err(format!(
             "lookup_unknown: ADL bringer {} is held by no declaration \
              (`spec/migrate.md` §2.2, kind 7)",
             slip_digest::display_name(ast, bringer),
@@ -1765,7 +1720,7 @@ fn resolve_holder(
                     ties.label(ast, w, &cause);
                     ResolvedUnit::Ref(UnitRef::Pinned)
                 }
-                Err(None) => ResolvedUnit::ContentKeyed(w),
+                Err(None) => ResolvedUnit::ContentKeyed,
             }
         }
     }
