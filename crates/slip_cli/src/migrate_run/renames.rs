@@ -261,9 +261,9 @@ impl Declared {
         };
         // Without a kind the command asks for no namespace (WP-998) and no enumeration
         // (WP-1065).
-        let alone = RenameKind::ALL.into_iter().filter(|kind| kind.by_its_word_alone());
-        let has = |of: &RenameKind| there.iter().any(|(_, kind)| kind.is_some_and(|k| of.has(k)));
-        let kind = step.kind.or(alone.into_iter().find(has));
+        let has = |of: RenameKind| there.iter().any(|(_, kind)| kind.is_some_and(|k| of.has(k)));
+        let alone = |kind: &RenameKind| kind.by_its_word_alone() && has(*kind);
+        let kind = step.kind.or(RenameKind::ALL.into_iter().find(alone));
         let written = self.command(step, &path.join("::"), kind.map(RenameKind::name), a);
         written.map_or_else(|| needs("name"), |command| format!("run\n{command}"))
     }
