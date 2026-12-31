@@ -63,6 +63,8 @@ pub(super) struct Driver {
     pub(super) ended: Vec<String>,
     /// What the front end said of the refuted names, with `--spelling-query ask`.
     pub(super) spelling_query: super::spelling_query::Said,
+    /// What the readers of units that stay answered (WP-1048).
+    pub(super) rereads: super::reread::Held,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -97,6 +99,7 @@ impl Default for Driver {
             waived: BTreeMap::new(),
             ended: Vec::new(),
             spelling_query: super::spelling_query::Said::default(),
+            rereads: super::reread::Held::default(),
         }
     }
 }
