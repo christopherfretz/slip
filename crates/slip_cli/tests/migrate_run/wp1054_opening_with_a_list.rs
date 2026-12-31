@@ -257,3 +257,53 @@ namespace legacy { class Bag { public: int n = 0; int at() { return Iter<Bag>().
     assert!(!run.patch.contains("+++ it.h"), "{}", run.patch);
     assert!(run.patch.contains("+namespace acme { int full(::legacy::Bag &b)"), "{}", run.patch);
 }
+
+/// `Loc` befriends a class that no unit defines, as Clang's `SourceLocation` does, and a
+/// read-only template compares it.
+const LOC: &str = "#pragma once
+namespace legacy {
+class Loc { friend class Reader; int id = 3; public: int raw() const { return id; } };
+inline bool operator<(const Loc &a, const Loc &b) { return a.raw() < b.raw(); }
+}
+";
+const LEAST: (&str, &str) = (
+    "dep/t.h",
+    "#pragma once
+template <class T> const T &least(const T &a, const T &b) { return b < a ? b : a; }\n",
+);
+const LOC_MAIN: &str = "#include \"dep/t.h\"\n#include \"loc.h\"
+namespace legacy { int f(Loc &a, Loc &b) { return least(a, b).raw(); } }
+int main() { legacy::Loc a, b; return legacy::f(a, b); }
+";
+
+/// A friend with no definition does not hold the class, where a read-only list declares it
+/// too. Before, the friend stayed, the class with it, and its operators moved.
+#[test]
+fn wp1054_a_class_moves_with_a_friend_that_only_a_list_declares() {
+    let header = LOC.replacen(
+        "class Loc",
+        "#define ITEM(C) class C;\n#include \"dep/list.inc\"\n#undef ITEM\nclass Loc",
+        1,
+    );
+    let files = [LEAST, ("dep/list.inc", "ITEM(Reader)\n"), ("loc.h", &header)];
+    published("friend-in-list", LOC_MAIN, &files, 0);
+}
+
+/// Known gap. The friend has a read-only declaration in an opening of its own, so `Loc`
+/// really stays. Its operators do not follow it, and the template does not find them.
+#[test]
+fn gap_wp1054_the_operators_of_a_class_that_stays_move_without_it() {
+    let friend = ("dep/reader.h", "#pragma once\nnamespace legacy { class Reader; }\n");
+    let main = format!("{DEST}#include \"dep/reader.h\"\n{LOC_MAIN}");
+    let root = test_root("wp1054-operators");
+    let rounds = root.join("rounds");
+    let options = [&OPTIONS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
+    let files = [THERE, LEAST, friend, ("loc.h", LOC)];
+    let (code, said, summary) =
+        run_to_end(&root, "4", &main, "", &files, (&options, "c++23"), |_| {});
+    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{said}");
+    let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!(what(item)[..2], ["spelling", "sema_invalid_operands"], "{item:?}");
+    assert!(get_str(item, "message").unwrap().contains("'const legacy::Loc'"), "{item:?}");
+}
