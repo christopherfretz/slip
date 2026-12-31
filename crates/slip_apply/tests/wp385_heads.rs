@@ -2,7 +2,7 @@
 //! (`build_into_with_obligations`, `spec/landed/verify/WP-385.md` §3): a
 //! head obligation in the pre-image is mapped through the applied spans to
 //! the post-image; one whose anchor an edit reaches is refused, and two at
-//! one end merge unless one spelling is meant as two entities.
+//! one end merge.
 
 mod common;
 
@@ -87,10 +87,11 @@ fn wp385_an_edit_reaching_the_anchor_is_refused() {
     assert_eq!(build(&s, id, &mem, &head).unwrap().heads[0].hi, hi - 2);
 }
 
-/// Two head obligations at one end merge, their members' union by
-/// spelling; one spelling meant as two entities is `uses_disagree`.
+/// Two head obligations at one end merge, their members' union. The edit there
+/// is one, so one spelling can be meant as two entities (WP-1055): the overlay
+/// has both.
 #[test]
-fn wp385_heads_at_one_end_merge_or_disagree() {
+fn wp385_heads_at_one_end_merge() {
     let (s, id, mem) = sample();
     let hi = end_of(A, "FEATURE_##E");
     let two = [
@@ -100,16 +101,19 @@ fn wp385_heads_at_one_end_merge_or_disagree() {
     let o = build(&s, id, &mem, &two).unwrap();
     assert_eq!(o.heads.len(), 1);
     assert_eq!(o.heads[0].members, vec![m("FEATURE_AVX", 1), m("FEATURE_CMOV", 2)]);
-    let disagree = [
+    let both = [
         PreHead { file: 0, hi, members: vec![m("FEATURE_CMOV", 2)] },
         PreHead { file: 0, hi, members: vec![m("FEATURE_CMOV", 3)] },
     ];
-    let r = build(&s, id, &mem, &disagree);
-    let Err(ApplyError::Invalid(why)) = r else { panic!("{r:?}") };
-    assert!(why.contains("uses_disagree"), "{why}");
-    // Within one obligation too.
-    let one = [PreHead { file: 0, hi, members: vec![m("FEATURE_CMOV", 2), m("FEATURE_CMOV", 3)] }];
-    assert!(matches!(build(&s, id, &mem, &one), Err(ApplyError::Invalid(_))));
+    let mut members = vec![m("FEATURE_CMOV", 2), m("FEATURE_CMOV", 3)];
+    members.sort();
+    let o = build(&s, id, &mem, &both).unwrap();
+    o.validate().unwrap();
+    assert_eq!(o.heads.iter().map(|h| &h.members).collect::<Vec<_>>(), [&members]);
+    // Within one obligation too, in either order.
+    members.reverse();
+    let one = [PreHead { file: 0, hi, members }];
+    assert_eq!(build(&s, id, &mem, &one).unwrap(), o);
 }
 
 /// What a head obligation must be: a file of the set, an end within its

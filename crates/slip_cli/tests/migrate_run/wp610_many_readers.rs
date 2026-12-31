@@ -225,8 +225,11 @@ fn wp610_an_expansion_through_another_macro() {
 /// of an argument that has a string of the moved name in it. Verify follows a
 /// name in a string to the place where it is written, but not through a second
 /// string, so the text of the outer one counts as changed. It is so with one
-/// function too. In `deep` no reader proposes a new text for the macro. In
-/// `one-inner` the inner macro makes no string, and the names move.
+/// function too. In `one-inner` the inner macro makes no string, and the names move.
+///
+/// Behaviour changed (WP-1055): in `deep` each reader takes the name as both overloads.
+/// Such a reader proposed no text, so the image did not parse. Now it proposes the one
+/// that both need, and is refused as the reader of `one-outer` is.
 #[test]
 fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
     let _back_out = back_out::back_out();
@@ -237,6 +240,12 @@ fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
 int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
     let stays = "finding: Changed: all that b.cpp reads: legacy::detail::Take(int)";
     let stays = Stays(DIGEST, CHANGED, stays);
+    let all_changed =
+        &["b.cpp: finding: Changed", "c.cpp: finding: Changed", "m.cpp: finding: Changed"];
+    let both_stay = "finding: Changed: all that b.cpp reads; \
+                     finding: Changed: all that c.cpp reads; \
+                     finding: Changed: all that m.cpp reads: \
+                     legacy::detail::Take(int); legacy::detail::Take(long)";
     for (name, declared, units, outcome) in [
         ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], stays),
         ("one-inner", one, [MAIN, INNER, int], Moves(&["INNER", "EXPECT_TAKE"])),
@@ -249,7 +258,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
                 "int b() { return OUTER(EXPECT_TAKE(1L)) + OUTER(SECOND(1)); }\n",
                 "int c() { return SECOND(OUTER(SECOND(1L))); }\n",
             ],
-            Stays(NOT_WRITTEN, NO_LEGACY, BOTH_STAY),
+            Stays(DIGEST, all_changed, both_stay),
         ),
     ] {
         Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, outcome }.check();

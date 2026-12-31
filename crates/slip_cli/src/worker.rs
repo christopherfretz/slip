@@ -1713,6 +1713,9 @@ fn map_shard_migrate_plan(
                 }
                 ("refused", rows.into_bytes())
             });
+            let readings = mp
+                .judged
+                .then(|| ("readings", crate::migrate_run::readings::encode(&plan.readings)));
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
             let judge = mp.judge_sites.then(|| {
                 let mut raw =
@@ -1724,6 +1727,7 @@ fn map_shard_migrate_plan(
                 .chain(judge)
                 .chain(written.map(|rows| ("written", rows)))
                 .chain(refused)
+                .chain(readings)
             {
                 // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));

@@ -77,7 +77,7 @@ impl Loc {
 /// `spellings` strictly ascending, each `file` an index of `files`,
 /// `lo < hi <= post.size`; `heads` strictly ascending by `(file, hi)`, each
 /// `file` an index of `files`, `0 < hi <= post.size`, its members not
-/// empty, each `ident` not empty, strictly ascending by `ident`.
+/// empty, each `ident` not empty, strictly ascending by `(ident, key)`.
 fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
     if x.files.is_empty() {
         return Some((Loc::Files, "an overlay has no file"));
@@ -165,8 +165,8 @@ fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
             return Some((Loc::Member(i, j), "a member's identifier is empty"));
         }
         let m = &o.members;
-        if let Some(j) = (1..m.len()).find(|&j| m[j - 1].ident >= m[j].ident) {
-            return Some((Loc::Member(i, j), "members are not strictly ascending by identifier"));
+        if let Some(j) = (1..m.len()).find(|&j| m[j - 1] >= m[j]) {
+            return Some((Loc::Member(i, j), "members are not strictly ascending by (ident, key)"));
         }
     }
     role_violation(x).or_else(|| {
