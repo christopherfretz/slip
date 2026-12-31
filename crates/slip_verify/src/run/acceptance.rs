@@ -463,16 +463,14 @@ impl Report {
         if self.ownership_pending().next().is_some() {
             reasons.push(RunReason::OwnershipPending);
         }
-        if !self.closed_world_complete()
-            && (self.pattern_premise.requested || self.patterns.any_owned)
-        {
+        if !self.closed_world_complete() && (self.pattern_premise || self.patterns.any_owned) {
             reasons.push(RunReason::PatternPremiseIncomplete);
         }
         // A comparison that did not request the closed world does not
         // attribute its unwitnessed pattern sites to observers (§9.3), and
         // nothing waives them: any one bars the run (§7.4, C1).
         let unattributed =
-            !self.pattern_premise.requested && self.patterns.by_site.values().any(|s| !s.witnessed);
+            !self.pattern_premise && self.patterns.by_site.values().any(|s| !s.witnessed);
         if unattributed || residue.keys().any(|pos| !outcome.contains_key(pos)) {
             reasons.push(RunReason::PatternResidue);
         }

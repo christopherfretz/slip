@@ -495,7 +495,7 @@ fn wp944_refused_by_the_verification() {
         "namespace n { struct O { struct @ { int v = 0; }; }; }\n\
          template <class X> int k() { typename X::@ t; return t.v; }\n\
          int main() { return n::O::@().v; }\n",
-        &["state verified_with_residue", "residue dependent: "],
+        &["state verified_with_residue", "place "],
     );
 }
 

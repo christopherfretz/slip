@@ -7,7 +7,7 @@ use super::wp438_judge::run_switched;
 use super::wp584_compilers::{code_at, published};
 use super::*;
 
-const ENGINE: &[&str] = &["--closed-world", "--judged-control"];
+const ENGINE: &[&str] = &["--judged-control"];
 /// Read-only. It keeps the old namespace alive.
 const LIB: &str = "#pragma once\nnamespace legacy { namespace vend { struct Key { int k; }; } }\n";
 

@@ -23,6 +23,11 @@ const JUDGED: (&str, &[&str]) = ("judged", &["--judged-control"]);
 /// For [`migrate_at`], which sets the number of rounds itself.
 const ALL_MODES: [(&str, &[&str]); 2] = [("ladders", LADDERS), JUDGED];
 
+/// [`BY_LADDERS`] without the comparison of the compiled code.
+fn by_records() -> Vec<&'static str> {
+    [BY_LADDERS, &["--records-only"]].concat()
+}
+
 struct End {
     /// The exit value before the move and after; `None` when nothing moves.
     exits: (i32, Option<i32>),
@@ -265,12 +270,16 @@ fn a_changed_row_beside_the_pair_rejects() {
 
 /// The gate lets a reader pass that is not accepted, and whose only rows that
 /// say something changed are the pair: Kiln clears the pair
-/// (`verify.findings.nominations_clear`, WP-255). Verify stops the run.
+/// (`verify.findings.nominations_clear`, WP-255). On the records alone verify
+/// stops the run; the comparison accepts the reader, and it is not for the gate.
 #[test]
 fn a_reader_not_accepted_whose_pair_is_cleared_is_held() {
     for standard in STANDARDS {
         let main = format!("{SPLIT}{ARRAY}");
         let end = migrate("cleared", standard, BY_LADDERS, STAYS, &main);
+        assert_eq!(get_u64(&end.gate, "nomination_only"), Some(0), "{:?}", end.gate);
+        assert_eq!(end.exits, (7, Some(7)), "{standard}: {}", end.out);
+        let end = migrate("cleared-records", standard, &by_records(), STAYS, &main);
         assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
         assert_eq!(end.exits, (7, None), "{standard}");
         end.is_held(&format!("{standard}: {}", end.out));
@@ -278,8 +287,8 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_held() {
 }
 
 /// The summary and the last lines name a reader as published only when its image
-/// is, and site ladders publish none that verify does not accept. With a policy
-/// that keeps everything they check an image without an edit.
+/// is, and site ladders publish none that verify does not accept on the records
+/// alone. With a policy that keeps everything they check an image without an edit.
 #[test]
 fn a_reader_whose_image_is_not_published_is_not_named() {
     let main = "namespace legacy { inline int s() { return 7; } }\n\
@@ -287,7 +296,7 @@ fn a_reader_whose_image_is_not_published_is_not_named() {
         int main() { return legacy::s() + k(1); }\n";
     for standard in STANDARDS {
         for (tag, policy) in [("named-moves", ""), ("named-stays", "stay legacy::s\n")] {
-            let end = migrate_by_policy(tag, standard, BY_LADDERS, policy, "", main);
+            let end = migrate_by_policy(tag, standard, &by_records(), policy, "", main);
             let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
             assert_eq!(end.exits, (7, None), "{at}");
             let rows = end.gate.get("published_not_verified").unwrap().as_array().unwrap();
@@ -335,7 +344,8 @@ fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str
 
 /// One part of a function that is recorded in neither image does not hide the
 /// rest of it.
-/// Without the changed call the gate lets the same function pass, and it is held.
+/// Without the changed call the gate lets the same function pass: the site ladders
+/// publish it when the compiled code is equal, and hold it on the records alone.
 /// The image with the changed call returns 50 for 7.
 #[test]
 fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
@@ -356,10 +366,17 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
                 let tag = format!("beside-{name}-{value}");
                 let end = migrate(&tag, standard, BY_LADDERS, &dep, &main);
                 let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
-                assert_eq!(end.exits, (7, None), "{at}");
                 if value == 7 {
+                    // The compiler finds the code equal; the records alone hold it.
+                    assert_eq!(end.exits, (7, Some(7)), "{at}");
+                    assert!(end.patch.contains("namespace acme"), "{at}");
+                    let tag = format!("{tag}-records");
+                    let end = migrate(&tag, standard, &by_records(), &dep, &main);
+                    let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                    assert_eq!(end.exits, (7, None), "{at}");
                     end.is_held(&at);
                 } else {
+                    assert_eq!(end.exits, (7, None), "{at}");
                     // The judge refutes what `Dep` names, and `h` stays.
                     assert_eq!(end.pinned, counts(&[("judge", 1)]), "{at}");
                 }

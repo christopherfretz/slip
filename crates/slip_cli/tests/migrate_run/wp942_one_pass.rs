@@ -9,8 +9,8 @@ use super::wp636_stays::control;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
-const BACK_OUT: &[&str] = &["--judged-control", "--closed-world", "--back-out"];
+const JUDGED: &[&str] = &["--judged-control"];
+const BACK_OUT: &[&str] = &["--judged-control", "--back-out"];
 const OLD_TO_NEU: [&str; 4] = ["--from", "old", "--to", "neu"];
 /// The parts of the readers, in the order of [`Ended::readers`].
 const PARTS: [&str; 4] = [

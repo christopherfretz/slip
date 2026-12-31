@@ -11,14 +11,8 @@ use super::equal_undecided::{Case, compilers};
 use super::*;
 
 /// The one pass, as a user runs it.
-const ONE_PASS: [&str; 6] = [
-    "--closed-world",
-    "--judged-control",
-    "--outcome-digest",
-    "only",
-    "--rounds-dir",
-    "ROOT/rounds",
-];
+const ONE_PASS: [&str; 5] =
+    ["--judged-control", "--outcome-digest", "only", "--rounds-dir", "ROOT/rounds"];
 
 /// `Each` nested once for each of `types`, each time over the list of all of them. Its
 /// function returns its own name.

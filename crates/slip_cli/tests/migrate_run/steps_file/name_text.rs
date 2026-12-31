@@ -32,7 +32,7 @@ fn program<'a>(root: &'a Path, standard: &'a str, digest: &'a str, main: &str) -
         main: main.to_owned(),
         files: vec![("dep/lib.h", LIB.to_owned())],
         options: vec![DIGEST, digest],
-        open_world: false,
+        another: false,
         compiler: Rc::new(clang()),
     }
 }
@@ -184,8 +184,8 @@ fn wp963_every_row_of_every_reader_is_told() {
     assert_eq!(program.values(), [7, 7]);
 }
 
-/// Verify cannot decide a row of the reader. The world is closed, so the digest could
-/// accept it, and so can the line. If the world is open neither can.
+/// Verify cannot decide a row of the reader. The digest could accept it, and so can the
+/// line.
 #[test]
 fn wp963_a_reader_that_verify_leaves_open_is_accepted_where_a_digest_is() {
     for digest in MODES {
@@ -201,10 +201,6 @@ fn wp963_a_reader_that_verify_leaves_open_is_accepted_where_a_digest_is() {
         let (_, summary) = program.published(LINE);
         assert_eq!(waived(&summary).0, [1, 1]);
         assert_eq!(program.values(), [7, 7]);
-        program.open_world = true;
-        let items = program.refused(LINE);
-        assert!(items.iter().all(|item| what(item) != CLASS), "{items:?}");
-        assert!(states(&items).iter().all(|state| *state == "open"), "{items:?}");
     }
 }
 

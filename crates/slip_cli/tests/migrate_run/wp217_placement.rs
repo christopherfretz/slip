@@ -56,14 +56,13 @@ fn placement_a5_requires_neutrality_in_every_command() {
     write_macro_headers(&src);
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
-    for (label, closed, requested, only, definition, expected) in [
-        ("allowed", true, true, false, "-DUINT64_MAX=99", true),
-        ("excluded-test", true, true, false, "-DUINT64_MAX=99", false),
-        ("foreign-definition", true, true, false, "-DUINT64_MAX=namespace", false),
-        ("active-include", true, true, false, "-DUINT64_MAX=99", false),
-        ("open", false, true, false, "-DUINT64_MAX=99", false),
-        ("partial", true, true, true, "-DUINT64_MAX=99", false),
-        ("default-off", true, false, false, "-DUINT64_MAX=99", false),
+    for (label, requested, only, definition, expected) in [
+        ("allowed", true, false, "-DUINT64_MAX=99", true),
+        ("excluded-test", true, false, "-DUINT64_MAX=99", false),
+        ("foreign-definition", true, false, "-DUINT64_MAX=namespace", false),
+        ("active-include", true, false, "-DUINT64_MAX=99", false),
+        ("partial", true, true, "-DUINT64_MAX=99", false),
+        ("default-off", false, false, "-DUINT64_MAX=99", false),
     ] {
         let commands =
             [(source.as_path(), None), (other.as_path(), Some(definition))].into_iter().chain(
@@ -89,9 +88,6 @@ fn placement_a5_requires_neutrality_in_every_command() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
-        if closed {
-            args.push("--closed-world".into());
-        }
         if requested {
             args.push("--placement-assumptions".into());
         }
@@ -108,7 +104,7 @@ fn placement_a5_requires_neutrality_in_every_command() {
         }
         let assumptions = get_field(&report, "assumptions").unwrap();
         let a5 = get_field(assumptions, "a5").unwrap();
-        assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(closed && requested && !only)));
+        assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(requested && !only)));
         let Some(Value::Array(allowed)) = get_field(a5, "allowed") else {
             panic!("{label}: {a5:?}");
         };
@@ -124,7 +120,7 @@ fn placement_a5_requires_neutrality_in_every_command() {
         // `edit.cpp` is the only command that reads its cuts, so Kiln's
         // observed-unit scope (A8) closes them on that command alone, A5
         // refusal or not: the non-neutral definitions are other commands'.
-        let observed = closed && requested && !only;
+        let observed = requested && !only;
         let patch = fs::read_to_string(patch).unwrap_or_default();
         assert_eq!(patch.contains("acme::move()"), expected || observed, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
@@ -242,8 +238,7 @@ fn assert_a6_arm_closure(
     let configurations = [(&first, "-UA6_SCOPE"), (&second, second_flag)];
     write_commands(&root, &db, configurations.map(|(file, flag)| (file.as_path(), Some(flag))));
 
-    let mut args =
-        os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world"]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     for (flag, path) in [
         ("--db", db.as_path()),
         ("--owned", root.as_ref()),
@@ -426,7 +421,6 @@ fn check_rediscovered_arm(active: bool) {
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     for (name, path) in [
@@ -571,7 +565,6 @@ fn placement_a5_reaches_all_requal_session_constructors() {
             "acme",
             "-j",
             "1",
-            "--closed-world",
             "--placement-assumptions",
         ]);
         for (flag, path) in [
@@ -666,7 +659,6 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     for (name, path) in [
@@ -726,8 +718,8 @@ fn refused_opening(round: &Value, file: &str) -> bool {
 
 /// WP-481: placement assumptions are never dropped silently.
 /// Two-unit fixture with a macro-defined namespace guarded by `#ifdef A6_SCOPE`
-/// whose placement is refused without A6 and edited with it, under closed world
-/// and `--placement-assumptions`:
+/// whose placement is refused without A6 and edited with it, under
+/// `--placement-assumptions`:
 /// (a) alone -> enabled, edited, both units accepted, `assumptions=on`, no stderr notice;
 /// (b) plus one incomplete `.S` entry -> disabled, stderr & `summary.json` name the `.S` entry
 ///     and `unsupported_language: .S`, `assumptions=off(1 excluded, 0 unselected, 0 failed)`,
@@ -830,17 +822,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         let summary = root.join(format!("{label}-summary.json"));
         let patch = root.join(format!("{label}.patch"));
         let vfs = root.join(format!("{label}-vfs.json"));
-        let mut args = os(&[
-            "migrate",
-            "run",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "-j",
-            "1",
-            "--closed-world",
-        ]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
         if only.is_none() {
             args.extend(["--owned".into(), src.as_os_str().to_owned()]);
         } else {
@@ -1063,7 +1045,6 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
             "acme",
             "-j",
             "1",
-            "--closed-world",
             "--placement-assumptions",
         ]);
         for (flag, path) in [
@@ -1167,7 +1148,6 @@ fn wp482_discovery_and_publication_keep_both_friends() {
                 "--to".into(),
                 "acme".into(),
                 "--placement-assumptions".into(),
-                "--closed-world".into(),
                 COMPILED[0].into(),
                 "--owned".into(),
                 src.into_os_string(),

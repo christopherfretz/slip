@@ -128,7 +128,7 @@ pub(super) fn run_to_end(
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
-    command.arg("--closed-world").args(mode);
+    command.args(mode);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),

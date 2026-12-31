@@ -1695,7 +1695,7 @@ fn run_hand_verify(
 ) -> (i32, String, String) {
     let cdb = write_cdb_standard(pre, oracle::oracle().as_command_word(), &[main], standard);
     let store = root.join("verify-store");
-    let mut plan_args = os(&["plan", "--closed-world"]);
+    let mut plan_args = os(&["plan"]);
     for (k, v) in [("--db", cdb.as_os_str()), ("--store", store.as_os_str())] {
         plan_args.push(k.into());
         plan_args.push(v.into());

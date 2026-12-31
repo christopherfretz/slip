@@ -1,0 +1,5 @@
+# list.inc read-only: a difference. Its class has no opening around it, so it is not mapped.
+removed Old
+removed use(Old *)
+added New
+added use(New *)

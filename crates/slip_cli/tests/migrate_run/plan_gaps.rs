@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 pub(super) const ENGINE: &[&str] =
-    &["--closed-world", "--placement-assumptions", "--judged-control", "--unlisted-readonly"];
+    &["--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
 /// Only the friend line declares the function. It has C linkage and is used, so its class
 /// stays, and the fold is given the class without its file. A class of an unnamed namespace

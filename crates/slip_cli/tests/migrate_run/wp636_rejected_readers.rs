@@ -15,13 +15,22 @@ fn run(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], value: i32
     within("40", tag, standard, main, extra, value)
 }
 
-/// The same in the closed world.
-fn run_closed(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)], value: i32) -> Run {
-    let tag = format!("wp636-readers-{tag}-{standard}-closed");
+/// The same without the comparison of compiled code.
+fn run_by_records(
+    tag: &str,
+    standard: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    value: i32,
+) -> Run {
+    let tag = format!("wp636-readers-{tag}-{standard}-records");
     let flags = [&*format!("-std={standard}")];
-    let options = ["--judged-control", "--closed-world"];
+    let options = ["--judged-control", "--records-only"];
     let run = migrate_limited("40", &flags, &tag, main, extra, "", &options);
     same_value(standard, &run.root, &run.summary, value);
+    if ["refusal_free", "base_verified"].contains(&run.stop()) {
+        kept_by_the_ledger(&run.summary, &[]);
+    }
     run
 }
 
@@ -138,12 +147,13 @@ int main() { return L::m::u0() + a() + n(); }\n";
 /// function that both files declare. No edit reaches `a.cpp` then, and its rows
 /// say nothing of the move (WP-623). That does not excuse `m.cpp`. There the
 /// moved `h(...)` is found by the argument's type and the kept `h(int)` is not,
-/// and the image that has them apart is refused too. The compiled code names `A`
-/// then (WP-863), so it stays as well, and `h(...)` moves alone. In the twin nothing is
+/// and the image that has them apart is refused too. So `A` and `h(...)` stay as
+/// well, and nothing moves. In the twin nothing is
 /// apart. An `asm` in `a.cpp` with a linkage name can say what no digest has, so
 /// that file is judged although no edit reaches it, and the run ends there. With
-/// another text (WP-921) it ends as the twin does. In the closed world the
-/// compiler decides `a.cpp`, so nothing stays and nothing is apart.
+/// another text (WP-921) it ends as the twin does. All this is with
+/// `--records-only`: the comparison decides `a.cpp`, so nothing stays and nothing is
+/// apart.
 #[test]
 fn wp636_a_reader_that_became_unchanged_does_not_excuse_another() {
     let _back_out = back_out::back_out();
@@ -167,26 +177,25 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
     let apart = m("int h(...) { return 50; }\n", "h");
     let twin = m("", "legacy::h");
     let first = ["a.cpp: unverified: Indeterminate"];
-    let kept = "unsupported local/closure-owner; the plan is not of a closed world, and another \
-                build may use what no command here emits: all that a.cpp reads: legacy::h(int)";
-    let rest = "emitted: legacy::A";
+    let kept = "unsupported local/closure-owner: all that a.cpp reads: legacy::h(int)";
+    let rest = "finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h(...)";
     let gcc = gcc("the image that has the overloads apart");
     for standard in ["c++20", "c++23"] {
         for (name, main, a, stop, stays) in [
-            ("apart", &apart, a(""), "refusal_free", &[kept, rest][..]),
+            ("apart", &apart, a(""), "base_verified", &[kept, rest][..]),
             ("twin", &twin, a(""), "refusal_free", &[kept]),
             ("asm", &twin, a("asm(\".globl _Zunused\");\n"), "rejected", &[kept]),
             ("asm-other", &twin, a("asm(\".globl unused_label\");\n"), "refusal_free", &[kept]),
         ] {
             let tag = format!("unchanged-{name}");
-            let closed = run_closed(&tag, standard, main, &[("a.cpp", &a)], 7);
-            assert_eq!(closed.stop(), "refusal_free", "{name}: {:?}", closed.summary);
-            assert!(causes(&closed.root, &closed.summary).is_empty(), "{name}");
+            let compared = run(&tag, standard, main, &[("a.cpp", &a)], 7);
+            assert_eq!(compared.stop(), "refusal_free", "{name}: {:?}", compared.summary);
+            assert!(causes(&compared.root, &compared.summary).is_empty(), "{name}");
             let all = if name == "apart" { 3 } else { 2 };
-            assert_eq!([closed.side("movers").len(), closed.side("stayers").len()], [all, 0]);
-            let readers = get_field(&closed.summary, "emitted_readers").unwrap();
+            assert_eq!([compared.side("movers").len(), compared.side("stayers").len()], [all, 0]);
+            let readers = get_field(&compared.summary, "emitted_readers").unwrap();
             assert_eq!(get_u64(readers, "decided_by_compiler"), Some(1), "{name}: {readers:?}");
-            let run = run(&tag, standard, main, &[("a.cpp", &a)], 7);
+            let run = run_by_records(&tag, standard, main, &[("a.cpp", &a)], 7);
             let control = control(&run.summary);
             let overruled: Vec<_> =
                 rows(control, "overruled").iter().map(|r| get_str(r, "main").unwrap()).collect();
@@ -199,12 +208,11 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
             }
             answered(&run.root, &run.summary, &first, stop, stays);
             assert!(matches!(overruled[..], [main] if main.ends_with("/a.cpp")), "{overruled:?}");
-            assert_eq!(run.side("movers").len(), 1);
+            assert_eq!(run.side("movers").len(), usize::from(name != "apart"));
             if name != "apart" {
                 continue;
             }
-            // The image that the second refusal is for, beside the published one.
-            fs::rename(run.root.join("image"), run.root.join("published")).unwrap();
+            // The image that the second refusal is for.
             let image = &rows(report(&run.summary), "blame")[1];
             let image = write_image(&run.root, get_str(image, "overlay").unwrap());
             let mut compilers = vec![oracle::oracle().link()];

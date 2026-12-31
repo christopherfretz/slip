@@ -22,3 +22,4 @@ spellings: passed 1, failed 0
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state incomplete
+renamed 2 places; 0 written unjudged; 0 left

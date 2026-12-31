@@ -23,3 +23,4 @@ residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state verified
 written 1 file(s)
+renamed 5 places; 0 written unjudged; 0 left

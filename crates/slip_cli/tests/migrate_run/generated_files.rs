@@ -8,8 +8,7 @@
 //! names what would have to move.
 use super::*;
 
-const KIT: [&str; 5] =
-    ["--judged-control", "--closed-world", "--outcome-digest", "only", "--unlisted-readonly"];
+const KIT: [&str; 4] = ["--judged-control", "--outcome-digest", "only", "--unlisted-readonly"];
 
 /// A program: its files (`-> x` is a symbolic link to `x`), its units with their
 /// flags, and the options beside `--owned src`. An `@` is the root of the tree.

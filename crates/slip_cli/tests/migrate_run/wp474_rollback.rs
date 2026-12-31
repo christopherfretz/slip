@@ -119,7 +119,7 @@ fn wp474_no_competitor_still_moves() {
 }
 
 fn judged_capture(tag: &str, options: &[&str]) {
-    let options = [options, &["--closed-world", "--placement-assumptions"]].concat();
+    let options = [options, &["--placement-assumptions"]].concat();
     let files = [("n.h", EXISTING), ("t.h", USING), ("a.cpp", MAIN)];
     let (_, summary) = run(tag, &files, &options, "client::g() == 1 && use_a() == 3");
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
