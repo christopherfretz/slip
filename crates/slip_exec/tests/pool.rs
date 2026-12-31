@@ -127,6 +127,8 @@ enum Mode {
     /// 1 MiB until the worker's log has a complete record of the scratch
     /// entries it created, this resident size from then on.
     AfterScratch { log: PathBuf, rss: u64 },
+    /// This resident size until `gate` exists, 1 MiB from then on.
+    Until { gate: PathBuf, rss: u64 },
     /// Deterministic pressure-overlap barrier (WP-229): reports `rss` once
     /// `<tmp>/<pid>.d` exists, holds workers on `gate` until at least two
     /// distinct workers overlap with scratch directories AND one is killed (or
@@ -198,6 +200,11 @@ impl FakeSampler {
     }
 }
 
+/// A process of this size that was never larger.
+fn flat(size: u64) -> Sample {
+    Sample { rss: size, hwm: size }
+}
+
 impl Sampler for FakeSampler {
     fn sample(&self, pid: u32) -> Sample {
         // The image first, then the reads, then the same image again: a check
@@ -220,10 +227,8 @@ impl Sampler for FakeSampler {
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
-            Mode::AfterScratch { log, rss } => {
-                let v = if scratch_logged(log) { *rss } else { MIB };
-                Sample { rss: v, hwm: v }
-            }
+            Mode::Until { gate, rss } => flat(if gate.exists() { MIB } else { *rss }),
+            Mode::AfterScratch { log, rss } => flat(if scratch_logged(log) { *rss } else { MIB }),
             Mode::AfterScratchBarrier { tmp, rss, gate, max_overlap_samples } => {
                 let has_scratch = tmp.join(format!("{pid}.d")).exists();
                 let mut st = self.barrier.lock().unwrap();
@@ -1169,7 +1174,7 @@ fn s6_budget_zero_never_kills() {
 }
 
 /// §6 "Estimate" rule 1 through the store: the second run's estimates are
-/// the first run's peaks × 1.25; with no previous record, rule 2.
+/// the first run's peaks × 1.25; with no previous record, rule 3.
 #[test]
 fn s6_estimate_from_previous_run_record() {
     let dir = scratch("estimate");
@@ -1178,7 +1183,7 @@ fn s6_estimate_from_previous_run_record() {
     let opts = options(1, config(0, None));
     let r = run_bounded(open(&dir), &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
     let first = r.result.unwrap();
-    assert!(first.run.jobs.iter().all(|j| j.estimate == MIB), "rule 2: base + 0 × size");
+    assert!(first.run.jobs.iter().all(|j| j.estimate == MIB), "rule 3: base + 0 × size");
     let r = run_bounded(r.store, &obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
     let second = r.result.unwrap();
     for o in &obs {
@@ -1187,6 +1192,211 @@ fn s6_estimate_from_previous_run_record() {
         assert_eq!(records_of(&second.run, o)[0].estimate, peak + peak / 4);
     }
     assert_ne!(first.run_path, second.run_path);
+}
+
+/// Publishes a run record of `phase` of `plan`, started at `ns`, in which each of
+/// `peaks` is one attempt of that observer with that peak.
+fn publish_peaks(store: &Store, plan: Digest, phase: Phase, ns: u64, peaks: &[(&Observer, u64)]) {
+    let job = |&(o, peak_rss): &(&Observer, u64)| slip_model::Job {
+        observer: o.id,
+        attempt: 1,
+        end: End::Completed,
+        shard: Some(Digest([9; 32])),
+        queued_ns: 0,
+        wall_ns: 1,
+        cpu_ns: 1,
+        peak_rss,
+        estimate: 1,
+        verify: None,
+    };
+    let run = slip_model::Run {
+        tool_slip: "slip-test".into(),
+        tool_kiln: "kiln-test".into(),
+        plan,
+        phase,
+        round: 0,
+        started_unix_ns: ns,
+        wall_ns: 1,
+        cores: 1,
+        workers_max: 1,
+        memory_budget: 0,
+        peak_rss_sum: 0,
+    };
+    let record = RunRecord { run, jobs: peaks.iter().map(job).collect() };
+    store.publish_run(&plan, phase, 0, ns, &record.to_bytes()).unwrap();
+}
+
+/// The estimate of each of `obs` in a verify phase over the records in `store`.
+fn verify_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let worker = fake_worker(1);
+    let r = run_bounded_with(store, obs, Phase::Verify, &extra, &worker, &opts, &sampler);
+    let run = r.result.unwrap().run;
+    obs.iter().map(|o| records_of(&run, o)[0].estimate).collect()
+}
+
+/// The estimate of each of `obs` in a map phase over the records in `store`.
+fn map_estimates(store: Store, obs: &[Observer]) -> Vec<u64> {
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let r = run_bounded(store, obs, &fake_worker(1), &opts, &Pool::none(), &sampler);
+    let run = r.result.unwrap().run;
+    obs.iter().map(|o| records_of(&run, o)[0].estimate).collect()
+}
+
+/// §6 "Estimate" rule 2: a verify without a verify record takes the peak of the
+/// newest map record times F, whatever the size of the unit's file.
+#[test]
+fn s6_estimate_of_a_verify_from_the_map() {
+    let dir = scratch("estimate-from-map");
+    let obs = observers(&["ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 900 * MIB), (&obs[1], 900 * MIB)]);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 100 * MIB), (&obs[1], 40 * MIB)]);
+    assert_eq!(verify_estimates(store, &obs), [350 * MIB, 140 * MIB]);
+}
+
+/// §6 "Estimate" rule 1 before rule 2: a peak of the phase itself wins, also when
+/// the other phase has the newer record and the larger peak.
+#[test]
+fn s6_estimate_own_phase_wins() {
+    let dir = scratch("estimate-own");
+    let obs = observers(&["ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[0], 80 * MIB)]);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 800 * MIB)]);
+    assert_eq!(verify_estimates(store, &obs), [100 * MIB]);
+}
+
+/// §6 "Estimate": each unit takes its rule alone. One that the verify record lacks,
+/// or has with an unknown peak (0), takes the map's; one that neither has takes its
+/// file's size.
+#[test]
+fn s6_estimate_falls_back_unit_by_unit() {
+    let dir = scratch("estimate-units");
+    let obs = observers(&["ok", "ok", "ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[0], 80 * MIB), (&obs[1], 0)]);
+    let map = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
+    publish_peaks(&store, PLAN, Phase::Map, 2, &map);
+    assert_eq!(verify_estimates(store, &obs), [100 * MIB, 140 * MIB, 140 * MIB, MIB]);
+}
+
+/// §6 "Estimate" rule 1: a map takes map records only. A unit that the newest one
+/// lacks takes its peak in the one before, not its larger and newer verify peak; a
+/// unit that only a verify has measured takes its file's size.
+#[test]
+fn s6_map_after_a_verify() {
+    let dir = scratch("map-after-verify");
+    let obs = observers(&["ok", "ok", "ok"]);
+    let store = open(&dir);
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 40 * MIB), (&obs[1], 40 * MIB)]);
+    let verify = [(&obs[0], 120 * MIB), (&obs[1], 120 * MIB), (&obs[2], 120 * MIB)];
+    publish_peaks(&store, PLAN, Phase::Verify, 2, &verify);
+    publish_peaks(&store, PLAN, Phase::Map, 3, &[(&obs[0], 60 * MIB)]);
+    assert_eq!(map_estimates(store, &obs), [75 * MIB, 50 * MIB, MIB]);
+}
+
+/// §6 "Estimate" rule 1: under a budget, a map after a verify whose peaks would each
+/// fill half of it runs as wide as its jobs, on any number of cores. The newest map
+/// record has one unit.
+#[test]
+fn s6_map_after_a_verify_is_not_narrow() {
+    let dir = scratch("map-after-verify-width");
+    let obs = observers(&["sleep:1000"; 8]);
+    let store = open(&dir);
+    let verify: Vec<_> = obs.iter().map(|o| (o, GIB)).collect();
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &verify);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 300 * MIB)]);
+    let sampler = FakeSampler::new(Mode::Constant(MIB));
+    let opts = options(8, config(2048 * MIB, None));
+    let pool = Pool::none().with_jobs(8);
+    let r = run_bounded(store, &obs, &fake_worker(1), &opts, &pool, &sampler);
+    assert_eq!(r.result.unwrap().run.run.workers_max, 8);
+}
+
+/// §6 "Estimate": the peak of a unit is that of the newest record that has one for
+/// it, in a verify's own records and in the map's. A record with a peak of 0 for the
+/// unit, or one that does not decode, is passed over.
+#[test]
+fn s6_estimate_from_the_newest_record_that_has_the_unit() {
+    let obs = observers(&["ok", "ok", "ok", "ok"]);
+    let full = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
+    let part = [(&obs[0], 20 * MIB), (&obs[1], 0)];
+    let records = |tag: &str, phase: Phase| {
+        let store = open(&scratch(tag));
+        publish_peaks(&store, PLAN, phase, 1, &full);
+        publish_peaks(&store, PLAN, phase, 2, &part);
+        fs::write(store.run_path(&PLAN, phase, 0, 3), b"not a record").unwrap();
+        store
+    };
+    let map = records("newest-map", Phase::Map);
+    assert_eq!(map_estimates(map, &obs), [25 * MIB, 50 * MIB, 50 * MIB, MIB]);
+    let own = records("newest-verify", Phase::Verify);
+    assert_eq!(verify_estimates(own, &obs), [25 * MIB, 50 * MIB, 50 * MIB, MIB]);
+    let other = records("newest-verify-from-map", Phase::Map);
+    assert_eq!(verify_estimates(other, &obs), [70 * MIB, 140 * MIB, 140 * MIB, MIB]);
+}
+
+/// §6.1 "Estimate": the newest 8 records of a phase are read, and no older one.
+#[test]
+fn s6_1_estimate_reads_eight_records() {
+    let obs = observers(&["ok", "ok", "ok"]);
+    let store = open(&scratch("estimate-bound"));
+    publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[2], 40 * MIB)]);
+    publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[1], 40 * MIB)]);
+    for ns in 3..10 {
+        publish_peaks(&store, PLAN, Phase::Map, ns, &[(&obs[0], 4 * MIB * (10 - ns))]);
+    }
+    assert_eq!(map_estimates(store, &obs), [5 * MIB, 50 * MIB, MIB]);
+}
+
+/// §6 "Estimate": the records of another plan say nothing.
+#[test]
+fn s6_estimate_not_from_another_plan() {
+    let dir = scratch("estimate-plan");
+    let obs = observers(&["ok"]);
+    let store = open(&dir);
+    let other = Digest([0x56; 32]);
+    publish_peaks(&store, other, Phase::Map, 1, &[(&obs[0], 800 * MIB)]);
+    publish_peaks(&store, other, Phase::Verify, 2, &[(&obs[0], 800 * MIB)]);
+    assert_eq!(verify_estimates(store, &obs), [MIB]);
+}
+
+/// §5.6 "Samples": what is read of a worker before its `Ready` is not its size, so
+/// it neither kills the worker, for pressure or at its cap, nor is recorded. The
+/// sampler shows a process of 8 GiB until the workers may send `Ready`, which is
+/// ten sampling intervals after the first can have started.
+#[test]
+fn s5_6_no_sample_counts_before_ready() {
+    for (tag, observer_memory) in [("cap", None), ("pressure", Some(16 * GIB))] {
+        let dir = scratch(&format!("before-ready-{tag}"));
+        let gate = dir.join("gate");
+        let mut worker = fake_worker(1);
+        worker.args.extend(["--ready-when".into(), gate.clone().into()]);
+        let obs = observers(&["ok", "ok"]);
+        let sampler = FakeSampler::new(Mode::Until { gate: gate.clone(), rss: 8 * GIB });
+        let opts = options(2, config(4 * GIB, observer_memory));
+        let release = std::thread::spawn({
+            let interval = opts.sample_interval;
+            move || {
+                std::thread::sleep(10 * interval);
+                fs::write(gate, b"go").unwrap();
+            }
+        });
+        let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
+        release.join().unwrap();
+        let run = r.result.unwrap().run;
+        assert_eq!(run.jobs.len(), 2, "{tag}: nothing is started again: {:?}", run.jobs);
+        for j in &run.jobs {
+            assert_eq!((j.end, j.estimate), (End::Completed, MIB), "{tag}");
+            assert!(j.peak_rss < GIB, "{tag}: a peak of {}", j.peak_rss);
+        }
+        assert!(run.run.peak_rss_sum < GIB, "{tag}: a sum of {}", run.run.peak_rss_sum);
+    }
 }
 
 /// `spec/model.md` §9, `spec/exec.md` §2: the run record names the round
