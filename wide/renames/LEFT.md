@@ -16,7 +16,7 @@ with `-U__SSE2__ -U__SSE4_2__` the unit `Lexer.cpp`, have no error before the re
 As built, `ModuleMap.cpp` has none. The fuzzer was not compiled; that row is from reading it.
 
 The next pass over all of clang has the same configuration, so by this it does not meet them. A build with
-assertions of the renamed tree needs these six places of `Module` first.
+assertions of the renamed tree needs at least these six places of `Module` first. Only the units named here were checked in that way.
 
 The other places that the tool lists as left are not of the renamed entities (`llvm::TargetOptions` in
 `lib/Interpreter/Wasm.cpp`, members called `Module`, strings and `std::format` rows in `StdSymbolMap.inc`, a test's name).
