@@ -1,5 +1,10 @@
 # 09 — The namespace migration: milestone M4, from today's code to the LLVM run
 
+> The class of rebuilt files was removed by WP-1021; `--rebuilt` (§3.1), the
+> derived edits and claims of §10 and the generated section of the survey
+> (§11.1) are not in force. A file is now owned or read-only (`spec/edits.md`
+> §2.1).
+
 Status: **design, revision 1 (2026-11-28)**, after review 1 of 09
 (`.build/design-m4/review1-findings.md`, shapes `s01` to `s13`; §19
 lists what changed). It is the native design of

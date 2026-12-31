@@ -604,11 +604,7 @@ mod tests {
                 let ast = unit.ast();
                 let file = unit.main_file().unwrap();
                 let input = &unit.inputs()[0];
-                let own = Ownership {
-                    owned: vec![input.path.clone()],
-                    readonly: vec![],
-                    rebuilt: vec![],
-                };
+                let own = Ownership { owned: vec![input.path.clone()], readonly: vec![] };
                 let rule = MigrateRule::parse("legacy", "acme").unwrap();
                 let mut builder = MigrateClaimBuilder::new();
                 let lo = source.find("legacy").unwrap() as u64;
@@ -666,11 +662,7 @@ mod tests {
                     let ast = unit.ast();
                     let file = unit.main_file().unwrap();
                     let input = &unit.inputs()[0];
-                    let own = Ownership {
-                        owned: vec![input.path.clone()],
-                        readonly: vec![],
-                        rebuilt: vec![],
-                    };
+                    let own = Ownership { owned: vec![input.path.clone()], readonly: vec![] };
                     let rule = MigrateRule::parse("legacy", "acme").unwrap();
                     let mut builder = MigrateClaimBuilder::new();
                     let lo = source.find("legacy").unwrap() as u64;

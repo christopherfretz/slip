@@ -64,7 +64,7 @@ fn migrated_as(
     options: &[&str],
 ) -> (String, Value, Value) {
     let root = test_root(tag);
-    let run = wp343_run_in(&root, tag, files, tus, false, None, options, standard, &|_, _| ());
+    let run = wp343_run_in(&root, tag, files, tus, false, options, standard, &|_, _| ());
     let before = output(&root, tus, standard, None);
     let after = output(&root, tus, standard, Some(&root.join("vfs.json")));
     let moved = run.0.contains("acme::S(\"123\")");
@@ -77,7 +77,7 @@ fn migrated_as(
 fn refused(root: &Path, files: &[(&str, &str)], tus: &[&str]) -> Vec<String> {
     let rounds = root.join("rounds");
     let options = [&ONE_PASS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
-    causes_of(root, &wp343_migrate(root, "c++20", files, tus, None, &options))
+    causes_of(root, &wp343_migrate(root, "c++20", files, tus, &options))
 }
 
 /// The names in the report's list of unwitnessed patterns.
@@ -391,7 +391,7 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         let root = test_root(tag);
         fs::create_dir_all(root.join("ext")).unwrap();
         fs::write(root.join("ext/b.cpp"), &b).unwrap();
-        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}\n{patch}");
         let tus = ["a.cpp", "../ext/b.cpp"];
         assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
@@ -457,7 +457,7 @@ int main() { printf("%d %d\n", a(), P<q::Q>().run()); }
     let header = header_with("");
     let a = "#include \"t.h\"\nint a() { return P<int>().run(); }\n";
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     let tus = ["a.cpp", "../ext/b.cpp"];
     assert_eq!(output(&root, &tus, "c++20", None), "7 24\n");
     assert_eq!(output(&root, &tus, "c++20", Some(&root.join("vfs.json"))), "7 22\n", "{patch}");
@@ -489,7 +489,7 @@ int main() { printf("%d\n", P<long>().run()); }
 #endif
 "#;
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     let vfs = root.join("vfs.json");
     let run = |vfs| output_with(&root, &["a.cpp"], "c++20", &["-DEXT"], vfs);
     assert_eq!((run(None).as_str(), run(Some(&vfs)).as_str()), ("24\n", "22\n"), "{patch}");
@@ -507,7 +507,7 @@ fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
     let header = header_with("");
     let a = "#include \"t.h\"\nint a() { return 0; }\n";
     let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
-    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false);
     assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
     assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
     let closed = closed_world_report(&root);
@@ -543,17 +543,8 @@ int main() { printf("%d\n", P<q::Q>().run()); }
         if placed {
             options.push("--placement-assumptions");
         }
-        let (patch, report, summary) = wp343_run_in(
-            &root,
-            tag,
-            &files,
-            &["a.cpp"],
-            false,
-            None,
-            &options,
-            "c++20",
-            &|_, _| (),
-        );
+        let (patch, report, summary) =
+            wp343_run_in(&root, tag, &files, &["a.cpp"], false, &options, "c++20", &|_, _| ());
         assert_eq!(get_u64(&summary, "unobserved_count"), Some(1), "{summary:?}");
         let tus = ["sub/e.cpp"];
         assert_eq!(output(&root, &tus, "c++20", None), "24\n");

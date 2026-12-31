@@ -2,10 +2,9 @@
 //! the three exemption lists, `kept`, the run's read-only files,
 //! `existing` / `existing_local` (WP-144), respelled dependent tokens
 //! (WP-154) and pre-existing owned namespace openings `existing_openings`
-//! (WP-223). Work packages WP-022, WP-110, WP-118, WP-144, WP-154 and WP-223.
+//! (WP-223). Work packages WP-022, WP-110, WP-144, WP-154 and WP-223.
 //!
-//! Plain data. Its container, kind `DECL`, version 2, 3 when the run's
-//! files have a `rebuilt` entry (WP-118), 4 when either `existing` list is
+//! Plain data. Its container, kind `DECL`, version 2, 4 when either `existing` list is
 //! not empty (WP-144), 5 when `tokens` is not empty (WP-154), or 6 when
 //! `existing_openings` is not empty (WP-223; version 7 for changes declared at edit-set sites), one
 //! required section `declared` (id 1), and its JSON rendering are
@@ -23,20 +22,14 @@ use crate::wire::Encoder;
 /// (`spec/verify.md` §2): `H("slip.rules.v2", rules, files)`.
 pub const RULES_V2_TAG: &str = "slip.rules.v2";
 
-/// The tag of `rules_id` when the run's files have a `rebuilt` entry
-/// (`spec/verify.md` §2, WP-118 R5.5): `H("slip.rules.v3", rules, owned,
-/// readonly, rebuilt)`.
-pub const RULES_V3_TAG: &str = "slip.rules.v3";
-
 /// The tag of `rules_id` when `existing` or `existing_local` is not empty
 /// and `existing_openings` is empty (`spec/verify.md` §2, WP-144):
-/// `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
-/// existing_local)`.
+/// `H("slip.rules.v4", rules, owned, readonly, 0, existing, existing_local)`.
 pub const RULES_V4_TAG: &str = "slip.rules.v4";
 
 /// The tag of `rules_id` when `existing_openings` is not empty
 /// (`spec/verify.md` §2, WP-223): `H("slip.rules.v5", rules, owned,
-/// readonly, rebuilt, existing, existing_local, existing_openings)`.
+/// readonly, 0, existing, existing_local, existing_openings)`.
 pub const RULES_V5_TAG: &str = "slip.rules.v5";
 
 /// One entry of [`Declared::existing_local`] (`spec/verify.md` §2, WP-144):
@@ -302,13 +295,11 @@ impl Declared {
 
     /// The run's `rules_id` (`spec/verify.md` §2): `H("slip.rules.v1",
     /// rules)` without `files` (and no existing entry), `H("slip.rules.v2",
-    /// rules, files)` with them and empty `rebuilt` and existing lists,
-    /// `H("slip.rules.v3", rules, owned, readonly, rebuilt)` when `rebuilt`
-    /// is not empty and existing lists are empty (WP-118 R5.5),
-    /// `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
+    /// rules, files)` with them and empty existing lists,
+    /// `H("slip.rules.v4", rules, owned, readonly, 0, existing,
     /// existing_local)` when `existing` or `existing_local` is not empty
     /// and `existing_openings` is empty (WP-144), and
-    /// `H("slip.rules.v5", rules, owned, readonly, rebuilt, existing,
+    /// `H("slip.rules.v5", rules, owned, readonly, 0, existing,
     /// existing_local, existing_openings)` when `existing_openings` is not
     /// empty (WP-223).
     pub fn rules_id(&self) -> Digest {
@@ -321,16 +312,18 @@ impl Declared {
                 rule.encode(&mut e);
             }
             let empty = Vec::new();
-            let (owned, readonly, rebuilt) = match &self.files {
-                Some(f) => (&f.owned, &f.readonly, &f.rebuilt),
-                None => (&empty, &empty, &empty),
+            let (owned, readonly) = match &self.files {
+                Some(f) => (&f.owned, &f.readonly),
+                None => (&empty, &empty),
             };
-            for list in [owned, readonly, rebuilt] {
+            for list in [owned, readonly] {
                 e.count(list.len());
                 for path in list {
                     e.bytes(path);
                 }
             }
+            // The count of the retired third list (WP-1021), so that no id changes.
+            e.count(0);
             e.count(self.existing.len());
             for key in &self.existing {
                 e.digest(key);
@@ -356,19 +349,13 @@ impl Declared {
         for rule in self.rules.rules() {
             rule.encode(&mut e);
         }
-        let v3 = !files.rebuilt.is_empty();
-        let lists: &[&Vec<Vec<u8>>] = if v3 {
-            &[&files.owned, &files.readonly, &files.rebuilt]
-        } else {
-            &[&files.owned, &files.readonly]
-        };
-        for list in lists {
+        for list in [&files.owned, &files.readonly] {
             e.count(list.len());
-            for path in *list {
+            for path in list {
                 e.bytes(path);
             }
         }
-        tagged_digest(if v3 { RULES_V3_TAG } else { RULES_V2_TAG }, e.as_bytes())
+        tagged_digest(RULES_V2_TAG, e.as_bytes())
     }
 
     /// Program-wide entities and whole namespaces that were already in the
@@ -391,7 +378,7 @@ impl Declared {
         &self.kept
     }
 
-    /// Which files of the run are owned, read-only or rebuilt
+    /// Which files of the run are owned and which read-only
     /// (`spec/edits.md` §2.1); present exactly when the rules are not
     /// empty, in a valid value.
     pub fn files(&self) -> Option<&Ownership> {

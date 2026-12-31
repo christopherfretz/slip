@@ -190,7 +190,7 @@ const CONFIG: &str = "build/include/ro/config.h";
 /// The owned files the migration changes.
 const REWRITTEN: [&str; 3] = ["build/include/gen/made.cpp", "build/include/gen/made.inc", TABLE];
 const REAL_TARGETS: &str = "[own]\ncorpus = \"gen\"\nfrom = \"legacy\"\nto = \"acme\"\n\
-     owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\nrebuilt = [\"build\"]\n\
+     owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\n\
      generated = [\"build/include/gen\"]\ngenerated_stages = [{ build = [\"gen_tool\"] }]\n\
      tier = \"manual\"\nstate = \"planned\"\n";
 const BOTH_TESTS: &str = "tests = [\"T1\", \"T2\"]\n";

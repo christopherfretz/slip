@@ -60,11 +60,11 @@ usage: cargo xtask corpus list
        cargo xtask corpus status <name>
        cargo xtask corpus path <name> [--db]
        cargo xtask corpus rename <name> --from <name> --to <identifier> [--kind <k>]
-               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+               [--owned <path>]… [--readonly <path>]…
                [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
                [--skip-census] [-j <n>] [--slip <path>]
        cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
-               [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
+               [--readonly <path>]… [--only <substring>]…
                [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [-j <n>]
                [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--keep]
@@ -140,8 +140,8 @@ impl Layout {
     }
 }
 
-/// Resolved `(owned, readonly, rebuilt)` directory lists for a corpus command.
-pub type ResolvedOwnership = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
+/// Resolved `(owned, readonly)` directory lists for a corpus command.
+pub type ResolvedOwnership = (Vec<PathBuf>, Vec<PathBuf>);
 
 /// Default `--owned` policy when the caller passes no `--owned`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,18 +152,18 @@ pub enum DefaultOwned<'a> {
     Paths(&'a [&'a str]),
 }
 
-/// Resolves `--owned`, `--readonly` and `--rebuilt` for `corpus` under `layout`.
+/// Resolves `--owned` and `--readonly` for `corpus` under `layout`.
 ///
 /// Relative paths resolve against `layout.dir`. When `owned` is empty,
 /// `default_owned` supplies it (and `readonly`, if also empty, takes
-/// `default_readonly`). When `rebuilt` is empty, `layout.build` is added iff it
-/// is an existing directory.
+/// `default_readonly`). `layout.build` is added to `readonly` iff it is an existing
+/// directory that neither list names: the build writes its files again from source,
+/// so a run that is to change one names it (or a directory in it) in `owned`.
 pub fn resolve_ownership(
     corpus: &str,
     layout: &Layout,
     owned: &[PathBuf],
     readonly: &[PathBuf],
-    rebuilt: &[PathBuf],
     default_owned: DefaultOwned<'_>,
     default_readonly: &[&str],
 ) -> Result<ResolvedOwnership, String> {
@@ -183,17 +183,16 @@ pub fn resolve_ownership(
     } else {
         owned.iter().map(|p| resolve(p)).collect()
     };
-    let resolved_readonly: Vec<PathBuf> = if readonly.is_empty() && owned.is_empty() {
+    let mut resolved_readonly: Vec<PathBuf> = if readonly.is_empty() && owned.is_empty() {
         default_readonly.iter().map(|s| resolve(Path::new(s))).collect()
     } else {
         readonly.iter().map(|p| resolve(p)).collect()
     };
-    let resolved_rebuilt: Vec<PathBuf> = if rebuilt.is_empty() {
-        if layout.build.is_dir() { vec![layout.build.clone()] } else { Vec::new() }
-    } else {
-        rebuilt.iter().map(|p| resolve(p)).collect()
-    };
-    Ok((resolved_owned, resolved_readonly, resolved_rebuilt))
+    let build = &layout.build;
+    if build.is_dir() && !resolved_owned.contains(build) && !resolved_readonly.contains(build) {
+        resolved_readonly.push(build.clone());
+    }
+    Ok((resolved_owned, resolved_readonly))
 }
 
 /// The message for a tool that is not on `PATH`.

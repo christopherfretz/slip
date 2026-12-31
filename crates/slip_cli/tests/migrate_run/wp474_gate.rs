@@ -281,8 +281,7 @@ fn wp474_only_the_refusing_reader_stays() {
     ];
     let policy = root.join("src/policy");
     let options = [&ONE_PASS[..], &["--policy", policy.to_str().unwrap()]].concat();
-    let (code, said) =
-        wp343_migrate(&root, "c++20", &files, &["bad.cpp", "good.cpp"], None, &options);
+    let (code, said) = wp343_migrate(&root, "c++20", &files, &["bad.cpp", "good.cpp"], &options);
     assert_eq!(code, 0, "{said}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();

@@ -145,7 +145,6 @@ fn s8_option_spellings() {
         source: PlanSource::Plan("abcd".into()),
         owned: vec![],
         readonly: vec![],
-        rebuilt: vec![],
         run: RunArgs {
             store: "s".into(),
             jobs: Some(3),
@@ -173,7 +172,6 @@ fn s8_option_spellings() {
             source: PlanSource::Db(vec![db(None, "c.json")]),
             owned: vec![],
             readonly: vec![],
-            rebuilt: vec![],
             run: default_run(),
         }
     );
@@ -190,14 +188,10 @@ fn s8_2_parse_ownership_options() {
         "--owned=/inc",
         "--readonly",
         "/src/dep",
-        "--rebuilt",
-        "/build/gen",
     ]);
     assert_eq!(with_owned.owned, vec![PathBuf::from("/src"), PathBuf::from("/inc")]);
     assert_eq!(with_owned.readonly, vec![PathBuf::from("/src/dep")]);
-    assert_eq!(with_owned.rebuilt, vec![PathBuf::from("/build/gen")]);
     assert!(parse(&["parse", "--plan", "abcd", "--readonly", "/dep"]).is_err());
-    assert!(parse(&["parse", "--plan", "abcd", "--rebuilt", "/gen"]).is_err());
 }
 
 // §8.4: the worker's options `--findings` and `--locate` (`limit` and
@@ -815,8 +809,6 @@ fn s8_8_declare_options() {
             "--owned",
             "/s/a",
             "--readonly=/s/a/dep",
-            "--rebuilt",
-            "/s/a/build",
             "--owned",
             "/s/b",
             "--existing-list",
@@ -843,7 +835,6 @@ fn s8_8_declare_options() {
             out: "d.decl".into(),
             owned: vec!["/s/a".into(), "/s/b".into()],
             readonly: vec!["/s/a/dep".into()],
-            rebuilt: vec!["/s/a/build".into()],
             existing_list: Some("existing.txt".into()),
             members_only: true,
             jobs: Some(4),
@@ -859,16 +850,11 @@ fn s8_8_declare_options() {
         (d.store, d.image, d.limit, d.existing_list, d.members_only, d.jobs),
         (PathBuf::from(DEFAULT_STORE), ImageArgs::default(), None, None, false, None)
     );
-    assert!(d.owned.is_empty() && d.readonly.is_empty() && d.rebuilt.is_empty());
+    assert!(d.owned.is_empty() && d.readonly.is_empty());
     // `--readonly` carves out of what `--owned` gives (`spec/edits.md` §2.1).
     assert_eq!(
         usage_error(&["declare", "--plan", "p", "--from", "t", "--out", "o", "--readonly", "/d"]),
         "`--readonly` needs `--owned`"
-    );
-    // WP-118 R1.1: `--rebuilt` too.
-    assert_eq!(
-        usage_error(&["declare", "--plan", "p", "--from", "t", "--out", "o", "--rebuilt", "/d"]),
-        "`--rebuilt` needs `--owned`"
     );
     assert_eq!(usage_error(&["declare", "--from", "t", "--out", "o"]), "`declare` needs `--plan`");
     assert_eq!(usage_error(&["declare", "--plan", "p", "--out", "o"]), "`declare` needs `--from`");

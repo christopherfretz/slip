@@ -1271,8 +1271,7 @@ impl Second {
     /// path from a file the image changes, or from its own.
     fn near(&self, observer: &Observer, files: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
         let o = &self.ownership;
-        let listed: Vec<PathBuf> =
-            o.owned.iter().chain(&o.readonly).chain(&o.rebuilt).map(|p| path(p)).collect();
+        let listed: Vec<PathBuf> = o.owned.iter().chain(&o.readonly).map(|p| path(p)).collect();
         let own = files.iter().filter(|f| listed.iter().any(|l| f.starts_with(l)));
         let mut dirs: BTreeSet<_> = own.filter_map(|f| f.parent().map(Path::to_owned)).collect();
         dirs.extend(path(&observer.main.path).parent().map(Path::to_owned));

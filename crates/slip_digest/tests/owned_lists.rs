@@ -35,15 +35,10 @@ fn fixture_dirs(root: &str) -> Vec<PathBuf> {
 fn read_ownership(dir: &Path) -> Ownership {
     let path = dir.join("owned.txt");
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return Ownership {
-            owned: vec![ROOT.as_bytes().to_vec()],
-            readonly: Vec::new(),
-            rebuilt: Vec::new(),
-        };
+        return Ownership { owned: vec![ROOT.as_bytes().to_vec()], readonly: Vec::new() };
     };
     let mut owned = Vec::new();
     let mut readonly = Vec::new();
-    let mut rebuilt = Vec::new();
     for line in text.lines() {
         let l = line.split('#').next().unwrap_or("").trim();
         if l.is_empty() {
@@ -61,7 +56,6 @@ fn read_ownership(dir: &Path) -> Ownership {
         match kw {
             "owned" => owned.push(full),
             "readonly" => readonly.push(full),
-            "rebuilt" => rebuilt.push(full),
             other => panic!("{}: unknown keyword `{other}`", path.display()),
         }
     }
@@ -69,9 +63,7 @@ fn read_ownership(dir: &Path) -> Ownership {
     owned.dedup();
     readonly.sort();
     readonly.dedup();
-    rebuilt.sort();
-    rebuilt.dedup();
-    Ownership { owned, readonly, rebuilt }
+    Ownership { owned, readonly }
 }
 
 fn collect_files(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {

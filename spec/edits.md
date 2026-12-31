@@ -56,12 +56,11 @@ more precisely than verification would report it.
 ### 2.1 Ownership
 
 A transform request carries the run's **files**: which files Slip may
-edit, and which of the others the build compiles from source.
+edit. Every other file is read-only.
 
 ```
 Ownership := owned:    list<path>     canonical real paths of directories or files; sorted, no two equal
              readonly: list<path>     the same; sorted, no two equal; none also in `owned`
-             rebuilt:  list<path>     the same; sorted, no two equal; none also in `owned` or `readonly`; none is `/` (WP-118)
 ```
 
 Every entry is a **canonical absolute path**: it starts with `/`, has no
@@ -73,8 +72,8 @@ file: where a path names a file (an edit set's `files`, an overlay's
 every absolute path; any other entry `e` covers a real path `p` iff `p`
 equals `e` or `p` starts with `e` followed by `/` (so `/a/b` covers
 `/a/b/x` and not `/a/bc/x`). The **class** of a file is the list that
-holds the longest entry covering its real path: **owned**, **read-only**
-or **rebuilt**. A file no entry covers is read-only: system headers,
+holds the longest entry covering its real path: **owned** or
+**read-only**. A file no entry covers is read-only: system headers,
 dependencies, and generated files in a build tree the user said nothing
 about.
 
@@ -82,40 +81,20 @@ about.
   declared in it (`verify.md` §2.1).
 - A **read-only** file is not edited, and its entities keep their
   names: a binary the run cannot see may hold them.
-- A **rebuilt** file is *not edited by Slip, and compiled from source
-  in every binary that holds its names*: a file the build writes from an
-  owned input (a precompiled-header file, a unity-build main file, a
-  `configure_file` / TableGen / generator output). Slip writes nothing
-  there; the build writes it again. For every writer it is read-only:
-  `is_owned` is false, apply refuses it (`not_owned`), the native
-  rename's claim in it is a refusal with the reason `rebuilt` (§4.2),
-  and a script's `replace` there throws `not_editable`. For the rules it
-  counts as an owned file, with one exception (`verify.md` §2.1). A
-  **rebuilt root** is a root `--from` opening whose name token is spelled
-  in a rebuilt file (a file token there, a token of a macro body defined
-  there, or a token pasted by a macro defined there), wherever the opening
-  is expanded, or which lies in a rebuilt file, whatever names it (WP-254
-  FR3, design 254r2 §2.3: one opening class, `migrate.md` §4.3 S1g); its
-  units stay until derived edits exist. So does an entity a declaration
-  names through a rebuilt-spelled `--from` qualifier (`friend int
-  legacy::f(int);`, `template int legacy::kf<int>(int);` in a rebuilt
-  file; `migrate.md` §2.2 bit 5, B-qual). An opening whose name token is an
-  owned file token and that lies in an owned file is no rebuilt root, even
-  around a rebuilt fragment or with its `namespace` keyword from a rebuilt
-  macro (WP-254 FR2, design 254r §1.2). It is
-  the user's statement about a path, as the other two lists are:
-  **nothing is detected and nothing is rebuilt by default**, the
-  compilation database's directories included (they may hold fetched or
-  installed dependencies). Because the longest matching entry wins
-  across all three lists, `--rebuilt <build>` together with
-  `--readonly <build>/_deps` is the normal form for a build tree that
-  holds both generated owned headers and fetched third-party
-  dependencies (WP-254, OWN-G1). A run that relied on an entry says so
-  (`verify.md` §9.4).
+- A **generated** file is in one of the two classes like any other. Listed
+  in `owned`, Slip may edit it, and whoever builds the result keeps the edit
+  from being written over (`spec/landed/harness/WP-586.md` is how the harness
+  does it). Read-only, its entities stay, and so does what owned code
+  declares through it (`verify.md` §2.1). Nothing is detected. Because the
+  longest matching entry wins across both lists, `--readonly <build>` together
+  with `--owned <build>/gen` is the normal form for a build tree that holds
+  both generated owned headers and fetched third-party dependencies.
+  (WP-118 to WP-1021 there was a third class, `rebuilt`: a file not edited
+  that a rule counted as owned.)
 - **Unlisted declaring files in `slip migrate` (WP-254, OWN-G2):** while
   a file no entry covers defaults to read-only, `slip migrate` refuses a
-  run with an input error naming every file in none of `--owned`,
-  `--readonly`, or `--rebuilt` that declares an entity under `--from`,
+  run with an input error naming every file in neither `--owned` nor
+  `--readonly` that declares an entity under `--from`,
   so the S1 stay set is an explicit statement of the user rather than an
   accident of an omitted build directory (`migrate.md` §10). Passing
   `--unlisted-readonly` restores the read-only default.
@@ -138,7 +117,7 @@ outside `crates/slip_spelling` by `cargo xtask lint`'s `real-path` rule,
 `spec/harness.md` §3): the compile
 database's main files and the database itself (`cdb.md` §5, §7), every
 input of a parse (`model.md` §8.4) and every file a transform unit read
-(`api.md` §2.2), and `--owned`, `--readonly`, `--rebuilt`,
+(`api.md` §2.2), and `--owned`, `--readonly`,
 `--relative-to`. The
 real path (`canonicalize`) is walked:
 
@@ -207,7 +186,7 @@ file of `src/` that a `readonly` entry `src/vendor` carves out, and one
 file could be named twice in one overlay.
 
 Where a request's ownership or a declaration's `files` are read for a
-run, every entry of the three lists must exist and be its own real
+run, every entry of the two lists must exist and be its own real
 path as spelled on disk (`slip_spelling::real_path`: `canonicalize`,
 then the walk above, equal byte for byte to the entry). Otherwise it is
 an `Input` error, status 3, naming the entry and either its spelling on
@@ -240,8 +219,7 @@ FUSE file systems) is not supported: the front end then has two files
 where there is one, as clang does.
 
 This is the ownership `api.md` §6.6 rule 6 cites: `is_editable(r)` is
-true exactly when `r` is not null and its file is owned. It is false
-in a rebuilt file.
+true exactly when `r` is not null and its file is owned.
 
 ### 2.2 Tiers
 
@@ -344,15 +322,13 @@ Kiln changed nothing on loading (`file_recoded` below). Where it gives
 none, or the range may not be edited, `slip_kiln::sites` gives the
 reason, and the native rename claims a refusal with it (§4.2); a
 programmable transform sees a null range or `is_editable` false
-(`api.md` §5.4, §6.6) and requests nothing; that stays true of a
-rebuilt file.
+(`api.md` §5.4, §6.6) and requests nothing.
 
 | Reason | Condition |
 |---|---|
 | `macro_body`, `pasted`, `crossing`, `not_a_file` | the tier (§2.2); `crossing` also when the token is written at tier 0 or 1 and Kiln gives no range for it, and when the span is not one token (its range is not the range of the one token at its start: `n::m` with `#define m m` has a range, `n::m`, though `m` is written in a replacement list). `not_a_file` also for a token written directly in a buffer that is not a file (a snippet's in-memory file, the predefines): its row is the tier's, after `crossing` and before `directive` |
 | `directive` | the range holds a preprocessing directive or any part of a group that was skipped: replacing it would delete another configuration's text, or leave a conditional unbalanced, and no observer's verification sees either. `slip_kiln::ranges` gives no range for such a span (`api.md` §5.4); a tier-2 range is inside one `#define`'s replacement list, which Kiln's answer guarantees, and meets no other directive (§2.2) |
 | `not_owned` | the file is read-only (§2.1) |
-| `rebuilt` | the file is rebuilt (§2.1) |
 | `file_recoded` | the front end's text of the file is not the file's bytes: Kiln replaced invalid UTF-8 when it loaded the file (its load report is not clean), so offsets in the text are not offsets in the file |
 | `not_plain` | the bytes of the range are not the token's spelling: the name is written with a universal-character-name, a line splice or a trigraph (before WP-369 also a range that was a macro invocation expanding to the name; Kiln now gives the bytes the name is written as, §2.2) |
 
@@ -411,17 +387,18 @@ Script := id:      digest           the `TransformId` of api.md §2.2
           depth:   uv
 ```
 
-Version 3 (WP-118) is version 2 with `rebuilt: list<bytes>` after
-`ownership.readonly`. A writer writes version 3 exactly when `rebuilt`
-is not empty; a reader reads version 2 as `rebuilt` empty and refuses
-a version 3 request with no rebuilt entry (`a version 3 container has
-no rebuilt entry`), so a request has one encoding and a run that
-declares nothing rebuilt has the request id it had.
+Version 3 is retired (WP-1021): it had a third list of paths after
+`ownership.readonly`. No request is written as version 3, and a reader
+refuses one (`container version 3 is retired`, `UnsupportedVersion`; in
+JSON at `version`). Versions 4 and 5 had that list too. Its count is still
+there after `readonly`, always 0, so their bytes and ids are what they were;
+a reader refuses another count (`the retired third list of files has an
+entry`). The JSON rendering has no member for it.
 
-Version 4 (WP-943) is version 3, its `rebuilt` empty or not, with
+Version 4 (WP-943) is version 2 with
 `free_in` after the rename's `dependent`: qualified names, outermost
 component first, strictly ascending. A writer writes version 4 exactly
-when `free_in` is not empty; a reader reads versions 2 and 3 as `free_in`
+when `free_in` is not empty; a reader reads version 2 as `free_in`
 empty and refuses a version 4 request with no entry (`a version 4
 container has no free_in entry`), so a request without the option keeps
 its bytes and its id. After the rows of `new_name`: an entry without a
@@ -439,13 +416,8 @@ component of a target of the batch.
 
 Every entry of `ownership` is a canonical absolute path (§2.1); an
 entry that is not is `Malformed` at that entry, path
-`sections.transform.ownership.owned[i]`, `….readonly[i]` or
-`….rebuilt[i]`, checked before the list's order
-(`spec/landed/edits/WP-060.md` §3). The rows for `rebuilt` follow
-those for `readonly`, in this order: `not a canonical absolute path`
-(the message of every list's row), `rebuilt is not strictly ascending`, `a rebuilt entry
-is /`, `a rebuilt entry is also in owned`, `a rebuilt entry is also in
-readonly`.
+`sections.transform.ownership.owned[i]` or `….readonly[i]`, checked before
+the list's order (`spec/landed/edits/WP-060.md` §3).
 
 For a rename: every component of `target` and `new_name` matches
 `[A-Za-z_][A-Za-z0-9_]*`, is not a keyword of any C++ standard Kiln
@@ -572,7 +544,7 @@ Piece := literal = 0: bytes                         not empty
 
 Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4 | not_owned = 5
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
-        | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
+        | directive = 10 | instantiated = 11 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
         | inline_mismatch = 27 | to_ambiguous = 28
@@ -581,6 +553,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | spell_rejected = 44 | inline_view = 45 | unnamed_view = 46 | shadow_declined = 47
         | comment_in_name = 48 | directive_visibility_unknown = 49
         | declarator_placement_unknown = 50 | uses_disagree = 51 | linkage_identity = 52
+          13 is reserved (rebuilt, WP-118 to WP-1021), never reused
           29 is reserved (inline_unknown, WP-193 K1 to WP-298), never reused
           30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
@@ -599,9 +572,7 @@ one subject. `instantiated` was added without a change of format
 version, as a new enumeration value is (`model.md` §2). (WP-139's fix
 round added `no_holder` = 12; its second review removed it before any
 release, with the exemption it guarded: 12 is unlisted, and stays so.)
-`rebuilt` = 13 (WP-118): the bytes are in a rebuilt file (§2.1). Slip
-does not write them; the build does. It was added without a change of
-format version, as `instantiated` was. `captured_at_instance` = 14
+`captured_at_instance` = 14
 (WP-152): a dependent name edited on instances (§9.4) would be captured
 in an instantiation by a non-subject declaration named like the new
 name. `unsupported_role` = 15 (WP-149): a written reference to a subject
@@ -649,7 +620,7 @@ fold refuses the root with its subtree movers as the pins. (Design 195-Ka
 named 30, which is reserved.) From package K1 `inline_mismatch` compares entity
 flags only (from WP-298 also Kiln's per-opening written-`inline` record), and `nested_opening` is no longer produced (a `--to` tail of more
 than one component is refused at the rule, `to_tail`). All were added without
-a change of shard format version, as `instantiated`, `rebuilt` and
+a change of shard format version, as `instantiated` and
 `captured_at_instance` were. 40 to 47 are the requalifier's (WP-249, design
 195-K K2; `migrate.md` §11.9): `route_unseen`, `found_split`, `view_split`
 (P0's outcomes that propose no spelling), `tag_declares` (a declaring
@@ -965,8 +936,8 @@ An `after` insertion bound to a
   `migrate`, which the fold records on the block's root opening, is at the
   opening's first token, or at the outermost invocation when a macro writes
   that token: `namespace NSNAME {` with `#define NSNAME legacy` refuses at
-  `namespace`; `spec/migrate.md` §4.4, `09` §11.2); for `not_owned`,
-  `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
+  `namespace`; `spec/migrate.md` §4.4, `09` §11.2); for `not_owned`
+  and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
   it is; for every other reason the name token of the outermost
   invocation, or `[0, 0)` of the main file if there is none. It is also
   `[0, 0)` of the main file when that place is in a buffer that is not
@@ -4043,18 +4014,6 @@ and at a name what it names cannot be told or the edit cannot verify:
 `mixed_set` (§9.2), `mixed_instances`, `instantiated` and
 `captured_at_instance` (§9.4).
 
-**A name in a rebuilt file** (WP-118). A declaration of a subject, or
-a reference to one, whose name is in a rebuilt file is a `refuse`
-claim with the reason `rebuilt`, at the name, with the subject; a
-declaration there does not set `read_only`. The run is refused
-(`site_refused`, the rename being indivisible): an accepted set is
-verified through its own overlay, and an overlay holds no regenerated
-file (`verify.md` §5.1). The report says, per file, how many names the
-build would have to change (§10.5); there is no second run that
-succeeds until an overlay can hold regenerated files
-(`docs/wp/WP-165.md`). A subject with a declaration in a read-only
-file too is also `subject_read_only`.
-
 **What the rename does not see.** An overrider in a class template
 whose base is dependent (`template <class T> struct G : T { void f()
 override; }`) that no observer instantiates with a base in the family
@@ -4172,10 +4131,9 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      error): in a closed world, a macro argument that every reader dropped
      is edited too, unjudged (§8.4, WP-962). Without it such a place is
      left and listed. In an open world it changes nothing.
-   - `--owned`, `--readonly` and `--rebuilt` are made real paths. A path
-     given in two of them, once resolved, is an `Input` error (`<path>:
-     given as --owned and as --rebuilt`); `--rebuilt` without `--owned`
-     is a usage error; `--rebuilt /` is an `Input` error.
+   - `--owned` and `--readonly` are made real paths. A path given in both,
+     once resolved, is an `Input` error (`<path>: given as --owned and as
+     --readonly`).
 3. Takes a new round (§8) and runs the phase of `exec.md` §5 with jobs
    that carry the request's id (`Job.transform`).
 4. Publishes the transform run record (§10.6) and prints the first lines
@@ -4313,7 +4271,6 @@ groups <n>, rejected <n>                  omitted for an indivisible request
 kept <n>; unresolved <n>
 reports: note <n>, review <n>, error <n>  omitted when all are 0
 refused <cause> <n>                       one line per Cause with a non-zero count, in its order
-rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot make this change (verify a post tree, spec/verify.md §5.1)     one per rebuilt file with a refusal of reason `rebuilt`, in path order; at most 200
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
@@ -4323,7 +4280,6 @@ identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verif
 walks differ <main file>                  one per observer of the third count, in plan order
 ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
 ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2); only under a namespace rule (verify.md §9.3, WP-290)
-                                          then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
 residue: dependent <n>[ (not_instantiated <k>)], not_compiled <n>, not_planned <n>; mentions <n>
 result <id>

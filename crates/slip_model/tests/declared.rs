@@ -10,8 +10,8 @@ use std::path::Path;
 use slip_model::Digest;
 use slip_model::container::{HEADER_LEN, TRAILER_LEN, Writer};
 use slip_model::declared::{
-    Declared, DeclaredError, ExistingLocal, ExistingOpening, RULES_V2_TAG, RULES_V3_TAG,
-    RULES_V4_TAG, RULES_V5_TAG,
+    Declared, DeclaredError, ExistingLocal, ExistingOpening, RULES_V2_TAG, RULES_V4_TAG,
+    RULES_V5_TAG,
 };
 use slip_model::formats::{JsonFormError, content_id, dump, undump};
 use slip_model::hash::tagged_digest;
@@ -85,11 +85,7 @@ fn golden_rules() -> Vec<Rule> {
 
 /// Files for a value with rules: an owned tree with a read-only subtree.
 fn files() -> Ownership {
-    Ownership {
-        owned: vec![b"/src".to_vec()],
-        readonly: vec![b"/src/dep".to_vec()],
-        rebuilt: Vec::new(),
-    }
+    Ownership { owned: vec![b"/src".to_vec()], readonly: vec![b"/src/dep".to_vec()] }
 }
 
 /// A value with rules is written with its files (verify §2).
@@ -134,9 +130,6 @@ struct At2 {
     owned: usize,
     owned_at: Vec<usize>,
     readonly_at: Vec<usize>,
-    /// Version 3 (WP-118): the `rebuilt` list and its entries.
-    rebuilt: usize,
-    rebuilt_at: Vec<usize>,
 }
 
 /// The payload of a version 2 `declared` section, by the test's encoder:
@@ -180,30 +173,9 @@ fn raw_payload_v2(
                     e.bytes(p);
                 }
             }
-            // Version 3 (WP-118 R5.4): `rebuilt` after `readonly`, written
-            // exactly when it is not empty.
-            if !o.rebuilt.is_empty() {
-                at.rebuilt = e.as_bytes().len();
-                e.count(o.rebuilt.len());
-                for p in &o.rebuilt {
-                    at.rebuilt_at.push(e.as_bytes().len());
-                    e.bytes(p);
-                }
-            }
         }
     }
     (e.into_bytes(), at)
-}
-
-/// The version a value is written in: 3 exactly when its files have a
-/// rebuilt entry (WP-118 R5.4).
-fn version_of(files: Option<&Ownership>) -> u32 {
-    if files.is_some_and(|o| !o.rebuilt.is_empty()) { 3 } else { 2 }
-}
-
-/// A version 3 file.
-fn decl3(payload: &[u8]) -> Vec<u8> {
-    file(*b"DECL", 3, &[(1, payload)])
 }
 
 fn file(kind: [u8; 4], version: u32, sections: &[(u64, &[u8])]) -> Vec<u8> {
@@ -310,10 +282,9 @@ fn round_trip(x: &Declared) {
         x.kept(),
         x.files(),
     );
-    let version = version_of(x.files());
     assert_eq!(
         bytes,
-        file(*b"DECL", version, &[(1, &payload)]),
+        file(*b"DECL", 2, &[(1, &payload)]),
         "to_bytes agrees with the test's encoder"
     );
     let back = Declared::from_bytes(&bytes).unwrap();
@@ -595,7 +566,7 @@ fn rejects_each_bad_ownership() {
         (vec![p("/a"), p("/b")], vec![p("/b")], "a readonly entry is also in owned", 2, 0),
     ];
     for (owned, readonly, what, which, i) in cases {
-        let o = Ownership { owned, readonly, rebuilt: Vec::new() };
+        let o = Ownership { owned, readonly };
         let (payload, at) = raw_payload_v2(&rules, [&[], &[], &[]], &[], Some(&o));
         let mut json = golden_declared().to_json();
         for list in ["changed", "created", "removed", "kept"] {
@@ -637,13 +608,11 @@ fn rules_id_covers_files() {
     let other = x.clone().with_files(Some(Ownership {
         owned: vec![b"/src".to_vec()],
         readonly: vec![b"/src/dep2".to_vec()],
-        rebuilt: Vec::new(),
     }));
     assert_ne!(other.rules_id(), x.rules_id());
     let moved = x.clone().with_files(Some(Ownership {
         owned: vec![b"/src".to_vec(), b"/src/dep".to_vec()],
         readonly: vec![],
-        rebuilt: Vec::new(),
     }));
     assert_ne!(moved.rules_id(), x.rules_id());
     // Only the rules and the files: the exemption lists and `kept` are not
@@ -961,142 +930,60 @@ fn rejects_other_json_forms() {
 }
 
 // ---------------------------------------------------------------------------
-// WP-118: `files.rebuilt`, DECL version 3 (R5.3, R5.4, R5.5)
+// WP-1021: DECL version 3 is retired
 
-fn files3() -> Ownership {
-    Ownership { rebuilt: vec![b"/src/build".to_vec()], ..files() }
-}
-
-fn paths(l: &[Vec<u8>]) -> Value {
-    Value::Array(l.iter().map(|b| Value::Str(String::from_utf8(b.clone()).unwrap())).collect())
-}
-
-// R5.4: version 3 exactly for a rebuilt list; version 2, byte for byte as
-// before, without one (the golden of `golden_declared_binary_and_json`
-// is that); `dump`/`undump` keep the version; the JSON member `rebuilt`
-// is present exactly in version 3.
+// Version 3 had a third list of files. A file of that version is refused
+// whole, in bytes and in JSON, and never read as another version.
 #[test]
-fn declared_v3_round_trip() {
-    let two = golden_declared();
-    let three = two.clone().with_files(Some(files3()));
-    round_trip(&two);
-    round_trip(&three);
-    assert_eq!(two.to_bytes()[12..16], 2u32.to_le_bytes());
-    assert_eq!(three.to_bytes()[12..16], 3u32.to_le_bytes());
-    let files = |x: &Declared| get(&x.to_json(), &["sections", "declared", "files"]).clone();
-    let Value::Object(f2) = files(&two) else { panic!("files is an object") };
-    let Value::Object(f3) = files(&three) else { panic!("files is an object") };
-    assert_eq!(f2.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["owned", "readonly"]);
-    assert_eq!(
-        f3.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
-        ["owned", "readonly", "rebuilt"]
+fn declared_v3_is_retired() {
+    let what = "container version 3 is retired";
+    let x = golden_declared();
+    let (payload, _) = raw_payload_v2(
+        x.rules().rules(),
+        [x.changed(), x.created(), x.removed()],
+        x.kept(),
+        x.files(),
     );
-    assert_eq!(get(&three.to_json(), &["version"]), &Value::Int(3));
-    assert!(dump(&three.to_bytes()).unwrap().contains("\"rebuilt\": ["));
-}
-
-// R5.3: each new row, in order, at its offset and JSON path; R5.4: a
-// version 3 file with an empty `rebuilt` list is a second encoding,
-// refused at the list; a version 2 JSON with a `rebuilt` member is refused.
-#[test]
-fn declared_v3_rejects_each_bad_rebuilt() {
-    let p = |s: &str| s.as_bytes().to_vec();
-    let rules = golden_rules();
-    let owned = vec![p("/a")];
-    let readonly = vec![p("/a/r")];
-    // (rebuilt, message, index)
-    let cases: [(Vec<Vec<u8>>, &str, usize); 7] = [
-        (vec![p("/a/g"), p("g")], "not a canonical absolute path", 1),
-        (vec![p("/a/g/")], "not a canonical absolute path", 0),
-        (vec![p("/a/h"), p("/a/g")], "rebuilt is not strictly ascending", 1),
-        (vec![p("/a/g"), p("/a/g")], "rebuilt is not strictly ascending", 1),
-        (vec![p("/")], "a rebuilt entry is /", 0),
-        (vec![p("/"), p("/a")], "a rebuilt entry is /", 0),
-        (vec![p("/a")], "a rebuilt entry is also in owned", 0),
-    ];
-    let later: [(Vec<Vec<u8>>, &str, usize); 2] = [
-        (vec![p("/a"), p("/a/r")], "a rebuilt entry is also in owned", 0),
-        (vec![p("/a/g"), p("/a/r")], "a rebuilt entry is also in readonly", 1),
-    ];
-    for (rebuilt, what, i) in cases.into_iter().chain(later) {
-        let o = Ownership { owned: owned.clone(), readonly: readonly.clone(), rebuilt };
-        let (payload, at) = raw_payload_v2(&rules, [&[], &[], &[]], &[], Some(&o));
-        let mut json = golden_declared().with_files(Some(files3())).to_json();
-        for list in ["changed", "created", "removed", "kept"] {
-            set(&mut json, &["sections", "declared", list], Value::Array(vec![]));
-        }
-        set(&mut json, &["sections", "declared", "files", "owned"], paths(&o.owned));
-        set(&mut json, &["sections", "declared", "files", "readonly"], paths(&o.readonly));
-        set(&mut json, &["sections", "declared", "files", "rebuilt"], paths(&o.rebuilt));
-        let path = format!("sections.declared.files.rebuilt[{i}]");
-        rejected(&decl3(&payload), base(&payload) + at.rebuilt_at[i], &json, &path);
-        assert_eq!(Declared::from_bytes(&decl3(&payload)).unwrap_err().what, what);
-        let x = Declared::new(rules.clone(), vec![], vec![], vec![]).unwrap().with_files(Some(o));
-        assert!(x.validate().is_err(), "{what}");
-    }
-    // A version 3 file whose list is empty.
-    let o = files();
-    let (mut payload, _) = raw_payload_v2(&rules, [&[], &[], &[]], &[], Some(&o));
-    let list_at = payload.len();
-    payload.push(0);
-    let mut json = golden_declared().with_files(Some(files3())).to_json();
-    for list in ["changed", "created", "removed", "kept"] {
-        set(&mut json, &["sections", "declared", list], Value::Array(vec![]));
-    }
-    set(&mut json, &["sections", "declared", "files", "rebuilt"], Value::Array(vec![]));
-    rejected(&decl3(&payload), base(&payload) + list_at, &json, "sections.declared.files.rebuilt");
-    assert_eq!(
-        Declared::from_bytes(&decl3(&payload)).unwrap_err().what,
-        "a version 3 container has no rebuilt entry"
-    );
-    // M20: a version 3 file with `files` absent (no rules, so a version 2
-    // one would be valid): refused at the `files` tag.
-    let (payload, at) = raw_payload_v2(&[], [&[], &[], &[]], &[], None);
-    let mut json = Declared::none().to_json();
+    let v3 = file(*b"DECL", 3, &[(1, &payload)]);
+    let e = Declared::from_bytes(&v3).unwrap_err();
+    assert_eq!((e.kind, e.offset, e.what), (ErrorKind::UnsupportedVersion, 12, what), "{e}");
+    assert!(dump(&v3).is_err());
+    let mut json = x.to_json();
     set(&mut json, &["version"], Value::Int(3));
-    rejected(&decl3(&payload), base(&payload) + at.files, &json, "sections.declared.files");
-    assert_eq!(
-        Declared::from_bytes(&decl3(&payload)).unwrap_err().what,
-        "a version 3 container has no rebuilt entry"
-    );
-    // A version 2 JSON with the member: not version 2's record.
-    let mut json = golden_declared().with_files(Some(files3())).to_json();
-    set(&mut json, &["version"], Value::Int(2));
-    assert!(Declared::from_json(&json).is_err());
+    let e = Declared::from_json(&json).unwrap_err();
+    assert_eq!((e.path.as_str(), e.message.as_str()), ("version", what));
+    assert!(undump(&json).is_err());
 }
 
-// R5.5: `rules_id` keeps the v2 tag without a rebuilt list and uses
-// `slip.rules.v3` (rules, owned, readonly, rebuilt) with one; three values
-// that differ only in the class of one path have three ids.
+// Versions 4 and up keep the count of the retired third list, always 0; a
+// container that has an entry there is refused at the count.
 #[test]
-fn rules_id_v3() {
-    let x = golden_declared().with_files(Some(files3()));
-    let mut e = Encoder::new();
-    e.count(x.rules().rules().len());
-    for r in x.rules().rules() {
-        r.encode(&mut e);
-    }
-    e.count(1).bytes(b"/src").count(1).bytes(b"/src/dep").count(1).bytes(b"/src/build");
-    assert_eq!(x.rules_id(), tagged_digest(RULES_V3_TAG, e.as_bytes()));
-    assert_ne!(RULES_V3_TAG, RULES_V2_TAG);
-    let with = |owned: &[&str], readonly: &[&str], rebuilt: &[&str]| {
+fn a_later_version_keeps_the_count_of_the_retired_list() {
+    let o = files();
+    let (mut payload, at) =
+        raw_payload_v4(&[ns_rule_acme()], [&[], &[], &[]], &[], Some(&o), &[d(1)], &[]);
+    let bytes = file(*b"DECL", 4, &[(1, &payload)]);
+    assert_eq!(Declared::from_bytes(&bytes).unwrap().to_bytes(), bytes);
+    let count = at.existing - 1;
+    assert_eq!(payload[count], 0);
+    payload.splice(count..=count, [1, 2, b'/', b'g']);
+    let e = Declared::from_bytes(&file(*b"DECL", 4, &[(1, &payload)])).unwrap_err();
+    let what = "the retired third list of files has an entry";
+    assert_eq!((e.kind, e.what), (ErrorKind::Malformed, what), "{e}");
+}
+
+// `rules_id` (`spec/verify.md` §2): two values that differ only in the
+// class of one path have two ids.
+#[test]
+fn rules_id_tells_the_class_of_a_path() {
+    let with = |owned: &[&str], readonly: &[&str]| {
         let l = |v: &[&str]| v.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>();
         golden_declared()
-            .with_files(Some(Ownership {
-                owned: l(owned),
-                readonly: l(readonly),
-                rebuilt: l(rebuilt),
-            }))
+            .with_files(Some(Ownership { owned: l(owned), readonly: l(readonly) }))
             .rules_id()
     };
-    let ids = [
-        with(&["/src", "/src/b"], &[], &[]),
-        with(&["/src"], &["/src/b"], &[]),
-        with(&["/src"], &[], &["/src/b"]),
-    ];
-    assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2], "{ids:?}");
-    // The v2 id is the one it was.
-    assert_eq!(golden_declared().rules_id(), with(&["/src"], &["/src/dep"], &[]));
+    assert_ne!(with(&["/src", "/src/b"], &[]), with(&["/src"], &["/src/b"]));
+    assert_eq!(golden_declared().rules_id(), with(&["/src"], &["/src/dep"]));
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,12 +1027,13 @@ fn raw_payload_v4(
         }
         Some(o) => {
             e.u8(1);
-            for list in [&o.owned, &o.readonly, &o.rebuilt] {
+            for list in [&o.owned, &o.readonly] {
                 e.count(list.len());
                 for p in list {
                     e.bytes(p);
                 }
             }
+            e.count(0); // the retired third list
         }
     }
     let mut at = At4 { existing: e.as_bytes().len(), ..At4::default() };
@@ -1187,19 +1075,17 @@ fn local(k: u8, path: &str) -> ExistingLocal {
 }
 
 // WP-144: version 4 round-trips with `existing`, `existing_local`, or both,
-// with empty or non-empty `rebuilt`; version 2 and 3 keep their exact bytes.
+// and version 2 keeps its exact bytes.
 #[test]
 fn declared_v4_round_trip() {
     let base_v2 = golden_declared();
-    let base_v3 = base_v2.clone().with_files(Some(files3()));
-    // Version 2 and 3 unchanged.
+    // Version 2 unchanged.
     assert_eq!(base_v2.to_bytes()[12..16], 2u32.to_le_bytes());
-    assert_eq!(base_v3.to_bytes()[12..16], 3u32.to_le_bytes());
 
     let cases = [
         base_v2.clone().with_existing(vec![d(10), d(11)], vec![]).unwrap(),
         base_v2.clone().with_existing(vec![], vec![local(10, "/src/a.cpp")]).unwrap(),
-        base_v3
+        base_v2
             .clone()
             .with_existing(vec![d(10)], vec![local(10, "/src/a.cpp"), local(10, "/src/b.cpp")])
             .unwrap(),
@@ -1227,9 +1113,6 @@ fn declared_v4_round_trip() {
         assert_eq!(undump(&parse(&text)).unwrap(), bytes);
         assert_eq!(get(&x.to_json(), &["version"]), &Value::Int(4));
     }
-    // Version 4 with empty `rebuilt` is accepted (unlike version 3).
-    assert!(cases[0].files().unwrap().rebuilt.is_empty());
-    assert!(dump(&cases[0].to_bytes()).unwrap().contains("\"rebuilt\": []"));
 }
 
 fn v4_base_json() -> Value {
@@ -1364,34 +1247,24 @@ fn declared_v4_reader_version_and_rules() {
 }
 
 // WP-144: `rules_id` uses `slip.rules.v4` iff `existing` or `existing_local`
-// is non-empty; v1, v2, and v3 ids are unchanged when both are empty.
+// is non-empty; v1 and v2 ids are unchanged when both are empty.
 #[test]
 fn rules_id_v4() {
-    let x = golden_declared()
-        .with_files(Some(files3()))
-        .with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")])
-        .unwrap();
+    let x = golden_declared().with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")]).unwrap();
     let mut e = Encoder::new();
     e.count(x.rules().rules().len());
     for r in x.rules().rules() {
         r.encode(&mut e);
     }
-    e.count(1).bytes(b"/src").count(1).bytes(b"/src/dep").count(1).bytes(b"/src/build");
+    e.count(1).bytes(b"/src").count(1).bytes(b"/src/dep").count(0);
     e.count(1).digest(&d(10));
     e.count(1).digest(&d(11)).bytes(b"/src/a.cpp");
     assert_eq!(x.rules_id(), tagged_digest(RULES_V4_TAG, e.as_bytes()));
-    assert_ne!(RULES_V4_TAG, RULES_V3_TAG);
     assert_ne!(RULES_V4_TAG, RULES_V2_TAG);
     // Changing existing or existing_local changes rules_id.
-    let y = golden_declared()
-        .with_files(Some(files3()))
-        .with_existing(vec![d(10)], vec![local(11, "/src/b.cpp")])
-        .unwrap();
+    let y = golden_declared().with_existing(vec![d(10)], vec![local(11, "/src/b.cpp")]).unwrap();
     assert_ne!(x.rules_id(), y.rules_id());
-    let z = golden_declared()
-        .with_files(Some(files3()))
-        .with_existing(vec![d(12)], vec![local(11, "/src/a.cpp")])
-        .unwrap();
+    let z = golden_declared().with_existing(vec![d(12)], vec![local(11, "/src/a.cpp")]).unwrap();
     assert_ne!(x.rules_id(), z.rules_id());
 }
 
@@ -1400,7 +1273,6 @@ fn rules_id_v4() {
 #[test]
 fn golden_declared_v4_binary_and_json() {
     let x = golden_declared()
-        .with_files(Some(files3()))
         .with_existing(vec![d(10), d(11)], vec![local(12, "/src/a.cpp"), local(12, "/src/b.cpp")])
         .unwrap();
     x.validate().unwrap();
@@ -1415,12 +1287,11 @@ fn golden_declared_v4_binary_and_json() {
 }
 
 // WP-154 FR1 (SF4): binary and JSON goldens for `DECL` version 5
-// (`declared-v5.bin`, `declared-v5.json`), with `files` (v3), `existing` /
+// (`declared-v5.bin`, `declared-v5.json`), with `files` (v2), `existing` /
 // `existing_local` (v4), and `tokens` (v5).
 #[test]
 fn golden_declared_v5_binary_and_json() {
     let x = golden_declared()
-        .with_files(Some(files3()))
         .with_existing(vec![d(10), d(11)], vec![local(12, "/src/a.cpp"), local(12, "/src/b.cpp")])
         .unwrap()
         .with_tokens(vec![
@@ -1502,7 +1373,7 @@ fn token_json(t: &slip_model::declared::Token) -> Value {
 }
 
 // WP-154 §5.1: version rule, exact binary encoding, JSON round-trip, dump/undump,
-// `rules_id` independence, and v5 with empty `rebuilt`/`existing` or no `files`.
+// `rules_id` independence, and v5 with empty `existing` or no `files`.
 #[test]
 fn declared_v5_tokens_round_trip_and_version_rule() {
     let tokens = vec![
@@ -1510,7 +1381,7 @@ fn declared_v5_tokens_round_trip_and_version_rule() {
         tok(b"/src/a.h", 11, 14, b"old", b"bar"),
         tok(b"/src/b.h", 0, 2, b"ab", b"cd"),
     ];
-    // 1. With rules and v2 ownership (empty `rebuilt` & `existing`): writes v5!
+    // 1. With rules and ownership (empty `existing`): writes v5!
     let d_v2_files = golden_declared().with_tokens(tokens.clone());
     d_v2_files.validate().unwrap();
     let bytes = d_v2_files.to_bytes();
@@ -1533,11 +1404,9 @@ fn declared_v5_tokens_round_trip_and_version_rule() {
     // `tokens` is NOT in `rules_id`.
     assert_eq!(d_v2_files.rules_id(), golden_declared().rules_id());
 
-    // 2. With rules, v3 ownership, and v4 `existing`: writes v5 and keeps v4 `rules_id`!
-    let base_v4 = golden_declared()
-        .with_files(Some(files3()))
-        .with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")])
-        .unwrap();
+    // 2. With rules, ownership, and v4 `existing`: writes v5 and keeps v4 `rules_id`!
+    let base_v4 =
+        golden_declared().with_existing(vec![d(10)], vec![local(11, "/src/a.cpp")]).unwrap();
     let d_v4_and_tokens = base_v4.clone().with_tokens(tokens.clone());
     d_v4_and_tokens.validate().unwrap();
     let bytes4 = d_v4_and_tokens.to_bytes();
@@ -1555,11 +1424,9 @@ fn declared_v5_tokens_round_trip_and_version_rule() {
     assert_eq!(undump(&parse(&dump(&bytes_only).unwrap())).unwrap(), bytes_only);
     assert_eq!(d_only_tokens.rules_id(), Declared::none().rules_id());
 
-    // 4. Without tokens: v2, v3, and v4 containers keep their exact version, bytes and id.
+    // 4. Without tokens: v2 and v4 containers keep their exact version, bytes and id.
     let v2_bytes = golden_declared().to_bytes();
     assert_eq!(&v2_bytes[12..16], &2u32.to_le_bytes());
-    let v3_bytes = golden_declared().with_files(Some(files3())).to_bytes();
-    assert_eq!(&v3_bytes[12..16], &3u32.to_le_bytes());
     let v4_bytes = base_v4.to_bytes();
     assert_eq!(&v4_bytes[12..16], &4u32.to_le_bytes());
 }
@@ -1742,12 +1609,13 @@ fn declared_v6_roundtrip_v5_compat_and_rules_id_v5() {
     e.count(1);
     ns_rule_acme().encode(&mut e);
     let f = files();
-    for list in [&f.owned, &f.readonly, &f.rebuilt] {
+    for list in [&f.owned, &f.readonly] {
         e.count(list.len());
         for p in list {
             e.bytes(p);
         }
     }
+    e.count(0); // the retired third list
     e.count(0); // existing
     e.count(0); // existing_local
     e.count(openings.len());

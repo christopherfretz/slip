@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 A3: generated gen.h includes read-only dep.h, which includes owned own.h. own.h is read-only for that inclusion: the dependency was compiled against own.h. Mine keeps its key and the correct migration differs.

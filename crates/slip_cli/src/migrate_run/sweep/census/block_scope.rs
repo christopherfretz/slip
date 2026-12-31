@@ -18,11 +18,7 @@ fn observations() -> (Vec<u8>, MembersFact, Vec<u8>) {
         crate::case_scratch::Scratch::in_test_root_or_temp("wp501-block-outside").unwrap();
     let tree = Tree::new(&scratch, "case", &[("m.cpp", SOURCE.as_bytes())]).unwrap();
     let observer = tree.observer("m.cpp", "c++20", &[]);
-    let ownership = Ownership {
-        owned: vec![observer.command.directory.clone()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let ownership = Ownership { owned: vec![observer.command.directory.clone()], readonly: vec![] };
     let mut options = ParseOptions::default();
     options.pp_record = true;
     options.written = true;

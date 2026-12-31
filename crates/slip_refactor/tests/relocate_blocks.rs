@@ -26,9 +26,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{
-    BlobStore, Derived, FileSource, FoldOptions, Wraps, fold, observers_to_remap,
-};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold, observers_to_remap};
 use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -275,11 +273,7 @@ fn move_two_observers_one_claim() {
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, "m1a-two-obs", &file_pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership = Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
     let inc = format!("-I{root_str}");
     let obs_a = tree.observer("a.cpp", "c++20", &[&inc]);
     let obs_b = tree.observer("b.cpp", "c++20", &[&inc]);
@@ -320,7 +314,7 @@ fn move_two_observers_one_claim() {
         &TestShards(r0),
         &store,
         &mem_files,
-        &mut FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired),
+        &mut FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired),
     )
     .unwrap();
 
@@ -643,11 +637,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let tree = Tree::new(&tree_parent, "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership = Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
     let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
 
     let obs_c = obs.clone();
@@ -687,7 +677,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let mem_files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
 
     let policy_s = Policy::parse("stay legacy::s()").unwrap();
-    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired);
     opts0.policy = policy_s.clone();
     let basis0 = fold(&r0_shards, &store, &mem_files, &mut opts0).unwrap();
 
@@ -733,7 +723,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     );
 
     // Pinning `m` changes basis0 -> basis1; `observers_to_remap` MUST schedule `obs` for remapping!
-    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired);
     opts1.policy = policy_s;
     opts1.pins = vec![key_m];
     let basis1 = fold(&r0_shards, &store, &mem_files, &mut opts1).unwrap();
@@ -1656,11 +1646,7 @@ fn a8_wrap_refuses_without_its_closed_group() {
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, "a8-wrap-group", &file_pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
-    let ownership = Ownership {
-        owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-    };
+    let ownership = Ownership { owned: vec![root_str.as_bytes().to_vec()], readonly: Vec::new() };
     let inc = format!("-I{root_str}");
     let obs = tree.observer("a.cpp", "c++17", &[&inc, "-UA6_SCOPE"]);
 
@@ -1689,8 +1675,7 @@ fn a8_wrap_refuses_without_its_closed_group() {
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut fold_options =
-        FoldOptions::new(rule(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+    let mut fold_options = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
     fold_options.policy = Policy::parse("stay legacy::stay()\n").unwrap();
     let folded =
         fold(&TestShards(vec![(obs.id, shard.to_bytes())]), &store, &mem_files, &mut fold_options)

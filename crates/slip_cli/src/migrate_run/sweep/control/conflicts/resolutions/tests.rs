@@ -263,7 +263,7 @@ fn wp951_the_command_line_is_that_of_the_run() {
 fn wp951_the_rename_command_has_every_option_of_the_run() {
     let words = "migrate run --judged-control --from a::old --to neu --db /w/cdb.json \
                  --owned /w/src --owned /w/more --readonly /w/src/dep --readonly /w/sys \
-                 --rebuilt /w/gen --rebuilt /w/out --unobserved /w/unseen.h --store /w/store -j 3 \
+                 --unobserved /w/unseen.h --store /w/store -j 3 \
                  --memory 7000000 --observer-memory 6000000 --observer-timeout 50 \
                  --estimate-base 4000 --estimate-per-byte 30 --worker-jobs 2 --worker-stack 2000000";
     let words: Vec<OsString> = words.split_whitespace().map(Into::into).collect();
@@ -274,7 +274,6 @@ fn wp951_the_rename_command_has_every_option_of_the_run() {
     assert_eq!(rename.source, a.source);
     let files = &rename.options;
     assert_eq!((&files.owned, &files.readonly), (&a.owned, &a.readonly));
-    assert_eq!((&files.rebuilt, a.rebuilt.len()), (&a.rebuilt, 2));
     // Two fields of a `migrate run` are no options.
     let RunArgs { symbols, trial_friend_lines, .. } = a.run.clone();
     assert_eq!(RunArgs { symbols, trial_friend_lines, ..rename.run }, a.run);

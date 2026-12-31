@@ -67,7 +67,6 @@ const KEYS: &[&str] = &[
     "only",
     "owned",
     "readonly",
-    "rebuilt",
     "unobserved",
     "generated",
     "generated_stages",
@@ -121,7 +120,6 @@ pub struct Target {
     pub only: Vec<String>,
     pub owned: Vec<String>,
     pub readonly: Vec<String>,
-    pub rebuilt: Vec<String>,
     pub unobserved: Vec<String>,
     /// Generated files and directories under `build/` the target owns
     /// (WP-586 §1); empty: none, and the run is as without the key.
@@ -385,13 +383,12 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             })
         })
     };
-    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, generated) = (
+    let (tests, closure_targets, only, owned, readonly, unobserved, generated) = (
         list("tests"),
         list("closure_targets"),
         list("only"),
         list("owned"),
         list("readonly"),
-        list("rebuilt"),
         list("unobserved"),
         list("generated"),
     );
@@ -464,7 +461,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     if jobs == Some(0) {
         problems.push(Problem::new(line_of("jobs"), format!("`{name}`: `jobs` must be positive")));
     }
-    for message in generated::check_entries(&generated, &owned, &readonly, &rebuilt, &unobserved) {
+    for message in generated::check_entries(&generated, &owned, &readonly, &unobserved) {
         problems.push(Problem::new(line_of("generated"), format!("`{name}`: {message}")));
     }
     let generated_stages = m.keys.get("generated_stages").map_or_else(Vec::new, |e| {
@@ -538,7 +535,6 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         only,
         owned,
         readonly,
-        rebuilt,
         unobserved,
         generated,
         generated_stages,
@@ -1160,7 +1156,6 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         to: t.to.clone(),
         owned: paths(&t.owned),
         readonly: paths(&t.readonly),
-        rebuilt: paths(&t.rebuilt),
         unobserved: paths(&t.unobserved),
         generated: t.generated.clone(),
         only: t.only.clone(),
@@ -2696,7 +2691,7 @@ state = \"planned\"
 
     /// WP-432, spec/harness.md §6.6.1 and spec/edits.md §2.1.
     #[test]
-    fn dependency_stays_generated_headers_are_readonly_inside_rebuilt_build() {
+    fn dependency_stays_generated_headers_are_readonly() {
         use slip_model::transform::{FileClass, Ownership};
 
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -2706,16 +2701,14 @@ state = \"planned\"
         assert!(opts.closed_world, "the closure includes gtest-all.cc");
 
         let layout = Layout::new(Path::new("/corpus"), &b2.corpus);
-        let (owned, readonly, rebuilt) =
-            migrate::resolve_ownership(&b2.corpus, &layout, &opts).unwrap();
+        let (owned, readonly) = migrate::resolve_ownership(&b2.corpus, &layout, &opts).unwrap();
         let paths = |paths: Vec<PathBuf>| {
             let mut bytes: Vec<Vec<u8>> =
                 paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
             bytes.sort();
             bytes
         };
-        let mut files =
-            Ownership { owned: paths(owned), readonly: paths(readonly), rebuilt: paths(rebuilt) };
+        let files = Ownership { owned: paths(owned), readonly: paths(readonly) };
         files.validate().unwrap();
         for header in
             ["build/include/llvm/Config/abi-breaking.h", "build/include/llvm/Support/Extension.def"]
@@ -2725,21 +2718,10 @@ state = \"planned\"
             assert_eq!(class, FileClass::ReadOnly, "{header}");
             assert!(entry.is_some(), "{header} is covered by an explicit entry");
         }
-        assert_eq!(
-            files.class(b"/corpus/llvm/build/include/llvm/IR/IntrinsicEnums.inc"),
-            FileClass::Rebuilt
-        );
-
-        files.readonly.push(b"/corpus/llvm/build".to_vec());
-        files.readonly.sort();
-        assert_eq!(
-            files.validate().unwrap_err(),
-            "rebuilt[0]: a rebuilt entry is also in readonly"
-        );
     }
 
     /// WP-724, spec/harness.md §6.6.1 and spec/edits.md §2.1: only LLVM's IR
-    /// library migrates, and what is generated from it is rebuilt.
+    /// library migrates; what is generated from it is read-only, as all of `build/`.
     #[test]
     fn ir_dependency_stays_owns_the_ir_library_and_nothing_else() {
         use slip_model::transform::{FileClass, Ownership};
@@ -2754,16 +2736,14 @@ state = \"planned\"
 
         let opts = migrate_options(repo, stays, &RunOptions::default());
         let layout = Layout::new(Path::new("/corpus"), &stays.corpus);
-        let (owned, readonly, rebuilt) =
-            migrate::resolve_ownership(&stays.corpus, &layout, &opts).unwrap();
+        let (owned, readonly) = migrate::resolve_ownership(&stays.corpus, &layout, &opts).unwrap();
         let bytes = |paths: Vec<PathBuf>| {
             let mut bytes: Vec<Vec<u8>> =
                 paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
             bytes.sort();
             bytes
         };
-        let files =
-            Ownership { owned: bytes(owned), readonly: bytes(readonly), rebuilt: bytes(rebuilt) };
+        let files = Ownership { owned: bytes(owned), readonly: bytes(readonly) };
         files.validate().unwrap();
         // An unlisted file is read-only too, so the rows below cannot tell
         // whether these two are listed.
@@ -2774,7 +2754,7 @@ state = \"planned\"
         for (file, class) in [
             ("src/llvm/include/llvm/IR/Value.h", FileClass::Owned),
             ("src/llvm/lib/IR/Value.cpp", FileClass::Owned),
-            ("build/include/llvm/IR/IntrinsicEnums.inc", FileClass::Rebuilt),
+            ("build/include/llvm/IR/IntrinsicEnums.inc", FileClass::ReadOnly),
             ("src/llvm/include/llvm/ADT/DenseMap.h", FileClass::ReadOnly),
             ("src/llvm/include/llvm/IRReader/IRReader.h", FileClass::ReadOnly),
             ("src/llvm/include/llvm/Support/Casting.h", FileClass::ReadOnly),
@@ -3279,7 +3259,6 @@ state = \"planned\"
             ("readonly", "build/include/"),
             ("readonly", "build/include/g.inc"),
             ("unobserved", "build/include/g.inc"),
-            ("rebuilt", "build/include/g.inc"),
         ] {
             refused(
                 &format!("generated = [\"build/include/g.inc\"]\n{key} = [\"{list}\"]\n"),
@@ -3300,7 +3279,7 @@ state = \"planned\"
         );
 
         let base = "[root.b]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
-                    generated = [\"build/include/g.inc\"]\nrebuilt = [\"build\"]\n\
+                    generated = [\"build/include/g.inc\"]\n\
                     readonly = [\"build/include/g.inc.d\", \"build/lib\"]\n";
         assert_eq!(problems(&registry(base)), Vec::<String>::new());
         let child = "[root.b.c]\nbase = \"root.b\"\ntier = \"nightly\"\nstate = \"planned\"\n\

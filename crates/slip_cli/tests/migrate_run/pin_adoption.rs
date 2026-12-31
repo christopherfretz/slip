@@ -185,7 +185,7 @@ fn a_header_that_an_embed_reads_is_not_edited() {
     let policy = root.join("policy");
     fs::write(&policy, "stay legacy::s()\n").unwrap();
     let options = [&ONE_PASS[..], &["--policy", policy.to_str().unwrap()]].concat();
-    let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "e.cpp"], None, &options);
+    let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "e.cpp"], &options);
     assert_eq!(code, 0, "{said}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{said}");

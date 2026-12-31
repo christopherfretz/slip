@@ -1,7 +1,6 @@
 //! Names (`FACT_KIND_NAMES`, kind 18), root-entities (`FACT_KIND_ROOT_ENTITIES`, kind 19),
-//! shadows (`FACT_KIND_SHADOWS`, kind 20), read-only references (`FACT_KIND_READONLY_REFS`,
-//! kind 27, Deliverable 2 closure input), and generated file facts (`FACT_KIND_GENERATED`,
-//! kind 28) raw fact writers (`09` §3.3, §6.2 R5/R10/R11, §10, §11.1; WP-192).
+//! shadows (`FACT_KIND_SHADOWS`, kind 20) and read-only references (`FACT_KIND_READONLY_REFS`,
+//! kind 27, Deliverable 2 closure input) raw fact writers (`09` §3.3, §6.2 R5/R10/R11, §10, §11.1; WP-192).
 //!
 //! Pure functions of one translation unit, the migration rule, and the file
 //! ownership classes: never reads a stay set, policy, or basis.
@@ -20,7 +19,7 @@ use slip_kiln::written::{DetailedRef, Lookup, Role};
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, GeneratedFact, MigrateRule, NamesFact,
+    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, MigrateRule, NamesFact,
     ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry,
     ShadowScopeKind, ShadowsFact, WrittenIdent,
 };
@@ -35,7 +34,6 @@ pub(super) struct NamesSurveyOutput {
     pub root_entities: BTreeMap<Vec<u8>, RootEntitiesFact>,
     pub shadows: BTreeMap<Vec<u8>, ShadowsFact>,
     pub readonly_refs: BTreeMap<Vec<u8>, ReadOnlyRefsFact>,
-    pub generated: BTreeMap<Vec<u8>, GeneratedFact>,
     /// All identifiers declared in any namespace in `--to`'s closure in this TU
     /// (fed to the one-pass directive table builder in `survey_directives.rs`).
     pub dest_closure_idents: HashSet<Vec<u8>>,
@@ -52,14 +50,6 @@ struct PerFileNames {
 struct PerFileRootEntities {
     entities: BTreeMap<(Digest, Digest, Vec<u8>), RootEntityEntry>,
     dest_chain_writes: BTreeSet<DestChainWrite>,
-}
-
-#[derive(Default)]
-struct PerFileGenerated {
-    opens_root: bool,
-    included_in_root: bool,
-    mentions_root_qualifier: bool,
-    referenced_keys: BTreeSet<Digest>,
 }
 
 type PerFileReadOnlyRefs = BTreeMap<Vec<u8>, BTreeMap<(Digest, u64, u64), ReadOnlyRefEntry>>;
@@ -94,18 +84,10 @@ pub(super) fn collect(
     let mut names_by_file: BTreeMap<Vec<u8>, PerFileNames> = BTreeMap::new();
     let mut root_by_file: BTreeMap<Vec<u8>, PerFileRootEntities> = BTreeMap::new();
     let mut ro_refs_by_file: PerFileReadOnlyRefs = BTreeMap::new();
-    let mut gen_by_file: BTreeMap<Vec<u8>, PerFileGenerated> = BTreeMap::new();
-
-    // Ensure every rebuilt file read by this TU gets a `GeneratedFact` entry.
-    for inp in unit.inputs() {
-        if file_cache.ownership.class(&inp.path) == FileClass::Rebuilt {
-            gen_by_file.entry(inp.path.clone()).or_default();
-        }
-    }
 
     // Pass 1: discover namespaces under `--to` and compute their closure (inline + using-directives),
     // track which non-global scopes enclose places in owned files (for shadows),
-    // track shadow declarations of the `heads`, and collect `RootEntityEntry` + `GeneratedFact` openings.
+    // track shadow declarations of the `heads`, and collect `RootEntityEntry` openings.
     let mut to_ns_primary: HashSet<DeclId> = HashSet::new();
     let mut udir_edges: HashMap<DeclId, Vec<(DeclId, Vec<u8>)>> = HashMap::new();
     // Track owned file declarations only lazily for `ShadowsFact` (populated only if `shadow_decls` is non-empty!).
@@ -122,20 +104,8 @@ pub(super) fn collect(
         let kind = node.kind();
 
         // Track scopes enclosing declarations in owned files (just `(FileId, ctx)` — zero alloc!).
-        if let Some((fid, class)) = file_cache.expansion_class(sm, node.loc()) {
-            if class == FileClass::Owned {
-                owned_decl_ctxs.push((fid, node.ctx()));
-            } else if class == FileClass::Rebuilt
-                && ns_cache.under_from(ast, d)
-                && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
-            {
-                let g = gen_by_file.entry(file).or_default();
-                if kind == DeclKind::Namespace {
-                    g.opens_root = true;
-                } else {
-                    g.included_in_root = true;
-                }
-            }
+        if let Some((fid, FileClass::Owned)) = file_cache.expansion_class(sm, node.loc()) {
+            owned_decl_ctxs.push((fid, node.ctx()));
         }
 
         // Destination closure discovery.
@@ -344,10 +314,9 @@ pub(super) fn collect(
     }
 
     // Pass 3: scan written references for:
-    // - `NamesFact::written` (first identifiers in owned/rebuilt files outside local scopes),
+    // - `NamesFact::written` (first identifiers in owned files outside local scopes),
     // - `RootEntitiesFact::dest_chain_writes` (R11 arrivals in contexts whose chain holds `--to`),
-    // - `ReadOnlyRefsFact` (Deliverable 2: read-only file references to keys under `--from`),
-    // - `GeneratedFact` (rebuilt file references to keys under `--from` & root qualifiers).
+    // - `ReadOnlyRefsFact` (Deliverable 2: read-only file references to keys under `--from`).
     for r in all_refs {
         let Some((fid, class)) = file_cache.expansion_class(sm, r.name.lo) else { continue };
 
@@ -403,24 +372,6 @@ pub(super) fn collect(
             owned_decl_ctxs.push((fid, enc_writer));
         }
 
-        // GeneratedFact: rebuilt file references to `--from` and root qualifiers.
-        if class == FileClass::Rebuilt {
-            let g = gen_by_file.entry(file.clone()).or_default();
-            if let Some(first_ident) = first_ident_at(sm, r.first)
-                && (first_ident == from_root || first_ident == from_leaf)
-            {
-                g.mentions_root_qualifier = true;
-            }
-            if ast.decls.get(r.referent).kind() != DeclKind::Namespace
-                && ns_cache.under_from(ast, r.referent)
-                && let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, r.referent)
-                && ns_cache.under_from(ast, ref_unit)
-                && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
-            {
-                g.referenced_keys.insert(key);
-            }
-        }
-
         // Skip global-qualified (`::x`), local-scope, member/injected/builtin, and operators
         // for `NamesFact::written` and `dest_chain_writes`.
         if r.global
@@ -460,7 +411,7 @@ pub(super) fn collect(
         }
     }
 
-    // Also include dependent names in owned/rebuilt files for `NamesFact::written`,
+    // Also include dependent names in owned files for `NamesFact::written`,
     // iterating `ast.written_refs.iter()` directly so read-only stdlib rows are skipped.
     for (dep_id, dep) in ast.written_refs.iter() {
         if dep.entity.is_some() || matches!(dep.role, Role::Operator | Role::UdSuffix) {
@@ -483,9 +434,8 @@ pub(super) fn collect(
     }
 
     // Also check per-specialisation rows (`ast.written_refs.specs()`) in read-only templates
-    // for `ReadOnlyRefsFact` (checking `under_from` before any path/line allocation), and in
-    // rebuilt templates for `GeneratedFact::referenced_keys` (WP-192 fix round 2, WB1 class:
-    // a dependent reference resolved only in instantiations has no main-entry entity).
+    // for `ReadOnlyRefsFact` (checking `under_from` before any path/line allocation; WP-192
+    // fix round 2, WB1 class: a dependent reference resolved only in instantiations has no main-entry entity).
     for (_, inst) in ast.written_refs.specs() {
         let Some(raw_ent) = inst.entity else { continue };
         if ast.decls.get(raw_ent).kind() == DeclKind::Namespace
@@ -498,16 +448,6 @@ pub(super) fn collect(
             continue;
         }
         let Some((fid, class)) = file_cache.expansion_class(sm, e.range.lo) else { continue };
-        if class == FileClass::Rebuilt {
-            if let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, raw_ent)
-                && ns_cache.under_from(ast, ref_unit)
-                && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
-                && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
-            {
-                gen_by_file.entry(file).or_default().referenced_keys.insert(key);
-            }
-            continue;
-        }
         if class != FileClass::ReadOnly {
             continue;
         }
@@ -605,29 +545,7 @@ pub(super) fn collect(
         })
         .collect();
 
-    let generated = gen_by_file
-        .into_iter()
-        .map(|(file, acc)| {
-            (
-                file,
-                GeneratedFact {
-                    opens_root: acc.opens_root,
-                    included_in_root: acc.included_in_root,
-                    mentions_root_qualifier: acc.mentions_root_qualifier,
-                    referenced_keys: acc.referenced_keys.into_iter().collect(),
-                },
-            )
-        })
-        .collect();
-
-    NamesSurveyOutput {
-        names,
-        root_entities,
-        shadows,
-        readonly_refs,
-        generated,
-        dest_closure_idents,
-    }
+    NamesSurveyOutput { names, root_entities, shadows, readonly_refs, dest_closure_idents }
 }
 
 pub(super) fn immediate_namespace(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
