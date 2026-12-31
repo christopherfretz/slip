@@ -4,7 +4,7 @@
 //! on a candidate the moved bringer's namespace adds.
 use super::*;
 
-use wp276_reader_veto::{Published, published_by_outcome, published_under, refused_under};
+use wp276_reader_veto::{Published, published_under, refused_under};
 
 /// `SafepointIRVerifier.cpp`'s `INITIALIZE_PASS_DEPENDENCY(DominatorTreeWrapperPass)`,
 /// reduced: the pasted `initializeDomPass(Registry)` in the file-scope static
@@ -59,7 +59,8 @@ fn image_exit(o: &Published) -> i32 {
 /// WP-264): `acme` already holds `f(R &, int)`, an exact match the call cannot
 /// see before. `R` moves, and the call kept as written would find the resident by
 /// argument-dependent lookup through `R` and select it. The call is written
-/// qualified, so the program still calls `legacy::f`.
+/// qualified, so the program still calls `legacy::f`. Since WP-1088 the directive names
+/// both parts beside a resident too, so the records of the reader are equal.
 #[test]
 fn wp264_resident_candidate_is_spelled() {
     let src = "namespace legacy { template <class T> int f(T &, int) { return 1; } }
@@ -70,8 +71,9 @@ int g() { R r; return f(r, 0); }
 int main() { return g() - 1; }
 ";
     let files = [("m.cpp", src)];
-    let o = published_by_outcome("wp264-resident", &files, &["m.cpp"], "stay legacy::f\n");
+    let o = published_under("wp264-resident", &files, &["m.cpp"], "stay legacy::f\n");
     assert!(o.patch.contains("+namespace acme { struct R {}; }"), "{}", o.patch);
+    assert!(o.patch.contains("+using namespace legacy; using namespace ::acme;\n"), "{}", o.patch);
     assert!(o.patch.contains("return legacy::f(r, 0);"), "{}", o.patch);
     assert_eq!(image_exit(&o), 0, "{}", o.patch);
 }
@@ -91,5 +93,5 @@ int main() { return g() - 1; }
 ";
     let files = [("m.cpp", src)];
     let causes = refused_under("wp264-resident-pasted", &files, &["m.cpp"], "stay legacy::do_f\n");
-    assert_eq!(causes, ["Added m.cpp:4", "Changed m.cpp:6", "Removed m.cpp:4"]);
+    assert_eq!(causes, ["Changed m.cpp:6"]);
 }

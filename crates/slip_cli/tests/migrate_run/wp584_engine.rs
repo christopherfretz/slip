@@ -320,7 +320,7 @@ int main() { return a() * 10 + z(); }
 ";
     let run = migrate("wp584-doubled-directive", main, &[], "", JUDGED);
     assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
-    let doubled = "+using namespace ::acme;\n using namespace acme;";
+    let doubled = "+using namespace acme;\n using namespace acme;";
     assert!(run.patch.contains(doubled), "{}", run.patch);
 }
 
@@ -530,13 +530,14 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
     }
 }
 
+/// A directive that every image keeps.
+const OPEN: (&str, &str) = ("dep/open.h", "using namespace legacy;\n");
 const GENERATED: &str = "static A g(C &c) { return A(); }
 B sub::f(C &c) { A a; return B(); }
 ";
 
-/// A generated file finds its names through a directive that moves. It cannot
-/// be edited, and only a second directive would let it parse. What it names
-/// stays.
+/// A generated file finds its names through a directive that no run edits. Only a
+/// second directive would let it parse. What it names stays.
 #[test]
 fn wp584_what_a_generated_file_with_two_directives_names_stays() {
     let _back_out = back_out::back_out();
@@ -554,12 +555,12 @@ fn wp584_what_a_generated_file_with_two_directives_names_stays() {
     let header = "namespace acme { int x; }
 namespace legacy { int spare(){return 2;} }
 namespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C &); } }
-using namespace legacy;
+#include \"dep/open.h\"
 ";
     let main = "#include \"def.h\"\n#include \"gen.inc\"\nusing namespace acme;\n";
     let harm = "#include \"def.h\"\nint x; int y=x;\n";
     for (tag, other) in [("safe", "#include \"def.h\"\n"), ("harm", harm)] {
-        let extra = [("def.h", header), ("b.cpp", other), ("gen.inc", GENERATED)];
+        let extra = [("def.h", header), ("b.cpp", other), ("gen.inc", GENERATED), OPEN];
         let tag = format!("wp584-pair-{tag}");
         let left = ends_without_a_step(&tag, main, &extra, policy, &first, kept);
         assert_eq!(main_files(&left), ["m.cpp"], "{tag}: {left:?}");
@@ -576,6 +577,55 @@ namespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C 
 ";
     let main = "#include \"t.h\"
 using namespace foreign;
+#include \"dep/open.h\"
+template<class T> int use(T t) { return choose(t); }
+int unrelated = use(short{1});
+#include \"gen.inc\"
+using namespace acme;
+";
+    let extra = [("t.h", header), ("gen.inc", GENERATED), ("b.cpp", "#include \"t.h\"\n"), OPEN];
+    let left = ends_without_a_step("wp584-instantiation", main, &extra, policy, &first, kept);
+    assert_eq!(main_files(&left), ["m.cpp"], "{left:?}");
+}
+
+/// The same programs where the run can edit the directive (WP-1088). The first image
+/// names both parts, and the generated file is read. In `harm` that makes `x` ambiguous,
+/// and the second image writes `::x`. In the last program it would change the function
+/// that a template calls, for which the search has no text: nothing is published.
+#[test]
+fn wp1088_a_generated_file_is_read_through_both_parts() {
+    let policy = "stay legacy::spare\n";
+    let header = "namespace acme { int x; }
+namespace legacy { int spare(){return 2;} }
+namespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C &); } }
+using namespace legacy;
+";
+    let both = "+using namespace legacy; using namespace ::acme;\n";
+    let main = "#include \"def.h\"\n#include \"gen.inc\"\nusing namespace acme;\n";
+    let harm = "#include \"def.h\"\nint x; int y=x;\n";
+    for (tag, other, judgments) in [("safe", "#include \"def.h\"\n", 1), ("harm", harm, 2)] {
+        let _judge = by_digest();
+        let extra = [("def.h", header), ("b.cpp", other), ("gen.inc", GENERATED)];
+        let tag = format!("wp1088-pair-{tag}");
+        let (root, summary) = generated_image("3", &tag, main, &extra, policy);
+        let end = control(&summary);
+        assert_eq!(get_str(end, "stop"), Some("published"), "{tag}: {end:?}");
+        assert_eq!(get_u64(end, "judgments"), Some(judgments), "{tag}: {end:?}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains(both), "{patch}");
+        assert_eq!(patch.contains("+int x; int y=::x;\n"), judgments == 2, "{patch}");
+        compiles(&root, get_str(&summary, "overlay").unwrap());
+    }
+
+    let _back_out = back_out::back_out();
+    let header = "namespace foreign { int choose(double); }
+namespace acme { int choose(int); }
+namespace acme { int x; }
+namespace legacy { inline int spare(){ return 2; } }
+namespace legacy { struct A {}; struct B {}; struct C {}; namespace sub { B f(C &); } }
+";
+    let main = "#include \"t.h\"
+using namespace foreign;
 using namespace legacy;
 template<class T> int use(T t) { return choose(t); }
 int unrelated = use(short{1});
@@ -583,8 +633,44 @@ int unrelated = use(short{1});
 using namespace acme;
 ";
     let extra = [("t.h", header), ("gen.inc", GENERATED), ("b.cpp", "#include \"t.h\"\n")];
-    let left = ends_without_a_step("wp584-instantiation", main, &extra, policy, &first, kept);
-    assert_eq!(main_files(&left), ["m.cpp"], "{left:?}");
+    no_image("40", "wp1088-pair-instantiation", main, &extra, policy);
+}
+
+/// The second program of the next test, where the run can edit the directive (WP-1088).
+/// The new name makes the call in c.cpp ambiguous, so the search writes `::pick`. In the
+/// end `moving` stays, and the rest is published.
+#[test]
+fn wp1088_a_call_beside_an_anchor_is_written() {
+    let _back_out = back_out::back_out();
+    let third = "#include \"dep/anchor.h\"
+namespace acme { int pick(int); }
+int pick(int);
+#include \"shared.h\"
+int c(){return pick(1);}
+";
+    let extra = [
+        (
+            "shared.h",
+            "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n",
+        ),
+        ("dep/anchor.h", "namespace legacy { int anchor(); }\n"),
+        ("b.cpp", "#include \"shared.h\"\nint b(){return 1;}\n"),
+        ("c.cpp", third),
+    ];
+    let main = "#include \"shared.h\"
+int x(){return 1;}
+namespace legacy { int spare(){return 4;} }
+";
+    let (root, summary) = generated_image("40", "wp1088-anchor", main, &extra, "");
+    assert_eq!(get_u64(control(&summary), "judgments"), Some(3));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let added: Vec<_> =
+        patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).collect();
+    assert_eq!(
+        added,
+        ["+int c(){return ::pick(1);}", "+namespace acme { int spare(){return 4;} }"]
+    );
+    compiles(&root, get_str(&summary, "overlay").unwrap());
 }
 
 /// The control has no step that splits an opening or adds an anchor for a
@@ -613,10 +699,9 @@ int main() { return legacy::other(); }
     assert!(run.patch.is_empty(), "{}", run.patch);
     assert_eq!(rejected(&run.summary), [("m.cpp".to_owned(), row("m.cpp", lo))]);
 
-    // The directive of the shared header may keep `legacy`, which two of its
-    // readers do not know any more, or name `acme`, which makes the call in
-    // c.cpp ambiguous.
-    let shared = "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n";
+    // The directive of the read-only header keeps `legacy`, which two of its
+    // readers do not know any more.
+    let shared = "namespace legacy { inline int moving(){return 4;} }\n#include \"dep/open.h\"\n";
     let third = "#include \"dep/anchor.h\"
 namespace acme { int pick(int); }
 int pick(int);
@@ -628,12 +713,12 @@ int c(){return pick(1);}
         ("dep/anchor.h", "namespace legacy { int anchor(); }\n"),
         ("b.cpp", "#include \"shared.h\"\nint b(){return 1;}\n"),
         ("c.cpp", third),
+        OPEN,
     ];
     let main = "#include \"shared.h\"
 int x(){return 1;}
 namespace legacy { int spare(){return 4;} }
 ";
-    let lo = shared.rfind("legacy").unwrap() as u64;
     // What m.cpp itself declares stays, which does not help: `moving` is in the
     // header. Then that stays too.
     let run = |rounds: u64, mark: &str| {
@@ -653,7 +738,9 @@ namespace legacy { int spare(){return 4;} }
     let (_, summary) = bounded(&all, |(root, summary)| (root, summary), run);
     assert_eq!(get_u64(&summary, "pins_added"), Some(0));
     let left = rejected(&summary);
-    let expected = ["b.cpp", "m.cpp"].map(|main| (main.to_owned(), row("shared.h", lo)));
+    // The list of places has only owned files.
+    let expected =
+        ["b.cpp", "m.cpp"].map(|main| (main.to_owned(), vec![("diagnostic".to_owned(), vec![])]));
     assert_eq!(left, expected);
 }
 

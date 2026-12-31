@@ -55,13 +55,18 @@ fn written<'a>(run: &'a Run, path: &str) -> Vec<&'a str> {
 type Item = ([&'static str; 3], &'static str, u64);
 
 /// Nothing is published after `judged` judgments of at most `rounds`, and the list is `want`.
-fn refused(tag: &str, res: &str, main: &str, (rounds, judged): (&str, u64), want: &[Item]) {
+fn refused(
+    tag: &str,
+    files: &[(&str, &str)],
+    main: &str,
+    (rounds, judged): (&str, u64),
+    want: &[Item],
+) {
     let root = test_root(&format!("wp1088-{tag}-{rounds}"));
     let out = root.join("rounds");
     let options = [&OPTIONS[..], &["--rounds-dir", out.to_str().unwrap()]].concat();
-    let files = [LIB_H, LIB, ("res.h", res)];
     let (code, said, summary) =
-        run_to_end(&root, rounds, main, "", &files, (&options, "c++23"), |_| {});
+        run_to_end(&root, rounds, main, "", files, (&options, "c++23"), |_| {});
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
     assert_eq!(judgments(&summary), judged, "{tag}: {summary:?}");
     assert!(!root.join("final.patch").exists(), "{tag}: {said}");
@@ -205,9 +210,9 @@ int main() { Old o{0}; Widget w{1}; return twice(w.n) - 2 + o.o; }
 /// what the program named before, and the value is the same.
 fn found_too(tag: &str, resident: &str, main: &str, want: &[Item], line: &str) {
     let res = format!("#pragma once\nnamespace acme {{ struct Resident {{}}; {resident} }}\n");
-    refused(tag, &res, main, ("1", 1), want);
-    let tag = format!("wp1088-{tag}-three");
     let files = [LIB_H, LIB, ("res.h", res.as_str())];
+    refused(tag, &files, main, ("1", 1), want);
+    let tag = format!("wp1088-{tag}-three");
     let run = migrate_limited("3", &["-std=c++23"], &tag, main, &files, "", &OPTIONS);
     assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
     assert!(run.side("stayers").is_empty(), "{:?}", run.summary);
@@ -273,6 +278,43 @@ int main() { Widget w{1}; Gadget g{2}; return twice(w.n) - g.g; }
     );
 }
 
+/// The cost of the rule. `legacy::inner` is opened by a macro too and does not go, and the
+/// destination's `inner` brings a function that competes with the call `pick(1)`. The kept
+/// directive was right by luck: this program was published with one judgment before.
+/// Now that one is refused, and the second image writes the call.
+#[test]
+fn wp1088_a_competing_import_of_the_destination_takes_a_second_judgment() {
+    let opened = "#define OPEN namespace legacy { namespace inner {
+#define CLOSE } }
+OPEN
+static_assert(true);
+CLOSE
+#include \"shared.h\"
+";
+    let shared = "namespace legacy { namespace inner { inline int moving() { return 4; } } }
+using namespace legacy::inner;
+";
+    let main = format!(
+        "namespace other {{ inline int pick(int) {{ return 3; }} }}
+{opened}namespace helper {{ inline int pick(int) {{ return 70; }} }}
+namespace acme::inner {{ using namespace helper; }}
+using namespace other;
+int main() {{ return pick(1) + moving() - 7; }}
+"
+    );
+    let files = [("shared.h", shared)];
+    let line = main.lines().count() as u64;
+    let want: [Item; 1] = [(["spelling", "sema_ovl_ambiguous_call", "gap"], "m.cpp", line)];
+    refused("competing", &files, &main, ("1", 1), &want);
+    let tag = "wp1088-competing-three";
+    let run = migrate_limited("3", &["-std=c++23"], tag, &main, &files, "", &OPTIONS);
+    assert_eq!((run.stop(), judgments(&run.summary)), ("refusal_free", 2), "{:?}", run.summary);
+    assert_eq!(written(&run, "shared.h")[1], "using namespace acme::inner;", "{}", run.patch);
+    let call = "int main() { return other::pick(1) + moving() - 7; }";
+    assert_eq!(written(&run, "m.cpp"), [call], "{}", run.patch);
+    same_value("c++23", &run.root, &run.summary, 0);
+}
+
 const PART: &str = "#include \"lib.h\"
 #include \"res.h\"
 int half(double) { return 0; }
@@ -292,7 +334,7 @@ fn wp1088_a_dependent_call_that_a_resident_takes_is_refused() {
         (["proof", "DerivedChanged", "gap"], "m.cpp", 5),
     ];
     for rounds in ["1", "3"] {
-        refused("dependent-call", HALF, &main, (rounds, 1), &want);
+        refused("dependent-call", &[LIB_H, LIB, ("res.h", HALF)], &main, (rounds, 1), &want);
     }
 }
 

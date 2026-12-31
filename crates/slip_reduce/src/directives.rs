@@ -429,8 +429,8 @@ impl FoldRule for U1Directives {
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
         // Where the image is judged, a resident that a lookup finds is the judge's to see.
-        let residents =
-            !ctx.proposes && !(ctx.residents.is_empty() && ctx.local_residents.is_empty());
+        let has_any = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
+        let residents = has_any && !ctx.proposes;
         let sides = self.sides.get_or_insert_with(|| Sides::new(ctx));
         let stays = |k: &Digest| sides.stays(ctx, k);
         let movers_below = |ns: &[Vec<u8>], cap: usize| sides.movers_below(ns, cap);

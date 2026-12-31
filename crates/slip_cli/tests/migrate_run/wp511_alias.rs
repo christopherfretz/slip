@@ -198,15 +198,15 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
             RESIDENT,
             "",
             "",
-            "namespace outer { int Name(double); namespace inner { using namespace legacy; int value=Name(2.5); } }",
-            "Removed",
+            "namespace outer { int Name(double); namespace inner {\n#include \"dep/open.h\"\nint value=Name(2.5); } }",
+            "Added",
         ),
         (
             "ambiguous",
             RESIDENT,
             "",
             "",
-            "int Name(double); using namespace legacy; int result=Name(0.4);",
+            "int Name(double);\n#include \"dep/open.h\"\nint result=Name(0.4);",
             "ambiguous",
         ),
         (
@@ -231,6 +231,10 @@ fn wp511_full_judge_rejects_overload_adl_hiding_ambiguity_and_conflicts() {
         let mut extra = Vec::new();
         if !reader.is_empty() {
             extra.push(("third.cpp", source.as_str()));
+        }
+        // In a file that no run edits, so that the first image keeps the directive.
+        if reader.contains("dep/open.h") {
+            extra.push(("dep/open.h", "using namespace legacy;\n"));
         }
         if tag == "dependency" {
             extra.push(("dep/d.h", "namespace legacy { int Name(double); }\n"));
@@ -440,10 +444,10 @@ fn wp511_banked_alias_survives_a_second_pass() {
     );
 }
 
-/// Pass 2 moves `f`, and one call keeps its old spelling. With `keyed`
-/// a type in the key of `f` has moved in pass 1, and the last gate refuses the
-/// created names of pass 2 (a limit of WP-610). Else `wrap.cpp` has a call that
-/// pass 2 writes for a function of pass 1.
+/// Two passes over a function `f` that a macro calls and one call names by its old
+/// spelling. Else than with `keyed`, the directive of `use` is in a file that no run
+/// edits, and `wrap.cpp` has a call that pass 2 writes for a function of pass 1. With
+/// `keyed` the key of `f` has a type that pass 1 moves, and the run can edit the directive.
 fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, PathBuf, Value) {
     let root = test_root(tag);
     let declared = root.join("declared");
@@ -463,6 +467,7 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
     } else {
         "namespace legacy { template<class T> int f(T*){return 2;} }\n"
     };
+    let directive = if keyed { "using namespace legacy; " } else { "\n#include \"dep/open.h\"\n" };
     let last = if keyed { "int main(){return 0;}\n" } else { wrap };
     let result = run_with_options(
         &root,
@@ -474,8 +479,11 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
             ("defs.h", defs),
             (
                 "shared.h",
-                "#define FUN f\nstatic int use(){using namespace legacy; return FUN(legacy::h());}\n",
+                &format!(
+                    "#define FUN f\nstatic int use(){{{directive}return FUN(legacy::h());}}\n"
+                ),
             ),
+            ("dep/open.h", "using namespace legacy;\n"),
             ("gen.inc", "#define KEEP(acme) legacy::f((int*)0)\nint gen_use(){return KEEP(0);}\n"),
             ("wrap.cpp", last),
         ],
@@ -491,125 +499,60 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
     (root, declared, result)
 }
 
-/// The program of this test was replayed too before WP-610: pass 2 asked for
-/// `acme::other`, which pass 1 moved, by a key of its own.
+/// The program of this test was replayed before WP-610: pass 2 asked for `acme::other`,
+/// which pass 1 moved, by a key of its own. Until WP-1088 the alias was one of pass 2.
 #[test]
-fn wp511_an_alias_of_the_second_pass_is_published() {
+fn wp511_an_alias_beside_a_second_pass_is_published() {
     let (root, declared, result) = run_second_pass_alias("wp511-second-alias", false);
     let states: Vec<_> = rows(&result, "passes").iter().map(|p| get_str(p, "state")).collect();
     assert_eq!(states, [Some("banked"); 2]);
     assert!(rows(&result, "replays").is_empty());
     assert_eq!(get_u64(&result, "alias_count"), Some(1));
+    let of: Vec<_> = rows(&result, "created_units").iter().map(|u| get_u64(u, "pass")).collect();
+    assert_eq!(of, [Some(1); 2]);
     let decl = Declared::from_bytes(&fs::read(&declared).unwrap()).unwrap();
     assert_eq!(decl.created().len(), 2);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert_eq!(patch.matches("namespace legacy { using ::acme::f; }").count(), 1, "{patch}");
 }
 
-/// WP-511 (F5): `--site-ladders --passes 2` where pass 2 banks an
-/// `old_spelling_alias` that replay (`step_back`) subsequently discards.
-/// At publication, `rounds.last().site_ladders.aliases` must retain only
-/// published insertions (empty here), the discarded alias must be listed apart
-/// under `site_ladders.dropped_aliases` with its pass and replay, `passes[1]`
-/// must report `state: "stepped_back"`, and `alias_count` must equal the
-/// published `DECL` import pair count (0). Kills the call-site mutants on
-/// `retain_published_aliases` and the publication reconciliation mutant
-/// (`reconcile_published_aliases`).
+/// The last gate refuses an alias of pass 2 for `f`, whose key has a type that pass 1
+/// moved (a limit of WP-610). Until WP-1088 pass 2 kept the directive for the residents
+/// that pass 1 had made, wrote that alias, and a replay took it back. Now it writes the
+/// directive as pass 1 did, `f` stays again, and there is nothing to take back. What is
+/// published is the same. The unit tests of `reconcile_published_aliases` have the replay.
 #[test]
-fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
+fn wp511_no_alias_of_a_second_pass_is_counted() {
     let (root, declared, result) = run_second_pass_alias("wp511-replay-drop-alias", true);
-    let rounds = rounds_of(&result);
-    assert_eq!(rounds.len(), 2, "expected two passes: {result:?}");
-    assert!(
-        rows(rounds[0].get("site_ladders").unwrap(), "aliases").is_empty(),
-        "pass 1 (the surviving frame) must have no alias in its report: {rounds:?}"
-    );
-    let publishing = rounds[1].get("site_ladders").unwrap();
-    assert!(rounds[1].get("publication").is_some(), "round 2 carries publication: {rounds:?}");
-    assert!(
-        rows(publishing, "aliases").is_empty(),
-        "publishing round must not list replay-discarded alias in site_ladders.aliases: {publishing:?}"
-    );
-    let [dropped_alias] = rows(publishing, "dropped_aliases") else {
-        panic!("discarded alias must be listed apart in dropped_aliases: {publishing:?}");
-    };
-    assert_eq!(
-        get_str(dropped_alias, "text").map(str::trim),
-        Some("namespace legacy { using ::acme::f; }")
-    );
-    assert_eq!(get_u64(dropped_alias, "pass"), Some(2));
-    assert_eq!(get_u64(dropped_alias, "replay"), Some(1));
-    assert_eq!(get_str(dropped_alias, "action"), Some("step_back"));
-    let ins = dropped_alias.get("insertion").unwrap();
-    assert_eq!(get_str(ins, "slot"), Some("After/2"));
-    assert!(get_str(ins, "path").unwrap().ends_with("/defs.h"));
-    assert_eq!(rows(dropped_alias, "created").len(), 2);
-
-    let [pass1, pass2] = rows(&result, "passes") else {
-        panic!("expected two pass records: {result:?}");
-    };
-    assert_eq!(get_str(pass1, "state"), Some("banked"));
-    assert_eq!(get_str(pass2, "state"), Some("stepped_back"));
-
-    let [step] = rows(&result, "replays") else {
-        panic!("expected a single replay discarding pass 2 edits: {result:?}");
-    };
-    assert_eq!(get_str(step, "action"), Some("step_back"));
-    assert!(
-        rows(step, "dropped").iter().any(|row| {
-            let at = row.get("site").unwrap();
-            get_u64(row, "pass") == Some(2)
-                && get_str(at, "slot") == Some("After/2")
-                && get_str(at, "path").unwrap().ends_with("/defs.h")
-        }),
-        "replay must drop pass 2's defs.h alias insertion: {step:?}"
-    );
-    let decl_bytes = fs::read(&declared).unwrap();
-    let decl = Declared::from_bytes(&decl_bytes).unwrap();
-    let published_import_pairs = (decl.created().len() / 2) as u64;
-    assert_eq!(
-        published_import_pairs,
-        0,
-        "dropped alias keys must be absent from published DECL: {:?}",
-        decl.created()
-    );
-    assert_eq!(
-        get_u64(&result, "alias_count"),
-        Some(published_import_pairs),
-        "alias_count must match published DECL import pairs (0 for dropped alias): {result:?}"
-    );
+    let states: Vec<_> = rows(&result, "passes").iter().map(|p| get_str(p, "state")).collect();
+    assert_eq!(states, [Some("banked"), Some("no_advance")]);
+    assert!(rows(&result, "replays").is_empty(), "{result:?}");
+    let decl = Declared::from_bytes(&fs::read(&declared).unwrap()).unwrap();
+    assert!(decl.created().is_empty(), "{:?}", decl.created());
+    assert_eq!(get_u64(&result, "alias_count"), Some(0));
     assert!(
         result.get("created_units").is_none_or(|v| v.as_array().unwrap().is_empty()),
-        "dropped alias must not appear in published created_units: {result:?}"
+        "{result:?}"
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("using ::acme::f;"), "{patch}");
     assert!(
-        !patch.contains("using ::acme::f;"),
-        "dropped alias must not appear in final.patch:\n{patch}"
+        patch.contains("+namespace acme { struct Key { int v; }; } namespace legacy {"),
+        "{patch}"
     );
 }
 
 #[test]
-fn wp511_publishing_round_omits_replay_discarded_alias() {
+fn wp511_the_publishing_round_lists_no_alias() {
     let (_root, _declared, result) = run_second_pass_alias("wp511-pub-omits-dropped-alias", true);
-    let rounds = rows(&result, "rounds");
-    let last = rounds.last().unwrap();
-    assert!(last.get("publication").is_some());
-    assert_eq!(get_u64(&result, "alias_count"), Some(0));
-    let ladders = last.get("site_ladders").unwrap();
-    let listed = rows(ladders, "aliases");
-    assert!(
-        listed.is_empty(),
-        "the publishing round lists an alias the replay dropped: {listed:?}"
-    );
-    let [dropped] = rows(ladders, "dropped_aliases") else {
-        panic!("expected one dropped_aliases entry: {ladders:?}");
-    };
-    assert_eq!(get_u64(dropped, "pass"), Some(2));
-    assert_eq!(get_u64(dropped, "replay"), Some(1));
-    assert_eq!(get_str(dropped, "action"), Some("step_back"));
-    let [_, pass2] = rows(&result, "passes") else { panic!("{result:?}") };
-    assert_eq!(get_str(pass2, "state"), Some("stepped_back"));
+    let [only] = rows(&result, "rounds") else { panic!("{result:?}") };
+    assert!(only.get("publication").is_some());
+    let ladders = only.get("site_ladders").unwrap();
+    assert!(rows(ladders, "aliases").is_empty(), "{ladders:?}");
+    assert!(ladders.get("dropped_aliases").is_none(), "{ladders:?}");
+    let [pin] = rows(ladders, "pins") else { panic!("{ladders:?}") };
+    assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+    assert!(get_str(pin, "path").unwrap().ends_with("/shared.h"));
 }
 
 // The map's record of written declarations, friends and old spellings has no
