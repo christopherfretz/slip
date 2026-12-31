@@ -1,0 +1,136 @@
+run_stop conflicts                                               1
+run rounds                                                       1
+plan_1 movers                                                    0
+plan_1 stayers                                                   2285
+first_plan sites unedited                                        53721
+first_plan sites proposed                                        13962
+first_plan sites spell_rejected                                  12112
+first_plan sites stringized                                      1530
+first_plan sites declarator_placement_unknown                    1381
+first_plan sites include_split                                   83
+first_plan sites other                                           24
+first_plan sites macro_body                                      22
+first_plan sites directive_visibility_unknown                    7
+first_plan sites pasted                                          2
+first_plan sites stay_not_honoured                               1
+first_plan sites unkeyed_unit                                    1
+first_plan sites unnamed_view                                    1
+census movers                                                    0
+census stayers                                                   2285
+census followers                                                 0
+census unexplained                                               0
+census by_rule -:abandoned                                       2152
+census by_rule S1:dependency                                     106
+census by_rule S7:dependent_to_primary                           24
+census by_rule S6:pin                                            3
+census by_class hold:unwritten_opening:unkeyed_unit              2
+census by_class hold:unwritten_opening:stay_not_honoured         1
+emitted_readers readers                                          305
+emitted_readers compared                                         0
+emitted_readers no_changed_file                                  7
+emitted_readers not_accepted_by_verify                           36
+emitted_readers not_compiled                                     0
+emitted_readers undecided                                        43
+emitted_readers decided_by_records                               8
+emitted_readers accepted_undecided                               213
+emitted_readers decided_by_compiler                              0
+emitted_readers refused                                          76
+emitted_readers accepted                                         221
+unconfirmed_now refused                                          43
+unconfirmed_now equal                                            0
+unconfirmed_now not_compared                                     0
+unconfirmed_now not_compiled                                     0
+unconfirmed_now not_confirmed                                    0
+unconfirmed_now unchanged                                        0
+unconfirmed_now undecided                                        0
+run decided_by_records                                           221
+run decided_by_compiler_equal_rows                               0
+run decided_by_compiler_differing_rows                           0
+run not_decided                                                  76
+run decided_by_digest                                            214
+run decided_by_digest_over_records                               8
+run front_end_reading_only                                       229
+run openings_not_written                                         2
+digest_table accepted equal                                      9
+digest_table accepted equal_in_core                              0
+digest_table accepted different                                  0
+digest_table accepted unknown                                    0
+digest_table undecided equal                                     212
+digest_table undecided equal_in_core                             3
+digest_table undecided different                                 0
+digest_table undecided unknown                                   40
+digest_table refused equal                                       5
+digest_table refused equal_in_core                               0
+digest_table refused different                                   0
+digest_table refused unknown                                     36
+decided_by_digest_as equal                                       219
+decided_by_digest_as equal_in_core name_text                     0
+decided_by_digest_as equal_in_core spelled_text                  3
+refused_over_records readers                                     0
+records_accept_digest_unknown readers                            0
+digest_equal_but_refused readers                                 0
+accepted_spelled_text readers                                    3
+accepted_spelled_text rows                                       14
+run round                                                        1
+judged_control stop budget_exhausted                             1
+judged_control forward_stop budget                               1
+judged_control judgments                                         3
+judged_control unpublished                                       1
+judged_control stays                                             0
+judged_control holds                                             1
+judged_control hold by_state not_cleared                         1
+judged_control hold unwritten_opening:unkeyed_unit               2
+judged_control hold unwritten_opening:stay_not_honoured          1
+judged_control hold origin opening                               2
+phase survey wall_ms                                             473491
+phase survey peak_rss_mib                                        1328
+phase plan wall_ms                                               4907745
+phase plan peak_rss_mib                                          1471
+phase apply wall_ms                                              1332
+phase apply peak_rss_mib                                         0
+phase coordinator wall_ms                                        5383700
+phase coordinator peak_rss_mib                                   3620
+conflicts items                                                  334
+conflicts root                                                   207
+conflicts later_error                                            127
+conflicts label gap                                              334
+conflicts class proof                                            190
+conflicts class spelling                                         144
+conflicts kind sema_undeclared_var_use                           97
+conflicts kind Changed                                           77
+conflicts kind Added                                             44
+conflicts kind Removed                                           42
+conflicts kind other                                             22
+conflicts kind sema_unknown_typename                             18
+conflicts kind DerivedIndeterminate                              15
+conflicts kind DerivedChanged                                    8
+conflicts kind digest_unknown                                    2
+conflicts kind opening_not_written                               2
+conflicts kind sema_no_member                                    2
+conflicts kind sema_ovl_no_viable_ctor                           2
+conflicts kind Indeterminate                                     1
+conflicts kind sema_ambiguous_reference                          1
+conflicts kind spelling                                          1
+conflicts state open                                             334
+conflicts root_label gap                                         207
+conflicts root_class proof                                       190
+conflicts root_class spelling                                    17
+conflicts readers total                                          305
+conflicts readers accepted                                       229
+conflicts readers not_parsed                                     15
+conflicts readers refused                                        61
+conflicts readers no_verdict                                     0
+conflicts blocked_readers_distinct                               76
+conflicts blocked_readers_summed_over_items                      552
+conflicts decided_by_records                                     221
+conflicts decided_by_compiler_equal_rows                         0
+conflicts decided_by_compiler_differing_rows                     0
+conflicts not_decided                                            76
+conflicts decided_by_digest                                      214
+conflicts decided_by_digest_over_records                         8
+conflicts proposed_movers                                        2152
+conflicts declared_stays                                         0
+conflicts look_past_plans                                        0
+conflicts tool_gaps                                              0
+conflicts ready_step_workaround stay                             49
+conflicts without_ready_step                                     285

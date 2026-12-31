@@ -1,0 +1,97 @@
+survey: 305 jobs, 7 s with one worker
+survey, placements: discover: 305 jobs, 2 s with one worker
+survey, placements: check: 305 jobs, 2 s with one worker
+survey, placements: rediscover: 2 jobs, 0 s with one worker
+survey, with placements: 305 jobs, 5 s with one worker
+plan, placements: discover: 610 jobs, 4 s with one worker
+plan, placements: check: 610 jobs, 1 s with one worker
+plan, placements: rediscover: 14 jobs, 5 s with one worker
+plan 1: 305 jobs, 2 s with one worker
+plain map: 305 jobs, 5 s with one worker
+plan 2: 305 jobs, 6 s with one worker
+definition sets, re-read 1: 2 jobs, 2 s with one worker
+judgment 1: 354 jobs, 392 s with one worker
+   from 0:25:51 for 66 s: clang/lib/StaticAnalyzer/Checkers/BlockInCriticalSectionChecker.cpp, clang/unittests/Analysis/FlowSensitive/DataflowEnvironmentTest.cpp
+   from 0:29:50 for 91 s: clang/lib/StaticAnalyzer/Checkers/ConversionChecker.cpp, clang/lib/StaticAnalyzer/Checkers/VforkChecker.cpp, clang/lib/StaticAnalyzer/Core/AnalyzerOptions.cpp
+   from 0:32:31 for 79 s: clang/tools/clang-extdef-mapping/ClangExtDefMapGen.cpp, clang/unittests/Analysis/FlowSensitive/ChromiumCheckModelTest.cpp
+   from 0:36:36 for 66 s: clang/lib/StaticAnalyzer/Checkers/BoolAssignmentChecker.cpp, clang/lib/StaticAnalyzer/Checkers/PointerIterationChecker.cpp
+   from 0:38:54 for 73 s: clang/unittests/Analysis/FlowSensitive/DebugSupportTest.cpp
+definition sets, re-read 2: 2 jobs, 2 s with one worker
+definition sets, re-read 3: 2 jobs, 4 s with one worker
+judgment 2: 305 jobs, 3 s with one worker
+definition sets, re-read 4: 2 jobs, 1 s with one worker
+definition sets, re-read 5: 2 jobs, 5 s with one worker
+definition sets, re-read 6: 2 jobs, 4 s with one worker
+definition sets, re-read 7: 2 jobs, 2 s with one worker
+definition sets, re-read 8: 2 jobs, 2 s with one worker
+definition sets, re-read 9: 2 jobs, 1 s with one worker
+definition sets, re-read 10: 2 jobs, 3 s with one worker
+definition sets, re-read 11: 2 jobs, 2 s with one worker
+definition sets, re-read 12: 2 jobs, 2 s with one worker
+definition sets, re-read 13: 2 jobs, 4 s with one worker
+definition sets, re-read 14: 2 jobs, 2 s with one worker
+definition sets, re-read 15: 2 jobs, 4 s with one worker
+definition sets, re-read 16: 2 jobs, 4 s with one worker
+definition sets, re-read 17: 2 jobs, 2 s with one worker
+definition sets, re-read 18: 2 jobs, 4 s with one worker
+definition sets, re-read 19: 2 jobs, 2 s with one worker
+definition sets, re-read 20: 2 jobs, 2 s with one worker
+definition sets, re-read 21: 2 jobs, 2 s with one worker
+definition sets, re-read 22: 2 jobs, 2 s with one worker
+definition sets, re-read 23: 2 jobs, 2 s with one worker
+definition sets, re-read 24: 2 jobs, 4 s with one worker
+definition sets, re-read 25: 2 jobs, 2 s with one worker
+definition sets, re-read 26: 2 jobs, 4 s with one worker
+definition sets, re-read 27: 2 jobs, 2 s with one worker
+definition sets, re-read 28: 2 jobs, 4 s with one worker
+definition sets, re-read 29: 2 jobs, 4 s with one worker
+definition sets, re-read 30: 2 jobs, 2 s with one worker
+definition sets, re-read 31: 2 jobs, 2 s with one worker
+definition sets, re-read 32: 2 jobs, 4 s with one worker
+definition sets, re-read 33: 2 jobs, 4 s with one worker
+definition sets, re-read 34: 2 jobs, 2 s with one worker
+definition sets, re-read 35: 2 jobs, 2 s with one worker
+definition sets, re-read 36: 2 jobs, 3 s with one worker
+definition sets, re-read 37: 2 jobs, 2 s with one worker
+definition sets, re-read 38: 2 jobs, 2 s with one worker
+definition sets, re-read 39: 2 jobs, 4 s with one worker
+definition sets, re-read 40: 2 jobs, 4 s with one worker
+definition sets, re-read 41: 2 jobs, 2 s with one worker
+definition sets, re-read 42: 2 jobs, 2 s with one worker
+definition sets, re-read 43: 2 jobs, 3 s with one worker
+definition sets, re-read 44: 2 jobs, 2 s with one worker
+definition sets, re-read 45: 2 jobs, 4 s with one worker
+definition sets, re-read 46: 2 jobs, 4 s with one worker
+definition sets, re-read 47: 2 jobs, 4 s with one worker
+definition sets, re-read 48: 2 jobs, 2 s with one worker
+definition sets, re-read 49: 2 jobs, 2 s with one worker
+definition sets, re-read 50: 2 jobs, 2 s with one worker
+definition sets, re-read 51: 2 jobs, 4 s with one worker
+definition sets, re-read 52: 2 jobs, 3 s with one worker
+definition sets, re-read 53: 2 jobs, 3 s with one worker
+definition sets, re-read 54: 2 jobs, 2 s with one worker
+definition sets, re-read 55: 2 jobs, 2 s with one worker
+definition sets, re-read 56: 2 jobs, 2 s with one worker
+definition sets, re-read 57: 2 jobs, 4 s with one worker
+definition sets, re-read 58: 2 jobs, 1 s with one worker
+definition sets, re-read 59: 2 jobs, 3 s with one worker
+definition sets, re-read 60: 2 jobs, 4 s with one worker
+definition sets, re-read 61: 2 jobs, 2 s with one worker
+definition sets, re-read 62: 2 jobs, 4 s with one worker
+definition sets, re-read 63: 2 jobs, 1 s with one worker
+definition sets, re-read 64: 2 jobs, 4 s with one worker
+definition sets, re-read 65: 2 jobs, 3 s with one worker
+definition sets, re-read 66: 2 jobs, 3 s with one worker
+definition sets, re-read 67: 2 jobs, 2 s with one worker
+definition sets, re-read 68: 2 jobs, 2 s with one worker
+definition sets, re-read 69: 2 jobs, 2 s with one worker
+definition sets, re-read 70: 2 jobs, 2 s with one worker
+definition sets, re-read 71: 2 jobs, 4 s with one worker
+definition sets, re-read 72: 2 jobs, 2 s with one worker
+definition sets, re-read 73: 2 jobs, 2 s with one worker
+definition sets, re-read 74: 2 jobs, 4 s with one worker
+definition sets, re-read 75: 2 jobs, 2 s with one worker
+definition sets, re-read 76: 2 jobs, 2 s with one worker
+definition sets, re-read 77: 2 jobs, 4 s with one worker
+definition sets, re-read 78: 2 jobs, 2 s with one worker
+judgment 3: 305 jobs, 4 s with one worker

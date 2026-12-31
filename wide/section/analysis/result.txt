@@ -1,0 +1,7 @@
+section clang-analysis: 305 units, clang -> llvm, destination full
+library read: front_end_reads<13, 20250514>
+survey: exit 0, 114 s
+305 entries; 0 not C++; 0 named in the error file; 305 kept; 0 words left out; GCC folder ends in x86_64-linux-gnu/13
+pass: exit 1, 5390 s
+section run clang-analysis, 305 units: ended exit 1, conflicts, survey 1.9 min, whole pass 89.8 min, CPU 39.9 h, coordinating process peak 3.42 GiB, largest worker 3.02 GiB; units that did not parse: 0; plan gaps: 0; readers: 229 accepted / 61 refused / 15 not parsed / 0 without a verdict, of 305; list items by class: {'proof': 190, 'spelling': 144}
+store: 22976 MiB

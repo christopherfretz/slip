@@ -4,8 +4,9 @@
     list.py OUT ROOT       ROOT: the folder of the stand-in, taken off every path
 
 Items by label, class and kind; roots by class, kind and the form of their
-message (names and numbers taken out), the 15 most frequent; for the 10 most
-frequent causes one item in full with the source at its place. The number of
+message (for `proof` the entity, else names and numbers taken out), also in
+the order of the readers they block; for the 10 first of both orders one item
+in full with the source at its place. The number of
 readers of a cause is given as the largest count of one item (a lower bound of
 the distinct readers) and as the sum over its items (an upper bound), because
 the file names only the first readers of an item. Plan items and unattributed
@@ -26,9 +27,10 @@ count = lambda i: (i.get('readers') or {}).get('count') or 0  # noqa: E731
 
 def form(i):
     m = short(i.get('message') or i.get('causes') or '')
+    if i.get('class') == 'proof':
+        return m[:220]  # the entity is the cause
     m = re.sub(r"'[^']*'|`[^`]*`|\"[^\"]*\"", '…', m)
     m = re.sub(r'\S*/\S+', '<path>', m)
-    m = re.sub(r'\b[\w~]+(?:::[\w~<>]+)+', '<name>', m)
     return re.sub(r'\d+', 'N', m)[:200]
 
 
@@ -66,8 +68,14 @@ table('Items by class', lambda i: (i.get('label'), i.get('class')), items)
 table('Items by class and kind', lambda i: (i.get('class'), i.get('kind')), items)
 causes = table('Roots by cause (all; the first 15 are the most frequent)',
                lambda i: (i.get('label'), i.get('class'), i.get('kind'), form(i)), roots)
-print('\n## One item of each of the 10 most frequent causes')
-for k, v in causes[:10]:
+by_readers = sorted(causes, key=lambda x: (-max(map(count, x[1])), -len(x[1])))
+print('\n### The 15 roots that block most readers\n\n| Readers of the item | Items | What |\n|---|---|---|')
+for k, v in by_readers[:15]:
+    print('| %d | %d | %s |' % (max(map(count, v)), len(v), ' / '.join(map(str, k)).replace('|', '\\|')))
+files = table('Roots by the file of their place', lambda i: (short((i.get('place') or {}).get('file')),), roots)
+print('\n## One item in full: the 10 most frequent causes, then the 10 that block most readers')
+chosen = causes[:10] + [x for x in by_readers[:10] if x not in causes[:10]]
+for k, v in chosen:
     i = max(v, key=count)
     print('\n### %d item(s): %s\n' % (len(v), ' / '.join(map(str, k))))
     print('- readers: %d; label %s, class %s, kind %s, state %s' % (
