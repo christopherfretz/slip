@@ -24,7 +24,6 @@
 //! infers `-fclang-compat=19`. At 22, `h(int)` is a perfect match and `h`
 //! is never deduced (`slip_digest`'s
 //! `nested_attempts_are_linked_to_the_key_they_were_made_in`).
-use super::wp463_ladders::rows;
 use super::*;
 
 #[test]
@@ -51,20 +50,9 @@ stay legacy::h(int)
 stay legacy::use()
 ";
     let root = test_root("wp391-nested-attempt");
-    let summary = wp438_judge::run_with_options(&root, "6", pre, policy, &[], &[]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
-    let [frozen] = rows(&summary, "frozen_observers") else { panic!("{summary:?}") };
-    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"));
-    let rejected: Vec<_> = rounds_of(&summary)
-        .iter()
-        .filter_map(|r| get_field(r, "publication"))
-        .flat_map(|p| rows(p, "rejected"))
-        .collect();
-    let [reader] = rejected[..] else { panic!("{summary:?}") };
-    // The attempts are proven (WP-391), and the two operand units are left.
-    let findings = get_field(reader, "findings").unwrap();
-    assert_eq!(get_u64(findings, "derived_changed"), Some(2), "{findings:?}");
-    assert_eq!(get_field(findings, "changed"), None);
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_eq!(
+        wp438_judge::refused_once(&root, pre, policy, &[]),
+        ["DerivedChanged m.cpp:6", "DerivedChanged m.cpp:7"]
+    );
     assert_eq!(clang_runs_fixture(&root.join("src/m.cpp"), &root.join("pre"), None), 0);
 }
