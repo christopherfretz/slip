@@ -961,7 +961,7 @@ fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
     out
 }
 
-/// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
+/// Map job for round 0 of `slip migrate run`, the survey (WP-192): parses one observer
 /// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
 /// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
 /// `16..=29`, `32`, `33`) reusing that digest output, publishes content-addressed

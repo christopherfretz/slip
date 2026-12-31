@@ -8,7 +8,8 @@
 use std::path::Path;
 
 use super::{
-    Value, case_scratch, fs, get_field, get_str, json, oracle, os, run_slip_env, test_root,
+    ORDINARY, Value, case_scratch, fs, get_field, get_str, json, one_pass, oracle, os,
+    run_slip_env, test_root,
 };
 
 /// The scope-changing arm of the A6 fixtures (`wp217_placement.rs`): it opens
@@ -17,6 +18,10 @@ use super::{
 /// every cut after it in that command.
 const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
                          #define WRAP }\nWRAP\n#endif\n";
+
+/// The one pass with the images judged by the commands' compiler: the outcome digest
+/// decides nothing while a unit stays in an unnamed namespace.
+const COMPILED: &[&str] = &["--judged-control"];
 
 const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
                       inline int stay() { return 2; }\ninline int other() { return 3; }\n}\n";
@@ -34,13 +39,25 @@ struct Run {
 /// One closed-world run with `--placement-assumptions` over `units`, each
 /// `(name, source, flag)` compiled as `name.cpp` with `-std=c++17 flag`.
 fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -> Run {
+    run_by(COMPILED, label, header, units, stays)
+}
+
+/// [`run`] with the options `pass`.
+fn run_by(
+    pass: &[&str],
+    label: &str,
+    header: &str,
+    units: &[(&str, String, &str)],
+    stays: &str,
+) -> Run {
     let root = test_root(&format!("wp256-{label}"));
-    let (report, patch, store) = run_in(label, &root, header, units, stays);
+    let (report, patch, store) = run_in(pass, label, &root, header, units, stays);
     Run { report, patch, store, _root: root }
 }
 
-/// [`run`] inside an existing directory `root`.
+/// [`run_by`] inside an existing directory `root`.
 fn run_in(
+    pass: &[&str],
     label: &str,
     root: &Path,
     header: &str,
@@ -99,6 +116,7 @@ fn run_in(
     ] {
         args.extend([flag.into(), path.as_os_str().to_owned()]);
     }
+    args.extend(one_pass(pass));
     let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
     let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
@@ -263,10 +281,11 @@ fn a8_records_do_not_grow_with_the_reading_commands() {
     fs::create_dir(&two_root).unwrap();
     fs::create_dir(&three_root).unwrap();
     let (header, units) = dead_units(false);
-    let (two_report, _, two_store) = run_in("linear-2", &two_root, &header, &units, stays());
+    let (two_report, _, two_store) =
+        run_in(COMPILED, "linear-2", &two_root, &header, &units, stays());
     let (header, units) = dead_units(true);
     let (three_report, three_patch, three_store) =
-        run_in("linear-3", &three_root, &header, &units, stays());
+        run_in(COMPILED, "linear-3", &three_root, &header, &units, stays());
     assert!(moved(&three_patch), "{three_patch}");
     let (two_records, three_records) = (hazard_records(&two_store), hazard_records(&three_store));
     assert!(!two_records.records.is_empty());
@@ -375,6 +394,7 @@ fn run_unchecked(label: &str, header: &str, units: &[(&str, String, &str)]) -> (
     ] {
         args.extend([flag.into(), path.as_os_str().to_owned()]);
     }
+    args.extend(one_pass(COMPILED));
     let (_, stdout, stderr) = run_slip_env(&args, Some("1"));
     let report = json::parse(&fs::read(&summary).unwrap_or_else(|e| {
         panic!("{label}: no summary ({e}): {stdout}\n{stderr}");
@@ -410,7 +430,7 @@ fn a8_closes_a_wrap_as_one_edit() {
         ),
     ];
     let stays = "stay legacy::keep_a()\nstay legacy::keep_c()\n";
-    let out = run("group", &header, &units, stays);
+    let out = run_by(&[ORDINARY], "group", &header, &units, stays);
     let a8 = a8(&out.report);
     assert!(moved(&out.patch), "{}", out.patch);
     assert!(used_a8(&out.report));

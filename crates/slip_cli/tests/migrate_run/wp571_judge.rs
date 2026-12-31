@@ -44,11 +44,6 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
         let [(entity, Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
         assert!(entity.starts_with("legacy::hv("), "{name}: {entity}");
     }
-    // The ordinary plan keeps `N` with its overload, and no image splits it.
-    let run = migrate("wp571-pinned-ordinary", &main, &[], "", &[], None);
-    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert!(run.patch.contains("acme::look(legacy::N{3})"), "{}", run.patch);
-    assert!(rows(&run.summary, "refutations").is_empty(), "{:?}", run.summary);
 }
 
 /// `hv(N)` stays in every program, `N` and `look` can move, and `look` would
@@ -172,8 +167,6 @@ fn wp571_an_overload_beside_a_policy_stay_must_not_change_a_call() {
         for (mode, policy, options) in [
             ("one", stay, LADDERS),
             ("two", stay, &["--site-ladders", "--passes", "2"]),
-            ("ordinary", stay, &[]),
-            ("ordinary-free", "", &[]),
             ("free", "", LADDERS),
         ] {
             let tag = format!("wp571-policy-{name}-{mode}");
@@ -244,7 +237,7 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
 
 /// What a run does today, not what it should do: one name verify has no
 /// verdict on holds back the whole image. `b.cpp` reads nothing that moves,
-/// and the image is right, as ordinary mode shows. The front end does not keep
+/// and the image is right. The front end does not keep
 /// the qualifier of `i.I::~I()` for an `int`
 /// (`unaccounted spelling/pseudo-destructor-qualifier`). Without the qualifier
 /// the same program is published, and so it is with `p->Q::~Q()`, whose
@@ -270,24 +263,17 @@ fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
         let tag = format!("wp571-no-mover-{name}");
         let header = header(written, rest);
         let extra = [("b.cpp", other), ("dep/q.h", header.as_str())];
-        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
-            let tag = format!("{tag}-{mode}");
-            let run = migrate(&tag, main, &extra, "", options, None);
-            assert_eq!(run.code, 5, "{tag}");
-            let last = rows(&run.summary, "rounds").last().unwrap();
-            let gate = get_field(last, "publication").unwrap();
-            let unverified = u64::from(!published);
-            assert_eq!(get_u64(gate, "unverified"), Some(unverified), "{tag}: {gate:?}");
-            if options.is_empty() || published {
-                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-                assert!(
-                    run.patch.contains("+namespace acme { int moves()"),
-                    "{tag}: {}",
-                    run.patch
-                );
-            } else {
-                run.withheld(&tag);
-            }
+        let run = migrate(&tag, main, &extra, "", LADDERS, None);
+        assert_eq!(run.code, 5, "{tag}");
+        let last = rows(&run.summary, "rounds").last().unwrap();
+        let gate = get_field(last, "publication").unwrap();
+        let unverified = u64::from(!published);
+        assert_eq!(get_u64(gate, "unverified"), Some(unverified), "{tag}: {gate:?}");
+        if published {
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(run.patch.contains("+namespace acme { int moves()"), "{tag}: {}", run.patch);
+        } else {
+            run.withheld(&tag);
         }
     }
 }
@@ -297,25 +283,23 @@ const MOVES: &str = "namespace legacy { int moves() { return 5; } }\n\
                      int main() { return legacy::moves(); }\n";
 
 /// Migrates [`MOVES`] beside `b.cpp`, which reads nothing that moves.
-/// Ordinary mode publishes the right image. With ladders it is held back
-/// for `b.cpp` in the `held` standards. Every unit also has `flags`.
+/// The image is right, and it is held back for `b.cpp` in the `held`
+/// standards. Every unit also has `flags`.
 fn a_file_beside_the_mover(name: &str, other: &str, flags: &[&str], standards: &[(&str, bool)]) {
     for &(standard, held) in standards {
         let standard_flag = format!("-std={standard}");
         let flags = [&[standard_flag.as_str()], flags].concat();
-        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
-            let tag = format!("wp571-{name}-{standard}-{mode}");
-            let run = migrate_flags(&flags, &tag, MOVES, &[("b.cpp", other)], "", options);
-            // Both programs, from the sources and from what is published.
-            assert_eq!(run.code, 5, "{tag}");
-            if held && mode == "ladders" {
-                run.withheld(&tag);
-                assert_eq!(run.held_back_by(), ["b.cpp"], "{tag}");
-            } else {
-                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-                assert!(run.patch.contains("+namespace acme { int moves()"), "{tag}");
-                assert!(get_field(&run.summary, "not_accepted").is_none(), "{tag}");
-            }
+        let tag = format!("wp571-{name}-{standard}");
+        let run = migrate_flags(&flags, &tag, MOVES, &[("b.cpp", other)], "", LADDERS);
+        // Both programs, from the sources and from what is published.
+        assert_eq!(run.code, 5, "{tag}");
+        if held {
+            run.withheld(&tag);
+            assert_eq!(run.held_back_by(), ["b.cpp"], "{tag}");
+        } else {
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(run.patch.contains("+namespace acme { int moves()"), "{tag}");
+            assert!(get_field(&run.summary, "not_accepted").is_none(), "{tag}");
         }
     }
 }
@@ -456,16 +440,28 @@ fn wp571_an_inline_c_linkage_function_still_splits() {
 }
 
 /// KNOWN WRONG, and WP-622 is to treat it: with ladders a run publishes an
-/// image that GCC builds to another value. `hv(N)` is one entity with C
+/// image that GCC builds to another value. The old loop does not. `hv(N)` is one entity with C
 /// language linkage, its declaration moves and its `constexpr` definition
 /// stays. Clang takes the definition for the call in `look`, and the program
 /// returns 1 as before. GCC 14 finds none for `acme::hv`, so the call is no
 /// constant expression. In a template argument that is a substitution
 /// failure and no error: the other `pick` is chosen and the program returns
-/// 2. Verify accepts every reader. The image of ordinary mode is right: both
-/// halves stay, and both compilers return 1.
+/// 2. Verify accepts every reader.
 #[test]
 fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
+    constexpr_c_linkage_split(&[("old-loop", &[], 1), ("ladders", LADDERS, 2)]);
+}
+
+/// The same program in one pass that the outcome digest decides. A stated limit
+/// (`spec/landed/migrate/WP-1018.md` §3): the front end reads the program as Clang does,
+/// and by that reading the image returns 1 as before.
+#[test]
+fn limit_other_compiler_a_constexpr_c_linkage_split_changes_an_overload() {
+    constexpr_c_linkage_split(&[("one-pass", &ONE_PASS, 2)]);
+}
+
+/// Each mode with its options and what the program that GCC builds from the image returns.
+fn constexpr_c_linkage_split(modes: &[(&str, &[&str], i32)]) {
     let main = format!(
         "{OPEN}namespace legacy {{ struct N {{ int n; }}; \
          template<class T> constexpr int hv(T) {{ return 9; }} \
@@ -482,16 +478,16 @@ fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
         eprintln!("SKIP wp571_known_wrong GCC half: no g++ on PATH");
     }
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode, options, published) in [("ordinary", &[][..], 1), ("ladders", LADDERS, 2)] {
+        for &(mode, options, published) in modes {
             let tag = format!("wp571-constexpr-overload-{standard}-{mode}");
             // Clang's programs of the sources and of the image return the same.
             let run = migrate_at(standard, &tag, &main, &[], "", options, None);
             assert_eq!((run.stop(), run.code), ("refusal_free", 1), "{tag}: {:?}", run.summary);
             let split = run.patch.contains("+#define OPEN namespace acme")
                 && run.patch.contains("\n BOTH(legacy)");
-            assert_eq!(split, mode == "ladders", "{tag}: {}", run.patch);
+            assert_eq!(split, mode != "old-loop", "{tag}: {}", run.patch);
             assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
-            if split {
+            if mode == "ladders" {
                 let last = rows(&run.summary, "rounds").last().unwrap();
                 let gate = get_field(last, "publication").unwrap();
                 assert_eq!(get_u64(gate, "unverified"), Some(0), "{tag}: {gate:?}");

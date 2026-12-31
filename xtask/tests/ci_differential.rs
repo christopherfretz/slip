@@ -26,7 +26,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use xtask::ci::KILN_CRATES;
-use xtask::test_runner;
+use xtask::test_runner::{self, OPT_LEVEL_EXCEPTIONS};
 
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -59,12 +59,26 @@ fn select_ws(repo: &Path, members: &[&str], defaults: &[&str]) {
         .map(|m| format!("\"{m}\""))
         .collect();
     let def_members: Vec<String> = defaults.iter().map(|m| format!("\"{m}\"")).collect();
+    // The gate requires the level of its row from a crate of that name.
+    let levels: Vec<String> = OPT_LEVEL_EXCEPTIONS
+        .iter()
+        .filter(|row| members.contains(&row.krate))
+        .map(|row| {
+            format!(
+                "[profile.dev.package.{}]
+opt-level = {}
+",
+                row.krate, row.opt_level
+            )
+        })
+        .collect();
     std::fs::write(
         repo.join("Cargo.toml"),
         format!(
-            "[workspace]\nmembers = [{}]\ndefault-members = [{}]\nresolver = \"2\"\n",
+            "[workspace]\nmembers = [{}]\ndefault-members = [{}]\nresolver = \"2\"\n{}",
             all_members.join(", "),
-            def_members.join(", ")
+            def_members.join(", "),
+            levels.concat()
         ),
     )
     .unwrap();

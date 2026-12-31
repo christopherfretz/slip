@@ -25,6 +25,38 @@ fn run_with_reader(
     header: Option<&str>,
     reader: Option<&str>,
 ) -> (String, Value) {
+    let units = if reader.is_some() { 3 } else { 2 };
+    let (root, (code, said)) = migrate(tag, a, b, dependency, header, reader);
+    assert_eq!(code, 0, "{tag}: {said}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(rows(&summary, "units").len(), units);
+    let commands = &["m.cpp", "b.cpp", "c.cpp"][..units];
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), commands, &patch);
+    (patch, summary)
+}
+
+/// The causes for which the same run publishes nothing ([`causes_of`]).
+fn refused(
+    tag: &str,
+    a: &str,
+    b: &str,
+    dependency: &str,
+    header: Option<&str>,
+    reader: Option<&str>,
+) -> Vec<String> {
+    let (root, ended) = migrate(tag, a, b, dependency, header, reader);
+    causes_of(&root, &ended)
+}
+
+fn migrate(
+    tag: &str,
+    a: &str,
+    b: &str,
+    dependency: &str,
+    header: Option<&str>,
+    reader: Option<&str>,
+) -> (case_scratch::Scratch, (i32, String)) {
     let root = test_root(&format!("wp477-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -43,30 +75,22 @@ fn run_with_reader(
     }
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &commands);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    let patch = root.join("patch");
-    let vfs = root.join("vfs");
-    let summary = root.join("summary");
     for (flag, path) in [
         ("--db", &db),
         ("--owned", &src),
         ("--readonly", &dep),
         ("--store", &root.join("store")),
-        ("--summary", &summary),
+        ("--summary", &root.join("summary.json")),
         ("--relative-to", &src),
-        ("--vfs", &vfs),
-        ("--patch", &patch),
+        ("--vfs", &root.join("vfs.json")),
+        ("--patch", &root.join("final.patch")),
+        ("--rounds-dir", &root.join("rounds")),
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    args.extend(os(&ONE_PASS));
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{tag}: {out}\n{err}");
-    let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
-    let patch = fs::read_to_string(patch).unwrap();
-    assert_eq!(rows(&summary, "units").len(), commands.len());
-    if get_str(&summary, "overlay").is_some() {
-        wp343_compile_image(tag, &src, &vfs, &commands, &patch);
-    }
-    (patch, summary)
+    (root, (code, format!("{out}\n{err}")))
 }
 
 fn published(patch: &str, summary: &Value, movers: usize, stayers: usize) {
@@ -93,56 +117,22 @@ fn published_with_unverified(
     assert_eq!(get_u64(gate, "unverified"), Some(unverified), "{gate:?}");
 }
 
-fn merge(summary: &Value) {
-    merge_at(summary, 1);
-}
-
-fn merge_at(summary: &Value, fixed_line: u64) {
-    let rounds = rounds_of(summary);
-    assert!(rounds.len() >= 2, "the proposed merge must be rejudged");
-    let first = rounds[0].get("publication").unwrap();
-    assert!(rows(first, "rejected").is_empty(), "the fold supplies this refutation");
-    assert_eq!(get_u64(first, "pins_added"), Some(1));
-    assert!(rows(summary, "frozen_observers").is_empty());
-    let classes = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
-    assert_eq!(get_u64(classes, "ownership_merge"), Some(1));
-    let [issue] = rows(summary, "refutations") else { panic!("{summary:?}") };
-    assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
-    assert_eq!(get_str(issue, "kind"), Some("merge"));
-    assert_eq!(get_u64(issue, "round"), Some(1));
-    let made_key = issue.get("made_key").unwrap();
-    assert_ne!(issue.get("key"), Some(made_key));
-    assert_eq!(issue.get("entity"), Some(made_key));
-    assert_eq!(issue.get("pin"), Some(made_key));
-    assert!(rows(summary.get("sides").unwrap(), "stayers").contains(made_key));
-    for (side, suffix, line) in [("made", "/m.cpp", 1), ("fixed", "/dep/d.h", fixed_line)] {
-        let place = issue.get(side).unwrap();
-        assert!(get_str(place, "file").unwrap().ends_with(suffix));
-        assert_eq!(get_u64(place, "line"), Some(line));
-        assert!(get_u64(place, "column").unwrap() > 0);
-    }
-}
-
 #[test]
-fn wp477_merge_refutes_the_definition_with_and_without_a_dependency_call() {
+fn wp477_a_merge_with_and_without_a_dependency_call_is_a_conflict() {
     for (tag, call) in [("merge", ""), ("merge-call", "int read(){return acme::hook(1);}\n")] {
-        let (patch, summary) = run(tag, HOOK, &format!("{INCLUDE}{call}"), DEP, None);
-        published(&patch, &summary, 1, 1);
-        assert!(!patch.contains("+namespace acme { int hook"));
-        merge(&summary);
-        let issue = &rows(&summary, "refutations")[0];
-        assert_eq!(get_u64(issue.get("fixed").unwrap(), "column"), Some(22));
+        let causes = refused(tag, HOOK, &format!("{INCLUDE}{call}"), DEP, None, None);
+        assert_eq!(causes, ["ownership_merge m.cpp:1"]);
     }
 }
 
 #[test]
-fn wp477_template_merge_holds_the_template_only() {
+fn wp477_a_template_merge_is_a_conflict() {
     let a = "namespace legacy { template<class T> T id(T x){return x;} }\n";
     let dependency = "namespace acme { template<class T> T id(T); }\n";
-    let (patch, summary) = run("template", a, INCLUDE, dependency, None);
-    published(&patch, &summary, 1, 1);
-    assert!(!patch.contains("+namespace acme { template"));
-    merge(&summary);
+    assert_eq!(
+        refused("template", a, INCLUDE, dependency, None, None),
+        ["ownership_merge m.cpp:1"]
+    );
 }
 
 #[test]
@@ -151,56 +141,39 @@ fn wp477_dependency_declaration_prevents_a_split() {
         run("split", HOOK, INCLUDE, "namespace legacy { int hook(int); }\n", None);
     published(&patch, &summary, 1, 1);
     assert!(!patch.contains("+namespace acme { int hook"));
-    // S1 already sees both declarations of one entity before any write.
-    let seeds = rounds_of(&summary)[0].get("stay_seeds_by_rule").unwrap();
-    assert_eq!(get_u64(seeds, "S1"), Some(1));
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
 }
 
 #[test]
 fn wp477_distinct_overloads_move_unless_the_call_changes_target() {
     let dependency = "namespace acme { int hook(long); }\n";
-    let header = "namespace legacy { inline int hook(int x){return x;} }\n";
+    let header = Some("namespace legacy { inline int hook(int x){return x;} }\n");
     let include = "#include \"hook.h\"\n";
-    for (tag, argument) in [("long", "1L"), ("int", "1")] {
-        let b = format!("{INCLUDE}{include}int read(){{return acme::hook({argument});}}\n");
-        let (patch, summary) = run(tag, include, &b, dependency, Some(header));
-        let first = rounds_of(&summary)[0].get("publication").unwrap();
-        if argument == "1L" {
-            published(&patch, &summary, 2, 0);
-            assert!(patch.contains("+namespace acme { inline int hook"));
-            assert!(rows(first, "rejected").is_empty());
-        } else {
-            published(&patch, &summary, 1, 1);
-            assert!(!patch.contains("+namespace acme { inline int hook"));
-            let [reader] = rows(first, "rejected") else { panic!("{first:?}") };
-            assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"));
-        }
-        assert!(rows(&summary, "refutations").iter().all(|issue| {
-            get_str(issue, "cause").is_some_and(|cause| !cause.starts_with("ownership_"))
-        }));
-    }
+    let b = |argument: &str| {
+        format!("{INCLUDE}{include}int read(){{return acme::hook({argument});}}\n")
+    };
+    let (patch, summary) = run("long", include, &b("1L"), dependency, header);
+    published(&patch, &summary, 2, 0);
+    assert!(patch.contains("+namespace acme { inline int hook"));
+    assert_eq!(
+        refused("int", include, &b("1"), dependency, header, None),
+        ["denotes_other b.cpp:3"]
+    );
 }
 
 #[test]
-fn wp477_one_pin_holds_a_shared_declaration_but_releases_its_neighbour() {
+fn wp477_a_merge_of_one_declarator_of_two_is_a_conflict() {
     let source = "namespace legacy { int hook=1, sibling=2; }\n";
-    let (patch, summary) =
-        run("closure", source, INCLUDE, "namespace acme { extern int hook; }\n", None);
-    published(&patch, &summary, 1, 2);
-    assert!(!patch.contains("+namespace acme { int hook"));
-    merge(&summary);
+    let dependency = "namespace acme { extern int hook; }\n";
+    assert_eq!(
+        refused("closure", source, INCLUDE, dependency, None, None),
+        ["ownership_merge m.cpp:1"]
+    );
 }
 
 #[test]
-fn wp477_pinning_a_definition_does_not_hold_the_whole_opening() {
+fn wp477_a_merge_beside_another_mover_is_a_conflict() {
     let a = "namespace legacy { int hook(int x){return x;} int beside(){return 1;} }\n";
-    let (patch, summary) = run("opening", a, INCLUDE, DEP, None);
-    published(&patch, &summary, 2, 1);
-    merge(&summary);
-    let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("namespace legacy { int hook(int x)"));
-    assert!(words.contains("namespace acme { int beside()"));
+    assert_eq!(refused("opening", a, INCLUDE, DEP, None, None), ["ownership_merge m.cpp:1"]);
 }
 
 const SKIP: &str = "#define Y_H 1\n#include \"dep/d.h\"\nint user2(){return 2;}\n";
@@ -251,13 +224,11 @@ namespace acme { int hook(int); }
     assert!(rows(&summary, "refutations").is_empty());
     carried_by_b(&summary, "/dep/d.h", &[4]);
 
-    // C sees the declaration. B's pending row must survive the repair
-    // exactly once, without hiding the merge or holding spare.
-    let (patch, summary) = run_with_reader("observed", HOOK, SKIP, dep, None, Some(INCLUDE));
-    published_with_unverified(&patch, &summary, 1, 1, 1);
-    assert!(!patch.contains("+namespace acme { int hook"));
-    merge_at(&summary, 6);
-    carried_by_b(&summary, "/dep/d.h", &[4]);
+    // C sees the declaration, and B's pending row does not hide the merge.
+    assert_eq!(
+        refused("observed", HOOK, SKIP, dep, None, Some(INCLUDE)),
+        ["ownership_merge m.cpp:1"]
+    );
 }
 
 #[test]
@@ -281,7 +252,7 @@ namespace legacy { inline int f(){return 2;} }
 }
 
 #[test]
-fn wp477_edited_owned_definition_refutes_its_mover_before_the_row_can_be_carried() {
+fn wp477_an_edited_owned_definition_is_a_conflict_and_not_a_carried_row() {
     // The writer expands the macro. B only checks whether it is defined.
     // Its conditional and causes are byte-for-byte the same either way.
     let writer = "namespace legacy { int target(){return 1;} }
@@ -290,19 +261,11 @@ int use(){return Y_H;}
 ";
     let reader = "#include \"hook.h\"\n#include \"dep/d.h\"\nint observe(){return 1;}\n";
     let dep = "#ifndef Y_H\n#include \"nested.h\"\n#endif\n";
-    let (patch, summary) =
-        run("root-edit", writer, reader, dep, Some("#define Y_H legacy::target()\n"));
-    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
-    assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
-    assert_eq!(get_u64(issue, "round"), Some(1));
-    assert!(get_str(issue, "entity").is_some());
-    assert_eq!(issue.get("pin"), issue.get("entity"));
-    assert_eq!(issue.get("observer"), unit(&summary, "/b.cpp").get("observer"));
-    assert!(!patch.contains("+namespace acme { int target"), "{patch}");
-    assert!(!patch.contains("+#define"), "{patch}");
-    assert!(patch.contains("+namespace acme { int spare"), "{patch}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    carried_by_b(&summary, "/dep/d.h", &[1]);
+    let edited = Some("#define Y_H legacy::target()\n");
+    assert_eq!(
+        refused("root-edit", writer, reader, dep, edited, None),
+        ["ownership_pending hook.h:1"]
+    );
 
     let (patch, summary) = run("root-stable", writer, reader, dep, Some("#define Y_H 1\n"));
     assert!(rows(&summary, "refutations").is_empty());
@@ -329,44 +292,26 @@ namespace depns { void consume(int); }
 }
 
 #[test]
-fn wp477_judge_path_never_publishes_a_merge() {
-    let root = test_root("wp477-judge");
-    let summary = wp438_judge::run_with_options(
-        &root,
-        "4",
+fn wp477_a_merge_beside_a_judged_reader_is_a_conflict() {
+    let causes = wp438_judge::refused_once(
+        &test_root("wp477-judge"),
         &format!("{}{HOOK}", wp438_judge::SOURCE),
         "",
         &[("dep/d.h", DEP), ("b.cpp", "#include \"dep/d.h\"\nint user(){return 0;}\n")],
-        &[],
     );
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let first = &rounds_of(&summary)[0];
-    assert!(!rows(first, "judge_passes").is_empty(), "{first:?}");
-    assert!(patch.contains("acme::pick"), "{patch}");
-    assert!(!patch.contains("namespace acme { int hook"), "{patch}");
-    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
-    assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
-    assert_eq!(issue.get("pin"), issue.get("made_key"));
-    assert_eq!(get_u64(issue, "round"), Some(1));
+    assert_eq!(causes, ["ownership_merge m.cpp:19"]);
 }
 
 #[test]
-fn wp477_merge_holds_the_owned_declaration_and_definition() {
+fn wp477_a_merge_through_an_owned_declaration_is_a_conflict() {
     let a = format!("#include \"hook.h\"\n{HOOK}int local(){{return legacy::hook(2);}}\n");
     let b = format!("{INCLUDE}int read(){{return acme::hook(1);}}\n");
-    let (patch, summary) =
-        run("header", &a, &b, DEP, Some("namespace legacy { int hook(int); }\n"));
-    published(&patch, &summary, 1, 1);
-    assert!(!patch.contains("namespace acme { int hook"), "{patch}");
-    assert!(!patch.contains("acme::hook"), "{patch}");
-    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
-    assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
-    assert_eq!(issue.get("pin"), issue.get("made_key"));
+    let header = Some("namespace legacy { int hook(int); }\n");
+    assert_eq!(refused("header", &a, &b, DEP, header, None), ["ownership_merge hook.h:1"]);
 }
 
 #[test]
-fn wp477_every_conflict_is_repaired_beyond_the_display_limit() {
+fn wp477_every_conflict_is_named_beyond_the_display_limit() {
     use std::fmt::Write as _;
     // The standalone verifier displays at most 64 findings by default.
     let n = 65;
@@ -376,26 +321,14 @@ fn wp477_every_conflict_is_repaired_beyond_the_display_limit() {
         writeln!(a, "namespace legacy {{ int hook{i}(int x){{return x;}} }}").unwrap();
         writeln!(dep, "namespace acme {{ int hook{i}(int); }}").unwrap();
     }
-    let (patch, summary) = run("many", &a, INCLUDE, &dep, None);
-    published(&patch, &summary, 1, n);
-    assert!(!patch.contains("namespace acme { int hook"), "{patch}");
-    let issues = rows(&summary, "refutations");
-    assert_eq!(issues.len(), n);
-    let mut pins = std::collections::BTreeSet::new();
-    for issue in issues {
-        assert_eq!(get_str(issue, "cause"), Some("ownership_merge"));
-        assert_eq!(get_u64(issue, "round"), Some(1));
-        assert_eq!(issue.get("pin"), issue.get("made_key"));
-        assert!(pins.insert(get_str(issue, "pin").unwrap()));
-    }
-    assert_eq!(get_u64(&summary, "pins_added"), Some(n as u64));
+    let causes = refused("many", &a, INCLUDE, &dep, None, None);
+    assert_eq!(causes.len(), n, "{causes:?}");
 }
 
 #[test]
-fn wp477_an_ambiguous_macro_edit_stops_before_pinning_a_separate_merge() {
+fn wp477_an_ambiguous_macro_edit_beside_a_separate_merge_is_a_conflict() {
     // A would move hook and write two targets in one macro. B reads
     // that definition while skipping a group. C sees hook's collision.
-    // No single edit can take responsibility for B's changed evidence.
     let writer = "namespace legacy { int target(){return 1;} }
 namespace legacy { int other(){return 2;} }
 namespace legacy { int hook(int x){return x;} }
@@ -410,34 +343,10 @@ int use(){return Y_H;}
 namespace acme { int hook(int); }
 #endif
 ";
-    let (patch, summary) = run_with_reader(
-        "ambiguous",
-        writer,
-        reader,
-        dep,
-        Some("#define Y_H (legacy::target() + legacy::other())\n"),
-        Some("#define THIRD 1\n#include \"dep/d.h\"\n"),
+    let header = Some("#define Y_H (legacy::target() + legacy::other())\n");
+    let third = Some("#define THIRD 1\n#include \"dep/d.h\"\n");
+    assert_eq!(
+        refused("ambiguous", writer, reader, dep, header, third),
+        ["ownership_merge m.cpp:3", "ownership_pending"]
     );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("unattributed_ownership"));
-    assert_eq!(rounds_of(&summary).len(), 1);
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
-    assert!(get_str(&summary, "overlay").is_none());
-    assert!(patch.is_empty(), "{patch}");
-    let issues = rows(&summary, "refutations");
-    assert_eq!(issues.len(), 2);
-    for issue in issues {
-        assert_eq!(issue.get("pin"), Some(&Value::Null));
-        match get_str(issue, "cause") {
-            Some("ownership_merge") => {
-                assert!(get_str(issue, "made_key").is_some());
-                assert_eq!(issue.get("entity"), issue.get("made_key"));
-            }
-            Some("ownership_pending") => {
-                assert_eq!(issue.get("entity"), Some(&Value::Null));
-                assert_eq!(issue.get("observer"), unit(&summary, "/b.cpp").get("observer"));
-            }
-            _ => panic!("{issue:?}"),
-        }
-    }
-    assert_ne!(issues[0].get("cause"), issues[1].get("cause"));
 }

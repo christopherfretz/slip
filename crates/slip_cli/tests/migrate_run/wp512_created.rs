@@ -1,5 +1,4 @@
 //! Recheck the exact published overlay with an independent pre-image.
-use super::wp438_judge::run_with_options;
 use super::*;
 
 /// The exit code and the report of `slip verify` on the published overlay.
@@ -46,26 +45,17 @@ pub(super) fn verify(root: &Path, summary: &Value, count: u64) {
     assert!(doc.get("agreement").unwrap().get("stale").unwrap().as_array().unwrap().is_empty());
 }
 
+/// `call` stays and calls `f` by a plain name. No import is written for it.
 #[test]
-fn wp512_ordinary_driver_keeps_the_callee_without_an_import() {
-    let root = test_root("wp512-ordinary-driver");
+fn wp512_a_moved_callee_of_a_staying_template_is_refused_without_an_import() {
+    let root = test_root("wp512-callee");
     let source = "namespace legacy { inline int f(int x) {return x;} }
 namespace legacy { template<class T> inline int call(T x) { return f(x); } }
 namespace legacy { int unrelated() { return 3; } }
 int main() { return legacy::call(3) - legacy::unrelated(); }
 ";
-    let opts = root.join("declared");
-    let summary = run_with_options(
-        &root,
-        "4",
-        source,
-        "stay legacy::call\n",
-        &[],
-        &["--declared", opts.to_str().unwrap()],
-    );
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("using ") && !patch.contains("+namespace acme { inline int f("));
-    verify(&root, &summary, 0);
+    let causes = wp438_judge::refused_once(&root, source, "stay legacy::call\n", &[]);
+    assert_eq!(causes, ["sema_undeclared_var_use m.cpp:2"]);
 }
 
 // The final withdrawal succeeds. The preceding trial must still carry

@@ -2285,31 +2285,26 @@ fn case(cases: &'static [Case], name: &str) -> &'static Case {
     cases.iter().find(|case| case.name == name).unwrap()
 }
 
-/// The new candidates belong to the judged search. The other two modes write
-/// what they wrote without them.
+/// The new candidates belong to the judged search. The site ladders write what they
+/// wrote without them.
 #[test]
-fn wp603_other_modes_get_no_candidate() {
-    let modes = [("ladders", &["--site-ladders", "--from", "llvm", "--to", "mason"][..])]
-        .into_iter()
-        .chain([("ordinary", &["--from", "llvm", "--to", "mason"][..])]);
-    for (mode, options) in modes {
-        for (case, ladders, ordinary) in [
-            (case(ARGUMENT, "lambda"), NOTHING, NOTHING),
-            (case(BODY, "stringized-by-another-macro"), OLD_BODY_LADDERS, OLD_BODY_ORDINARY),
-            (case(ROOTED, "alias-in-the-macro"), OLD_ROOTED_LADDERS, NOTHING),
-        ] {
-            let tag = format!("wp603-{mode}-{}", case.name);
-            let run = migrate(&tag, case.main, case.extra, case.policy, options, None);
-            let expected = if mode == "ladders" { ladders } else { ordinary };
-            let lines: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
-            assert_eq!(lines, expected, "{tag}: {}", run.stop());
-        }
+fn wp603_the_site_ladders_get_no_candidate() {
+    let options = ["--site-ladders", "--from", "llvm", "--to", "mason"];
+    for (case, expected) in [
+        (case(ARGUMENT, "lambda"), NOTHING),
+        (case(BODY, "stringized-by-another-macro"), OLD_BODY),
+        (case(ROOTED, "alias-in-the-macro"), OLD_ROOTED),
+    ] {
+        let tag = format!("wp603-ladders-{}", case.name);
+        let run = migrate(&tag, case.main, case.extra, case.policy, &options, None);
+        let lines: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
+        assert_eq!(lines, expected, "{tag}: {}", run.stop());
     }
 }
 
-/// What the other two modes change: the lines of the whole patch.
+/// What the site ladders change: the lines of the whole patch.
 const NOTHING: &[&str] = &[];
-const OLD_BODY_LADDERS: &[&str] = &[
+const OLD_BODY: &[&str] = &[
     "--- h.h",
     "+++ h.h",
     "-namespace llvm { namespace detail {",
@@ -2317,19 +2312,7 @@ const OLD_BODY_LADDERS: &[&str] = &[
     "-namespace llvm { namespace detail { struct H { int v; }; inline H Take(int e) { return H{e}; } } }",
     "+namespace mason { namespace detail { struct H { int v; }; inline H Take(int e) { return H{e}; } } }  namespace llvm::detail { using ::mason::detail::Take; } ",
 ];
-const OLD_BODY_ORDINARY: &[&str] = &[
-    "--- h.h",
-    "+++ h.h",
-    "-namespace llvm { namespace detail {",
-    "+namespace mason { namespace detail {",
-    "-namespace llvm { namespace detail { struct H { int v; }; inline H Take(int e) { return H{e}; } } }",
-    "+namespace mason { namespace detail { struct H { int v; }; }} namespace llvm { namespace detail { inline ::mason::detail::H Take(int e) { return ::mason::detail::H{e}; } }} namespace mason { namespace detail { } }",
-    "--- m.cpp",
-    "+++ m.cpp",
-    "-using namespace llvm;",
-    "+using namespace llvm; namespace mason { } using namespace ::mason;",
-];
-const OLD_ROOTED_LADDERS: &[&str] = &[
+const OLD_ROOTED: &[&str] = &[
     "--- m.cpp",
     "+++ m.cpp",
     "-namespace llvm { template <class T> int pick(T x) { return x; } }",

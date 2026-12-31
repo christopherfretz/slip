@@ -5,7 +5,7 @@
 //! a candidate of `acme::f` that is not chosen instantiates the class in the
 //! moved image alone, and the weak `flag` is then defined: 7 becomes 50. No
 //! mode publishes either.
-use super::wp438_judge::run_with_standard;
+use super::wp438_judge::{run_that_stops, run_with_standard};
 use super::*;
 
 #[path = "wp631_friend_engine.rs"]
@@ -51,29 +51,37 @@ fn wp631_no_mode_publishes_a_friend_that_one_image_has_alone() {
     no_mode_publishes("weak", WEAK_DEP, WEAK, "flag(int)");
 }
 
+/// The one pass ends with conflicts and writes no patch.
+fn one_pass_refuses(name: &str, main: &str, files: &[(&str, &str)], std: &str) {
+    let root = test_root(&format!("wp631-{name}-one-{}", &std[3..]));
+    let summary = run_that_stops(&root, main, "", files, &ONE_PASS, std);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("conflicts"), "{name} {std}: {summary:?}");
+    assert!(!root.join("final.patch").exists(), "{name} {std}: {summary:?}");
+}
+
 fn no_mode_publishes(name: &str, dep: &str, source: &str, friend: &str) {
+    let files = [("dep/inj.h", dep)];
     for std in ["c++17", "c++20", "c++23"] {
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"][..])] {
-            let root = test_root(&format!("wp631-{name}-{mode}-{}", &std[3..]));
-            let summary =
-                run_with_standard(&root, "", source, "", &[("dep/inj.h", dep)], options, std);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            assert!(patch.is_empty(), "{mode} {std}\n{patch}");
-            let rows: Vec<_> = rounds_of(&summary)
-                .iter()
-                .filter_map(|r| r.get("publication")?.get("unplaced")?.as_array())
-                .flatten()
-                .collect();
-            // The ladders can refuse the site before the gate sees the image;
-            // the evidence of their blame then has the cause.
-            let blamed = format!("{summary:?}").contains("unaccounted effects/injected-friend");
-            assert!(!rows.is_empty() || (mode == "ladders" && blamed), "{mode} {std}: {summary:?}");
-            for row in rows {
-                assert!(get_str(row, "main").unwrap().ends_with("/m.cpp"), "{row:?}");
-                assert_eq!(get_str(row, "finding"), Some("side_effect_unplaced"));
-                assert!(get_str(row, "name").unwrap().contains(friend), "{row:?}");
-                assert_eq!(get_str(row, "cause"), Some("unaccounted effects/injected-friend"));
-            }
+        one_pass_refuses(name, source, &files, std);
+
+        let root = test_root(&format!("wp631-{name}-ladders-{}", &std[3..]));
+        let summary = run_with_standard(&root, "", source, "", &files, &["--site-ladders"], std);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.is_empty(), "{std}\n{patch}");
+        let rows: Vec<_> = rounds_of(&summary)
+            .iter()
+            .filter_map(|r| r.get("publication")?.get("unplaced")?.as_array())
+            .flatten()
+            .collect();
+        // The ladders can refuse the site before the gate sees the image;
+        // the evidence of their blame then has the cause.
+        let blamed = format!("{summary:?}").contains("unaccounted effects/injected-friend");
+        assert!(!rows.is_empty() || blamed, "{std}: {summary:?}");
+        for row in rows {
+            assert!(get_str(row, "main").unwrap().ends_with("/m.cpp"), "{row:?}");
+            assert_eq!(get_str(row, "finding"), Some("side_effect_unplaced"));
+            assert!(get_str(row, "name").unwrap().contains(friend), "{row:?}");
+            assert_eq!(get_str(row, "cause"), Some("unaccounted effects/injected-friend"));
         }
     }
 }
@@ -200,28 +208,28 @@ fn wp631_no_mode_publishes_a_friend_that_a_builtin_sees_earlier() {
     }
     let given: Vec<_> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     for std in ["c++17", "c++20", "c++23"] {
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"][..])] {
-            let root = test_root(&format!("wp631-builtin-{mode}-{}", &std[3..]));
-            let main = "int main() { return 7; }\n";
-            let summary = run_with_standard(&root, "", main, "", &given, options, std);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            let published: Vec<_> = readers
-                .iter()
-                .map(|r| r.name)
-                .filter(|name| {
-                    ["cpp", "h"].iter().any(|end| patch.contains(&format!("+++ {name}.{end}")))
-                })
-                .collect();
-            assert!(published.is_empty(), "{mode} {std}: published {published:?}\n{patch}");
-            assert!(patch.is_empty(), "{mode} {std}\n{patch}");
-            assert_eq!(refused(&summary, mode), readers.len(), "{mode} {std}: {summary:?}");
-        }
+        let main = "int main() { return 7; }\n";
+        one_pass_refuses("builtin", main, &given, std);
+
+        let root = test_root(&format!("wp631-builtin-ladders-{}", &std[3..]));
+        let summary = run_with_standard(&root, "", main, "", &given, &["--site-ladders"], std);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let published: Vec<_> = readers
+            .iter()
+            .map(|r| r.name)
+            .filter(|name| {
+                ["cpp", "h"].iter().any(|end| patch.contains(&format!("+++ {name}.{end}")))
+            })
+            .collect();
+        assert!(published.is_empty(), "{std}: published {published:?}\n{patch}");
+        assert!(patch.is_empty(), "{std}\n{patch}");
+        assert_eq!(refused(&summary), readers.len(), "{std}: {summary:?}");
     }
 }
 
-/// How many readers a run refuses for the friend, each with the cause: by the
-/// gate, or before it by the blame of the site ladders.
-fn refused(summary: &Value, mode: &str) -> usize {
+/// How many readers a run refuses for the friend by the blame of the site ladders,
+/// each with the cause.
+fn refused(summary: &Value) -> usize {
     let list = |v: &Value, path: &[&str]| -> Vec<Value> {
         let end = path.iter().try_fold(v, |v, key| get_field(v, key));
         end.and_then(Value::as_array).map(<[Value]>::to_vec).unwrap_or_default()
@@ -229,14 +237,6 @@ fn refused(summary: &Value, mode: &str) -> usize {
     let cause = Some("unaccounted effects/injected-friend");
     let mut readers = std::collections::BTreeSet::new();
     for round in rounds_of(summary) {
-        if mode == "ordinary" {
-            for row in list(round, &["publication", "unplaced"]) {
-                assert_eq!(get_str(&row, "finding"), Some("side_effect_unplaced"), "{row:?}");
-                assert_eq!(get_str(&row, "cause"), cause, "{row:?}");
-                readers.insert(get_str(&row, "main").unwrap().to_owned());
-            }
-            continue;
-        }
         for row in list(round, &["site_ladders", "blame"]) {
             for row in list(&row, &["refutations"]) {
                 let after = get_field(&row, "evidence").and_then(|e| get_field(e, "post"));
@@ -290,7 +290,7 @@ template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
     let reader = "#include \"dep/inj.h\"\nint z = sizeof(Inj<int>);\n";
     let main = "int b(); int main() { return 6 + b(); }\n";
     let files = [("dep/inj.h", dep), ("a.cpp", reader), ("b.cpp", MOVER)];
-    for (_, summary) in moves("unchanged", main, &files, &["b.cpp"]) {
+    for summary in moves("unchanged", main, &files, &["b.cpp"]) {
         assert!(!format!("{summary:?}").contains("injected-friend"), "{summary:?}");
     }
 }
@@ -396,8 +396,8 @@ int main() { int r = a(); r += o(); return r - b(); }
         ("o.cpp", other),
         ("b.cpp", MOVER),
     ];
-    for (mode, summary) in moves("reached", main, &files, &["b.cpp", "o.cpp"]) {
-        assert_eq!(refused(&summary, mode), 1, "{mode}: {summary:?}");
+    for summary in moves("reached", main, &files, &["b.cpp", "o.cpp"]) {
+        assert_eq!(refused(&summary), 1, "{summary:?}");
     }
 }
 
@@ -427,16 +427,11 @@ int o() { return pick(legacy::E{1}, 0); }
 const MOVER: &str =
     "namespace legacy { struct B { int v; }; }\nint b() { return legacy::B{1}.v; }\n";
 
-/// Runs both modes at three standards. Each publishes edits of the files
+/// Runs the site ladders at three standards. Each run publishes edits of the files
 /// `moved` and no other. The program of all units returns 7 before and after,
 /// with clang and with g++, and the last image that verify judged is the one
 /// published.
-fn moves(
-    name: &str,
-    main: &str,
-    files: &[(&str, &str)],
-    moved: &[&str],
-) -> Vec<(&'static str, Value)> {
+fn moves(name: &str, main: &str, files: &[(&str, &str)], moved: &[&str]) -> Vec<Value> {
     let gcc = oracle::find_subject(&["g++", "g++-14"]);
     if gcc.is_none() {
         eprintln!("SKIP the g++ half of {name}: no g++ on PATH");
@@ -446,29 +441,27 @@ fn moves(
     units.push("m.cpp");
     let mut runs = Vec::new();
     for std in ["c++17", "c++20", "c++23"] {
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"][..])] {
-            let root = test_root(&format!("wp631-{name}-{mode}-{}", &std[3..]));
-            let summary = run_with_standard(&root, "", main, "", files, options, std);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            let mut edited: Vec<_> =
-                patch.lines().filter_map(|line| line.strip_prefix("+++ ")).collect();
-            edited.sort_unstable();
-            assert_eq!(edited, moved, "{mode} {std}: {summary:?}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-            let returned = || {
-                let clang = exit(&root, "src", &units, oracle::oracle().link(), std);
-                (clang, gcc.as_ref().map(|gcc| exit(&root, "src", &units, gcc.command(), std)))
-            };
-            let before = returned();
-            let mut apply = proc::tool("patch");
-            apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
-            let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
-            assert!(status.success(), "{mode} {std}\n{patch}");
-            let seven = (7, gcc.as_ref().map(|_| 7));
-            assert_eq!((before, returned()), (seven, seven), "{mode} {std}\n{patch}");
-            assert_judged(&root, &summary, units.len());
-            runs.push((mode, summary));
-        }
+        let root = test_root(&format!("wp631-{name}-ladders-{}", &std[3..]));
+        let summary = run_with_standard(&root, "", main, "", files, &["--site-ladders"], std);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let mut edited: Vec<_> =
+            patch.lines().filter_map(|line| line.strip_prefix("+++ ")).collect();
+        edited.sort_unstable();
+        assert_eq!(edited, moved, "{std}: {summary:?}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+        let returned = || {
+            let clang = exit(&root, "src", &units, oracle::oracle().link(), std);
+            (clang, gcc.as_ref().map(|gcc| exit(&root, "src", &units, gcc.command(), std)))
+        };
+        let before = returned();
+        let mut apply = proc::tool("patch");
+        apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
+        let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
+        assert!(status.success(), "{std}\n{patch}");
+        let seven = (7, gcc.as_ref().map(|_| 7));
+        assert_eq!((before, returned()), (seven, seven), "{std}\n{patch}");
+        assert_judged(&root, &summary, units.len());
+        runs.push(summary);
     }
     runs
 }

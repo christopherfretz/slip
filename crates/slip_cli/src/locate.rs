@@ -620,8 +620,8 @@ fn site(t: &Trace, d: u64, s: &Side) -> Site {
     };
     let at = t.refs.partition_point(|r| r.offset + r.len <= d);
     if let Some(r) = t.refs.get(at).filter(|r| r.offset <= d) {
-        let name = s.name(&r.key).map_or_else(|| r.key.to_string(), |n| cut(n).to_owned());
-        site.what = format!("refers to {name}");
+        let name = s.name(&r.key).map_or_else(|| r.key.to_string(), str::to_owned);
+        cut(&format!("refers to {name}")).clone_into(&mut site.what);
     }
     site
 }
@@ -838,6 +838,29 @@ mod tests {
                 assert_eq!((w.pre.what.as_str(), w.post.what.as_str()), ("", ""), "byte {at}");
             }
             assert_eq!(w.pre.node, "CallExpr");
+        }
+    }
+
+    /// WP-1027: `what` is cut as a whole, with the words before the name, at a
+    /// character boundary.
+    #[test]
+    fn wp1027_what_names_a_long_reference_within_the_limit() {
+        let words = "refers to ";
+        let fits = "n".repeat(NAME_MAX - words.len());
+        let across = "n".repeat(NAME_MAX - words.len() - 1) + "\u{e9}";
+        for (name, kept) in [(&fits, &*fits), (&format!("{fits}n"), &*fits), (&across, &fits[1..])]
+        {
+            let refs = vec![RefAt { offset: 0, len: 32, key: d(20) }];
+            let trace = Trace {
+                key: d(1),
+                digest: d(10),
+                stream: vec![0; 32],
+                marks: vec![mark(0, "function", 1)],
+                refs,
+                sections: Vec::new(),
+            };
+            let what = site(&trace, 0, &side(&[(20, name)])).what;
+            assert!(what == format!("{words}{kept}"), "{} bytes", what.len());
         }
     }
 
