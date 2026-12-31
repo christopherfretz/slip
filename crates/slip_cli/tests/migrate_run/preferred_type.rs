@@ -160,7 +160,11 @@ fn wp860_known_loss_an_undeclared_name_in_a_preferred_type_attribute_ends_the_ru
             let root = test_root(&tag);
             let (code, said, summary) = run_for(&root, true, &main, "", options, standard);
             assert_eq!(code, 1, "{tag}: {said}");
-            let end = if mode == 2 { ("conflicts", Some(1)) } else { ("fold_error", None) };
+            let end = if options.contains(&"--judged-control") {
+                ("conflicts", Some(1))
+            } else {
+                ("fold_error", None)
+            };
             let stop = get_str(&summary, "stop_reason").unwrap();
             assert_eq!((stop, get_u64(&summary, "units_not_parsed")), end, "{tag}");
             assert!(said.contains("unknown type name 'nowhere'"), "{tag}: {said}");
