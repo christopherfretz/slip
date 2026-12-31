@@ -289,11 +289,22 @@ pub struct Row {
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
     /// Where the name of a written template-id stands, by Kiln's record (`spec/ast.md`
-    /// §18.18), if it is plain tier-0 text of an owned file, in a declaration that
-    /// moves. In class A it is the bare callee `name<...>` of a call whose function an
-    /// argument can find. That gets the path that the row proposes, for the judged
-    /// search alone (`spec/landed/migrate/WP-973.md`).
+    /// §18.18), or the plain callee of a dependent call ([`Classifier::first_form`]),
+    /// if it is plain tier-0 text of an owned file, in a declaration that moves. In
+    /// class A it is the bare callee of a call whose function an argument can find. That
+    /// gets the path that the row proposes, for the judged search alone
+    /// (`spec/landed/migrate/WP-973.md`, `spec/landed/migrate/WP-1038.md`).
     pub template_id: Option<Site>,
+    /// Whether the name at `template_id` is the first form there, and the path is tried
+    /// only where a judgment refuses it ([`FirstForm::Name`]).
+    pub(super) name_first: bool,
+}
+
+/// Which form of the callee of a dependent call is first (WP-973, WP-1038).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstForm {
+    Path,
+    Name,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -434,6 +445,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// Pattern entries with a `SpecRef` whose lookup was argument-dependent
     /// (built once).
     spec_adl: HashSet<WrittenRefId>,
+    /// Pattern entries with a `SpecRef` whose function ordinary lookup found, alone or as
+    /// the arguments did too (built once).
+    spec_definition: HashSet<WrittenRefId>,
     /// Each namespace alias's and using-directive's target name: the terminal
     /// row of role `ns-alias` or `using-directive` the declaration holds
     /// (`enclosing`, Kiln §18.3), built once (design 253r2 §3).
@@ -701,6 +715,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
+        let spec_definition =
+            spec_entries(&ast.written_refs, &[RefLookup::Unqualified, RefLookup::Both]);
         let targets = targets(ast);
         let declarators = declarators(ast);
         Classifier {
@@ -709,6 +725,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             rule,
             tokens: unit.tokens(),
             spec_adl,
+            spec_definition,
             targets,
             declarators,
             udirs,
@@ -1025,6 +1042,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             head,
             definition_only,
             template_id,
+            name_first,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -1076,6 +1094,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     past_bringer: false,
                     definition_only: None,
                     template_id: None,
+                    name_first: false,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -1100,6 +1119,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         past_bringer: outcome.past_bringer,
                         definition_only,
                         template_id: template_id.filter(|_| landing.is_none()),
+                        name_first,
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1216,8 +1236,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
         // signature of a declaration that stays, and no unit that moves leads back from it.
         let moves = start == Start::Holder(Some(Side::M));
-        let named = self.ast.written_refs.template_id_recognition(terminal).is_some();
-        let template_id = classes[last].1.filter(|_| moves && named);
+        let first = moves.then(|| self.first_form(terminal)).flatten();
+        let template_id = classes[last].1.filter(|_| first.is_some());
         Ok(Named {
             classes,
             last,
@@ -1232,7 +1252,24 @@ impl<'u, 'c> Classifier<'u, 'c> {
             head,
             definition_only,
             template_id,
+            name_first: first == Some(FirstForm::Name),
         })
+    }
+
+    /// The form that is judged first for the dependent callee `terminal`: the path for
+    /// `name<...>`, the name for a plain one.
+    ///
+    /// WP-1038: a plain callee keeps its name until a judgment refuses it, and only then gets
+    /// the path. It has one where an instance in this unit selected a function that the
+    /// definition found, by Kiln's record of these (`spec/ast.md` §18.12.8). `None` where the
+    /// unit has no such record: nothing is proposed, and the other units decide.
+    fn first_form(&self, terminal: WrittenRefId) -> Option<FirstForm> {
+        let wr = &self.ast.written_refs;
+        if wr.template_id_recognition(terminal).is_some() {
+            return Some(FirstForm::Path);
+        }
+        wr.get(terminal).held_by_mangled_type()?;
+        self.spec_definition.contains(&terminal).then_some(FirstForm::Name)
     }
 
     /// Where the walk of a name starts that is written from `first` to the row `last`.
@@ -2789,6 +2826,8 @@ struct Named {
     definition_only: Option<Proposal>,
     /// [`Row::template_id`].
     template_id: Option<Site>,
+    /// [`Row::name_first`].
+    name_first: bool,
 }
 
 impl Named {
@@ -2810,6 +2849,7 @@ impl Named {
             head: None,
             definition_only: None,
             template_id: None,
+            name_first: false,
         }
     }
 }
@@ -3502,7 +3542,12 @@ fn spell_toward(side: Side, views: impl IntoIterator<Item = Option<DeclId>>) -> 
 /// Entries with a per-specialisation row (`SpecRef`, Kiln §18.9) whose lookup
 /// was argument-dependent.
 fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
-    wr.specs().filter(|(_, s)| s.how == RefLookup::Adl).map(|(_, s)| s.entry).collect()
+    spec_entries(wr, &[RefLookup::Adl])
+}
+
+/// Entries with a per-specialisation row whose function was found in one of the ways `how`.
+fn spec_entries(wr: &WrittenRefs, how: &[RefLookup]) -> HashSet<WrittenRefId> {
+    wr.specs().filter(|(_, s)| how.contains(&s.how)).map(|(_, s)| s.entry).collect()
 }
 
 /// The records `v` took from `mark` on (a name's own share), sorted, each once.

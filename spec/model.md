@@ -138,7 +138,7 @@ Two ways of using it:
 | `slip.unit.kept.v1` | what a successful substitution keeps, in no other digest and in no shard | `landed/verify/WP-937.md` §1 |
 | `slip.relaxed.v1` | `lp(stream') ‖ lp(list') ‖ lp(sel)`: a unit's relaxed digest | `digest.md` §8.1 |
 | `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
-| `slip.relaxed.call.v1` | the parts of a strict stream that say the form of a callee; or a unit's relaxed frame digest and these digests of its sites | `digest.md` §8.1 |
+| `slip.relaxed.call.v1` | the parts of a strict stream that say the form of a callee; or the rows of what the instantiations selected at a plain one; or a unit's relaxed frame digest and these digests of its sites | `digest.md` §8.1 |
 | `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |
 | `slip.relaxed.text.v1` | a literal's bytes without its terminator, in no other digest | §8.11 |
 | `slip.relaxed.pattern.v1` | `class`, `key`, `frame`, `count`, per set site and statement site `(pre payload, post payload)` | §8.11 |

@@ -136,6 +136,7 @@ fn caller_relaxed(strict: u8, relaxed: u8, sites: Vec<RelaxedSite>) -> RelaxedUn
         key: d(CALLER),
         digest: d(strict),
         relaxed: d(relaxed),
+        open: d(relaxed),
         frame: d(8),
         sites,
         name: "caller()".into(),

@@ -6,6 +6,10 @@ use super::wp463_ladders::rows;
 use super::*;
 use std::cell::Cell;
 
+#[path = "../common/progress_lines.rs"]
+mod progress_lines;
+use progress_lines::by_the_clock;
+
 const H: &str = "#pragma once\nnamespace legacy {\ninline int one() { return 1; }\n\
     inline int two() { return one() + 1; }\n}\n";
 /// Four sources. Nothing speaks against it.
@@ -106,14 +110,6 @@ impl Ran {
     }
 }
 
-/// Whether `line` is there because of the time alone: a step says every 30 s how far it is
-/// (§2), and names a job that has run for 60 s (§3). How many there are is the machine's.
-fn by_the_clock(line: &str) -> bool {
-    let Some((_, said)) = line.split_once("] ") else { return false };
-    said.starts_with("still running after ")
-        || (said.starts_with(|c: char| c.is_ascii_digit()) && said.contains(" s, top process "))
-}
-
 /// `<number><rest>`, where the number is one.
 fn number(text: &str) -> Option<(f64, &str)> {
     let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
@@ -149,7 +145,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
         let rest = rest.strip_prefix(&format!(" {what}, ")).unwrap();
         let (_, rest) = number(rest).unwrap();
         let (memory, rest) = number(rest.strip_prefix(" s, top process ").unwrap()).unwrap();
-        assert!(memory >= 1.0 && rest == " MiB", "{lines:?}");
+        assert!(memory > 1.0 && rest == " MiB", "{lines:?}");
     }
 
     let mut log = ran.log.lines();

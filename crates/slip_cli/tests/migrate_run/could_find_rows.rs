@@ -51,10 +51,14 @@ impl Text {
 
 /// The shard of the first judgment of the reader `file`.
 pub(super) fn first_shard(ran: &Ran, file: &str) -> Shard {
+    shard_of(ran, file, &rows(&ran.summary, "judge_passes")[0])
+}
+
+fn shard_of(ran: &Ran, file: &str, judgment: &Value) -> Shard {
     let plan = Digest::from_hex(get_str(&ran.summary, "plan").unwrap()).unwrap();
     let reader = get_str(unit(&ran.summary, file), "observer").unwrap();
     let store = Store::open(&ran.root.join("store"), Access::Shared).unwrap();
-    let round = get_u64(&rows(&ran.summary, "judge_passes")[0], "verify_round").unwrap();
+    let round = get_u64(judgment, "verify_round").unwrap();
     let reader = Digest::from_hex(reader).unwrap();
     let bytes = store.read_shard(&plan, Phase::Verify, round, &reader).unwrap().unwrap();
     Shard::from_bytes(&bytes).unwrap()
@@ -63,8 +67,18 @@ pub(super) fn first_shard(ran: &Ran, file: &str) -> Shard {
 /// The counters `verify.relaxed.*` of the first judgment of the reader `file`,
 /// without that prefix, and those of the walk with their whole name; and the
 /// kinds and names of its findings.
-pub(super) fn judged(ran: &Ran, file: &str) -> (BTreeMap<String, u64>, Vec<(FindingKind, String)>) {
-    let shard = first_shard(ran, file);
+pub(super) fn judged(ran: &Ran, file: &str) -> Judged {
+    said(first_shard(ran, file))
+}
+
+/// [`judged`] of the last judgment, which is the one of the published image.
+pub(super) fn last_judged(ran: &Ran, file: &str) -> Judged {
+    said(shard_of(ran, file, rows(&ran.summary, "judge_passes").last().unwrap()))
+}
+
+type Judged = (BTreeMap<String, u64>, Vec<(FindingKind, String)>);
+
+fn said(shard: Shard) -> Judged {
     let counters = shard.counters.iter().filter_map(|c| {
         let name = c.name.strip_prefix("verify.relaxed.");
         let name = name.or_else(|| c.name.starts_with("digest.relax.").then_some(&*c.name));

@@ -1757,17 +1757,31 @@ impl KeyTree {
     /// and leaves what a run on an empty store leaves. Gives that and its standard error.
     #[track_caller]
     fn maps_only(&self, store: &Path, to: &str, mapped: &[&str]) -> (Left, String) {
+        let (cold, _) = self.cold(&self.store("empty"), to);
+        self.maps_as(store, to, mapped, &cold)
+    }
+
+    /// One pass on `store` without anything in it, which maps every unit. Gives what it
+    /// leaves and its standard error.
+    #[track_caller]
+    fn cold(&self, store: &Path, to: &str) -> (Left, String) {
+        let _ = fs::remove_dir_all(store);
+        let (cold, said) = self.run_to(store, to);
+        assert_eq!(maps(store)[0].1, ALL_FOUR, "{said}");
+        assert!(!said.contains("stale round-0"), "a cold store has nothing stale: {said}");
+        (cold, said)
+    }
+
+    /// [`Self::maps_only`] with `cold`, what a run on an empty store left over the same
+    /// sources (WP-1057): they did not change since.
+    #[track_caller]
+    fn maps_as(&self, store: &Path, to: &str, mapped: &[&str], cold: &Left) -> (Left, String) {
         let before = maps(store).len();
         let (warm, err) = self.run_to(store, to);
         let new: Vec<_> = maps(store).split_off(before).into_iter().map(|(_, m)| m).collect();
         let want: Vec<_> = if mapped.is_empty() { vec![] } else { vec![mapped.to_vec()] };
         assert_eq!(new, want, "{err}");
-        let empty = self.store("empty");
-        let _ = fs::remove_dir_all(&empty);
-        let (cold, said) = self.run_to(&empty, to);
-        assert_eq!(maps(&empty)[0].1, ALL_FOUR, "{said}");
-        assert!(!said.contains("stale round-0"), "a cold store has nothing stale: {said}");
-        assert_eq!(warm, cold);
+        assert_eq!(warm, *cold);
         (warm, err)
     }
 
@@ -1831,11 +1845,10 @@ fn wp1031_a_unit_that_does_not_parse_is_mapped_again_alone() {
         let t = KeyTree::new(&format!("unparsed-{tag}"), &FOUR);
         t.append("b.cpp", text);
         let store = t.store("store");
-        let (first, _) = t.run_to(&store, "acme");
+        let (first, _) = t.cold(&store, "acme");
         assert_eq!(first.code, 1, "{tag}: {first:?}");
         for _ in 0..2 {
-            let (then, err) = t.maps_only(&store, "acme", &["b.cpp"]);
-            assert_eq!(then, first, "{tag}");
+            let (_, err) = t.maps_as(&store, "acme", &["b.cpp"], &first);
             assert!(err.contains("the shard is not ok; 1 of 4 units are mapped again\n"), "{err}");
         }
         assert_eq!(first.list().is_some(), lists, "{tag}: {first:?}");
@@ -1852,8 +1865,8 @@ fn wp1031_a_unit_that_does_not_parse_is_mapped_again_alone() {
 fn wp1031_nothing_stale_maps_none_and_everything_stale_maps_all() {
     let t = KeyTree::new("none-or-all", &FOUR);
     let store = t.store("store");
-    t.run_to(&store, "acme");
-    let (_, err) = t.maps_only(&store, "acme", &[]);
+    let (first, _) = t.cold(&store, "acme");
+    let (_, err) = t.maps_as(&store, "acme", &[], &first);
     assert!(!err.contains("mapped again"), "{err}");
     let (plan, observers) = plan_of(&store);
     for (o, _) in &observers {
@@ -1862,7 +1875,7 @@ fn wp1031_nothing_stale_maps_none_and_everything_stale_maps_all() {
             restamp_other_tool(s);
         });
     }
-    let (_, err) = t.maps_only(&store, "acme", &ALL_FOUR);
+    let (_, err) = t.maps_as(&store, "acme", &ALL_FOUR, &first);
     assert!(err.contains("4 stale round-0 shard(s), first"), "{err}");
     assert!(err.contains("another slip binary; 4 of 4 units are mapped again\n"), "{err}");
     let (_, err) = t.maps_only(&store, "other", &ALL_FOUR);
@@ -1874,7 +1887,7 @@ fn wp1031_nothing_stale_maps_none_and_everything_stale_maps_all() {
 fn wp1031_a_removed_shard_is_mapped_and_not_counted_as_stale() {
     let t = KeyTree::new("removed", &FOUR);
     let store = t.store("store");
-    t.run_to(&store, "acme");
+    let (first, _) = t.cold(&store, "acme");
     let (plan, observers) = plan_of(&store);
     let remove = |main: &str| {
         let (id, _) = observers.iter().find(|(_, path)| path.ends_with(main.as_bytes())).unwrap();
@@ -1882,7 +1895,7 @@ fn wp1031_a_removed_shard_is_mapped_and_not_counted_as_stale() {
         fs::remove_file(open.shard_path(&plan, Phase::Map, 0, id)).unwrap();
     };
     remove("/c.cpp");
-    let (_, err) = t.maps_only(&store, "acme", &["c.cpp"]);
+    let (_, err) = t.maps_as(&store, "acme", &["c.cpp"], &first);
     assert!(!err.contains("stale round-0"), "{err}");
     // Beside a stale one: one is counted, two are mapped.
     remove("/a.cpp");
@@ -1932,20 +1945,19 @@ fn configured(tag: &str, path: &str) -> KeyTree {
 /// that reads through it is mapped: beside another stale one, and alone.
 #[track_caller]
 fn a_retarget_maps_the_reader(tag: &str, path: &str, link: &str, first: &str, second: &str) {
-    for beside in [true, false] {
-        let t = configured(&format!("{tag}-{beside}"), path);
-        let link = t.root.join("dep").join(link);
-        relink(first, &link);
-        let store = t.store("store");
-        let (before, err) = t.run_to(&store, "acme");
-        assert_eq!(before.code, 0, "{err}");
-        relink(second, &link);
-        let mut mapped = vec!["a.cpp"];
-        if beside {
+    let t = configured(tag, path);
+    let link = t.root.join("dep").join(link);
+    relink(first, &link);
+    let [alone, beside] = ["alone", "beside"].map(|name| t.store(name));
+    let (before, err) = t.run_to(&alone, "acme");
+    assert_eq!(before.code, 0, "{err}");
+    copy_dir(&alone, &beside);
+    relink(second, &link);
+    for (store, mapped) in [(alone, &["a.cpp"][..]), (beside, &["a.cpp", "b.cpp"])] {
+        if mapped.contains(&"b.cpp") {
             t.append("b.h", "namespace legacy { int added(); }\n");
-            mapped.push("b.cpp");
         }
-        let (then, err) = t.maps_only(&store, "acme", &mapped);
+        let (then, err) = t.maps_only(&store, "acme", mapped);
         assert_eq!(then.code, 0, "{err}");
         assert!(then.patch().unwrap().contains("+int u = acme::only();"), "{then:?}");
         let dep = t.root.join("dep");
@@ -1958,7 +1970,7 @@ fn a_retarget_maps_the_reader(tag: &str, path: &str, link: &str, first: &str, se
         );
         assert!(err.contains(&why), "{err}");
         // The new shard is of this survey.
-        t.maps_only(&store, "acme", &[]);
+        t.maps_as(&store, "acme", &[], &then);
     }
 }
 
@@ -1982,12 +1994,37 @@ fn wp1031_a_link_that_leads_to_the_same_file_maps_none() {
     let link = t.root.join("dep/cur");
     relink("v2", &link);
     let store = t.store("store");
-    t.run_to(&store, "acme");
-    for target in ["v2", "../dep/v2"] {
-        relink(target, &link);
-        let (_, err) = t.maps_only(&store, "acme", &[]);
+    let (first, _) = t.cold(&store, "acme");
+    relink("v2", &link);
+    let (_, same) = t.maps_as(&store, "acme", &[], &first);
+    relink("../dep/v2", &link);
+    let (_, other) = t.maps_only(&store, "acme", &[]);
+    for err in [same, other] {
         assert!(!err.contains("mapped again"), "{err}");
     }
+}
+
+/// `spec/landed/migrate/WP-1031.md` §1: a link on the way to a header leads to a directory
+/// without it. The place that was found is no file now, and the unit is mapped.
+#[test]
+fn wp1031_a_link_that_leads_to_no_file_maps_its_reader() {
+    let t = configured("no-file", "v1/cfg.h");
+    fs::create_dir_all(t.root.join("dep/v3")).unwrap();
+    let link = t.root.join("dep/cur");
+    relink("v1", &link);
+    t.append(
+        "a.cpp",
+        "#if !__has_include(\"dep/cur/cfg.h\")\nnamespace legacy { int gone() { return 3; } }\n\
+         int g = legacy::gone();\n#endif\n",
+    );
+    let store = t.store("store");
+    let (first, err) = t.run_to(&store, "acme");
+    assert_eq!(first.code, 0, "{err}");
+    relink("v3", &link);
+    let (then, err) = t.maps_only(&store, "acme", &["a.cpp"]);
+    assert_eq!(then.code, 0, "{err}");
+    assert!(err.contains("now leads to no file"), "{err}");
+    assert!(then.patch().unwrap().contains("+int g = acme::gone();"), "{then:?}");
 }
 
 /// The bytes of every file read are the same, and yet a map reads other files: a header
