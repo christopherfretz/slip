@@ -152,7 +152,12 @@ impl Readings {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (Digest, &Body)> {
-        self.readers.iter().enumerate().map(|(at, &reader)| (reader, &**self.body(at)))
+        self.offered().map(|(&reader, body)| (reader, body))
+    }
+
+    /// The same, with the readers as the list has them.
+    fn offered(&self) -> impl Iterator<Item = (&Digest, &Body)> {
+        self.readers.iter().enumerate().map(|(at, reader)| (reader, &**self.body(at)))
     }
 
     pub fn values(&self) -> impl Iterator<Item = &Body> {
@@ -672,10 +677,15 @@ pub(super) fn kept_spellings(
             && let Some(place) = place(set, site)
             && set.kept.binary_search(&place).is_ok()
         {
-            kept.extend(choice.joined.readings.values().filter_map(|candidate| {
-                matches!(candidate.expected.requirement, Requirement::Role(_))
-                    .then_some((place, candidate.expected.key))
-            }));
+            // Many readers keep the name of one entity.
+            let keys: BTreeSet<_> = choice
+                .joined
+                .readings
+                .values()
+                .filter(|c| matches!(c.expected.requirement, Requirement::Role(_)))
+                .map(|c| c.expected.key)
+                .collect();
+            kept.extend(keys.into_iter().map(|key| (place, key)));
         }
     }
 }
@@ -783,7 +793,7 @@ pub(super) fn bind(
         let mut indices = BTreeMap::new();
         let mut readers = BTreeMap::new();
         let ordinary = range.map(|(file, lo, hi)| {
-            for (&observer, candidate) in &choice.joined.readings {
+            for (&observer, candidate) in choice.joined.readings.iter() {
                 let ob = Obligation { file, lo, hi, key: candidate.expected.key };
                 let index = overlay.spellings.binary_search(&ob).expect("candidate slot inserted");
                 let unconditional = candidate.expected.requirement
@@ -847,7 +857,52 @@ pub(super) fn bind(
 pub(super) struct Joined<'a> {
     pub rung: JudgeRung,
     pub action: &'a JudgeAction,
-    pub readings: BTreeMap<Digest, &'a Candidate>,
+    pub readings: Taken<'a>,
+}
+
+/// The candidate that is taken of each reader, in the order of the readers' ids. An image
+/// has one for each reader of each place, so it names both and copies neither (WP-1050).
+#[derive(Clone, Debug)]
+pub(super) struct Taken<'a>(Box<[(&'a Digest, &'a Candidate)]>);
+
+impl<'a> Taken<'a> {
+    /// `readings` are in the order of the ids, each once.
+    fn new(readings: Vec<(&'a Digest, &'a Candidate)>) -> Self {
+        debug_assert!(readings.is_sorted_by(|a, b| a.0 < b.0));
+        Self(readings.into())
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'a Digest, &'a Candidate)> {
+        self.0.iter().copied()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &'a Digest> {
+        self.iter().map(|(reader, _)| reader)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &'a Candidate> {
+        self.iter().map(|(_, candidate)| candidate)
+    }
+
+    pub fn get(&self, reader: &Digest) -> Option<&'a Candidate> {
+        let at = self.0.binary_search_by_key(&reader, |&(id, _)| id).ok()?;
+        Some(self.0[at].1)
+    }
+
+    /// Takes back what was taken of `readers`.
+    pub fn withhold(&mut self, readers: &BTreeSet<Digest>) {
+        if self.keys().any(|id| readers.contains(id)) {
+            self.0 = self.iter().filter(|(id, _)| !readers.contains(id)).collect();
+        }
+    }
 }
 
 fn replacement_bytes(candidates: &[Candidate]) -> u64 {
@@ -882,8 +937,8 @@ pub(super) fn choose<'a>(
         .iter()
         .filter(|c| !tried.contains(&c.action))
         .filter_map(|candidate| {
-            let readings: BTreeMap<_, _> = offers
-                .iter()
+            let readings: Vec<_> = offers
+                .offered()
                 .map(|(id, offer)| {
                     let reading = offer
                         .candidates
@@ -892,11 +947,11 @@ pub(super) fn choose<'a>(
                     Some((id, reading))
                 })
                 .collect::<Option<_>>()?;
-            let rung = readings.values().map(|c| c.rung).max()?;
+            let rung = readings.iter().map(|(_, c)| c.rung).max()?;
             after.is_none_or(|after| rung > after).then_some(Joined {
                 rung,
                 action: &candidate.action,
-                readings,
+                readings: Taken::new(readings),
             })
         })
         .min_by(|a, b| {
@@ -1115,10 +1170,11 @@ impl Offers {
             // rungs, including when that reader did not suggest this text.
             let unkeyed = self.unkeyed.get(site);
             let readings = offers
-                .iter()
+                .offered()
                 .filter(|(id, _)| !unkeyed.is_some_and(|readers| readers.contains_key(id)))
                 .filter_map(|(id, offer)| offer.candidates.first().map(|c| (id, c)))
                 .collect();
+            let readings = Taken::new(readings);
             let joined = Joined { rung: JudgeRung::Keep, action, readings };
             result.insert(site.clone(), Choice { joined, readers, offers, tried: Vec::new() });
         }
@@ -1911,15 +1967,15 @@ pub(super) mod tests {
         let choices = union.sweep_choices(&actions);
         let first = &choices[&site].joined;
         assert_eq!(first.action, &JudgeAction::Replace(b"n::x".to_vec()));
-        assert_eq!(first.readings[&a].expected.key, a);
-        assert_eq!(first.readings[&b].expected.key, b);
+        assert_eq!(first.readings.get(&a).unwrap().expected.key, a);
+        assert_eq!(first.readings.get(&b).unwrap().expected.key, b);
         let joined = choose(&readers, &offers, None, &[]).unwrap();
         assert_eq!(joined.rung, Full);
         assert_eq!(joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
-        assert_eq!(joined.readings[&a].expected.key, a);
-        assert_eq!(joined.readings[&a].rung, Relative);
-        assert_eq!(joined.readings[&b].expected.key, b);
-        assert_eq!(joined.readings[&b].rung, Full);
+        assert_eq!(joined.readings.get(&a).unwrap().expected.key, a);
+        assert_eq!(joined.readings.get(&a).unwrap().rung, Relative);
+        assert_eq!(joined.readings.get(&b).unwrap().expected.key, b);
+        assert_eq!(joined.readings.get(&b).unwrap().rung, Full);
         let mut choice = Choice { joined, readers: &readers, offers: &offers, tried: Vec::new() };
         assert!(!choice.plan_certified());
         let mut neighbour = choice.clone();

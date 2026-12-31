@@ -371,7 +371,7 @@ impl Pass {
             && site.ordinary.is_some()
             && !observers.iter().any(|o| {
                 o.sites.contains(&site.location)
-                    && !choice.joined.readings.contains_key(&o.observer)
+                    && choice.joined.readings.get(&o.observer).is_none()
             });
         if plan_proof || answer == SiteAnswer::Confirmed {
             if certified {

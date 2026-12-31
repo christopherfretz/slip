@@ -100,7 +100,7 @@ impl Projection {
                 return true;
             };
             let before = choice.joined.readings.len();
-            choice.joined.readings.retain(|id, _| !retired.contains(id));
+            choice.joined.readings.withhold(retired);
             before == 0 || !choice.joined.readings.is_empty()
         });
         let mut kept = kept_spellings(set, basis.retained.clone())?;
