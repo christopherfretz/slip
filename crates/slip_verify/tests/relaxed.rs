@@ -2884,7 +2884,8 @@ fn wp1038_the_rows_of_a_bare_callee_are_in_the_digest() {
         let [pre, post] = [[unit(0x10, form(false, 3))], [unit(0x11, post)]];
         compared_units((&pre, &post)).relaxed_stats
     };
-    let marked = RelaxedStats { refused: 1, sets_only: 1, ..RelaxedStats::default() };
+    // The bare name is open to the arguments, and the path is not.
+    let marked = RelaxedStats { refused: 1, sets_only: 1, lost: 1, ..RelaxedStats::default() };
     let digest = RelaxedStats { refused: 1, refused_digest: 1, ..RelaxedStats::default() };
     assert_eq!(row(form(true, 4), 9), marked);
     assert_eq!(row(form(false, 4), 9), digest);

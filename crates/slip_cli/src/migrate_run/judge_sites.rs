@@ -1337,10 +1337,12 @@ pub(super) mod tests {
     /// two places has no call, so no error is put on it for its place in one.
     #[test]
     fn wp1038_a_call_that_two_readers_end_at_two_places_is_none() {
-        let ends = |readers: &[(bool, u32)]| nexts(readers).calls().into_values().collect();
-        assert_eq!(ends(&[(false, 20), (false, 20)]), Vec::from([20]));
-        assert_eq!(ends(&[(false, 20), (false, 30)]), Vec::<u64>::new());
-        assert_eq!(ends(&[(false, 30), (false, 20)]), Vec::<u64>::new());
+        let ends = |readers: &[(bool, u32)]| -> Vec<u64> {
+            nexts(readers).calls().into_values().collect()
+        };
+        assert_eq!(ends(&[(false, 20), (false, 20)]), [20]);
+        assert_eq!(ends(&[(false, 20), (false, 30)]), []);
+        assert_eq!(ends(&[(false, 30), (false, 20)]), []);
     }
 
     /// WP-1038: a name is before its path where every reader says so.
