@@ -199,3 +199,5 @@ fn wp1048_an_error_is_not_held() {
     }
     assert_eq!(calls, 2);
 }
+
+mod zz_bound;
