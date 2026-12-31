@@ -444,17 +444,24 @@ fn wp511_banked_alias_survives_a_second_pass() {
 /// a type in the key of `f` has moved in pass 1, and the last gate refuses the
 /// created names of pass 2 (a limit of WP-610). Else `wrap.cpp` has a call that
 /// pass 2 writes for a function of pass 1.
-fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, PathBuf, Value) {
+/// `other` is the namespace in which the second reader includes the header with the
+/// directive. Where it is not `sub`, the readers give the directive two keys, and this
+/// search has no text for it (WP-1076).
+fn run_second_pass_alias(
+    tag: &str,
+    keyed: bool,
+    other: &str,
+) -> (case_scratch::Scratch, PathBuf, Value) {
     let root = test_root(tag);
     let declared = root.join("declared");
     let wrap = "namespace acme { using S=int; }\n\
                 namespace legacy { struct S; int other(){return 0;} }\n\
                 int main(){return legacy::other();}\n";
-    let reader = |shadow: &str, with_gen: bool| {
+    let reader = |around: &str, shadow: &str, with_gen: bool| {
         let inc = if with_gen { "#include \"gen.inc\"\n" } else { "" };
         format!(
             "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
-             namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n{inc}"
+             namespace {around} {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n{inc}"
         )
     };
     let defs = if keyed {
@@ -467,10 +474,10 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
     let result = run_with_options(
         &root,
         "5",
-        &reader("", true),
+        &reader("sub", "", true),
         "",
         &[
-            ("b.cpp", &reader("int h();", false)),
+            ("b.cpp", &reader(other, "int h();", false)),
             ("defs.h", defs),
             (
                 "shared.h",
@@ -495,7 +502,7 @@ fn run_second_pass_alias(tag: &str, keyed: bool) -> (case_scratch::Scratch, Path
 /// `acme::other`, which pass 1 moved, by a key of its own.
 #[test]
 fn wp511_an_alias_of_the_second_pass_is_published() {
-    let (root, declared, result) = run_second_pass_alias("wp511-second-alias", false);
+    let (root, declared, result) = run_second_pass_alias("wp511-second-alias", false, "sub");
     let states: Vec<_> = rows(&result, "passes").iter().map(|p| get_str(p, "state")).collect();
     assert_eq!(states, [Some("banked"); 2]);
     assert!(rows(&result, "replays").is_empty());
@@ -517,7 +524,7 @@ fn wp511_an_alias_of_the_second_pass_is_published() {
 /// (`reconcile_published_aliases`).
 #[test]
 fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
-    let (root, declared, result) = run_second_pass_alias("wp511-replay-drop-alias", true);
+    let (root, declared, result) = run_second_pass_alias("wp511-replay-drop-alias", true, "per");
     let rounds = rounds_of(&result);
     assert_eq!(rounds.len(), 2, "expected two passes: {result:?}");
     assert!(
@@ -591,7 +598,8 @@ fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
 
 #[test]
 fn wp511_publishing_round_omits_replay_discarded_alias() {
-    let (_root, _declared, result) = run_second_pass_alias("wp511-pub-omits-dropped-alias", true);
+    let (_root, _declared, result) =
+        run_second_pass_alias("wp511-pub-omits-dropped-alias", true, "per");
     let rounds = rows(&result, "rounds");
     let last = rounds.last().unwrap();
     assert!(last.get("publication").is_some());
@@ -610,6 +618,20 @@ fn wp511_publishing_round_omits_replay_discarded_alias() {
     assert_eq!(get_str(dropped, "action"), Some("step_back"));
     let [_, pass2] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_eq!(get_str(pass2, "state"), Some("stepped_back"));
+}
+
+/// Where the readers agree on the directive, the second pass steps its name, and ends
+/// without an advance. Nothing is replayed, and what the first pass moved is published.
+#[test]
+fn wp1076_a_directive_with_one_key_leaves_the_second_pass_nothing_to_step_back() {
+    let (root, _declared, result) = run_second_pass_alias("wp1076-second-pass", true, "sub");
+    let states: Vec<_> = rows(&result, "passes").iter().map(|p| get_str(p, "state")).collect();
+    assert_eq!(states, [Some("banked"), Some("no_advance")]);
+    assert!(rows(&result, "replays").is_empty());
+    assert_eq!(get_u64(&result, "alias_count"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { struct Key { int v; }; }"), "{patch}");
+    assert_eq!(patch.matches("+namespace acme { inline int* h()").count(), 2, "{patch}");
 }
 
 // The map's record of written declarations, friends and old spellings has no

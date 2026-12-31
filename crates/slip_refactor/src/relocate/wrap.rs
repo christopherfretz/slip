@@ -860,20 +860,22 @@ fn write_directives(
         }
         // One in a block has a key too (WP-1076), so its forms go to the judge as well.
         let Ok(key) = keys.directive_key(d) else { continue };
+        let in_block = keys.content_key_id(d).is_err();
         let guard = ast
             .using_target(d)
             .is_some_and(|target| super::requalify::udir::guardable(unit, ns.rule, d, target));
-        directives.insert((path, lo, hi, name.lo, name.hi, key, guard));
+        directives.insert((path, lo, hi, name.lo, name.hi, key, guard, in_block));
     }
     e.count(directives.len());
-    for (file, lo, hi, a, b, key, guard) in directives {
+    for (file, lo, hi, a, b, key, guard, in_block) in directives {
         e.bytes(&file)
             .uv(u64::from(lo))
             .uv(u64::from(hi) + 1)
             .uv(u64::from(a))
             .uv(u64::from(b))
             .digest(&key)
-            .bool(guard);
+            .bool(guard)
+            .bool(in_block);
     }
 }
 

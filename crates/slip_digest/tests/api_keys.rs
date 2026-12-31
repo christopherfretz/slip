@@ -2403,9 +2403,12 @@ fn content_key_id_returns_key_for_content_and_not_a_unit_for_non_content() {
 /// The keys that `Keys::directive_key` gives the using-directives of `src`, in their order.
 fn directive_keys(src: &str) -> Vec<Digest> {
     snippet(src, |input| {
-        let mut k = Keys::new(input);
-        let ds = of_kind(input.ast, DeclKind::UsingDirective);
-        ds.into_iter().map(|d| k.directive_key(d).unwrap_or_else(|e| panic!("{e:?}"))).collect()
+        let mut keyer = Keys::new(input);
+        let directives = of_kind(input.ast, DeclKind::UsingDirective);
+        directives
+            .into_iter()
+            .map(|d| keyer.directive_key(d).unwrap_or_else(|e| panic!("{e:?}")))
+            .collect()
     })
 }
 
@@ -2422,18 +2425,23 @@ fn wp1076_a_directive_in_a_block_has_a_key_of_its_holder_and_what_it_finds() {
                void l() { auto c = [] { using namespace a; }; }\n\
                template <class T> void t() { using namespace a; }\n";
     let keys = directive_keys(src);
-    let [file, f, g, other, again, m, l, t] = keys[..] else { panic!("{keys:?}") };
-    assert_eq!(g, again, "two equal directives of one function");
-    let apart = BTreeSet::from([file, f, g, other, m, l, t]);
+    let [file, plain, twice, other, again, method, lambda, template] = keys[..] else {
+        panic!("{keys:?}")
+    };
+    assert_eq!(twice, again, "two equal directives of one function");
+    let apart = BTreeSet::from([file, plain, twice, other, method, lambda, template]);
     assert_eq!(apart.len(), 7, "{keys:?}");
     snippet(src, |input| {
-        let mut k = Keys::new(input);
-        let ds = of_kind(input.ast, DeclKind::UsingDirective);
-        assert_eq!(k.content_key_id(ds[0]), Ok(file));
-        for &d in &ds[1..] {
-            assert_eq!(k.content_key_id(d), Err(NoKey::NotAUnit));
+        let mut keyer = Keys::new(input);
+        let directives = of_kind(input.ast, DeclKind::UsingDirective);
+        assert_eq!(keyer.content_key_id(directives[0]), Ok(file));
+        for &d in &directives[1..] {
+            assert_eq!(keyer.content_key_id(d), Err(NoKey::NotAUnit));
         }
-        assert_eq!(k.directive_key(one(input.ast, "f", DeclKind::Function)), Err(NoKey::NotAUnit));
+        assert_eq!(
+            keyer.directive_key(one(input.ast, "f", DeclKind::Function)),
+            Err(NoKey::NotAUnit)
+        );
     });
 }
 
