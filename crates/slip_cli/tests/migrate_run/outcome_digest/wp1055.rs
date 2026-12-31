@@ -245,3 +245,83 @@ int main() { return TWO(::legacy::m::pick) - 3; }\n";
         &Clash { at: "m.cpp:3:25", texts, readers: [1, 0, 1], step: "stay legacy::m::pick(int)" },
     );
 }
+
+/// Where the old name still finds what moved: a file that is not edited looks into the
+/// destination from the old namespace.
+const LOOKS_THERE: &str = "namespace acme { struct There {}; }
+namespace legacy { using namespace acme; inline int b(int x) { return x; } }
+inline void fail(const char *) {}\n";
+
+/// The item of each place that is read in two ways: the place, the readers that it blocks
+/// and those that read it.
+fn places(ended: &Ended) -> Vec<(String, u64, u64)> {
+    let items = rows(ended.conflicts.as_ref().unwrap(), "items").iter();
+    let items = items.filter(|item| get_str(item, "kind") == Some("place_read_two_ways"));
+    let count = |item| get_u64(get_field(item, "readers").unwrap(), "count").unwrap();
+    let mut places: Vec<_> = items
+        .map(|item| (place(ended, item), count(item), get_u64(item, "read_by").unwrap()))
+        .collect();
+    places.sort_unstable();
+    places
+}
+
+/// §2: a reader that needs the edit and is right without it is accepted. The item is only
+/// for the other.
+#[test]
+fn wp1055_a_reader_that_is_right_without_the_edit_is_not_in_the_item() {
+    let main = "#include \"c.h\"
+namespace legacy { inline int pick(int) { return 0; } }
+int main() { return CALL(pick, 1); }\n";
+    let stays = "#include \"c.h\"
+namespace legacy { inline int pick(long) { return 2; } }
+int stays() { return CALL(pick, 1L); }\n";
+    let finds = "#include \"c.h\"
+#include \"dep/dep.h\"
+namespace legacy { inline int pick(int) { return 0; } }
+int finds() { return CALL(pick, 1); }\n";
+    let more = [("c.h", CALLS), ("b.cpp", stays), ("d.cpp", finds)];
+    let policy = "stay legacy::pick(long)\n";
+    let dep = LOOKS_THERE.replace("struct There {};", "");
+    let run = Run { tag: "wp1055-finds", dep: &dep, main, policy, more: &more };
+    let texts = [("legacy::pick(int)", "::acme", true), ("legacy::pick(long)", "::legacy", false)];
+    let step = "stay legacy::pick(int)";
+    clash(&run, &Clash { at: "c.h:3:23", texts, readers: [1, 2, 3], step });
+}
+
+/// §2: a reader whose name stays is refused for a place of its own. The place that it only
+/// reads does not block it.
+#[test]
+fn wp1055_a_reader_has_the_places_whose_edit_it_needs() {
+    let main = "#include \"c.h\"
+namespace legacy { inline int pick(int) { return 0; } }
+int main() { return CALL(pick, 1); }\n";
+    let other = "#include \"c.h\"
+namespace legacy { inline int pick(long) { return 2; } inline int more(int) { return 1; } }
+#define OWN(name, x) ::legacy::name(x)
+int other() { return CALL(pick, 1L) + OWN(pick, 1L) + OWN(more, 1); }\n";
+    let more = [("c.h", CALLS), ("b.cpp", other)];
+    let policy = "stay legacy::pick(long)\n";
+    let run = Run { tag: "wp1055-own", dep: "", main, policy, more: &more };
+    ends(&run, |ended, _, _| {
+        let want = [("b.cpp:3:22".to_owned(), 1, 1), ("c.h:3:23".to_owned(), 1, 2)];
+        assert_eq!(places(ended), want, "{}", ended.out);
+    });
+}
+
+/// §2: the clash is no finding, so the line that accepts all findings of its reader
+/// accepts the reader.
+#[test]
+fn wp1055_a_waiver_need_not_name_the_clash() {
+    let main = "#include \"dep/dep.h\"
+namespace legacy { inline int a(int x) { if (x) fail(__PRETTY_FUNCTION__); return x; } }
+#define CALL(name, x) ::legacy::name(x)
+int main() { return CALL(a, 0) + CALL(b, 2) - 2; }\n";
+    let run = Run { tag: "wp1055-waived", dep: LOOKS_THERE, main, policy: "", more: &[] };
+    ends(&run, |ended, _, _| {
+        assert_eq!(places(ended), [("m.cpp:3:23".to_owned(), 1, 1)], "{}", ended.out);
+        let want = [["change/name_text", "name_text"], ["spelling", "place_read_two_ways"]];
+        assert_eq!(items(ended), want, "{}", ended.out);
+    });
+    let run = Run { policy: "waive-class name-text \"names in the log only\"\n", ..run };
+    ends(&run, |ended, compiler, standard| published(ended, compiler, standard, [0, 0]));
+}
