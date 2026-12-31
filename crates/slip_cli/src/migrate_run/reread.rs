@@ -361,7 +361,7 @@ fn read_again(
     let entries: Vec<_> =
         request.overlay.iter().map(|(path, bytes)| (path.as_slice(), Arc::clone(bytes))).collect();
     parse.overlay = &entries;
-    let (shard, answer) =
+    let (mut shard, answer) =
         slip_kiln::parse_observer_with(observer, Phase::Map, round, parse, |unit| {
             let asked = movements.iter().zip(parts);
             let keys = asked
@@ -380,7 +380,6 @@ fn read_again(
     let read = |(_, sites): &Part| {
         let key = keys.as_mut().and_then(Iterator::next);
         let keys = checked_keys(shard.outcome.status, inputs, original, key);
-        // The answer has what the run needs of them.
         let named: BTreeSet<_> = sites.iter().map(|(path, _, _)| path).collect();
         let files = inputs.unwrap_or_default().iter().filter(|f| named.contains(&f.path));
         encode_read(&(files.cloned().collect(), keys), sites)
@@ -389,6 +388,8 @@ fn read_again(
     // A parse that ended early may have met a limit, which the next one need not.
     let whole = shard.outcome.status == Status::Ok && inputs == original;
     let inputs = inputs.filter(|_| whole).map(inputs_id);
+    // The answer has what the run needs of them.
+    shard.inputs = None;
     Ok((shard, Answer { inputs, parts }))
 }
 
