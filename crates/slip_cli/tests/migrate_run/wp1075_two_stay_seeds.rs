@@ -294,22 +294,29 @@ fn wp1075_a_c_declaration_at_global_scope_keeps_its_text() {
     }
 }
 
-/// A read-only header declares the C variable or function in the old namespace too. The
-/// declaration of the owned file moves with its opening, which had to be split for it, and
-/// `legacy::` still finds the one of the header. All of them name one entity.
+/// A read-only header declares the C variable or function in the old namespace too, before
+/// the owned file or after it. The declaration of the owned file moves with its opening,
+/// which had to be split for it. All of them name one entity.
 #[test]
 fn wp1075_a_c_name_that_a_dependency_declares_too_moves_with_its_opening() {
-    for (tag, declared, used, defined) in [
-        ("dep-variable", "extern int raw_a_;", "raw_a_", "int raw_a_ = 1;"),
-        ("dep-function", "int raw_a_(int);", "raw_a_(1)", "int raw_a_(int c) { return c; }"),
+    let variable = ("extern int raw_a_;", "raw_a_", "int raw_a_ = 1;");
+    let function = ("int raw_a_(int);", "raw_a_(1)", "int raw_a_(int c) { return c; }");
+    for (tag, (declared, used, defined), first) in [
+        ("dep-variable", variable, true),
+        ("dep-function", function, true),
+        ("dep-variable-after", variable, false),
+        ("dep-function-after", function, false),
     ] {
+        let include = "#include \"dep/c.h\"\n";
+        let (before, after) = if first { (include, "") } else { ("", include) };
         let block = format!("extern \"C\" {{ {declared} }}\n");
         let header = format!("#pragma once\nnamespace legacy {{\n{block}}}\n");
         let main = format!(
-            "#include \"dep/c.h\"\nnamespace legacy {{\nstruct M {{ int v; }};\n{block}\
-             int own() {{ return {used}; }}\n}}\n\
+            "{before}namespace legacy {{\nstruct M {{ int v; }};\n{block}\
+             namespace n {{ constexpr int two = 2; }}\n\
+             int own() {{ return {used}; }}\n}}\n{after}using namespace legacy::n;\n\
              int far() {{ return legacy::{used}; }}\nextern \"C\" {{ {defined} }}\n\
-             int main() {{ return far() + legacy::own() + legacy::M{{0}}.v - 2; }}\n"
+             int main() {{ return far() + legacy::own() + legacy::M{{0}}.v - two; }}\n"
         );
         let ran = run(tag, &main, &[("dep/c.h", &header)], "");
         assert_eq!(ran.end(), (0, "refusal_free"), "{tag}: {}", ran.said);

@@ -13560,30 +13560,6 @@ fn rq_c1b_clinkage_unqualified_redecl_kept() {
     }
 }
 
-/// The verify target's outcome for `done` is exactly the rejection of a
-/// C-linkage stayer `name` (`c_linkage_stayer`, `spec/verify.md` §2.3): `kept
-/// unfit` (and `kept unheld`) of that key, every observer verified, nothing
-/// else. A C-linkage entity a declaration of which stays is kept by the plan,
-/// and verify cannot yet say where its declarations lie, so it never accepts
-/// such a run, right or wrong.
-fn only_c_linkage_stayer(done: &Done, name: &str) -> Result<(), String> {
-    let e = engine(done);
-    let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
-    let Some(verify_cli::Outcome::Rejected(r)) = outcome else {
-        return Err(format!("not a rejection: {outcome:?}"));
-    };
-    let kept = |line: &str, how: &str| {
-        line.strip_prefix(how).and_then(|l| l.split_once(' ')).is_some_and(|(_, n)| n == name)
-    };
-    let ok = r.lines.iter().all(|l| {
-        kept(l, "kept unfit ")
-            || kept(l, "kept unheld ")
-            || l == "verdict not_verified"
-            || l.strip_prefix("observers verified=").is_some_and(|n| n.parse::<u64>().is_ok())
-    });
-    if ok && r.lines.iter().any(|l| kept(l, "kept unfit ")) { Ok(()) } else { Err(r.text.clone()) }
-}
-
 /// WP-252 (`spec/migrate.md` §11.5; Kiln WP-5408): the wp406 C-linkage case
 /// with `legacy::c_var` declared only in a dependency, so the file's own
 /// `legacy` opening moves whole. The directive retarget asks the global

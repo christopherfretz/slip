@@ -389,7 +389,7 @@ fn an_instantiation_or_a_friend_in_a_generated_file_ends_in_conflicts() {
 }
 
 /// A function with C language linkage that an owned file declares first and a
-/// generated header again. One read-only declaration is enough: the function stays, and
+/// generated header that is not listed again. That declaration holds the function, and
 /// the block is split round it. If a generated macro only spells its name, the declaration
 /// is in the owned block and moves with it: no namespace is in the symbol (WP-1075).
 #[test]

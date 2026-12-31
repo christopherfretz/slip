@@ -1,0 +1,3 @@
+# spec/verify.md §2.1, WP-1075, the counterpart: the opening is in an owned file by its expansion, but its
+# name is made by ##, so no owned file spells it. `cell` is a dependency entity as before.
+relocate legacy => :: acme

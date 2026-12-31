@@ -1,3 +1,0 @@
-# spec/verify.md §2.1, WP-1075, the counterpart: no namespace is opened around `cell`, so none is named
-# in an owned file, and `cell` is a dependency entity as before.
-relocate legacy => :: acme
