@@ -52,8 +52,7 @@ fn wp1053_a_class_completed_below_its_unique_ptr_moves() {
     let library = asked.arg("-print-libgcc-file-name").output().unwrap();
     let library = String::from_utf8(library.stdout).unwrap();
     let library = Path::new(library.trim()).parent().unwrap().display().to_string();
-    let digest = ["--outcome-digest", "only"];
-    let ran = run_after("wp1053", STANDARD, "", &[("m.cpp", SOURCE)], &digest, |db| {
+    let ran = run_after("wp1053", STANDARD, "", &[("m.cpp", SOURCE)], &[], |db| {
         let own = format!("[\"{}\"", oracle::oracle().as_command_word().display());
         let by = format!("[\"{}\", \"--gcc-install-dir={library}\"", gcc.path.display());
         let commands = fs::read_to_string(db).unwrap();

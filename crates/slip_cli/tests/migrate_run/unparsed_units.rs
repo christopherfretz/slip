@@ -3,7 +3,10 @@
 use super::conflict_list::{entities, id, items, readers, strings, what};
 use super::emitted_images::{clang, gccs};
 use super::equal_undecided::{Case, moved};
-use super::plan_gaps::{ENGINE, FINE, REFUSED, Ran, TAKEN, count, file, run, run_after};
+use super::plan_gaps::{
+    COMPARED as ENGINE, FINE, REFUSED, Ran, TAKEN, count, file, run_compared as run,
+    run_compared_after as run_after,
+};
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
 use super::*;
