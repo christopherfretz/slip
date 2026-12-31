@@ -18,6 +18,8 @@ pub(super) fn one_pass_in(root: &Path, more: &[&str]) -> Vec<String> {
 pub(super) struct List {
     /// The kind and the place of each cause, `kind file:line`, sorted, each once.
     pub(super) causes: Vec<String>,
+    /// What it says of each item.
+    pub(super) said: Vec<String>,
     /// The `stay` lines that it proposes.
     stays: Vec<String>,
 }
@@ -30,10 +32,12 @@ pub(super) fn list_of(root: &Path, ended: &(i32, String)) -> List {
     let rows = |value: &Value, key: &str| {
         get_field(value, key).and_then(Value::as_array).unwrap_or_default().to_vec()
     };
-    let steps = rows(&list, "items").into_iter().flat_map(|item| rows(&item, "resolutions"));
+    let items = rows(&list, "items");
+    let said = items.iter().map(|item| get_str(item, "message").unwrap().to_owned()).collect();
+    let steps = items.iter().flat_map(|item| rows(item, "resolutions"));
     let stays = steps.filter(|step| get_str(step, "step") == Some("stay"));
     let stays = stays.filter_map(|step| Some(get_str(&step, "line")?.to_owned())).collect();
-    List { causes, stays }
+    List { causes, said, stays }
 }
 
 impl List {
