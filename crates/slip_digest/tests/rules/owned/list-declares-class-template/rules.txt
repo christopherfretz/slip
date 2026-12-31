@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-1054, the counterpart: a template is not covered.
+relocate legacy => :: acme

@@ -4283,6 +4283,10 @@ an assertion (`spec/model.md` §8.15).
 Scheme **26** combines the statement sites of WP-876 with the member sites and
 assertion rows of WP-877. Stores written with either earlier scheme are distinct.
 
+WP-1054 moves `scheme` to **27**. No strict stream, key or table row changes. Which
+declarations are owned does (`spec/verify.md` §2.1: a class that a read-only list
+declares in an owned opening), so the owned lists of an older store lack them.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
