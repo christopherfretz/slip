@@ -47,9 +47,17 @@ fn wp1051_a_figure_of_another_form_is_compared() {
     let line = "slip: [survey] done: 2 units, 10.1 s, top process 5 MiB";
     assert_eq!(unmeasured(line), "slip: [survey] done: 2 units, # s, top process # MiB");
     assert_eq!(unmeasured("map /src/b.cpp: 0.0 s, ok"), "map /src/b.cpp: # s, ok");
-    for other in
-        ["0.12 s", "1 s", ".1 s", "0. s", "-0.1 s", "0.1 ms", "peak 9 MiB", "top process MiB"]
-    {
+    for other in [
+        "0.12 s",
+        "1 s",
+        ".1 s",
+        "0. s",
+        "-0.1 s",
+        "0.1 ms",
+        "peak 9 MiB",
+        "top process MiB",
+        "top process 5.5 MiB",
+    ] {
         assert_eq!(unmeasured(other), other);
     }
 }

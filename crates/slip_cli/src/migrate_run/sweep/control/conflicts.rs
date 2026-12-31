@@ -1416,8 +1416,8 @@ impl Judged<'_> {
         row.message = self.root.without(&row.message);
         row.no_digest = Some(self.root.without(&said.reason));
         row.digest.clone_from(&said.rows);
-        (row.at, row.declared) = (None, None);
-        row.subjects.clear();
+        // Only the comparison of the compiled code gives such a row a place before.
+        row.at = None;
         let mut named = said.rows.iter().map(|of| self.of_refusal(of));
         let Some((first, at, told)) = named.next() else { return };
         (row.at, row.told) = (at, Some((first, told)));
