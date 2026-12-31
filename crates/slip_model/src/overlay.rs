@@ -115,7 +115,8 @@ pub struct HeadObligation {
     pub file: u64,
     /// `0 < hi <=` the file's `post.size`.
     pub hi: u64,
-    /// Strictly ascending by `ident` (no spelling twice); not empty.
+    /// Strictly ascending by `(ident, key)`; not empty. The members of one
+    /// spelling are the entities that it may denote (WP-1055).
     pub members: Vec<HeadMember>,
 }
 

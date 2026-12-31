@@ -119,14 +119,15 @@ pub struct PreHead {
 
 /// [`build_into_with_kept_spellings`] with head obligations: the edit map
 /// of WP-385. Head obligations at one `(file, hi)` merge into one, their
-/// members' union.
+/// members' union. One spelling can have several members: two expansions can
+/// read the one place as two entities, and the edit there is the same for both
+/// (WP-1055).
 ///
 /// # Errors
 /// The errors of [`build_into_with_kept_spellings`], or a head obligation
 /// whose file is not one of the set's, whose `hi` is 0 or past the
 /// pre-image, whose carrier's last byte an edit replaces (the edit reaches
-/// the anchor), with no member or an empty spelling, or one spelling meant
-/// as two entities (`uses_disagree`).
+/// the anchor), or with no member or an empty spelling.
 pub fn build_into_with_obligations(
     set: &EditSet,
     set_id: Digest,
@@ -203,9 +204,8 @@ pub fn build_counted(
                     String::from_utf8_lossy(&file.path)
                 ))
             })?;
-            let members =
-                members.iter().map(|(ident, &key)| HeadMember { ident: ident.clone(), key });
-            head_out.push(HeadObligation { file: ofile, hi, members: members.collect() });
+            let members = members.iter().cloned().collect();
+            head_out.push(HeadObligation { file: ofile, hi, members });
         }
         out_files.push(entry);
         if has_inserts {
@@ -279,10 +279,9 @@ fn group_kept_spellings(
     Ok(by_file)
 }
 
-/// The head obligations by file and `hi`, each one's members by spelling
-/// (`build_into_with_obligations`): one spelling with two keys at one
-/// `(file, hi)` is `uses_disagree`.
-type Heads = BTreeMap<u64, BTreeMap<u64, BTreeMap<Vec<u8>, Digest>>>;
+/// The head obligations by file and `hi`, each one's members by spelling and
+/// key (`build_into_with_obligations`).
+type Heads = BTreeMap<u64, BTreeMap<u64, BTreeSet<HeadMember>>>;
 
 fn merge_heads(set: &EditSet, heads: &[PreHead]) -> Result<Heads, ApplyError> {
     let mut out = Heads::new();
@@ -306,15 +305,7 @@ fn merge_heads(set: &EditSet, heads: &[PreHead]) -> Result<Heads, ApplyError> {
             ));
         }
         let at = out.entry(h.file).or_default().entry(h.hi).or_default();
-        for m in &h.members {
-            if *at.entry(m.ident.clone()).or_insert(m.key) != m.key {
-                return Err(ApplyError::Invalid(format!(
-                    "head obligation at {}: `{}` meant as two entities (uses_disagree)",
-                    h.hi,
-                    String::from_utf8_lossy(&m.ident)
-                )));
-            }
-        }
+        at.extend(h.members.iter().cloned());
     }
     Ok(out)
 }
