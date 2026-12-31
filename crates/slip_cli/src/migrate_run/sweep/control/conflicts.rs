@@ -1861,7 +1861,10 @@ impl Judged<'_> {
             out.push(row);
         }
         if items.is_empty() && out.is_empty() {
-            let open = self.p.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+            // What waits for a reader without a verdict is that reader's item (WP-1072).
+            let open = self.p.checked_slots.iter().filter(|(at, answer)| {
+                **answer != SiteAnswer::Confirmed && !self.m.unheard.contains(at)
+            });
             for (site, answer) in open {
                 let (path, lo, ..) = coordinates(site);
                 let mut row = Row::new(None, Class::Proof, "slot");
@@ -2994,9 +2997,6 @@ fn words(list: &Value) -> String {
         counts(&classes),
         counts(&decided),
     );
-    if list.get(WHY).is_some() {
-        let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
-    }
     let left_out = of(list, "equal_uncertified");
     if left_out.get("rows").and_then(Value::as_u64).is_some_and(|rows| rows > 0) {
         let _ = writeln!(
@@ -3018,6 +3018,9 @@ fn words(list: &Value) -> String {
             word(&look_past, "plans"),
             strings(&look_past, "stays")
         );
+    }
+    if list.get(WHY).is_some() {
+        let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
     }
     for item in list.get("items").and_then(Value::as_array).unwrap_or_default() {
         let state = if word(item, "state") == "looked_past" { ", looked past" } else { "" };

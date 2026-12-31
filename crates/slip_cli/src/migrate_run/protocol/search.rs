@@ -454,17 +454,7 @@ impl<D: Driver> Search<'_, D> {
         let base = self.driver.files(&control.image);
         let full = self.driver.files(image);
         let heard = |id: &Digest| !answer.readers[id].lost;
-        if !trial.regressed.iter().any(heard) {
-            // Nobody rejects the batch, and nobody confirms it (WP-1072).
-            if let [unit] = batch {
-                self.out.ledger.set_aside(unit, base, answer, &trial.regressed);
-            } else {
-                self.out.states.push(State::Bisect);
-                split(batch, trial, halves);
-            }
-            return Ok(());
-        }
-        if batch.len() > 1 {
+        if batch.len() > 1 && trial.regressed.iter().any(heard) {
             let named = self.driver.refutes(answer, batch);
             let (refuted, rest): (Vec<_>, Vec<_>) =
                 batch.iter().cloned().partition(|unit| named.contains(&unit.deltas));
@@ -512,7 +502,7 @@ impl<D: Driver> Search<'_, D> {
             })?;
         }
         let mut charged = BTreeMap::<UnitId, Readers>::new();
-        for &reader in trial.regressed.iter().filter(|id| heard(id)) {
+        for &reader in &trial.regressed {
             let suspects = trial.suspects.entry(reader).or_default();
             if let Some(only) =
                 suspects.first().filter(|id| suspects.len() == 1 && matching[*id].contains(&reader))
@@ -532,7 +522,13 @@ impl<D: Driver> Search<'_, D> {
         }
         let mut residual = Vec::new();
         for unit in batch {
-            if let Some(readers) = charged.remove(&unit.deltas) {
+            if let Some(charged) = charged.remove(&unit.deltas) {
+                let readers: Readers = charged.iter().copied().filter(heard).collect();
+                if readers.is_empty() {
+                    // Nobody rejects the unit, and nobody confirms it (WP-1072).
+                    self.out.ledger.set_aside(unit, base, answer, &charged);
+                    continue;
+                }
                 let helped: Readers =
                     matching[&unit.deltas].intersection(&trial.improved).copied().collect();
                 if !helped.is_empty() && unit.deltas.is_disjoint(&self.out.ledger.compounded) {

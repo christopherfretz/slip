@@ -22,6 +22,8 @@ pub(super) struct Measured {
     /// confirmed to bind what it bound. At any other a row only points to the name,
     /// as when its argument changed (WP-896).
     pub misnamed: BTreeSet<Site>,
+    /// Those that only a reader without a verdict leaves open ([`gate::Judged::unheard`]).
+    pub unheard: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -277,6 +279,7 @@ impl Measured {
             frame,
             failures: BTreeSet::new(),
             misnamed: BTreeSet::new(),
+            unheard: BTreeSet::new(),
             units: BTreeMap::new(),
             around: BTreeMap::new(),
             errors: BTreeMap::new(),
@@ -530,6 +533,7 @@ impl Engine<'_, '_> {
             frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
+            unheard: judged.unheard,
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,

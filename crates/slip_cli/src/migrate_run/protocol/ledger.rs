@@ -238,6 +238,12 @@ impl Ledger {
         }
     }
 
+    /// Whether `delta` is settled, and the readers whose verdict it waits for.
+    #[cfg(test)]
+    pub(super) fn kept(&self, delta: &Delta) -> (bool, Option<&Readers>) {
+        (self.settled.contains(delta), self.unconfirmed.get(delta))
+    }
+
     /// What is known of a unit that the control has.
     fn standing(&self, unit: &UnitId) -> Decision {
         let readers = unit.iter().filter_map(|delta| self.unconfirmed.get(delta));

@@ -203,3 +203,6 @@ fn unconfirmed(
         SiteAnswer::Refuted | SiteAnswer::Blinded => false,
     }
 }
+
+#[cfg(test)]
+mod tests;
