@@ -3,9 +3,12 @@
 //! `slip_exec` (`tests/worker.rs`, `tests/pool.rs`), which start it through
 //! `CARGO_BIN_EXE_slip-fake-worker`.
 //!
-//! Usage: `slip-fake-worker [--jobs <n>] [--stack <bytes>] [--scratch 1]`
-//! (defaults: 1 job, 16 MiB of stack, no scratch). It runs
-//! `slip_exec::worker::serve` with the tool name `slip-fake-worker`.
+//! Usage: `slip-fake-worker [--jobs <n>] [--stack <bytes>] [--scratch 1]
+//! [--ready-when <file>]` (defaults: 1 job, 16 MiB of stack, no scratch, ready at
+//! once). It runs `slip_exec::worker::serve` with the tool name `slip-fake-worker`.
+//!
+//! With `--ready-when` the worker sends nothing, `Ready` included, until the
+//! file exists.
 //!
 //! With `--scratch 1`, before each behaviour the worker opens the job's
 //! store shared (once; kept for the process's life), makes its scratch
@@ -358,6 +361,11 @@ fn main() -> ExitCode {
                 "1" => fake.scratch = true,
                 _ => return usage("bad --scratch"),
             },
+            "--ready-when" => {
+                while !std::path::Path::new(&value).exists() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
             _ => return usage(&format!("unknown argument `{a}`")),
         }
     }
