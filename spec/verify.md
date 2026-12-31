@@ -1035,7 +1035,11 @@ came from, and nothing about the rest:
   class (`generated-fragment-in-moved-block`), a class that a read-only opening
   declares or defines too (`list-declares-class-read-only-definition`), a
   function (`list-declares-function`) and a template
-  (`list-declares-class-template`) stay the dependency's.
+  (`list-declares-class-template`) stay the dependency's. So does a class with
+  a read-only opening around the owned one
+  (`list-declares-class-read-only-outer-opening`) or with no opening around it
+  (`list-declares-class-at-global-scope`). A linkage specification between the
+  two is no opening (`list-declares-class-in-linkage-block`).
 - An owned explicit specialisation of a dependency template, an owned
   definition of a function the dependency declares, a function a
   dependency class befriends: dependency entities. They cannot move, and

@@ -357,9 +357,9 @@ impl Leads {
 ///
 /// - each input is still at its own real path, as O2 (ii) asks: a file replaced by a link
 ///   to another with the same bytes is another file, which the lists may own otherwise.
-///   The front end finds each input at a place, so the check of the places says this too,
-///   and no test can tell whether the inputs are asked (WP-1057). It is kept for a shard
-///   that has an input without a place;
+///   The front end finds each input at a place, so for its shards the check of the places
+///   says this too. It is kept for a shard that has an input without a place, and
+///   `wp1057_an_input_without_a_place_that_moved_is_told` shows it (WP-1058);
 /// - each place leads to the path of its input. N2 also takes the same file under another
 ///   name, but a link that now leads to a hard link of the input gives the map parse
 ///   another path. So a unit that reads one file by two hard links is mapped each time.

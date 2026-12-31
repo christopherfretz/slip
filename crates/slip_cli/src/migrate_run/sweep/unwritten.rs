@@ -420,6 +420,19 @@ const KEPT: &str = "openings_not_written_movers";
 mod tests {
     use super::*;
 
+    /// WP-1054: a unit without a key holds an opening under its own name, and what holds it
+    /// is why it has no key.
+    #[test]
+    fn wp1054_a_holder_without_a_key_is_told_by_name_and_cause() {
+        let [name, cause] = ["legacy::rf", "indeterminate"].map(str::to_owned);
+        let holder =
+            slip_reduce::fold::Holder { lo: 44, key: None, unkeyed: (name.clone(), cause.clone()) };
+        let holders = BTreeMap::from([(b"/x.h".to_vec(), BTreeMap::from([(0, [holder].into())]))]);
+        let table = Physical { holders, ..Default::default() };
+        let told = Holding { key: None, name, lo: 44, why: cause, through: None };
+        assert_eq!(Holding::all(&table, (b"/x.h", 0), &[]), [told]);
+    }
+
     /// A shard with one claim of the golden one, changed to these words.
     fn claim(stance: Stance, reason: Reason, note: Option<&str>, subject: u8) -> Shard {
         let raw = include_bytes!("../../../../slip_model/tests/golden/shard-edits.json");

@@ -242,8 +242,9 @@ fn wp1054_an_opening_with_a_template_that_befriends_its_parameter_is_written() {
     assert!(run.patch.contains("+namespace acme {\n class Bag;"), "{}", run.patch);
 }
 
-/// The counterpart: the class that the parameter is stays, and the friend line of the
-/// specialisation still ties the template to it.
+/// The counterpart: the class that the parameter is stays, and the template with it. Each
+/// stays for its own read-only declaration here, so this holds with no friend tie at all.
+/// The tie is what [`wp1054_a_specialisation_friend_line_keeps_the_template`] shows.
 #[test]
 fn wp1054_the_class_that_a_befriended_parameter_is_keeps_the_template_with_it() {
     let bag = "class Bag { public: int n = 0; int at() { return Iter<Bag>().at; } };\n";
@@ -256,6 +257,35 @@ namespace legacy { class Bag { public: int n = 0; int at() { return Iter<Bag>().
     let run = published("parameter-stays", &main, &[("it.h", &header), ("dep/bag.h", dep)], 2);
     assert!(!run.patch.contains("+++ it.h"), "{}", run.patch);
     assert!(run.patch.contains("+namespace acme { int full(::legacy::Bag &b)"), "{}", run.patch);
+}
+
+/// Only the friend line of the specialisation holds `Iter`: it is declared in owned files
+/// alone. `Bag` is the read-only header's.
+#[test]
+fn wp1054_a_specialisation_friend_line_keeps_the_template() {
+    let it = "#pragma once
+namespace legacy {
+template <typename Container> class Iter { friend Container; int at = 3; public: int pub = 3; };
+}\n";
+    let bag = "#pragma once\nnamespace legacy { class Bag {}; }\n";
+    let main = "#include \"dep/bag.h\"\n#include \"it.h\"
+namespace legacy { int full() { Iter<Bag> i; return i.pub; } }
+int main() { return legacy::full(); }\n";
+    let run = published("tie", main, &[("it.h", it), ("dep/bag.h", bag)], 2);
+    assert!(!run.patch.contains("+++ it.h"), "{}", run.patch);
+}
+
+/// `friend C<int>;` for a template template parameter `C`: no member of the namespace either.
+#[test]
+fn wp1054_a_friend_of_a_template_template_parameter_ties_nothing() {
+    let it = "#pragma once
+namespace legacy {
+template<class T> class Box { public: int n=0; };
+template <template<class> class C> class Iter { friend C<int>; public: int at = 3; };
+}\n";
+    let main = "#include \"it.h\"
+int main() { legacy::Iter<legacy::Box> i; legacy::Box<int> b; return i.at; }\n";
+    published("template-template", main, &[("it.h", it)], 0);
 }
 
 /// `Loc` befriends a class that no unit defines, as Clang's `SourceLocation` does, and a
