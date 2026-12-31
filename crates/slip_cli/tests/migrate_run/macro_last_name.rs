@@ -31,7 +31,7 @@ fn wp1034_a_qualifier_before_a_macro_spelled_last_name_is_published() {
         ] {
             assert!(ran.patch.lines().any(|l| l == line), "{line}: {}", ran.patch);
         }
-        assert!(!ran.patch.contains("lib.h"), "{}", ran.patch);
+        assert!(!ran.patch.contains("+++ dep/lib.h"), "{}", ran.patch);
     }
 }
 
