@@ -177,10 +177,11 @@ fn two_sources_of_one_header_have_one_unit() {
     }
 }
 
-/// One unit whose copies would end on two sides is still an error of the fold,
-/// and it is the same one if the header's unit is not local to a translation unit.
+/// One unit whose copies end on two sides, of a header that is included in both openings.
+/// Until WP-1074 the fold failed. Now each copy goes with the opening around it, also if
+/// the header's unit is not local to a translation unit.
 #[test]
-fn copies_of_one_unit_on_two_sides_are_a_split() {
+fn copies_of_one_unit_on_two_sides_go_with_their_openings() {
     let assertion = "static_assert(sizeof(int) >= 2, \"16 bits\");\n";
     let local = format!("namespace {{\n{assertion}}}\n");
     let source = |name: &str, value: i32| {
@@ -193,9 +194,11 @@ fn copies_of_one_unit_on_two_sides_are_a_split() {
     for (name, part) in [("split-shared", assertion), ("split-local", &local)] {
         let files = [("part.h", part), ("b.cpp", &source("of_b", 2))];
         let ran = run(name, "c++17", "stay legacy::proj::of_b()\n", &main, &files);
-        assert_eq!((ran.code, ran.stop()), (1, "fold_error"), "{name}: {}", ran.said);
-        assert!(ran.said.contains("content_key_split"), "{name}: {}", ran.said);
-        assert_eq!(ran.patch, "", "{name}");
+        let round = &get_field(&ran.summary, "rounds").unwrap().as_array().unwrap()[0];
+        assert_eq!(get_u64(round, "unnamed_splits"), Some(1), "{name}: {}", ran.said);
+        assert!(ran.patch.contains("+namespace acme { namespace proj {"), "{}", ran.patch);
+        assert!(!ran.patch.contains("b.cpp"), "{name}: {}", ran.patch);
+        ran.is_published(name, &["m.cpp", "b.cpp"], "c++17");
     }
 }
 

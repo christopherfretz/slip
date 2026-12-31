@@ -5,8 +5,9 @@
 //! directive in its text, and the digest of the image judges the call.
 use super::conflict_list::{at, items, what};
 use super::conflict_resolutions::file;
+use super::unplanned_reader::{apply, value_of};
 use super::wp438_judge::run_to_end;
-use super::wp463_ladders::rows;
+use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 use super::*;
@@ -358,34 +359,351 @@ int main() { return legacy::caller() + qv() + legacy::K{}.v - 5; }
     }
 }
 
-/// Limit. A step keeps one of two openings that have the same directive, and the other one
-/// moves. The directive has one key, which is then on both sides, and the fold refuses that
-/// (`content_key_split`). The run ends with a line of text and no conflict list. While the
-/// call pinned both openings, this program was published in part: `k` moved.
+/// How many units with no key the last round has on both sides.
+fn on_two_sides(run: &Run) -> u64 {
+    get_u64(rows(&run.summary, "rounds").last().unwrap(), "unnamed_splits").unwrap()
+}
+
+/// The lines that the patch writes.
+fn written(run: &Run) -> Vec<&str> {
+    run.patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).collect()
+}
+
+/// `ext::pick(int)` returns 1, and only a directive brings it.
+const PICK: &str = "#pragma once
+namespace ext { constexpr int pick(int) { return 1; } }
+constexpr int pick(long) { return 2; }
+";
+const STAY_KEEP: &str = "stay legacy::Keep\n";
+
+/// The program is published. The patch writes the lines `lines` and no other one, and
+/// `splits` units with no key are on both sides.
+fn written_as(tag: &str, x: &str, main: &str, steps: (&str, usize), splits: u64, lines: &[&str]) {
+    let main = format!("#include \"x.h\"\nint main() {{ return {main}; }}\n");
+    let run = published(tag, &main, &[("x.h", x)], steps.0, steps.1);
+    assert_eq!(written(&run), lines, "{tag}");
+    assert_eq!(on_two_sides(&run), splits, "{tag}: {:?}", run.summary);
+}
+
+/// `spec/migrate.md` §2.2, Collision. One directive in three openings has one key. Each
+/// copy goes with its opening, and the run is no error.
 #[test]
-fn wp1074_limit_one_directive_on_two_sides_ends_the_run() {
-    let header = "#pragma once
+fn wp1074_each_copy_of_a_directive_goes_with_its_opening() {
+    let x = format!(
+        "{PICK}namespace legacy {{ using namespace ::ext; struct Keep {{ int v; }}; }}
+namespace legacy {{ using namespace ::ext; }}
+namespace legacy {{ constexpr int go() {{ return pick(1); }} }}
+"
+    );
+    let lines = [
+        "+int main() { return legacy::Keep{1}.v + acme::go() - 2; }",
+        "+namespace acme { using namespace ::ext; }",
+        "+namespace acme { constexpr int go() { return ::ext::pick(1); } }",
+    ];
+    written_as("sides", &x, "legacy::Keep{1}.v + legacy::go() - 2", (STAY_KEEP, 1), 1, &lines);
+}
+
+/// The unit is a `static_assert`.
+#[test]
+fn wp1074_each_copy_of_an_assertion_goes_with_its_opening() {
+    let x = "#pragma once
+namespace legacy { static_assert(sizeof(int) >= 2, \"\"); struct Keep { int v; }; }
+namespace legacy { static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }; }
+";
+    let lines = [
+        "+int main() { return legacy::Keep{1}.v + acme::Move{2}.w - 3; }",
+        "+namespace acme { static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }; }",
+    ];
+    let main = "legacy::Keep{1}.v + legacy::Move{2}.w - 3";
+    written_as("assertions", x, main, (STAY_KEEP, 1), 1, &lines);
+}
+
+/// The copies are in two files. The readers of the copy that stays have a stale row and
+/// are accepted, and the reader of the other one has none.
+#[test]
+fn wp1074_the_copies_of_a_directive_are_in_two_files() {
+    let files = [
+        ("ext.h", "#pragma once\nnamespace ext { constexpr int unit() { return 1; } }\n"),
+        (
+            "a.h",
+            "#pragma once
+#include \"ext.h\"
+namespace legacy { using namespace ::ext; struct Keep { int v = unit(); }; }
+",
+        ),
+        (
+            "b.h",
+            "#pragma once
+#include \"ext.h\"
+namespace legacy { using namespace ::ext; inline int twice() { return 2 * unit(); } }
+",
+        ),
+        ("a.cpp", "#include \"a.h\"\nint of_a() { return legacy::Keep{}.v; }\n"),
+        ("b.cpp", "#include \"b.h\"\nint of_b() { return legacy::twice(); }\n"),
+    ];
+    let main = "#include \"a.h\"
+#include \"b.h\"
+int of_a();
+int of_b();
+int main() { return legacy::Keep{}.v + legacy::twice() + of_a() + of_b() - 6; }
+";
+    let run = published("files", main, &files, STAY_KEEP, 1);
+    assert_eq!(on_two_sides(&run), 1);
+    let lines = [
+        "+int of_b() { return acme::twice(); }",
+        "+namespace acme { using namespace ::ext; inline int twice() { return 2 * ::ext::unit(); } }",
+        "+int main() { return legacy::Keep{}.v + acme::twice() + of_a() + of_b() - 6; }",
+    ];
+    assert_eq!(written(&run), lines);
+    assert_eq!(accepted(&run.summary), BTreeSet::from(["a.cpp", "b.cpp", "m.cpp"]));
+    let publication = rows(&run.summary, "rounds").last().unwrap().get("publication").unwrap();
+    assert_eq!(get_u64(publication, "unverified"), Some(2), "{publication:?}");
+    let control = report(&run.summary).get("judged_control").unwrap();
+    let stale = rows(control, "unverified").iter().map(|reader| {
+        assert_eq!(get_str(reader, "reasons"), Some("stale"), "{reader:?}");
+        assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)), "{reader:?}");
+        get_str(reader, "main").unwrap().rsplit('/').next().unwrap()
+    });
+    assert_eq!(stale.collect::<BTreeSet<_>>(), BTreeSet::from(["a.cpp", "m.cpp"]));
+}
+
+/// No step. A read-only header names the class of one opening, which stays for it, and
+/// `k` stays too. The plan moves the opening that has only the directive, and `k` gets the
+/// name of its function. The second judgment leaves that opening as it is, for nothing
+/// needs it to move. `Other` moves, and the run is no error.
+#[test]
+fn wp1074_a_read_only_header_keeps_one_of_two_openings() {
+    let x = "#pragma once
 namespace ext { constexpr int h(int) { return 1; } }
 constexpr int h(long) { return 2; }
 namespace legacy { using namespace ::ext; struct S { int s; }; }
 namespace legacy { using namespace ::ext; }
 namespace legacy { constexpr int k() { return h(1); } }
 ";
-    let main = "#include \"x.h\"
-int main() { return legacy::S{1}.s + legacy::k() - 2; }
+    let reader = "#pragma once
+#include \"../x.h\"
+inline int use() { legacy::S s{1}; return s.s; }
 ";
-    let root = test_root("wp1074-two-sides");
-    let rounds = root.join("rounds");
-    let options = [&OPTIONS[..], &["--rounds-dir", rounds.to_str().unwrap()]].concat();
-    let parse = (&options[..], "c++23");
-    let (code, said, summary) =
-        run_to_end(&root, ROUNDS, main, "stay legacy::S\n", &[("x.h", header)], parse, |_| {});
-    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("fold_error")), "{said}");
-    let copies = ["stays at ", " and moves at "].map(|word| said.find(word).unwrap());
-    assert!(said.contains("fold: content_key_split: unit ") && copies[0] < copies[1], "{said}");
-    assert!(!rounds.join("conflicts.json").exists(), "{said}");
-    assert!(!root.join("final.patch").exists(), "{said}");
-    same_value("c++23", &root, &summary, 0);
+    let files = [
+        ("x.h", x),
+        ("dep/r.h", reader),
+        ("o.h", "#pragma once\nnamespace legacy { struct Other { int o = 0; }; }\n"),
+    ];
+    let main = "#include \"dep/r.h\"
+#include \"o.h\"
+int main() { return use() + legacy::k() + legacy::Other{}.o - 2; }
+";
+    // The stayers are `S` and `k`, for the read-only header.
+    let run = published("read-only", main, &files, "", 2);
+    let lines = [
+        "+int main() { return use() + legacy::k() + acme::Other{}.o - 2; }",
+        "+namespace acme { struct Other { int o = 0; }; }",
+        "+namespace legacy { constexpr int k() { return ::ext::h(1); } }",
+    ];
+    assert_eq!(written(&run), lines);
+    assert_eq!(on_two_sides(&run), 1);
+    // The read-only header finds `x.h` beside its directory, so only the patched sources
+    // are the image.
+    apply(&run.root);
+    assert_eq!(value_of(&run.root, "src", &["m.cpp"], "c++23"), 0, "{}", run.patch);
+}
+
+/// Controls. All copies are on one side, or the other copy is read-only.
+#[test]
+fn wp1074_copies_on_one_side_are_no_split() {
+    let x = format!(
+        "{PICK}namespace legacy {{ using namespace ::ext; struct Keep {{ int v; }}; }}
+namespace legacy {{ using namespace ::ext; struct Also {{ int w = pick(1); }}; }}
+namespace legacy {{ struct Move {{ int m = 0; }}; }}
+"
+    );
+    let main = "legacy::Keep{1}.v + legacy::Also{}.w + legacy::Move{}.m - 2";
+    let stays = "stay legacy::Keep\nstay legacy::Also\n";
+    // The two classes, and the directive once.
+    let lines = [
+        "+int main() { return legacy::Keep{1}.v + legacy::Also{}.w + acme::Move{}.m - 2; }",
+        "+namespace acme { struct Move { int m = 0; }; }",
+    ];
+    written_as("both-stay", &x, main, (stays, 3), 0, &lines);
+    let lines = [
+        "+int main() { return acme::Keep{1}.v + acme::Also{}.w + acme::Move{}.m - 2; }",
+        "+namespace acme { using namespace ::ext; struct Keep { int v; }; }",
+        "+namespace acme { using namespace ::ext; struct Also { int w = pick(1); }; }",
+        "+namespace acme { struct Move { int m = 0; }; }",
+    ];
+    written_as("both-move", &x, main, ("", 0), 0, &lines);
+
+    let fixed = "namespace legacy { using namespace ::ext; struct Fixed { int f = pick(1); }; }\n";
+    let x = "#pragma once
+#include \"dep/r.h\"
+namespace legacy { using namespace ::ext; inline int go() { return pick(1); } }
+";
+    let files = [("dep/r.h", &*format!("{PICK}{fixed}")), ("x.h", x)];
+    let main = "#include \"x.h\"\nint main() { return legacy::Fixed{}.f + legacy::go() - 2; }\n";
+    // `Fixed` stays, for it is read-only.
+    let run = published("read-only-copy", main, &files, "", 1);
+    let lines = [
+        "+int main() { return legacy::Fixed{}.f + acme::go() - 2; }",
+        "+namespace acme { using namespace ::ext; inline int go() { return ::ext::pick(1); } }",
+    ];
+    assert_eq!(written(&run), lines);
+    assert_eq!(on_two_sides(&run), 0);
+}
+
+/// Three openings with the directive: each is renamed iff its member moves.
+#[test]
+fn wp1074_three_copies_go_two_ways() {
+    let opening = |name: &str| {
+        format!(
+            "namespace legacy {{ using namespace ::ext; struct {name} {{ int v = pick(1); }}; }}\n"
+        )
+    };
+    let x = format!("{PICK}{}{}{}", opening("A"), opening("B"), opening("C"));
+    let main = "legacy::A{}.v + legacy::B{}.v + legacy::C{}.v - 3";
+    for (steps, stays) in [("stay legacy::A\nstay legacy::C\n", "AC"), ("stay legacy::B\n", "B")] {
+        let tag = format!("three-{stays}");
+        let main = format!("#include \"x.h\"\nint main() {{ return {main}; }}\n");
+        let run = published(&tag, &main, &[("x.h", &x)], steps, stays.len());
+        assert_eq!(on_two_sides(&run), 1, "{tag}");
+        for name in ["A", "B", "C"] {
+            let renamed = format!("+namespace acme {{ using namespace ::ext; struct {name} ");
+            assert_eq!(run.patch.contains(&renamed), !stays.contains(name), "{tag}: {}", run.patch);
+        }
+    }
+}
+
+/// The two openings are nested.
+#[test]
+fn wp1074_the_openings_of_the_copies_are_nested() {
+    let x = format!(
+        "{PICK}namespace legacy {{ namespace inner {{ using namespace ::ext; \
+         struct Keep {{ int v = pick(1); }}; }} }}
+namespace legacy {{ namespace inner {{ using namespace ::ext; \
+         inline int go() {{ return pick(1); }} }} }}
+"
+    );
+    let main = "legacy::inner::Keep{}.v + legacy::inner::go() - 2";
+    let lines = [
+        "+int main() { return legacy::inner::Keep{}.v + acme::inner::go() - 2; }",
+        "+namespace acme { namespace inner { using namespace ::ext; \
+         inline int go() { return ::ext::pick(1); } } }",
+    ];
+    written_as("nested", &x, main, ("stay legacy::inner::Keep\n", 1), 1, &lines);
+}
+
+/// Control. In an opening with a member of each side the directive moves, as the one of
+/// the other opening does.
+#[test]
+fn wp1074_the_directive_of_a_mixed_opening_moves() {
+    let x = format!(
+        "{PICK}namespace legacy {{ using namespace ::ext; struct Keep {{ int v = pick(1); }}; \
+         struct Move {{ int w = pick(1); }}; }}
+namespace legacy {{ using namespace ::ext; struct Other {{ int o = pick(1); }}; }}
+"
+    );
+    let main = "legacy::Keep{}.v + legacy::Move{}.w + legacy::Other{}.o - 3";
+    let lines = [
+        "+int main() { return legacy::Keep{}.v + acme::Move{}.w + acme::Other{}.o - 3; }",
+        "+namespace acme { using namespace ::ext; } namespace legacy { struct Keep { int v = \
+         ::ext::pick(1); }; } namespace acme { struct Move { int w = pick(1); }; }",
+        "+namespace acme { using namespace ::ext; struct Other { int o = pick(1); }; }",
+    ];
+    written_as("mixed", &x, main, (STAY_KEEP, 1), 0, &lines);
+}
+
+/// `rate` is another function without the directive. `Keep` stays, and the namespace that
+/// its directive names moves. `get` and `go` hold the calls.
+fn rated(directive: &str, get: &str, call: &str) -> String {
+    format!(
+        "namespace tools {{ constexpr int rate(int) {{ return 2; }} }}
+namespace legacy {{ namespace tools {{ constexpr int rate(int) {{ return 1; }} }} }}
+namespace legacy {{ {directive} struct Keep {{ {get} }}; }}
+namespace legacy {{ {directive} inline int go() {{ return {call}; }} }}
+"
+    )
+}
+
+const USE_TOOLS: &str = "#define USE_TOOLS using namespace tools;\n#define CALL rate(1)\n";
+const GET: &str = "int get() const { return rate(1); }";
+
+/// The staying copy of `using namespace tools` finds another namespace in the image. The
+/// call of the class that stays gets the name of its function, so the value is the same.
+/// From a read-only macro the directive is in an opening with a member of each side, and
+/// both copies move.
+#[test]
+fn wp1074_a_call_whose_directive_means_another_namespace_is_spelled() {
+    let main = "legacy::Keep{}.get() + legacy::go() - 2";
+    let spelled = "struct Keep { int get() const { return ::acme::tools::rate(1); } };";
+    let tools = "+namespace acme { namespace tools { constexpr int rate(int) { return 1; } } }";
+    let returns = "+int main() { return legacy::Keep{}.get() + acme::go() - 2; }";
+    let x = format!("#pragma once\n{}", rated("using namespace tools;", GET, "rate(1)"));
+    let keep = format!("+namespace legacy {{ using namespace tools; {spelled} }}");
+    let go = "+namespace acme { using namespace tools; inline int go() { return \
+              ::acme::tools::rate(1); } }";
+    written_as("tools", &x, main, (STAY_KEEP, 1), 1, &[returns, tools, &keep, go]);
+
+    let x = format!("#pragma once\n#include \"dep/use.h\"\n{}", rated("USE_TOOLS", GET, "rate(1)"));
+    let main = format!("#include \"x.h\"\nint main() {{ return {main}; }}\n");
+    let files = [("dep/use.h", USE_TOOLS), ("x.h", &x)];
+    let run = published("tools-macro", &main, &files, STAY_KEEP, 1);
+    let keep = format!(
+        "+namespace acme {{ USE_TOOLS }} namespace legacy {{ {spelled} }} namespace acme {{ }}"
+    );
+    let go = "+namespace acme { USE_TOOLS inline int go() { return rate(1); } }";
+    assert_eq!(written(&run), [returns, tools, &keep, go]);
+    assert_eq!(on_two_sides(&run), 0);
+}
+
+/// The same where the call cannot be spelled: its text is in a read-only macro, or its
+/// argument is dependent. The image would call another function, and nothing is published.
+#[test]
+fn wp1074_a_call_that_the_moved_directive_changes_is_an_item() {
+    let main = |get: &str| {
+        format!(
+            "#include \"x.h\"\nint main() {{ return legacy::Keep{{}}.{get} + legacy::go() - 2; }}\n"
+        )
+    };
+    let dependent = "template <class T> int get(T t) const { return rate(t); }";
+    let in_macro = "int get() const { return CALL; }";
+    let added = "proof Added x.h:5";
+    let cases: [(&str, &str, &str, &str, &str, &[&str]); 4] = [
+        (
+            "macro-t",
+            "USE_TOOLS",
+            dependent,
+            "rate(1)",
+            "get(1)",
+            &["spelling sema_undeclared_var_use x.h:5"],
+        ),
+        (
+            "macro-c",
+            "USE_TOOLS",
+            in_macro,
+            "CALL",
+            "get()",
+            &["spelling sema_undeclared_var_use use.h:2"],
+        ),
+        (
+            "text-t",
+            "using namespace tools;",
+            dependent,
+            "rate(1)",
+            "get(1)",
+            &[added, "proof Changed x.h:5", "proof DerivedChanged x.h:5"],
+        ),
+        (
+            "text-c",
+            "using namespace tools;",
+            in_macro,
+            "CALL",
+            "get()",
+            &[added, "proof Changed x.h:5"],
+        ),
+    ];
+    for (tag, directive, get, call, by, listed) in cases {
+        let x = format!("#pragma once\n#include \"dep/use.h\"\n{}", rated(directive, get, call));
+        refused_as(tag, &main(by), &[("dep/use.h", USE_TOOLS), ("x.h", &x)], STAY_KEEP, listed);
+    }
 }
 
 const QUALIFIED: &str = r#"--- gauge.cpp

@@ -5263,9 +5263,8 @@ fn rq_step_from_file_scope_directive() {
 /// finds `x::f` through two one-hop directives, `q`'s own and `legacy`'s (in
 /// an opening that would move): two `Ordinary` routes to one declaration, both
 /// selected (`sel=**`), and both read. §8's shape (two `using namespace x;` in
-/// `legacy`, one staying, one moving) has no fold basis: two directives to one
-/// target in one namespace on two sides are one content key, which the fold
-/// refuses (`ContentKeySplit`); through `using namespace legacy;` at file scope
+/// `legacy`, one staying, one moving) had no fold basis until WP-1074: two
+/// directives to one target in one namespace are one content key; through `using namespace legacy;` at file scope
 /// the call is two hops, which extraction refuses (kind 7). Here one directive
 /// stays with `h` and `legacy`'s moves with `legacy::mv` (until WP-1074 the call
 /// pinned it), so the walk spells the namespace, rightly. The walk's rule

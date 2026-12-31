@@ -636,12 +636,12 @@ fn wp980_a_stale_waiver_beside_an_opening_has_the_list() {
     }
 }
 
-/// §4: the fold refuses the plan in which `cf` stays, since the using-directive of its
-/// opening would stay and the copy in the other one move. So nothing is kept back. The two
-/// halves of a function with C linkage are one function in the image as well, so the judge
-/// accepts it, and the run publishes what `--back-out` does. Its opening is no item.
+/// `cf` is kept back with its opening, and the using-directive there with it. The copy of
+/// the directive in the other opening moves with `T`. Until WP-1074 the fold refused that
+/// plan, so nothing was kept back and the program was published whole. Now it ends as it
+/// does without the directives: the opening is an item, and its line publishes.
 #[test]
-fn wp980_an_opening_that_keeps_nothing_back_is_no_item() {
+fn wp980_an_opening_whose_directive_is_on_two_sides_is_an_item() {
     let main = "namespace ext { struct E {}; }
 #define OPEN namespace legacy
 #define BOTH(N, ...) OPEN { } namespace N { __VA_ARGS__ }
@@ -650,19 +650,12 @@ namespace legacy { using namespace ::ext; struct T { E e; }; }
 BOTH(legacy, extern \"C\" int cf(int);)
 int main() { legacy::T t; (void)t; return 0; }
 ";
-    let files = vec![("m.cpp", main.into())];
-    for standard in STANDARDS {
-        let root = |pass: &str| test_root(&format!("wp980-kept-refused-{pass}-{standard}"));
-        let now = ran(&root("now"), &files, standard, JUDGED, None);
-        let by_itself = [JUDGED, &["--back-out"]].concat();
-        let before = ran(&root("before"), &files, standard, &by_itself, None);
-        for run in [&now, &before] {
-            let [step] = rows(report(&run.summary), "unwritten_openings") else {
-                panic!("{:?}", run.summary)
-            };
-            assert!(get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "));
-        }
-        assert!(!now.published().is_empty() && now.published() == before.published());
-        assert_eq!((now.not_written(), now.by("S6:pin")), ((0, vec![]), 0));
+    for (tag, main) in
+        [("sides", main.into()), ("none", main.replacen("using namespace ::ext; ", "", 1))]
+    {
+        two_passes(tag, &vec![("m.cpp", main)], &[], &["legacy::cf(int)"], |items| {
+            let [item] = items else { panic!("{items:?}") };
+            is_gap(item, ("m.cpp", 6, 1), "include_split", &["legacy::cf(int)"]);
+        });
     }
 }
