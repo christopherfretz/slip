@@ -115,6 +115,10 @@ pub enum Retry<E> {
     Reconciled { reader: Reader, evidence: E },
 }
 
+/// What gets the images of [`Driver::project_each`]: the driver, the number of the
+/// unit, and its image if it has one.
+pub type Each<'a, D, Image> = &'a mut dyn FnMut(&D, usize, Option<Image>);
+
 /// The caller supplies the real image builder and judge. Project must not
 /// change the control, even on failure. All forward images use the same
 /// plan and base files, without file creation, pins or key-adding repairs.
@@ -181,6 +185,21 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         units: &[Unit],
     ) -> Result<Option<Self::Image>, Self::Error>;
+    /// [`Driver::project`] for each of `units` alone. `each` gets the number of the unit
+    /// and its image, in the order of `units`, and no image has to live longer. A driver
+    /// that does this at once gives the same images and the same first error (WP-1048).
+    fn project_each(
+        &mut self,
+        control: &Control<Self::Image, Self::Evidence>,
+        units: &[Unit],
+        each: Each<'_, Self, Self::Image>,
+    ) -> Result<(), Self::Error> {
+        for (n, unit) in units.iter().enumerate() {
+            let image = self.project(control, std::slice::from_ref(unit))?;
+            each(self, n, image);
+        }
+        Ok(())
+    }
     /// Return only the additional repairs for a useful but refuted unit. The
     /// two are then tried as one unit, also on an unchanged control. This is
     /// the one way back for a refuted unit before a file of its readers

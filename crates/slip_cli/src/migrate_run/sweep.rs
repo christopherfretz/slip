@@ -1518,8 +1518,16 @@ impl Projection {
                     .map(|t| t.observer)
                     .collect();
                 let live = movers.difference(applied).copied().collect();
-                let rechecked =
-                    offers.recheck_definitions(basis, context.rule, &live, &affected, err)?;
+                let held = &mut driver.rereads;
+                let moving = BTreeSet::clone(&live);
+                let rechecked = offers.recheck_definitions(
+                    basis,
+                    context.rule,
+                    held,
+                    moving,
+                    &affected,
+                    err,
+                )?;
                 let round = gate.as_ref().map(|v| v.verify_round);
                 if let Some(failure) = rechecked.failure()
                     && self.repair_recheck(failure, context.table, &live, round)
