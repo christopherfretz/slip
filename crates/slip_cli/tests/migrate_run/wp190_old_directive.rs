@@ -78,31 +78,43 @@ fn assert_nominee_refused(tag: &str, files: &[(&str, &str)], tus: &[&str], cause
     assert_eq!(wp343_refused(tag, files, tus), causes);
 }
 
+/// A read-only header opens `legacy` after the directive, which then has nothing to name
+/// but `acme`. `stays` is written in full (WP-1045).
+#[test]
+fn a_directive_before_a_late_root_reopening_names_the_new_namespace() {
+    let files = [
+        ("dep/late.h", "namespace legacy { inline int stays() { return 2; } }\n"),
+        (
+            "a.cpp",
+            "namespace legacy { int moves() { return 1; } }\nusing namespace legacy;\n\
+             #include \"dep/late.h\"\nint user() { return moves() + stays(); }\n",
+        ),
+    ];
+    let written = [
+        "+using namespace ::acme;\n",
+        "+int user() { return ::acme::moves() + legacy::stays(); }\n",
+    ];
+    wp343_published("old-leg-late-root", &files, &["a.cpp"], &written);
+}
+
+/// The same with another overload in the file: without the old name in the directive the
+/// call finds that one, and parses.
 #[test]
 fn late_root_reopening_is_a_conflict() {
-    for (tag, stayer, after_include) in [
-        (
-            "old-leg-late-root",
-            "int stays() { return 2; }",
-            "int user() { return moves() + stays(); }",
-        ),
-        (
-            "old-leg-late-overload",
-            "int stays(int) { return 2; }",
-            "int stays(long) { return 30; }\nint user() { return moves() + stays(1); }",
-        ),
-    ] {
-        let dep = format!("namespace legacy {{ inline {stayer} }}\n");
-        let src = format!(
-            "namespace legacy {{ int moves() {{ return 1; }} }}\nusing namespace legacy;\n#include \"dep/late.h\"\n{after_include}\n"
-        );
-        assert_nominee_refused(
-            tag,
-            &[("dep/late.h", &dep), ("a.cpp", &src)],
-            &["a.cpp"],
-            &["parse_expected_namespace_name a.cpp:2"],
-        );
-    }
+    assert_nominee_refused(
+        "old-leg-late-overload",
+        &[
+            ("dep/late.h", "namespace legacy { inline int stays(int) { return 2; } }\n"),
+            (
+                "a.cpp",
+                "namespace legacy { int moves() { return 1; } }\nusing namespace legacy;\n\
+                 #include \"dep/late.h\"\nint stays(long) { return 30; }\n\
+                 int user() { return moves() + stays(1); }\n",
+            ),
+        ],
+        &["a.cpp"],
+        &["parse_expected_namespace_name a.cpp:2"],
+    );
 }
 
 #[test]

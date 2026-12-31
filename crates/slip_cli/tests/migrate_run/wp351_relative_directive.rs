@@ -471,7 +471,7 @@ fn wp351_contested_header_target_is_a_conflict() {
     ];
     assert_eq!(
         wp343_refused("header-contested", &files, &["a.cpp", "b.cpp"]),
-        ["parse_expected_namespace_name uses.h:2", "sema_ambiguous_reference uses.h:3"]
+        ["sema_no_member uses.h:3"]
     );
 }
 
@@ -979,12 +979,14 @@ fn wp448_rooted_follower_needs_no_pair_of_its_own() {
 }
 
 #[test]
-fn wp448_follower_cannot_drop_the_moved_nominee() {
+fn wp448_follower_does_not_drop_the_moved_nominee() {
     let files = wp448_follower_files("int nested_mover() { return 2; }");
     let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
-    // The block reader of `follower.inc` has no room for a second leg.
-    assert_eq!(
-        wp343_refused("wp448-divided-follower", &files, &["a.cpp", "b.cpp"]),
-        ["slot follower.inc:1"]
-    );
+    // The block reader of `follower.inc` has no room for a second leg. The file stays as it
+    // is, and the directives before it say what it finds (WP-1045).
+    let written = [
+        "+int affect() { return anchor() + ::acme::mover() + (Big{1} + 2).v; }\n",
+        "+using namespace legacy; namespace acme { } using namespace ::acme;\n",
+    ];
+    wp343_published("wp448-divided-follower", &files, &["a.cpp", "b.cpp"], &written);
 }
