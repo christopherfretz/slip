@@ -1323,7 +1323,7 @@ fn s6_map_after_a_verify_is_not_narrow() {
 fn s6_estimate_from_the_newest_record_that_has_the_unit() {
     let obs = observers(&["ok", "ok", "ok", "ok"]);
     let full = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
-    let part = [(&obs[0], 80 * MIB), (&obs[1], 0)];
+    let part = [(&obs[0], 20 * MIB), (&obs[1], 0)];
     let records = |tag: &str, phase: Phase| {
         let store = open(&scratch(tag));
         publish_peaks(&store, PLAN, phase, 1, &full);
@@ -1332,11 +1332,11 @@ fn s6_estimate_from_the_newest_record_that_has_the_unit() {
         store
     };
     let map = records("newest-map", Phase::Map);
-    assert_eq!(map_estimates(map, &obs), [100 * MIB, 50 * MIB, 50 * MIB, MIB]);
+    assert_eq!(map_estimates(map, &obs), [25 * MIB, 50 * MIB, 50 * MIB, MIB]);
     let own = records("newest-verify", Phase::Verify);
-    assert_eq!(verify_estimates(own, &obs), [100 * MIB, 50 * MIB, 50 * MIB, MIB]);
+    assert_eq!(verify_estimates(own, &obs), [25 * MIB, 50 * MIB, 50 * MIB, MIB]);
     let other = records("newest-verify-from-map", Phase::Map);
-    assert_eq!(verify_estimates(other, &obs), [280 * MIB, 140 * MIB, 140 * MIB, MIB]);
+    assert_eq!(verify_estimates(other, &obs), [70 * MIB, 140 * MIB, 140 * MIB, MIB]);
 }
 
 /// §6.1 "Estimate": the newest 8 records of a phase are read, and no older one.
@@ -1347,9 +1347,9 @@ fn s6_1_estimate_reads_eight_records() {
     publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[2], 40 * MIB)]);
     publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[1], 40 * MIB)]);
     for ns in 3..10 {
-        publish_peaks(&store, PLAN, Phase::Map, ns, &[(&obs[0], ns * 4 * MIB)]);
+        publish_peaks(&store, PLAN, Phase::Map, ns, &[(&obs[0], 4 * MIB * (10 - ns))]);
     }
-    assert_eq!(map_estimates(store, &obs), [45 * MIB, 50 * MIB, MIB]);
+    assert_eq!(map_estimates(store, &obs), [5 * MIB, 50 * MIB, MIB]);
 }
 
 /// §6 "Estimate": the records of another plan say nothing.
