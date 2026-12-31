@@ -146,9 +146,10 @@ impl Proposals {
 
     /// In a header one reader can have the last name of `a::NAME` from a macro and
     /// offer to write `a`, and another can have it from the file and offer to write the
-    /// whole name (WP-1034). No image holds both, so only the wider one is written, which
-    /// each reader then judges. One that is in a unit, or that a copy of the wider one
-    /// can hold, stays.
+    /// whole name (WP-1034). A using-directive `a::B` through an alias in a moved opening gets
+    /// both from one reader. No image holds both, so only the wider one is written, which each
+    /// reader then judges. One that is in a unit, or that a copy of the wider one can hold,
+    /// stays.
     pub fn join_qualifiers(&mut self) {
         let mut wider: Option<Range> = None;
         // Of the ranges with one start the widest is the last.
