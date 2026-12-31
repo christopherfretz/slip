@@ -39,6 +39,15 @@ fn entities(item: &Value) -> Vec<[&str; 3]> {
     rows(item, "entities").iter().map(of).collect()
 }
 
+/// The key of each entity, where it has one.
+fn keys(item: &Value) -> Vec<Option<&str>> {
+    let of = |of| match get_field(of, "key").unwrap() {
+        Value::Null => None,
+        key => Some(key.as_str().unwrap()),
+    };
+    rows(item, "entities").iter().map(of).collect()
+}
+
 fn readers(item: &Value) -> u64 {
     get_u64(get_field(item, "readers").unwrap(), "count").unwrap()
 }
@@ -58,6 +67,8 @@ fn gap(tag: &str, header: &str, at: &str, main: &str) {
     assert_eq!(get_str(item, "label"), Some("gap"));
     assert_eq!(place(&ended, item, "place"), at);
     let [[name, "subject", "read_only"]] = entities(item)[..] else { panic!("{item:?}") };
+    // The plan lists it too, as what is local to the header.
+    assert!(keys(item)[0].is_some(), "{item:?}");
     assert_eq!(
         ended.reasons(),
         [placed(&ended, &format!("StayInUnnamedNamespace: `{name}`"), &[at])]
@@ -68,6 +79,25 @@ fn gap(tag: &str, header: &str, at: &str, main: &str) {
     let ended = run_by(tag, &case, clang, &FIRST);
     ended.published();
     assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
+}
+
+/// §2: the reason of a refused move has paths in it, and the id of its item has the reason
+/// without the root. So the item has one id in two checkouts.
+#[test]
+fn wp1057_an_item_of_a_refused_move_has_one_id_in_two_checkouts() {
+    let main = "namespace legacy { inline int f() { return 3; } }
+int main() { return legacy::f() - 3 + legacy::R{0}.v; }\n";
+    let case = case("checkout", "", &[("dep/dep.h", UNNAMED)], main);
+    let [(one, a), (two, b)] = ["checkout-1", "checkout-2"].map(|tag| {
+        let ended = without_a_compiler(tag, &case, &ONLY);
+        assert_eq!(what(ended.refused()), ["proof", "digest_unknown"], "{}", ended.out);
+        let root = ended.ran.root.display().to_string();
+        let [reason] = &ended.reasons()[..] else { panic!("{:?}", ended.reasons()) };
+        assert!(reason.contains(&root), "{reason}");
+        (root, get_str(ended.refused(), "id").unwrap().to_owned())
+    });
+    assert_ne!(one, two);
+    assert_eq!(a, b);
 }
 
 /// Program d: the reader uses nothing of the unnamed namespace.
@@ -203,6 +233,10 @@ int main() { return legacy::g() - 3; }\n";
             panic!("{item:?}")
         };
         assert_eq!(other, side);
+        // The plan lists what moves and what the run owns there, and no alias of a header
+        // that is read-only.
+        let known: Vec<_> = keys(item).iter().map(Option::is_some).collect();
+        assert_eq!(known, [true, side == "destination"], "{item:?}");
         assert_eq!(steps(item), ["stay legacy::t"]);
         let why = "DestinationCollision OneEntity(NamespaceAlias): `legacy::t` and `acme::t`";
         assert_eq!(ended.reasons()[0], placed(&ended, why, &[&at[0], &at[1]]));
