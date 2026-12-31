@@ -40,7 +40,6 @@ pub mod rename;
 pub mod rows;
 pub mod script;
 pub mod support_tests;
-pub mod survey;
 pub mod target_tests;
 pub mod targets;
 
@@ -64,10 +63,6 @@ usage: cargo xtask corpus list
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
                [--skip-census] [-j <n>] [--slip <path>]
-       cargo xtask corpus survey <name> [--rung <n>] [--from <name>] [--to <name>]
-               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
-               [--format text|json] [-j <n>] [--slip <path>]
        cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
                [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
                [--max-rounds <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [-j <n>]
@@ -816,7 +811,6 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
     slip_exec::signals::install_forwarding(stop_grace(), "xtask corpus", Box::new(|_| {}));
     let code = match args.first().map(String::as_str) {
         Some("rename") => rename::main(repo, &args[1..]),
-        Some("survey") => survey::main(repo, &args[1..]),
         Some("migrate") => migrate::main(repo, &args[1..]),
         Some("migrate-plot") => migrate_plot::main(repo, &args[1..]),
         Some("script") => script::main(repo, &args[1..]),

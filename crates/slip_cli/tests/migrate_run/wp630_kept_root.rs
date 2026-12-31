@@ -150,14 +150,10 @@ fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() 
             ("engine-40", ENGINE),
             ("ladders", LADDERS),
             ("ladders-20", LADDERS_20),
-            ("ordinary", &[]),
         ] {
             let tag = format!("vanished-attempt-{mode}-{standard}");
             let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
-            let why: &[_] = match mode {
-                "ordinary" => &["verify_rejected"],
-                _ => &["finding: DerivedChanged"; 3],
-            };
+            let why = ["finding: DerivedChanged"; 3];
             assert_eq!(lost(&tag, &summary, &patch), why, "{tag}");
             assert_eq!(values[0], vec![40; gcc.len() + 1], "{tag}");
         }

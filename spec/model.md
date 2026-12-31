@@ -218,7 +218,7 @@ decides every `@<hex>` reference in policies and in `slip declare`
   the raw `KeyId` of one or more TU-local units, the diagnostic lists their unit
   ids and declaring files as a hint; `@<raw KeyId>` never binds a TU-local unit.
 
-**Printing.** Every listing (`FoldOutput::notes`, `slip migrate survey`, and
+**Printing.** Every listing (`FoldOutput::notes` and
 `slip units`, `spec/exec.md` §8.9) prints the first 16 lower-case hex
 digits of each unit id (`unit_ref::short_labels`); whenever two unit ids in the
 same listing share their first 16 digits, both are printed in full (64 digits).
@@ -1750,7 +1750,7 @@ OwnedLists := files: digest        content id of the encoded `Ownership` (v3 for
 
 An `ok` map shard carries section 43 **exactly when** the map job carried
 the run's files (`Job.files`, or a `script` transform's `ownership`; never
-a native `rename` transform). The exception is a `slip migrate survey` round-0 shard
+a native `rename` transform). The exception is a round-0 shard of `slip migrate run`
 (`migrate.md` §10): its job carries the run's files but writes no section
 43; the `Ownership` blob id it ran under is recorded in section 65
 (`made_by.files`, §8.13) instead. An observer with no candidate and no owned
@@ -1847,7 +1847,7 @@ present (`spec/exec.md` §2, §8.7): raw wire-encoded record (`format: uv` =
 
 Section **65, `made_by`** (WP-254 fix round 3, design 254r2 §1.2; the first
 free ignorable id): the producer's half of the round-0 reuse key of `slip
-migrate survey` (`migrate.md` §10.1), written by the **worker** in the same
+migrate run` (`migrate.md` §10.1), written by the **worker** in the same
 publish as section 40 (`facts`).
 
 ```
