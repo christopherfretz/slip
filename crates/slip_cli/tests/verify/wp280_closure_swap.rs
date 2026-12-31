@@ -556,7 +556,7 @@ fn keyless_image(f: &Fixture, edit: &Edit, site: &str) -> String {
                 "--write",
             ]);
             assert_eq!(out.code(), Some(0), "{out:?}");
-            assert_eq!(out.last_line(), "written 1 file(s)", "{out:?}");
+            assert!(out.stdout.lines().any(|l| l == "written 1 file(s)"), "{out:?}");
             assert!(out.stdout.lines().any(|l| l == "state verified"), "{out:?}");
             std::fs::read_to_string(f.path("r/a.cpp")).unwrap()
         }

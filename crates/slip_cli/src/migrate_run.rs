@@ -47,13 +47,13 @@ use slip_reduce::fold::{
 use slip_refactor::relocate::harness::require_harness_gate;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
-use crate::args::{MigrateRunArgs, PlanSource};
+use crate::args::{DigestUse, MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
     DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
     selected_indices, write_store_file_atomic, write_store_file_streamed,
 };
-use crate::skipped_includes::closed_world_holds;
+use crate::skipped_includes::runs_every_compile;
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
@@ -86,6 +86,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 }
 pub(crate) mod command_files;
 mod outside;
+pub(crate) mod readings;
 mod repairs;
 pub(crate) mod reread;
 mod second;
@@ -404,8 +405,7 @@ fn run_steps(
     let (plan, plan_id) = match &a.source {
         PlanSource::Db(dbs) => {
             let mut sink = std::io::sink();
-            let (plan, id, _) =
-                commands::build_and_publish(dbs, a.closed_world, a.run.jobs, &store, &mut sink)?;
+            let (plan, id, _) = commands::build_and_publish(dbs, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
@@ -413,11 +413,7 @@ fn run_steps(
 
     let entries = plan.observers.len() + plan.excluded.len();
     progress::count(entries);
-    progress::describe(&format!(
-        "{}, {} world, {entries} database entries",
-        options_line(a),
-        if plan.closed_world { "closed" } else { "open" },
-    ));
+    progress::describe(&format!("{}, {entries} database entries", options_line(a)));
     let command_files = command_files::CommandFiles::default();
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
@@ -427,7 +423,7 @@ fn run_steps(
     let with_second = !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
     progress::begin("compilers", selected.len() + outside.len(), "commands");
-    let second = with_second.then(|| second::judge(a, &plan, &store, readers, err)).transpose()?;
+    let second = with_second.then(|| second::judge(a, &store, readers, err)).transpose()?;
     // Without a second judge no compiler is asked anything, and none is named.
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
     let named = named.transpose()?;
@@ -451,7 +447,7 @@ fn run_steps(
         files: files_id,
         // The publication gate verifies every published image (WP-250).
         cover_records: true,
-        closed_world: crate::skipped_includes::declares_closed_world(&plan),
+        closed_world: crate::skipped_includes::plans_every_compile(&plan),
         tool: survey_key::require_running_image("migrate run")?,
     };
 
@@ -780,7 +776,7 @@ fn run_steps(
         let options = |pins: &BTreeSet<Digest>, judged| {
             let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
-            fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
+            fold_opts.closed_world = runs_every_compile(&plan, sel_indices.len());
             fold_opts.list_plan_gaps = lists_plan_gaps;
             fold_opts.physical_only = true;
             fold_opts.judged_pins = judged;
@@ -961,6 +957,9 @@ fn run_steps(
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut placement_assumptions = BTreeMap::new();
         let mut pass = sweep::Sweep::new(std::mem::take(&mut ladder_survey));
+        if a.outcome_digest != DigestUse::Off {
+            pass.judge_by_outcome();
+        }
         pass.turn_aliases(&fold_out)?;
         let mut offers = judge_sites::Offers::default();
         let mut unwritten = census::Unwritten::default();
@@ -1015,6 +1014,10 @@ fn run_steps(
                     let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
                     let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
                     pass.refused_names(&raw).map_err(|e| failed(e.to_string()))?;
+                    let path = sites_dir.join(format!("{}.readings", obs.id));
+                    let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
+                    let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
+                    pass.readings.add(obs.id, &raw).map_err(|e| failed(e.to_string()))?;
                 }
                 tally.add(&sites);
                 unwritten.observe(&sites, shard.edits.as_ref());
@@ -1935,7 +1938,6 @@ fn run_steps(
         };
         let mut doc = render_summary_json(
             &plan_id,
-            plan.closed_world,
             &placement_report,
             &tool,
             &rule,
@@ -2078,13 +2080,12 @@ fn run_steps(
     let held_back = held_back.map_or_else(String::new, unaccepted::Unaccepted::line);
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{held_back}{reading_only}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{held_back}{reading_only}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
         line_counts.shifted_edits,
         frozen.len(),
-        plan.closed_world,
     );
     if a.passes > 1 {
         let _ = writeln!(out, "{}", sweep::unwritten::OFF);
@@ -2991,7 +2992,7 @@ fn run_plan_map(
         worker.args.push("--migrate-judged".into());
     }
     if closed_world {
-        worker.args.push("--closed-world-declared".into());
+        worker.args.push("--every-compile-planned".into());
     }
     if pre {
         worker.args.push("--migrate-pre".into());
@@ -3489,7 +3490,6 @@ fn phase_val(m: &PhaseMetrics) -> Value {
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
-    closed_world: bool,
     placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
@@ -3525,7 +3525,6 @@ fn render_summary_json(
     let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
     fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
-        ("closed_world", Value::Bool(closed_world)),
         ("assumptions", pending::assumptions(placement.json())),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
@@ -4304,3 +4303,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod wp1050_no_text_without_a_compiler;

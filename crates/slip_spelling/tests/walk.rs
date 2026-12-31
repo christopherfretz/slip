@@ -43,6 +43,8 @@ struct Fake {
     lstats: RefCell<Vec<Vec<u8>>>,
     /// Entries not there yet.
     hidden: RefCell<BTreeSet<Vec<u8>>>,
+    /// The identity of an entry removed and made again at its path.
+    remade: RefCell<BTreeMap<Vec<u8>, Id>>,
     next: u64,
 }
 
@@ -220,7 +222,8 @@ impl Fake {
 impl Lookup for Fake {
     fn lstat(&self, p: &[u8]) -> io::Result<Option<Id>> {
         self.lstats.borrow_mut().push(p.to_vec());
-        Ok(self.find(p).map(|s| self.entries[&s]))
+        let id = |s: Vec<u8>| self.remade.borrow().get(&s).copied().unwrap_or(self.entries[&s]);
+        Ok(self.find(p).map(id))
     }
 
     fn names(&self, dir: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
@@ -678,6 +681,19 @@ fn a_listed_name_the_lookup_misses_is_missing() {
     s.lookup().hidden.borrow_mut().insert(b"/r/b".to_vec());
     let got = on_disk(&s, "/r/b");
     assert!(matches!(&got, Err(SpellingError::Missing { at, .. }) if at == b"/r/b"), "{got:?}");
+}
+
+/// `spec/edits.md` §2.1 (WP-1059): `/r/d` is removed and made again, then reached by another
+/// spelling. The names of the new directory decide, not the old listing. On a volume:
+/// `s2_1_a_directory_remade_at_one_path_is_listed_again` in `disk.rs`.
+#[test]
+fn a_directory_remade_at_one_path_is_listed_again() {
+    let tree = Fake::new().file("/r/d/g.g", 1).file("/r/d/h.h", 1).file("/r/d/H.h", 1);
+    let s = Spelling::new(tree.folds("/r").folds("/r/d").hide("/r/d/H.h"));
+    assert_eq!(ok(&s, "/r/d/g.g"), "/r/d/g.g");
+    *s.lookup().hidden.borrow_mut() = [&b"/r/d/g.g"[..], b"/r/d/h.h"].map(<[u8]>::to_vec).into();
+    s.lookup().remade.borrow_mut().insert(b"/r/d".to_vec(), Id { dev: 1, ino: 99 });
+    assert_eq!(ok(&s, "/r/D/h.h"), "/r/d/H.h");
 }
 
 /// Review S5 (S11): the last tier. A stored ASCII name reached by a

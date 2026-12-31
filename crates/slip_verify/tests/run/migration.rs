@@ -56,7 +56,7 @@ pub(super) fn overlay_only(
     residue: bool,
     spellings: Vec<Obligation>,
 ) -> Report {
-    report.set_pattern_premise(closed_world, closed_world, false);
+    report.set_pattern_premise(closed_world);
     report.overlay(
         IMAGE,
         &Overlay {
@@ -653,7 +653,7 @@ fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
         let judged = closed.migration_verdicts(input(&sites)).unwrap();
         assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
         assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
-        assert!(judged.observers[0].reasons.contains(&MigrationReason::OpenWorldEvidenceMissing));
+        assert!(judged.observers[0].reasons.contains(&MigrationReason::ComparisonIncomplete));
         assert!(judged.run_wide_failure);
 
         let expected = if clean.by_outcome.is_some() {
@@ -1531,4 +1531,45 @@ fn wp631_an_unplaced_side_effect_rejects_its_reader() {
     let unplaced = report.migration_unplaced();
     assert_eq!(unplaced.keys().collect::<Vec<_>>(), [&d(1)]);
     assert_eq!(unplaced[&d(1)].iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["flag(Tag)"]);
+}
+
+/// WP-1050: a place is held once, and the verdicts of the readers that refuse it name it.
+#[test]
+fn wp1050_the_verdicts_of_two_readers_name_one_place() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(2));
+    add_parse(&mut report, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+    let sites = [site(&[(1, SiteAnswer::Refuted), (2, SiteAnswer::Confirmed)])];
+    let judged = report.migration_verdicts(input(&sites)).unwrap();
+    let places: Vec<_> =
+        judged.observers.iter().map(|row| row.sites.get(&sites[0].location).unwrap()).collect();
+    assert_eq!(places.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(places[0], places[1]), "each reader has its own copy");
+}
+
+/// WP-1050: two places of the final overlay with the same readers hold one list of them.
+#[test]
+fn wp1050_the_places_of_the_final_overlay_share_their_reader_list() {
+    let content = Content { size: 4, content: CONTENT };
+    let file = OverlayFile { path: b"/a.h".to_vec(), pre: content, post: content, spans: vec![] };
+    let at = |lo| Obligation { file: 0, lo, hi: lo + 1, key: d(9) };
+    let role = |spelling: u64, reader| SpellingRole {
+        spelling,
+        observer: d(reader),
+        role: 0,
+        pre_lo: spelling,
+        pre_hi: spelling + 1,
+        candidate_only: true,
+    };
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![file],
+        spellings: vec![at(0), at(1)],
+        heads: vec![],
+        spelling_roles: vec![role(0, 1), role(0, 2), role(1, 1), role(1, 2)],
+        residue: vec![],
+    };
+    let sites = slip_verify::run::migration::final_sites(&overlay).unwrap();
+    let [first, second] = [0, 1].map(|at: usize| sites[at].readers.as_ref().unwrap());
+    assert!(first.len() == 2 && first.shares_list(second), "each place has its own list");
 }

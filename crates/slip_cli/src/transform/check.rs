@@ -314,7 +314,7 @@ fn verify(
         input.selected.iter().zip(&jobbed).filter(|(_, j)| **j).map(|(&i, _)| i).collect();
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
-    verify_cmd::push_declared_world(&mut worker.args, input.plan);
+    verify_cmd::push_planned_compiles(&mut worker.args, input.plan);
     if input.transform.kind == TransformKind::Rename {
         worker.args.push("--rename-request".into());
     }
@@ -368,7 +368,6 @@ fn verify(
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, declared.1);
-    report.set_pattern_premise(input.plan.closed_world, false, false);
     // WP-948: one rename request, with nothing exempted.
     report.set_fresh_name_premise(is_fresh_name_run(input.transform, declared.1));
     crate::skipped_includes::tell_left_out(&mut report, input.plan);

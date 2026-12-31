@@ -43,6 +43,7 @@ use unwritten::Unwritten;
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
+use super::readings::{Clash, Readings};
 use super::repairs::{Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
@@ -66,6 +67,8 @@ pub(super) struct Sweep {
     declarations: census::Declarators,
     stringized: BTreeSet<Site>,
     refusals: unwritten::Refusals,
+    /// What each reader's uses want at the places of macros.
+    pub readings: Readings,
 }
 
 pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
@@ -77,6 +80,11 @@ impl Sweep {
         survey.stringized.clear();
         survey.refused_names.clear();
         Self { survey, ..Self::default() }
+    }
+
+    /// The run compares what each reader does before and after (WP-1055).
+    pub fn judge_by_outcome(&mut self) {
+        self.proposals.judge_by_outcome();
     }
 
     /// The survey, for another plan.
@@ -286,6 +294,11 @@ impl Sweep {
                 .or_default()
                 .extend(comparisons.into_iter().map(|r| (r.path, r.lo, r.hi)));
         }
+        // Such a place keeps its text. The rest of the image is judged without it.
+        let clashes = self.readings.clashes();
+        for at in clashes.keys() {
+            self.proposals.withhold(at);
+        }
         let names_first = offers.names_first();
         let mut ladders = self.proposals.reduce(|at, _| Base {
             rank: if names_first.contains(at) { 0 } else { u32::MAX },
@@ -314,6 +327,7 @@ impl Sweep {
             stringized: self.stringized,
             refusals: self.refusals,
             contested,
+            clashes,
             ..Projection::default()
         }
     }
@@ -553,6 +567,8 @@ pub(super) struct Projection {
     refusals: unwritten::Refusals,
     refused: unwritten::Movers,
     contested: BTreeSet<Site>,
+    /// The places of macros where two readings want different text.
+    pub clashes: BTreeMap<Site, Clash>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
     /// The readers of a place that the last comparison did not ask, because

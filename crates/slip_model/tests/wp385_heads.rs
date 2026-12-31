@@ -217,7 +217,7 @@ fn wp385_heads_invariants() {
         (
             |x| x.heads[2].members.swap(1, 2),
             "sections.heads[2].members[2]",
-            "members are not strictly ascending by identifier",
+            "members are not strictly ascending by (ident, key)",
         ),
     ];
     for (f, path, what) in rows {

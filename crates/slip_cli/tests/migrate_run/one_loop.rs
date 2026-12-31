@@ -131,7 +131,7 @@ impl Tree<'_> {
     /// The run number `n` with the lines `steps`: its exit code and what it says.
     fn run(&self, n: u8, steps: Option<&str>) -> (i32, String) {
         let tree = self.root.join("tree");
-        let mut args = os(&["migrate", "run", "--judged-control", "--closed-world", "-j", "2"]);
+        let mut args = os(&["migrate", "run", "--judged-control", "-j", "2"]);
         args.extend(os(&["--from", "legacy", "--to", "acme"]));
         let mut add = |flag: &str, path: PathBuf| args.extend([flag.into(), path.into()]);
         add("--db", tree.join("compile_commands.json"));

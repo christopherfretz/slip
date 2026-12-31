@@ -73,7 +73,7 @@ struct Ran {
 
 fn run(root: &Path, main: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
     let rounds = root.join("rounds").display().to_string();
-    let engine = ["--judged-control", "--closed-world", "--rounds-dir", &rounds, "-j", "2"];
+    let engine = ["--judged-control", "--rounds-dir", &rounds, "-j", "2"];
     let options = [&engine[..], more].concat();
     SPEAKS.set(true);
     let (code, said) = run_text(root, "40", main, steps, files, (&options, "c++20"), |_| {});
@@ -150,7 +150,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
 
     let mut log = ran.log.lines();
     let first = log.next().unwrap();
-    let options = ", -j 2, closed world, 4 database entries, started ";
+    let options = ", -j 2, 4 database entries, started ";
     assert!(first[9..].starts_with("slip ") && first.contains(options), "{first}");
     for line in ran.log.lines() {
         let time = line.as_bytes();

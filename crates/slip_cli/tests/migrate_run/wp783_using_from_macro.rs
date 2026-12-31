@@ -7,10 +7,8 @@ use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
 /// The two ways to run, the engine first.
-const MODES: [(&str, &str, &[&str]); 2] = [
-    ("engine", "40", &["--closed-world", "--judged-control"]),
-    ("ladders", "20", &["--closed-world", "--site-ladders"]),
-];
+const MODES: [(&str, &str, &[&str]); 2] =
+    [("engine", "40", &["--judged-control"]), ("ladders", "20", &["--site-ladders"])];
 
 /// `|` and `&` for each enumeration that asks for them.
 const BITS: &str = "#pragma once

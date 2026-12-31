@@ -81,9 +81,17 @@ pub(super) fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&s
 
 /// The run publishes, verify accepts the image, and each compiler gives `before` and `after`.
 pub(super) fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
-    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
-    assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
     wp343_verified(tag, &run.report, &run.patch);
+    publishes_by_code(tag, run, [before, after]);
+}
+
+/// The same, but the compiled code accepts the image, and verify leaves a row open.
+/// The run opens the destination in a line that it adds: `namespace acme {` alone would also
+/// stand in a line that the patch only shows.
+pub(super) fn publishes_by_code(tag: &str, run: &Run, [before, after]: [i32; 2]) {
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
+    let opens = |line: &str| line.starts_with("+namespace acme");
+    assert!(run.patch.lines().any(opens), "{tag}: {}", run.patch);
     let row = |value| vec![value; run.values[0].len()];
     assert_eq!(run.values, [row(before), row(after)], "{tag}");
 }
@@ -152,8 +160,9 @@ fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
 
 /// LIMIT, to turn when the front end lists the classes of an instantiated body. `other::o` is
 /// instantiated here, so its definition uses a `Y` that no list has. It stays indeterminate,
-/// `undeclared_local`, the engine and the site ladders publish nothing, and the program is as
-/// it was. The template itself has a digest (the test before this one).
+/// `undeclared_local`. By the records alone the engine and the site ladders publish nothing, and
+/// the program is as it was. The comparison finds the same code, and then both publish. The
+/// template itself has a digest (the test before this one).
 #[test]
 fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
     let _back_out = back_out::back_out();
@@ -164,9 +173,13 @@ fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
         for (mode, options, stop) in
             [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, "reader_not_accepted")]
         {
+            let files = [("a.cpp", &*source), ("dep/dep.h", header)];
+            let tag = format!("instantiated-compared-{mode}-{standard}");
+            publishes_by_code(&tag, &migrated(&tag, standard, options, &files), [4, 4]);
+
             let tag = format!("instantiated-{mode}-{standard}");
-            let run =
-                migrated(&tag, standard, options, &[("a.cpp", &source), ("dep/dep.h", header)]);
+            let options = [options, &["--records-only"]].concat();
+            let run = migrated(&tag, standard, &options, &files);
             assert_eq!(get_str(&run.summary, "stop_reason"), Some(stop), "{tag}");
             assert_eq!(run.patch, "", "{tag}");
             assert!(

@@ -14,12 +14,10 @@ use super::*;
 use slip_model::verdict::FindingKind;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-/// The judged pass in an open world, which a compiler judges.
-const OPEN: &[&str] = &["--judged-control"];
-/// The pass in which the records decide, and the compiler where they do not.
-const RECORDS: &[&str] = &["--judged-control", "--closed-world"];
+/// The judged pass, which a compiler judges.
+const COMPILED: &[&str] = &["--judged-control"];
 /// The pass in which the digest is asked first, and the compiler where it does not know.
-const FIRST: &[&str] = &["--judged-control", "--closed-world", "--outcome-digest", "first"];
+const FIRST: &[&str] = &["--judged-control", "--outcome-digest", "first"];
 const CONVERTS: &str = "constexpr operator long() const { return 1000; }";
 const LIB: &str = "namespace legacy {\nstruct Nano {}; struct Micro {};\n\
                    template <class A, class B> constexpr long conv(long v) { return v / 1000; }\n}\n";
@@ -367,7 +365,7 @@ fn wp973_a_callee_that_only_a_known_argument_finds_keeps_its_name() {
                 inline long use() { return pick<int>(Box<Nano>{}); }\n} }\n\
                 int main() { return (int)legacy::proj::use(); }\n";
     let compiler = clang();
-    for options in [ONE_PASS, OPEN] {
+    for options in [ONE_PASS, COMPILED] {
         let ended = run("known-argument", lib, body, (&compiler, "gnu++23"), options);
         ended.writes("{ return pick<int>(Box<::legacy::Nano>{}); }", 3);
     }
@@ -508,11 +506,9 @@ fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
 /// Where they do not hold the path is refused, and the bare name is tried next.
 #[test]
 fn wp973_without_the_conditions_of_the_comparison_the_path_is_refused() {
-    let held: &[&str] = &["--judged-control", "--closed-world", "--hold-unseen-rows"];
+    let held: &[&str] = &["--judged-control", "--hold-unseen-rows"];
     everywhere(|by| {
-        for (tag, options) in [("open", OPEN), ("held", held)] {
-            run(tag, LIB, &instantiated(), by, options).lists_both(5);
-        }
+        run("held", LIB, &instantiated(), by, held).lists_both(5);
     });
 }
 
@@ -522,7 +518,7 @@ fn wp973_the_digest_of_the_outcome_decides_the_row() {
     for compiler in [clang(), compilers().remove(0)] {
         let by = (&compiler, "c++17");
         for mode in ["first", "only"] {
-            let digest = ["--judged-control", "--closed-world", "--outcome-digest", mode];
+            let digest = ["--judged-control", "--outcome-digest", mode];
             for (tag, body, value) in
                 [("digest", instantiated(), 5), ("digest-none", uninstantiated(), 0)]
             {
@@ -531,8 +527,8 @@ fn wp973_the_digest_of_the_outcome_decides_the_row() {
                 ended.writes(PATH, value);
                 assert_eq!(get_u64(&ended.ran.summary, "decided_by_digest"), Some(1));
             }
-            let open = ["--judged-control", "--outcome-digest", mode];
-            run("digest-open", LIB, &instantiated(), by, &open).lists_both(5);
+            let held = ["--judged-control", "--outcome-digest", mode, "--hold-unseen-rows"];
+            run("digest-held", LIB, &instantiated(), by, &held).lists_both(5);
         }
     }
 }
@@ -653,7 +649,7 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
     };
     for (tag, text) in cases {
         let text = format!("{}\nlong use() {{ return 3; }}", text.replace('E', E));
-        for options in [ONE_PASS, OPEN] {
+        for options in [ONE_PASS, COMPILED] {
             check(tag, &whole(&text), "gnu++23", options);
         }
         if tag == "result" || tag == "trailing" {
@@ -829,7 +825,7 @@ fn wp1038_a_plain_callee_that_the_arguments_find_too_keeps_its_name() {
     for compiler in compilers() {
         for (set, lib) in TAGS {
             for (tag, text) in [("typed", TYPED), ("required", REQUIRED)] {
-                for options in [ONE_PASS, RECORDS] {
+                for options in [ONE_PASS, COMPILED] {
                     let by = (&compiler, "gnu++23");
                     let tag = format!("plain-both-{tag}-{set}-{}", options.len());
                     let ended = run(&tag, lib, &ranks(text, &value), by, options);

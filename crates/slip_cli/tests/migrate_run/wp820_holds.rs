@@ -6,7 +6,7 @@ use super::wp636_rejected_readers::{ALONE, chain};
 use super::wp636_stays::{control, kept_by_the_ledger, same_value};
 use super::*;
 
-const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
+const JUDGED: &[&str] = &["--judged-control"];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// Read-only, so nobody can respell what it expands to. `legacy` is declared in
@@ -457,8 +457,8 @@ int main() { return legacy::h(3) + q(); }
 }
 
 /// Rule 1. Verify does not accept `m.cpp`, whose array has no digest in either
-/// image. Its findings have no place, so the key of each stands in for one. In a
-/// closed world the compiler decides such a reader (WP-794 §2) and nothing stays.
+/// image. Its findings have no place, so the key of each stands in for one. So with
+/// `--records-only`; the compiler decides such a reader (WP-794 §2) and nothing stays.
 #[test]
 fn wp820_a_reader_that_verify_does_not_accept_has_its_findings_as_rows() {
     let _back_out = back_out::back_out();
@@ -469,12 +469,20 @@ int main() { return legacy::s() + k(1); }
     for standard in STANDARDS {
         let tag = format!("wp820-unverified-{standard}");
         let flags = [&*format!("-std={standard}")];
-        let closed = format!("{tag}-closed");
-        let run = migrate_limited("40", &flags, &closed, main, &[], "", JUDGED);
-        assert!(run.patch.contains("namespace acme"), "{closed}: {}", run.patch);
-        assert!(rows(control(&run.summary), "holds").is_empty(), "{closed}");
+        let compared = format!("{tag}-compared");
+        let run = migrate_limited("40", &flags, &compared, main, &[], "", JUDGED);
+        assert!(run.patch.contains("namespace acme"), "{compared}: {}", run.patch);
+        assert!(rows(control(&run.summary), "holds").is_empty(), "{compared}");
         same_value(standard, &run.root, &run.summary, 7);
-        let run = migrate_limited("40", &flags, &tag, main, &[], "", &["--judged-control"]);
+        let run = migrate_limited(
+            "40",
+            &flags,
+            &tag,
+            main,
+            &[],
+            "",
+            &[JUDGED, &["--records-only"]].concat(),
+        );
         same_value(standard, &run.root, &run.summary, 7);
         let [hold] = rows(control(&run.summary), "holds") else { panic!("{:?}", run.summary) };
         let row = |finding| ("m.cpp", "unverified", Some(finding));

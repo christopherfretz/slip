@@ -189,15 +189,16 @@ int main() { return touch(legacy::X{}, &o::S::m); }
     moves("staying-class", main);
 }
 
-/// Without `--closed-world` another build can declare a function that this one does not
-/// show, and the place counts as before: the unit is refused, and is an item of the list
-/// (WP-1007).
+/// A command that the plan leaves out can declare a function that no other one shows, and
+/// the place counts as before: the unit is refused, and is an item of the list (WP-1007).
 #[test]
-fn in_an_open_world_a_touched_place_stops_the_run() {
+fn where_a_command_is_missing_a_touched_place_stops_the_run() {
     let main = call("", "");
-    let case = Case::new("named-open", &[("m.cpp", &main)]);
+    let case = Case::new("named-open", &[("m.cpp", &main), ("other.cpp", "int other;\n")]);
     each(|compiler, standard| {
-        let (code, said, ran) = case.run_beside(compiler, standard, &[ENGINE], "\"-c\"", &[]);
+        let left_out: &[&[&str]] = &[&["cl", "/c", "other.cpp"]];
+        let options = [ENGINE, "--allow-not-compiled=cl"];
+        let (code, said, ran) = case.run_beside(compiler, standard, &options, "\"-c\"", left_out);
         assert_eq!(code, 1, "{}: {said}", ran.at);
         assert_eq!(get_str(&ran.summary, "stop_reason"), Some("conflicts"), "{}", ran.at);
         assert_eq!(get_u64(&ran.summary, "plan_gaps"), Some(1), "{}", ran.at);

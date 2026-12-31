@@ -49,7 +49,7 @@ fn run(name: &str, digest: &str, policy: &str, files: &[(&str, &str)]) -> Ran {
     fs::write(&db, commands).unwrap();
     fs::write(root.join("policy"), policy).unwrap();
     let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
-    args.extend(os(&["--closed-world", "--placement-assumptions", "--judged-control"]));
+    args.extend(os(&["--placement-assumptions", "--judged-control"]));
     args.extend(os(&["--outcome-digest", digest, "--unlisted-readonly"]));
     for (flag, path) in [
         ("--owned", "src"),

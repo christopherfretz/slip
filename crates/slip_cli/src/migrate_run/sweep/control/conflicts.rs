@@ -9,6 +9,7 @@ use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
+use crate::migrate_run::readings::Wanted;
 use crate::migrate_run::second::{
     Decided, Digested, Overruled, RECORDS_ACCEPT, Refusal, SymbolList, TextClass, TextRows,
     digest_row_json,
@@ -73,6 +74,9 @@ const NOT_APART: &str = "not told apart";
 /// The class of the readers in which nothing differs but strings that the compiler
 /// makes from names (`spec/landed/migrate/WP-963.md`).
 const NAME_TEXT: &str = "change/name_text";
+/// The kind of the item for a place of a macro where two readings want different text
+/// (`spec/landed/migrate/WP-1055.md`).
+const READ_TWO_WAYS: &str = "place_read_two_ways";
 /// How many lines an item has in the text at most.
 const LINES: usize = 12;
 
@@ -523,6 +527,9 @@ struct Row {
     equal: bool,
     /// What a waiver has to know of it. None if it is no finding with a digest.
     record: Option<waive::Row>,
+    /// The place whose readings want different text. All else that its reader says
+    /// comes after it.
+    clash: Option<Site>,
 }
 
 impl Row {
@@ -555,6 +562,7 @@ impl Row {
             holders: None,
             equal: false,
             record: None,
+            clash: None,
         }
     }
 
@@ -722,15 +730,18 @@ fn add_silent(rows: &mut Vec<Row>, refused: &BTreeSet<Digest>, unread: &dyn Fn(&
 /// Neither the order of the rows nor the reader they come from decides anything.
 fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
     let mut of = BTreeMap::<Digest, usize>::new();
-    let mut roots = BTreeMap::<Digest, (usize, String)>::new();
+    let mut roots = BTreeMap::<Digest, (Option<usize>, String)>::new();
+    let mut not_parsed = BTreeSet::new();
     let rows: Vec<_> = rows.into_iter().map(|row| (row.id(), row)).collect();
     for (id, row) in &rows {
         let Some(reader) = row.reader else { continue };
         *of.entry(reader).or_default() += 1;
-        if let Some(number) = row.error {
-            let first = roots.entry(reader).or_insert_with(|| (number, id.clone()));
-            if number < first.0 {
-                *first = (number, id.clone());
+        not_parsed.extend(row.error.map(|_| reader));
+        if row.error.is_some() || row.clash.is_some() {
+            // A clash has no number, so it is before each error.
+            let first = roots.entry(reader).or_insert_with(|| (row.error, id.clone()));
+            if row.error < first.0 {
+                *first = (row.error, id.clone());
             }
         }
     }
@@ -748,11 +759,13 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             };
             rows.sort_by_cached_key(of_reader);
             let root = |row: &Row| row.reader.and_then(|r| roots.get(&r)).map(|(_, id)| id);
-            let is_root = rows.iter().any(|row| root(row).is_none_or(|root| *root == id));
+            let is_root =
+                |row: &Row| row.clash.is_some() || root(row).is_none_or(|root| *root == id);
+            let is_root = rows.iter().any(is_root);
             let after = if is_root { None } else { root(&rows[0]).cloned() };
             let mut item = Item {
                 after,
-                not_parsed: rows.iter().any(|row| root(row).is_some()),
+                not_parsed: rows.iter().any(|r| r.reader.is_some_and(|r| not_parsed.contains(&r))),
                 readers: rows.iter().filter_map(|row| row.reader).collect(),
                 witness: rows[0].reader,
                 row: rows[0].clone(),
@@ -1888,6 +1901,73 @@ impl Judged<'_> {
         gaps.collect()
     }
 
+    /// A row for each reader of `refused` that needs an edit at a place which keeps its
+    /// text, because another reading of the place wants other text (WP-1055).
+    fn clashes(&self, refused: &BTreeSet<Digest>) -> Vec<Row> {
+        let mut texts = self.texts();
+        let mut out = Vec::new();
+        for (site, clash) in &self.p.clashes {
+            let (path, lo, ..) = coordinates(site);
+            let mut wants = Vec::new();
+            for wanted in clash.keys() {
+                let text = wanted.text.as_deref().map(|text| String::from_utf8_lossy(text).into());
+                let text: Option<String> = text.or_else(|| texts.spelling(site, &Rung::Base));
+                wants.push(format!("{} needs `{}`", wanted.name, text.as_deref().unwrap_or("?")));
+            }
+            wants.sort();
+            wants.dedup();
+            let mut row = Row::new(None, Class::Spelling, READ_TWO_WAYS);
+            row.at = Some(self.at(path, lo));
+            row.message = format!(
+                "one place of a macro is read as entities that need different text, so it keeps \
+                 its own: {}",
+                wants.join("; ")
+            );
+            row.subjects = clash.keys().map(|wanted| wanted.unit).collect();
+            row.clash = Some(site.clone());
+            let mut said = Encoder::new();
+            for want in &wants {
+                said.str(want);
+            }
+            row.evidence = said.into_bytes();
+            let needs = clash.iter().filter(|(wanted, _)| wanted.edits);
+            let needs: BTreeSet<_> = needs.flat_map(|(_, readers)| readers).collect();
+            for reader in needs.into_iter().filter(|reader| refused.contains(reader)) {
+                // One row can tell of one entity.
+                for wanted in clash.keys() {
+                    let told = Told { name: wanted.name.clone(), ..Told::default() };
+                    let told = Some((wanted.unit, told));
+                    out.push(Row { reader: Some(*reader), told, ..row.clone() });
+                }
+            }
+        }
+        out
+    }
+
+    /// The texts that the readings of an item's place want, and how many readers have each.
+    fn texts_wanted(
+        &self,
+        item: &Item,
+        texts: &mut Texts<'_>,
+    ) -> Option<Vec<(&'static str, Value)>> {
+        let site = item.row.clash.as_ref()?;
+        let clash = self.p.clashes.get(site)?;
+        let readers: BTreeSet<_> = clash.values().flatten().collect();
+        let one = |(wanted, readers): (&Wanted, &BTreeSet<Digest>)| {
+            let own = || texts.spelling(site, &Rung::Base);
+            let written = wanted.text.as_deref();
+            let written = written.map(|text| String::from_utf8_lossy(text).into_owned());
+            json_obj(vec![
+                ("entity", Value::Str(wanted.name.clone())),
+                ("text", or_null(written.or_else(own).as_deref())),
+                ("edit", Value::Bool(wanted.edits)),
+                ("readers", json_u64(readers.len() as u64)),
+            ])
+        };
+        let wanted = Value::Array(clash.iter().map(one).collect());
+        Some(vec![("read_by", json_u64(readers.len() as u64)), ("texts", wanted)])
+    }
+
     fn kind(&self, key: &Digest) -> Option<KeyKind> {
         let resident = || self.table.resident(key).map(|(kind, _)| kind);
         let space = || self.space(key).map(|_| KeyKind::Namespace);
@@ -2159,6 +2239,7 @@ impl Judged<'_> {
         fields.extend(self.file_readers(&item.row));
         fields.extend(declared.map(|at| ("declaration", at)));
         fields.extend(self.opened(item));
+        fields.extend(self.texts_wanted(item, texts).into_iter().flatten());
         fields.extend(self.uses(item, texts));
         fields.extend(held);
         fields.extend(item.row.symbol_fields());
@@ -2282,13 +2363,13 @@ impl Judged<'_> {
         let by_digest = !over.accepted.is_empty() || !by_rule.is_empty();
         let accepted = self.accepted || refused.is_empty() && by_digest;
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
-        let closed_world = self.basis.plan.closed_world;
         let group_all = |all: &BTreeMap<Digest, All>| -> Result<Causes> {
             let mut rows = Vec::new();
             for id in &refused {
                 rows.extend(self.rows(*id, &index, all.get(id))?);
             }
             rows.extend(self.digest_rows(&refused, &rows));
+            rows.extend(self.clashes(&refused));
             self.add_plan_gaps(&mut rows);
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
@@ -2317,7 +2398,7 @@ impl Judged<'_> {
                 rows.extend(others);
                 Some(grouped(rows))
             };
-            let left_out = if closed_world { LeftOut::of(&items) } else { LeftOut::default() };
+            let left_out = LeftOut::of(&items);
             // An item that is left out says nothing, so it hides no such reason.
             let listed = (!left_out.items.is_empty()).then(|| {
                 let seen: Vec<_> = items.iter().filter(|item| left_out.lists(item)).collect();
@@ -2425,7 +2506,8 @@ impl Judged<'_> {
             },
             message: item.row.message.clone(),
         };
-        causes.items.iter().map(one).collect()
+        // A clash says why its readers are refused. What refuses them is in the others.
+        causes.items.iter().filter(|item| item.row.clash.is_none()).map(one).collect()
     }
 
     fn texts(&self) -> Texts<'_> {
@@ -2462,8 +2544,7 @@ impl Judged<'_> {
             cxx20: self.basis.selected.iter().any(cxx20),
         };
         let mut fields = self.header(causes);
-        let closed_world = self.basis.plan.closed_world;
-        fields.extend(closed_world.then(|| ("equal_uncertified", left_out.json())));
+        fields.push(("equal_uncertified", left_out.json()));
         let listed = causes.listed.as_ref().unwrap_or(items);
         let listed = listed.iter().filter(|item| left_out.lists(item));
         let one = |item: &Item| {

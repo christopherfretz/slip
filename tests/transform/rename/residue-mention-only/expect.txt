@@ -23,4 +23,5 @@ residue: dependent 0, not_compiled 0, not_planned 0; mentions 1
 result <id>
 state verified
 written 1 file(s)
+renamed 2 places; 0 written unjudged; 0 left
 residue mention: notes.h:1:7

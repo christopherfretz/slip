@@ -9,14 +9,12 @@ use super::could_find_rows::judged;
 use super::emitted_images::{Compiler, Ran, clang};
 use super::emitted_texts::listed_texts;
 use super::equal_undecided::{
-    CAN, Case, ENGINE, LADDERS, NOT_CLOSED, OTHER, VALUES, asking, compilers, dep, left_open,
-    moved, value,
+    CAN, Case, ENGINE, LADDERS, OTHER, VALUES, asking, compilers, dep, left_open, moved, value,
 };
 use super::wp463_ladders::rows;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const CLOSED: &str = "--closed-world";
 
 /// How the refusal for one row of `kind` begins, up to the row's name.
 fn barred(kind: &str) -> String {
@@ -130,7 +128,7 @@ fn each(mut check: impl FnMut(&Compiler, &str, &str)) {
 #[test]
 fn wp907_an_assertion_whose_candidates_moved_is_published() {
     each(|compiler, standard, mode| {
-        let ran = assertion("assertion").run(compiler, standard, &[mode, CLOSED]);
+        let ran = assertion("assertion").run(compiler, standard, &[mode]);
         moved(&ran, compiler, standard, [0, 0]);
         unnamed(&ran, &["m.cpp"]);
         let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
@@ -143,10 +141,10 @@ fn wp907_an_assertion_whose_candidates_moved_is_published() {
     });
 }
 
-/// §1: without a closed world, without a comparison, and where a row is to be
+/// §1: without a comparison, and where a row is to be
 /// wholly in compiled code, the reader stays refused as one with a moved name.
 #[test]
-fn wp907_stays_refused_without_the_comparison_in_a_closed_world() {
+fn wp907_stays_refused_without_the_comparison() {
     let _back_out = back_out::back_out();
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
@@ -154,16 +152,15 @@ fn wp907_stays_refused_without_the_comparison_in_a_closed_world() {
         let run = |compiler, options: &[&str]| {
             assertion("refused").run(compiler, standard, &[&[mode], options].concat())
         };
-        stays_refused(&run(compiler, &[]), mode, NOT_CLOSED);
         let unseen = "--hold-unseen-rows: 2 row(s) that differ are not wholly in code";
-        stays_refused(&run(compiler, &[CLOSED, "--hold-unseen-rows"]), mode, unseen);
+        stays_refused(&run(compiler, &["--hold-unseen-rows"]), mode, unseen);
         if compiler.name == "clang" {
-            let ran = run(compiler, &[CLOSED, "--records-only"]);
+            let ran = run(compiler, &["--records-only"]);
             assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
             let counts = get_field(&ran.summary, "emitted_readers").unwrap();
             let of_compiler = ["decided_by_compiler", "no_moved_name"].map(|n| get_u64(counts, n));
             assert_eq!(of_compiler, [Some(0), None], "{}: {counts:?}", ran.at);
-            stays_refused(&run(&absent, &[CLOSED, &missing]), mode, "is not on this machine");
+            stays_refused(&run(&absent, &[&missing]), mode, "is not on this machine");
         }
     });
 }
@@ -176,7 +173,7 @@ fn wp907_a_value_that_the_compiler_changes_is_refused() {
     let rest = "int main() { char a[ASK]; return sizeof a; }\n";
     each(|compiler, standard, mode| {
         let case = asking("unnamed-value", "k", "", VALUES, rest);
-        let ran = case.run(compiler, standard, &[mode, CLOSED]);
+        let ran = case.run(compiler, standard, &[mode]);
         if compiler.name == "clang" {
             moved(&ran, compiler, standard, [7, 7]);
             unnamed(&ran, &["m.cpp"]);
@@ -230,8 +227,7 @@ const CALLS: &str = "template<unsigned N, class T> struct S {
 fn wp907_another_callee_in_an_assertion_stays_refused() {
     let _back_out = back_out::back_out();
     each(|compiler, standard, mode| {
-        let ran =
-            callee_in("callee", (STAYS, CALLS), SIZE, "0").run(compiler, standard, &[mode, CLOSED]);
+        let ran = callee_in("callee", (STAYS, CALLS), SIZE, "0").run(compiler, standard, &[mode]);
         stays_refused(&ran, mode, &format!("{}legacy::S<1, acme::X>", barred("derived_changed")));
     });
 }
@@ -254,7 +250,7 @@ fn wp907_a_lambda_beside_another_callee_in_an_assertion_stays_refused() {
         );
         each(|compiler, standard, mode| {
             let case = callee_in(&format!("beside-{tag}"), (STAYS, &class), SIZE, "0");
-            stays_refused(&case.run(compiler, standard, &[mode, CLOSED]), mode, &row);
+            stays_refused(&case.run(compiler, standard, &[mode]), mode, &row);
         });
     }
 }
@@ -279,7 +275,7 @@ fn hides_nothing(programs: &[(&str, String, &str, &str, &str)]) {
         let row = format!("{}legacy::S<1, acme::X>{row}`", barred(kind));
         each(|compiler, standard, mode| {
             let case = callee_in(&format!("place-{tag}"), (STAYS, &class(body)), rest, "0");
-            stays_refused(&case.run(compiler, standard, &[mode, CLOSED]), mode, &row);
+            stays_refused(&case.run(compiler, standard, &[mode]), mode, &row);
         });
     }
 }
@@ -341,7 +337,7 @@ fn wp907_a_lambda_in_another_class_hides_no_other_callee() {
         let row = format!("{}legacy::{name}<1, acme::X>{OPERANDS}`", barred(kind));
         each(|compiler, standard, mode| {
             let case = callee_in(&format!("classes-{tag}"), (BOTH_STAY, &classes), SIZE, "0");
-            stays_refused(&case.run(compiler, standard, &[mode, CLOSED]), mode, &row);
+            stays_refused(&case.run(compiler, standard, &[mode]), mode, &row);
         });
     }
 }
@@ -362,7 +358,7 @@ fn wp907_a_call_that_no_instance_has_does_not_hold_the_reader() {
         );
         each(|compiler, standard, mode| {
             let case = callee_in(&format!("unused-{tag}"), (STAYS, &class), SIZE, "0");
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             let [_, image] = moved(&ran, compiler, standard, [0, 0]);
             unnamed(&ran, &["m.cpp"]);
             assert!(rows(undecided(&ran, "/m.cpp"), "differing").is_empty(), "{}", ran.at);
@@ -401,10 +397,10 @@ int main() {{ return {value}; }}
         Case::new(tag, &[("dep/lib.h", LIB), ("m.cpp", &main)])
     };
     each(|compiler, standard, mode| {
-        let ran = program("nested", "", "0").run(compiler, standard, &[mode, CLOSED]);
+        let ran = program("nested", "", "0").run(compiler, standard, &[mode]);
         stays_refused(&ran, mode, &barred("derived_indeterminate"));
         let beside = program("nested-beside", "int emitted() { return 0; } ", "legacy::emitted()");
-        let ran = beside.run(compiler, standard, &[mode, CLOSED]);
+        let ran = beside.run(compiler, standard, &[mode]);
         found_beside(&ran, mode, 1, &[DerivedIndeterminate]);
         let src = ran.root.join("src");
         assert_eq!(value(compiler, standard, &src, "-O0"), 0, "{}", ran.at);
@@ -428,7 +424,7 @@ fn wp907_another_callee_beside_a_moved_name_is_refused() {
     for (tag, class, kind) in programs {
         each(|compiler, standard, mode| {
             let case = callee_in(tag, (STAYS, class), &rest, "legacy::emitted()");
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             found_beside(&ran, mode, 3, &[kind]);
             let src = ran.root.join("src");
             assert_eq!(value(compiler, standard, &src, "-O0"), 0, "{}", ran.at);
@@ -450,7 +446,7 @@ fn wp907_the_reader_that_emits_the_difference_holds_the_image() {
     let main = "#include \"own.h\"\nint user();\nint main() { return user(); }\n";
     let files = [("dep/dep.h", &*dep("k")), ("own.h", &*header), ("u.cpp", user), ("m.cpp", main)];
     each(|compiler, standard, mode| {
-        let ran = Case::new("other-emits", &files).run(compiler, standard, &[mode, CLOSED]);
+        let ran = Case::new("other-emits", &files).run(compiler, standard, &[mode]);
         if compiler.name == "clang" {
             moved(&ran, compiler, standard, [7, 7]);
             unnamed(&ran, &["m.cpp"]);
@@ -475,7 +471,7 @@ fn wp907_a_reader_that_emits_nothing_is_accepted() {
     let files =
         [("dep/lib.h", LIB), ("only.cpp", DECLARATIONS), ("m.cpp", "int main() { return 0; }\n")];
     each(|compiler, standard, mode| {
-        let ran = Case::new("only", &files).run(compiler, standard, &[mode, CLOSED]);
+        let ran = Case::new("only", &files).run(compiler, standard, &[mode]);
         moved(&ran, compiler, standard, [0, 0]);
         unnamed(&ran, &["only.cpp"]);
     });
@@ -502,7 +498,7 @@ namespace legacy { constexpr int emit(acme::OS, int) { return 2; } }
         let files = [("dep/w.h", dep), ("dep/t.h", &*t), ("own.h", own), ("m.cpp", main)];
         each(|compiler, standard, mode| {
             let case = Case::new(&format!("lambda-{tag}"), &files);
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            let ran = case.run(compiler, standard, &[mode]);
             stays_refused(&ran, mode, &barred("derived_indeterminate"));
         });
     }
@@ -530,7 +526,7 @@ fn wp925_a_changed_text_without_a_moved_name_is_refused() {
     let why = "the compiler emits nothing that is written with a moved name, and 1 text(s) in it \
                changed: `legacy::K == 1` to `acme::K == 1`";
     each(|compiler, standard, mode| {
-        let ran = printing("text", "legacy::K == 1", "").run(compiler, standard, &[mode, CLOSED]);
+        let ran = printing("text", "legacy::K == 1", "").run(compiler, standard, &[mode]);
         if compiler.name == "clang" {
             stays_refused(&ran, mode, why);
             let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
@@ -548,7 +544,7 @@ fn wp925_a_changed_text_without_a_moved_name_is_refused() {
 #[test]
 fn wp925_an_equal_text_and_a_text_beside_a_moved_name_are_published() {
     each(|compiler, standard, mode| {
-        let run = |case: Case| case.run(compiler, standard, &[mode, CLOSED]);
+        let run = |case: Case| case.run(compiler, standard, &[mode]);
         let ran = run(printing("same-text", "total == 0", ""));
         moved(&ran, compiler, standard, [10, 10]);
         unnamed(&ran, if compiler.name == "clang" { &["m.cpp"] } else { &[] });
