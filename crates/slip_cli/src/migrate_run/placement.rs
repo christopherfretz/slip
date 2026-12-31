@@ -1,9 +1,13 @@
 //! Closes Kiln's placement assumptions over an entire migration plan.
 //! Provisional maps discover names. They are never reduced to an edit set.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use slip_kiln::Unit;
 use slip_kiln::observed_arms::{self, Arm, ArmKind};
@@ -286,20 +290,7 @@ impl Evidence {
         if self.hazards.is_empty() {
             return Ok(());
         }
-        let mut enc = Encoder::new();
-        enc.count(self.hazards.len());
-        for (record, (keys, instances)) in &self.hazards {
-            enc.str(record);
-            enc.count(keys.len());
-            for key in keys {
-                enc.digest(key);
-            }
-            enc.count(instances.len());
-            for instance in instances {
-                enc.str(instance);
-            }
-        }
-        publish_file(dir, &format!("{observer}.hazards"), enc.into_bytes())
+        publish_file(dir, &format!("{observer}.hazards"), encode_hazards(&self.hazards))
     }
 
     fn read(dir: &Path, observer: &Digest) -> Result<Option<Self>, Failure> {
@@ -576,46 +567,168 @@ pub(crate) fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(),
     fs::rename(&tmp, &path).map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// One command's waived findings (`Evidence::hazards`); none without a
-/// shard.
-fn read_hazards(dir: &Path, observer: &Digest) -> Result<Hazards, Failure> {
-    let path = dir.join(format!("{observer}.hazards"));
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Hazards::new()),
-        Err(err) => return Err(Failure::Input(format!("{}: {err}", path.display()))),
-    };
-    let decode = || -> Result<Hazards, String> {
-        let mut dec = Decoder::new(&bytes);
-        let mut hazards = Hazards::new();
-        for _ in 0..decode(dec.count())? {
-            let record = decode(dec.str())?.to_owned();
-            let mut keys = BTreeSet::new();
-            for _ in 0..decode(dec.count())? {
-                keys.insert(decode(dec.digest())?);
-            }
-            let mut instances = BTreeSet::new();
-            for _ in 0..decode(dec.count())? {
-                instances.insert(decode(dec.str())?.to_owned());
-            }
-            if keys.is_empty() || hazards.insert(record, (keys, instances)).is_some() {
-                return Err("invalid placement hazard records".to_owned());
-            }
+/// The first field of a `{observer}.hazards` shard, and the version of its
+/// form. A shard of the form before (version 1) had neither: it began with
+/// the count of its records, and wrote a record's keys out in full.
+const HAZARDS_KIND: &str = "slip placement hazards";
+const HAZARDS_VERSION: u64 = 2;
+
+/// One command's waived findings: each key once, in order, then the records
+/// with the positions of their keys in that table.
+fn encode_hazards(hazards: &Hazards) -> Vec<u8> {
+    let keys: BTreeSet<&Digest> = hazards.values().flat_map(|(keys, _)| keys).collect();
+    let mut enc = Encoder::new();
+    enc.str(HAZARDS_KIND);
+    enc.uv(HAZARDS_VERSION);
+    enc.count(keys.len());
+    let mut position = BTreeMap::new();
+    for (n, key) in keys.into_iter().enumerate() {
+        enc.digest(key);
+        position.insert(key, n as u64);
+    }
+    enc.count(hazards.len());
+    for (record, (keys, instances)) in hazards {
+        enc.str(record);
+        enc.count(keys.len());
+        for key in keys {
+            enc.uv(position[key]);
         }
-        decode(dec.finish())?;
-        Ok(hazards)
-    };
-    decode().map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
+        enc.count(instances.len());
+        for instance in instances {
+            enc.str(instance);
+        }
+    }
+    enc.into_bytes()
 }
 
-/// A waived finding over the database: the cuts that carry it, and the
-/// number of commands and of their instances that read it. Its size does
-/// not grow with the commands.
+/// Reads a shard of [`encode_hazards`] in one pass and holds none of it:
+/// `table` gets its keys, `each` every record with the positions of its keys
+/// in that table (ascending, all inside it) and its instances.
+fn decode_hazards<'a>(
+    bytes: &'a [u8],
+    table: impl FnOnce(&[Digest]) -> Result<(), String>,
+    mut each: impl FnMut(&'a str, &[u32], &[&'a str]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut dec = Decoder::new(bytes);
+    if !matches!(dec.str(), Ok(HAZARDS_KIND)) {
+        return Err("not a placement hazard shard of this version of slip".to_owned());
+    }
+    let version = decode(dec.uv())?;
+    if version != HAZARDS_VERSION {
+        return Err(format!("placement hazard shard of version {version}, not {HAZARDS_VERSION}"));
+    }
+    let invalid = || "invalid placement hazard records".to_owned();
+    let mut keys = Vec::new();
+    for _ in 0..decode(dec.count())? {
+        let key = decode(dec.digest())?;
+        if keys.last().is_some_and(|last| *last >= key) {
+            return Err(invalid());
+        }
+        keys.push(key);
+    }
+    table(&keys)?;
+    let mut before: Option<&str> = None;
+    let (mut positions, mut instances) = (Vec::new(), Vec::new());
+    for _ in 0..decode(dec.count())? {
+        let record = decode(dec.str())?;
+        positions.clear();
+        for _ in 0..decode(dec.count())? {
+            let position = decode(dec.uv())?;
+            let known = u32::try_from(position).ok().filter(|n| (*n as usize) < keys.len());
+            let Some(n) = known else {
+                return Err(format!(
+                    "placement hazard key {position} is outside the table of {}",
+                    keys.len()
+                ));
+            };
+            if positions.last().is_some_and(|last| *last >= n) {
+                return Err(invalid());
+            }
+            positions.push(n);
+        }
+        instances.clear();
+        for _ in 0..decode(dec.count())? {
+            let instance = decode(dec.str())?;
+            if instances.last().is_some_and(|last| *last >= instance) {
+                return Err(invalid());
+            }
+            instances.push(instance);
+        }
+        if positions.is_empty() || before.is_some_and(|before| before >= record) {
+            return Err(invalid());
+        }
+        before = Some(record);
+        each(record, &positions, &instances)?;
+    }
+    decode(dec.finish())
+}
+
+/// A waived finding over the database: the cuts that carry it, as ascending
+/// numbers of [`Report::hazard_keys`], and the number of commands and of
+/// their instances that read it. Its size does not grow with the commands.
+/// A copy of the report (a proposed plan keeps one) shares the cuts.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct HazardTotal {
-    cuts: BTreeSet<Digest>,
+    cuts: Arc<[u32]>,
     commands: u64,
     instances: u64,
+}
+
+impl HazardTotal {
+    /// Adds the cuts of `more`, which ascends.
+    fn carry(&mut self, more: &[u32]) {
+        let mut held = self.cuts.iter().peekable();
+        let missing = more
+            .iter()
+            .filter(|cut| {
+                while held.next_if(|have| have < cut).is_some() {}
+                held.peek() != Some(cut)
+            })
+            .count();
+        if missing == 0 {
+            return;
+        }
+        let mut joined = Vec::with_capacity(self.cuts.len() + missing);
+        let (mut a, mut b) = (&*self.cuts, more);
+        while let ([x, ..], [y, ..]) = (a, b) {
+            joined.push(*x.min(y));
+            a = &a[usize::from(x <= y)..];
+            b = &b[usize::from(y <= x)..];
+        }
+        joined.extend_from_slice(a);
+        joined.extend_from_slice(b);
+        self.cuts = joined.into();
+    }
+}
+
+/// A finding of the last checked plan: the counts of its line in
+/// `placement-hazards.N`, and the number its instances have in the round's
+/// [`INSTANCES`] file.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct PlanHazard {
+    number: u32,
+    cuts: u64,
+    commands: u64,
+    instances: u64,
+}
+
+/// Every command's instances in its waived findings, in the order of the
+/// commands and of the records, kept beside the shards while they are read:
+/// the line of a finding is known only after the last shard. One frame for
+/// each command: its length, then the command, and for each finding its
+/// number and the instances.
+const INSTANCES: &str = "placement-instances";
+
+/// What reading a round's shards took (the line of the run's log).
+#[derive(Debug, Default, Clone)]
+struct HazardCost {
+    shards: u64,
+    bytes: u64,
+    /// The cuts of the round's findings, one for each finding that has it.
+    carried: u64,
+    /// The different ones among them.
+    distinct: u64,
+    time: Duration,
 }
 
 /// The records the summary lists; the rest are counted (`records_omitted`)
@@ -895,9 +1008,12 @@ pub(super) struct Report {
     groups_refused: BTreeMap<Group, String>,
     /// A8: the waived step-7 findings of admitted answers, over the run:
     /// the keys and the commands that carry each.
-    hazards: BTreeMap<String, HazardTotal>,
-    /// The same for the last checked plan only (`placement-hazards.N`).
-    plan_hazards: BTreeMap<String, HazardTotal>,
+    hazards: BTreeMap<Arc<str>, HazardTotal>,
+    /// The counts for the last checked plan only (`placement-hazards.N`).
+    plan_hazards: BTreeMap<Arc<str>, PlanHazard>,
+    /// The keys of the cuts in `hazards`, each once, with its number there.
+    hazard_keys: BTreeMap<Digest, u32>,
+    hazard_cost: HazardCost,
 }
 
 impl Report {
@@ -1079,6 +1195,7 @@ impl Report {
         prepared: &Prepared,
     ) -> Result<(), Failure> {
         self.plan_hazards.clear();
+        self.hazard_cost = HazardCost::default();
         if prepared.names.is_empty() && prepared.closed.is_empty() {
             return Ok(());
         }
@@ -1110,62 +1227,189 @@ impl Report {
 
     /// Totals the commands' waived findings one command's shard at a time:
     /// what is held grows with the findings, not with the commands that read
-    /// them (a finding is one entry however many commands read it).
+    /// them (a finding is one entry however many commands read it). This is
+    /// the one time in a round that a shard is read, so the instances go to
+    /// [`INSTANCES`] for `write_plan_hazards`.
     fn total_plan_hazards(&mut self, sites: &Path, observers: &[Observer]) -> Result<(), Failure> {
+        let start = Instant::now();
+        let mut cost = HazardCost::default();
+        let mut round: BTreeMap<Arc<str>, (u32, HazardTotal)> = BTreeMap::new();
+        let path = sites.join(INSTANCES);
+        let io = |err: std::io::Error| Failure::Input(format!("{}: {err}", path.display()));
+        let mut kept = None;
         for observer in observers {
-            for (record, (keys, instances)) in read_hazards(sites, &observer.id)? {
-                let total = self.plan_hazards.entry(record).or_default();
-                total.cuts.extend(keys);
-                total.commands += 1;
-                total.instances += instances.len() as u64;
+            let shard = sites.join(format!("{}.hazards", observer.id));
+            let bytes = match fs::read(&shard) {
+                Ok(bytes) => bytes,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(Failure::Input(format!("{}: {err}", shard.display()))),
+            };
+            cost.shards += 1;
+            cost.bytes += bytes.len() as u64;
+            let mut frame = Encoder::new();
+            frame.digest(&observer.id);
+            self.total_shard(&bytes, &mut round, &mut frame)
+                .map_err(|err| Failure::Input(format!("{}: {err}", shard.display())))?;
+            let out = match &mut kept {
+                Some(out) => out,
+                None => kept.insert(std::io::BufWriter::new(fs::File::create(&path).map_err(io)?)),
+            };
+            let frame = frame.into_bytes();
+            out.write_all(&(frame.len() as u64).to_le_bytes()).map_err(io)?;
+            out.write_all(&frame).map_err(io)?;
+        }
+        if let Some(mut out) = kept {
+            out.flush().map_err(io)?;
+        }
+        let mut seen = vec![false; self.hazard_keys.len()];
+        for (record, (number, total)) in round {
+            let cuts = total.cuts.len() as u64;
+            cost.carried += cuts;
+            for cut in total.cuts.iter() {
+                seen[*cut as usize] = true;
+            }
+            let HazardTotal { commands, instances, .. } = total;
+            self.plan_hazards
+                .insert(record.clone(), PlanHazard { number, cuts, commands, instances });
+            // The first round that has a finding gives its cuts away.
+            match self.hazards.entry(record) {
+                Entry::Vacant(entry) => {
+                    entry.insert(total);
+                }
+                Entry::Occupied(mut entry) => {
+                    let all = entry.get_mut();
+                    all.carry(&total.cuts);
+                    all.commands = all.commands.max(commands);
+                    all.instances = all.instances.max(instances);
+                }
             }
         }
-        for (record, round) in &self.plan_hazards {
-            let total = self.hazards.entry(record.clone()).or_default();
-            total.cuts.extend(round.cuts.iter().copied());
-            total.commands = total.commands.max(round.commands);
-            total.instances = total.instances.max(round.instances);
-        }
+        cost.distinct = seen.into_iter().filter(|seen| *seen).count() as u64;
+        cost.time = start.elapsed();
+        self.hazard_cost = cost;
         Ok(())
+    }
+
+    /// Adds one command's shard to the round and its instances to `frame`.
+    fn total_shard(
+        &mut self,
+        bytes: &[u8],
+        round: &mut BTreeMap<Arc<str>, (u32, HazardTotal)>,
+        frame: &mut Encoder,
+    ) -> Result<(), String> {
+        let (known, texts) = (&mut self.hazard_keys, &self.hazards);
+        let numbers = std::cell::RefCell::new(Vec::new());
+        let mut cuts = Vec::new();
+        decode_hazards(
+            bytes,
+            |keys| {
+                for key in keys {
+                    let next = u32::try_from(known.len()).map_err(|err| err.to_string())?;
+                    numbers.borrow_mut().push(*known.entry(*key).or_insert(next));
+                }
+                Ok(())
+            },
+            |record, positions, instances| {
+                let numbers = numbers.borrow();
+                cuts.clear();
+                cuts.extend(positions.iter().map(|n| numbers[*n as usize]));
+                cuts.sort_unstable();
+                if !round.contains_key(record) {
+                    let number = u32::try_from(round.len()).map_err(|err| err.to_string())?;
+                    let text = texts.get_key_value(record).map(|(text, _)| text.clone());
+                    let text = text.unwrap_or_else(|| Arc::from(record));
+                    round.insert(text, (number, HazardTotal::default()));
+                }
+                if let Some((number, total)) = round.get_mut(record) {
+                    total.carry(&cuts);
+                    total.commands += 1;
+                    total.instances += instances.len() as u64;
+                    frame.uv(u64::from(*number));
+                    frame.count(instances.len());
+                    for instance in instances {
+                        frame.str(instance);
+                    }
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Writes the last checked plan's waived step-7 findings
     /// (`placement-hazards.N`): one line per finding with the number of cuts,
     /// commands and instances that carry it, then each command's instances
-    /// in its findings, streamed from its shard (`record=` is the finding's
+    /// in its findings, streamed one command at a time from what
+    /// `total_plan_hazards` kept of its shard (`record=` is the finding's
     /// line number above).
     pub(super) fn write_plan_hazards(
-        &self,
+        &mut self,
         sites: &Path,
-        observers: &[Observer],
         out: &mut dyn std::io::Write,
     ) -> Result<(), Failure> {
-        let io = |err: std::io::Error| Failure::Input(format!("placement-hazards: {err}"));
-        let mut line = BTreeMap::new();
-        for (n, (record, total)) in self.plan_hazards.iter().enumerate() {
-            line.insert(record.as_str(), n + 1);
-            writeln!(
-                out,
-                "cuts={} commands={} instances={} {record}",
-                total.cuts.len(),
-                total.commands,
-                total.instances
-            )
-            .map_err(io)?;
-        }
         if self.plan_hazards.is_empty() {
             return Ok(());
         }
+        let start = Instant::now();
+        let io = |err: std::io::Error| Failure::Input(format!("placement-hazards: {err}"));
+        let mut line = vec![0; self.plan_hazards.len()];
+        for (n, (record, total)) in self.plan_hazards.iter().enumerate() {
+            line[total.number as usize] = n + 1;
+            writeln!(
+                out,
+                "cuts={} commands={} instances={} {record}",
+                total.cuts, total.commands, total.instances
+            )
+            .map_err(io)?;
+        }
         writeln!(out, "# instances").map_err(io)?;
-        for observer in observers {
-            for (record, (_, instances)) in read_hazards(sites, &observer.id)? {
-                let Some(n) = line.get(record.as_str()) else { continue };
-                for instance in instances {
-                    writeln!(out, "command={} record={n} {instance}", observer.id).map_err(io)?;
+        let path = sites.join(INSTANCES);
+        let kept = |err: String| Failure::Input(format!("{}: {err}", path.display()));
+        let mut file =
+            std::io::BufReader::new(fs::File::open(&path).map_err(|err| kept(err.to_string()))?);
+        let mut frame = Vec::new();
+        for _ in 0..self.hazard_cost.shards {
+            let mut len = [0; 8];
+            file.read_exact(&mut len).map_err(|err| kept(err.to_string()))?;
+            frame.clear();
+            let len = u64::from_le_bytes(len);
+            let read = (&mut file).take(len).read_to_end(&mut frame);
+            if read.map_err(|err| kept(err.to_string()))? as u64 != len {
+                return Err(kept("ends inside a command".to_owned()));
+            }
+            let mut dec = Decoder::new(&frame);
+            let observer = decode(dec.digest()).map_err(kept)?;
+            while dec.remaining() != 0 {
+                let number = decode(dec.uv()).map_err(kept)?;
+                let n = usize::try_from(number).ok().and_then(|number| line.get(number));
+                let n = n.ok_or_else(|| kept(format!("no finding {number}")))?;
+                for _ in 0..decode(dec.count()).map_err(kept)? {
+                    let instance = decode(dec.str()).map_err(kept)?;
+                    writeln!(out, "command={observer} record={n} {instance}").map_err(io)?;
                 }
             }
         }
+        self.hazard_cost.time += start.elapsed();
         Ok(())
+    }
+
+    /// The line of the run's log on the waived findings of the last checked
+    /// plan; none where no command had one. `migrate run` is refused without
+    /// `SLIP_HARNESS=1`, so the line is the harness's alone.
+    pub(super) fn hazard_cost(&self) -> Option<String> {
+        let cost = &self.hazard_cost;
+        (cost.shards != 0).then(|| {
+            format!(
+                "slip: migrate run: waived findings: {} findings carry {} cuts, {} distinct; \
+                 {} keys held; {} bytes read in {} files; {:.2} s",
+                self.plan_hazards.len(),
+                cost.carried,
+                cost.distinct,
+                self.hazard_keys.len(),
+                cost.bytes,
+                cost.shards,
+                cost.time.as_secs_f64()
+            )
+        })
     }
 
     /// Rule AG over the whole database for each A8 candidate cut (Kiln
@@ -1548,7 +1792,7 @@ impl Report {
             .take(SUMMARY_HAZARDS)
             .map(|(record, total)| {
                 json_obj(vec![
-                    ("record", Value::Str(record.clone())),
+                    ("record", Value::Str(record.to_string())),
                     ("cuts", json_u64(total.cuts.len() as u64)),
                     ("commands", json_u64(total.commands)),
                     ("instances", json_u64(total.instances)),
@@ -1606,7 +1850,7 @@ mod tests {
             let mut report = Report::default();
             report.total_plan_hazards(&dir, &observers).unwrap();
             let mut file = Vec::new();
-            report.write_plan_hazards(&dir, &observers, &mut file).unwrap();
+            report.write_plan_hazards(&dir, &mut file).unwrap();
             let file = String::from_utf8(file).unwrap();
             let (records, instances) = file.split_once("# instances\n").unwrap();
             (report, records.to_owned(), instances.lines().count())
@@ -1620,9 +1864,9 @@ mod tests {
             many.plan_hazards.keys().collect::<Vec<_>>()
         );
         assert!(
-            many.plan_hazards.values().all(|total| total.commands == 40
-                && total.instances == 40
-                && total.cuts.len() == 1)
+            many.plan_hazards
+                .values()
+                .all(|total| total.commands == 40 && total.instances == 40 && total.cuts == 1)
         );
         assert_eq!(one_records.lines().count(), many_records.lines().count());
         assert_eq!(
@@ -1646,6 +1890,231 @@ mod tests {
         );
         assert_eq!(field("records"), Value::Int(200));
         assert_eq!(field("records_omitted"), Value::Int(200 - 64));
+    }
+
+    /// A finding of the test: the keys and the instances one command has in it.
+    fn waived(keys: &[u8], instances: &[&str]) -> (BTreeSet<Digest>, BTreeSet<String>) {
+        (
+            keys.iter().map(|tag| Digest([*tag; 32])).collect(),
+            instances.iter().map(|text| (*text).to_owned()).collect(),
+        )
+    }
+
+    /// The totals as they were kept before WP-1025: every record with the
+    /// keys of its cuts, joined over a round and again over the rounds.
+    #[derive(Default)]
+    struct Before {
+        run: BTreeMap<String, (BTreeSet<Digest>, u64, u64)>,
+    }
+
+    impl Before {
+        /// Joins one round and gives its `placement-hazards.N`.
+        fn round(&mut self, commands: &[(Observer, Hazards)]) -> String {
+            use std::fmt::Write as _;
+            let mut round: BTreeMap<String, (BTreeSet<Digest>, u64, u64)> = BTreeMap::new();
+            for (record, (keys, instances)) in commands.iter().flat_map(|(_, found)| found) {
+                let total = round.entry(record.clone()).or_default();
+                total.0.extend(keys);
+                total.1 += 1;
+                total.2 += instances.len() as u64;
+            }
+            for (record, (keys, commands, instances)) in &round {
+                let total = self.run.entry(record.clone()).or_default();
+                total.0.extend(keys);
+                total.1 = total.1.max(*commands);
+                total.2 = total.2.max(*instances);
+            }
+            let mut text = String::new();
+            for (record, (keys, commands, instances)) in &round {
+                let n = keys.len();
+                writeln!(text, "cuts={n} commands={commands} instances={instances} {record}")
+                    .unwrap();
+            }
+            if round.is_empty() {
+                return text;
+            }
+            text += "# instances\n";
+            for (observer, found) in commands {
+                for (record, (_, instances)) in found {
+                    let n = round.keys().position(|known| known == record).unwrap() + 1;
+                    for instance in instances {
+                        writeln!(text, "command={} record={n} {instance}", observer.id).unwrap();
+                    }
+                }
+            }
+            text
+        }
+    }
+
+    /// Runs `rounds` through the report and through [`Before`]: the written
+    /// lists and the totals over the rounds are equal after each round.
+    fn rounds_as_before(name: &str, rounds: &[Vec<Hazards>]) -> Report {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp(name).unwrap();
+        let (mut report, mut before) = (Report::default(), Before::default());
+        for (n, round) in rounds.iter().enumerate() {
+            let sites = dir.join(format!("round-{n}"));
+            fs::create_dir(&sites).unwrap();
+            // The commands' ids fall, so their order is not the sorted one.
+            let commands: Vec<_> =
+                (1..=9).rev().map(dummy_observer).zip(round.iter().cloned()).collect();
+            for (observer, hazards) in &commands {
+                let evidence = Evidence { hazards: hazards.clone(), ..Evidence::default() };
+                evidence.publish(&sites, &observer.id).unwrap();
+            }
+            let observers: Vec<_> = commands.iter().map(|(ob, _)| ob.clone()).collect();
+            report.plan_hazards.clear();
+            report.total_plan_hazards(&sites, &observers).unwrap();
+            let mut file = Vec::new();
+            report.write_plan_hazards(&sites, &mut file).unwrap();
+            assert_eq!(String::from_utf8(file).unwrap(), before.round(&commands), "round {n}");
+            let mut number = BTreeMap::new();
+            for (key, at) in &report.hazard_keys {
+                assert!(number.insert(*at, *key).is_none(), "one number, one key");
+            }
+            let totals: BTreeMap<_, _> = report
+                .hazards
+                .iter()
+                .map(|(record, total)| {
+                    let keys: BTreeSet<_> = total.cuts.iter().map(|cut| number[cut]).collect();
+                    assert_eq!(keys.len(), total.cuts.len(), "a cut is counted once");
+                    (record.to_string(), (keys, total.commands, total.instances))
+                })
+                .collect();
+            assert_eq!(totals, before.run, "after round {n}");
+        }
+        report
+    }
+
+    /// `spec/landed/migrate/WP-1025.md` §1, §2: a second round with the same
+    /// findings changes no total, and a key is held once for all of them.
+    #[test]
+    fn wp1025_equal_rounds_total_as_before() {
+        // `many` has 3 cuts over two commands, and shares one with `other`.
+        let round = vec![
+            Hazards::from([
+                ("many".to_owned(), waived(&[7, 2], &["b", "a"])),
+                ("other".to_owned(), waived(&[7], &["c"])),
+            ]),
+            Hazards::new(),
+            Hazards::from([("many".to_owned(), waived(&[5, 2], &["d"]))]),
+        ];
+        let report = rounds_as_before("wp1025-equal", &[round.clone(), round]);
+        assert_eq!(report.hazards["many"].cuts.len(), 3);
+        // A proposed plan keeps a copy of the report: it shares the cuts.
+        let copy = report.clone();
+        assert!(Arc::ptr_eq(&copy.hazards["many"].cuts, &report.hazards["many"].cuts));
+        assert_eq!(report.hazards["other"].cuts.len(), 1);
+        assert_eq!(report.hazard_keys.len(), 3);
+        let line = report.hazard_cost().unwrap();
+        assert!(line.contains(" 2 findings carry 4 cuts, 3 distinct; 3 keys held; "), "{line}");
+        assert!(line.contains(" in 2 files; "), "{line}");
+    }
+
+    /// `spec/landed/migrate/WP-1025.md` §1: a finding that a later round lost,
+    /// one that it has anew, one that comes back with another cut, and a
+    /// round without any.
+    #[test]
+    fn wp1025_changing_rounds_total_as_before() {
+        let first = vec![
+            Hazards::from([
+                ("gone".to_owned(), waived(&[9, 4], &["a"])),
+                ("kept".to_owned(), waived(&[4], &["a", "b"])),
+            ]),
+            Hazards::from([("kept".to_owned(), waived(&[6], &["c"]))]),
+        ];
+        let second = vec![
+            Hazards::from([("kept".to_owned(), waived(&[1, 6], &["a"]))]),
+            Hazards::from([
+                ("anew".to_owned(), waived(&[3, 9], &["x"])),
+                ("kept".to_owned(), waived(&[1], &[])),
+            ]),
+        ];
+        let none = vec![Hazards::new(), Hazards::new()];
+        let report =
+            rounds_as_before("wp1025-changing", &[first.clone(), second, none.clone(), first]);
+        assert_eq!(report.hazards["kept"].cuts.len(), 3);
+        assert_eq!(report.hazard_keys.len(), 5);
+        let report = rounds_as_before("wp1025-none", &[none]);
+        assert_eq!(report.hazard_cost(), None);
+    }
+
+    /// `spec/landed/migrate/WP-1025.md` §3: a shard that is not of this form
+    /// ends the run with a message, and is never read as another list.
+    #[test]
+    fn wp1025_a_shard_of_another_form_is_refused() {
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp1025-form").unwrap();
+        let observer = dummy_observer(1);
+        let read = |bytes: Vec<u8>| {
+            publish_file(&dir, &format!("{}.hazards", observer.id), bytes).unwrap();
+            let mut report = Report::default();
+            let done = report.total_plan_hazards(&dir, std::slice::from_ref(&observer));
+            done.map(|()| report.hazards).map_err(|failure| match failure {
+                Failure::Input(message) => message,
+                _ => "another failure".to_owned(),
+            })
+        };
+        // The form before: the count, then each record with its keys in full.
+        let old = |records: usize| {
+            let mut enc = Encoder::new();
+            enc.count(records);
+            for n in 0..records {
+                enc.str(&format!("rule{n:03}"));
+                enc.count(1);
+                enc.digest(&Digest([1; 32]));
+                enc.count(1);
+                enc.str("raised=/src/u.cpp#0");
+            }
+            enc.into_bytes()
+        };
+        // 22 records begin with the byte that the length of the kind has.
+        for records in [1, HAZARDS_KIND.len(), 200] {
+            let message = read(old(records)).unwrap_err();
+            assert!(message.contains("not a placement hazard shard of this version"), "{message}");
+        }
+        let shard = |version: u64, keys: &[u8], positions: &[u64]| {
+            let mut enc = Encoder::new();
+            enc.str(HAZARDS_KIND);
+            enc.uv(version);
+            enc.count(keys.len());
+            for key in keys {
+                enc.digest(&Digest([*key; 32]));
+            }
+            enc.count(1);
+            enc.str("rule");
+            enc.count(positions.len());
+            for position in positions {
+                enc.uv(*position);
+            }
+            enc.count(1);
+            enc.str("raised=/src/u.cpp#0");
+            enc.into_bytes()
+        };
+        let good = shard(HAZARDS_VERSION, &[3, 8], &[0, 1]);
+        assert_eq!(
+            good,
+            encode_hazards(&Hazards::from([(
+                "rule".to_owned(),
+                waived(&[8, 3], &["raised=/src/u.cpp#0"]),
+            )]))
+        );
+        assert_eq!(*read(good.clone()).unwrap()["rule"].cuts, [0, 1]);
+        for (bytes, why) in [
+            (shard(1, &[3, 8], &[0]), "shard of version 1, not 2"),
+            (shard(HAZARDS_VERSION, &[3, 8], &[2]), "key 2 is outside the table of 2"),
+            (shard(HAZARDS_VERSION, &[], &[0]), "key 0 is outside the table of 0"),
+            (shard(HAZARDS_VERSION, &[3], &[u64::MAX]), "is outside the table of 1"),
+            (shard(HAZARDS_VERSION, &[3, 8], &[1, 0]), "invalid placement hazard records"),
+            (shard(HAZARDS_VERSION, &[8, 3], &[0]), "invalid placement hazard records"),
+            (shard(HAZARDS_VERSION, &[3], &[]), "invalid placement hazard records"),
+        ] {
+            let message = read(bytes).unwrap_err();
+            assert!(message.contains(why), "{message}");
+            assert!(message.contains(".hazards: "), "{message}");
+        }
+        // Cut short anywhere, it is refused.
+        for end in 0..good.len() {
+            assert!(read(good[..end].to_vec()).is_err(), "{end}");
+        }
     }
 
     fn dummy_arm() -> Arm {

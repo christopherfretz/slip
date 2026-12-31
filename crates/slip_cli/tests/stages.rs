@@ -279,7 +279,6 @@ impl Fx {
         Ownership {
             owned: vec![self.root.join("src").as_os_str().as_bytes().to_vec()],
             readonly: vec![],
-            rebuilt: Vec::new(),
         }
     }
 
@@ -496,7 +495,6 @@ impl Fx {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,
@@ -2303,16 +2301,16 @@ fn s2_1_a_request_entry_not_spelled_on_disk() {
     );
     assert!(out.stderr.contains(&line), "{out:#?}");
 
-    // WP-118 second review SF4: a rebuilt entry is checked as the other
-    // two are, in another case and missing, before anything is published.
+    // A read-only entry is checked as the owned one is, in another case and
+    // missing, before anything is published.
     for (name, rel, on_disk) in
-        [("t1-rebuilt", "DEP", Some("dep")), ("t1-rebuilt-gone", "nope", None)]
+        [("t1-readonly", "DEP", Some("dep")), ("t1-readonly-gone", "nope", None)]
     {
         let fx = Fx::new_folding(name);
         with_dependencies(&fx);
         let mut request = fx.rename();
         let entry = src_entry(&fx, rel);
-        request.ownership.rebuilt = vec![entry.clone()];
+        request.ownership.readonly = vec![entry.clone()];
         let plan = fx.plan();
         fx.round(&plan, ROUND, &request, &agreeing());
         let out = fx.reduce(plan.1, ROUND, &[]);
@@ -2324,7 +2322,7 @@ fn s2_1_a_request_entry_not_spelled_on_disk() {
             None => "does not exist".to_string(),
         };
         let line =
-            format!("ownership: the rebuilt entry {} {why}", String::from_utf8_lossy(&entry));
+            format!("ownership: the readonly entry {} {why}", String::from_utf8_lossy(&entry));
         assert!(out.stderr.contains(&line), "{out:#?}");
         assert_eq!(out.value("edits"), None, "no edit set: {out:#?}");
     }

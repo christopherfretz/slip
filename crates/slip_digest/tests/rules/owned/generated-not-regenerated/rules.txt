@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+# WP-118 R6.1, the first failure: the post-image holds generated gen.h unchanged. With gen.h owned, G is a member left in legacy: direct, so the observer is stale for the rule; read-only, G is a dependency entity and is counted for nothing.

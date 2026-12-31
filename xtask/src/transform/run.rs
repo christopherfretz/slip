@@ -44,10 +44,6 @@ pub mod cmdline {
             a.push("--readonly".into());
             a.push(ctx.tree_path(p).into());
         }
-        for p in &ctx.test.rebuilt {
-            a.push("--rebuilt".into());
-            a.push(ctx.tree_path(p).into());
-        }
         if let Some(policy) = &ctx.test.policy {
             let p = ctx.test.dir.join(policy);
             let p = std::path::absolute(&p).unwrap_or(p);

@@ -648,7 +648,6 @@ mod tests {
             let o = slip_model::transform::Ownership {
                 owned: vec![b"/t".to_vec()],
                 readonly: vec![b"/t/dep".to_vec()],
-                rebuilt: Vec::new(),
             };
             let subject = |f| {
                 let s = path(f);

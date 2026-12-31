@@ -65,20 +65,13 @@ fn ran(tag: &str, body: &str, more: &[(&str, &str)], result: i32, options: &[&st
     let mut files = vec![("a.cpp", source.as_str()), ("dep/dep.h", DEP)];
     files.extend(more);
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| *f != "dep/dep.h").collect();
-    let (patch, report, summary) = wp343_run_image(
-        &format!("wp569-{tag}"),
-        &files,
-        &tus,
-        false,
-        None,
-        options,
-        &|src, vfs| {
+    let (patch, report, summary) =
+        wp343_run_image(&format!("wp569-{tag}"), &files, &tus, false, options, &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
             assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
             let image = vfs.exists().then_some(vfs);
             assert_eq!(clang_runs_fixture(&main, &program, image), result, "{tag}: after");
-        },
-    );
+        });
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))

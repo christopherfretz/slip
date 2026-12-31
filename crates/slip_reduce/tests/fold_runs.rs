@@ -17,8 +17,7 @@ use slip_model::migrate::{
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    Derived, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps,
-    fold,
+    FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps, fold,
 };
 
 const FILE: &[u8] = b"/src/m.h";
@@ -66,7 +65,6 @@ fn make_shard(observer: Digest, mut blobs: Vec<Digest>) -> Vec<u8> {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -103,11 +101,7 @@ fn make_shard(observer: Digest, mut blobs: Vec<Digest>) -> Vec<u8> {
 /// An ownership that owns nothing: no input needs a reading, while synthetic `/`
 /// paths are listed.
 fn no_owned() -> slip_model::transform::Ownership {
-    slip_model::transform::Ownership {
-        owned: Vec::new(),
-        readonly: vec![b"/".to_vec()],
-        rebuilt: Vec::new(),
-    }
+    slip_model::transform::Ownership { owned: Vec::new(), readonly: vec![b"/".to_vec()] }
 }
 
 /// A unit `legacy::<name>` that stays (a dependency entity) or moves.
@@ -116,7 +110,6 @@ fn ent(key: Digest, stays: bool, name: &str) -> OwnershipEntry {
         key,
         kind: KeyKind::Class,
         dependency: stays,
-        rebuilt_opening: false,
         is_unit: true,
         unit: None,
         designator: None,
@@ -228,7 +221,7 @@ fn put_beside(
 }
 
 fn opts() -> FoldOptions {
-    FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired)
+    FoldOptions::new(rule(), no_owned(), Wraps::Wired)
 }
 
 /// Folds one observer's view: `ents` and `openings` of `FILE`.
@@ -987,7 +980,7 @@ fn unwired_writes_no_runs_and_no_kind41() {
         )],
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![b])))] };
-    let mut o = FoldOptions::new(rule(), no_owned(), Wraps::Unwired, Derived::Unwired);
+    let mut o = FoldOptions::new(rule(), no_owned(), Wraps::Unwired);
     let out = fold(&shards, &store, &NoFiles, &mut o).unwrap();
     assert!(runs_at(&out, 0).is_empty());
     assert_eq!(
