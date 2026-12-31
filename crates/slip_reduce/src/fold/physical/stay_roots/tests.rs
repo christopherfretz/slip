@@ -107,6 +107,16 @@ fn wp1068_a_dependency_is_a_root_only_with_followers() {
     assert_eq!(counted(&plan(&stays, &[(2, 3)])), (vec![(2, 1)], 1));
 }
 
+/// An owned unit that a dependency declares too stays by the same rule. It is one of the
+/// units that the run accounts for, so it is a root without followers too.
+#[test]
+fn wp1068_an_owned_unit_that_is_a_dependency_too_is_a_root_without_followers() {
+    let dependency = (StayReason::S1Dependency, "dependency");
+    let mut out = plan(&[stay(1, dependency), stay(2, dependency)], &[]);
+    out.stayer_units.push(key(2));
+    assert_eq!(counted(&out), (vec![(2, 0)], 0));
+}
+
 #[test]
 fn wp1068_the_direct_followers_have_the_kind_of_their_tie() {
     let mut table = Physical::default();

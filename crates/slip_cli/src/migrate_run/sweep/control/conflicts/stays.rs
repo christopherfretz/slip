@@ -99,11 +99,11 @@ impl Judged<'_> {
         roots.roots.iter().map(one).collect()
     }
 
-    /// What is said of the units without a parse, and the first of them.
+    /// What is said of the units without a parse, and the first of them by path, which is
+    /// the order of the gaps.
     fn not_parsed(&self) -> Option<[(&'static str, Value); 2]> {
         let gaps = self.basis.plan_gaps.iter().filter(|gap| gap.kind == PlanGapKind::Unparsed);
-        let mut paths: Vec<_> = gaps.map(|gap| self.main(&gap.what)).collect();
-        paths.sort();
+        let paths: Vec<_> = gaps.map(|gap| self.main(&gap.what)).collect();
         let said = format!(
             "{} unit(s) of the database did not parse: a definition may be in one of them",
             paths.len()

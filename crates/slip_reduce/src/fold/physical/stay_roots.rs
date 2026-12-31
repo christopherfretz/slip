@@ -76,9 +76,10 @@ impl FoldOutput {
 
 impl Physical {
     /// Those of `among` that are tied to `key` without another between them, with the
-    /// kind of the tie, by name and then by place. A friend line whose friend is
-    /// declared elsewhere too has no kind of its own in the facts, so it is `other`. As in [`Self::nearest_ties`], the
-    /// entities of a shared text are all tied to each other.
+    /// kind of the tie, by name and then by place. The facts mark the tie of a friend line
+    /// that defines the friend, or that alone declares it. That of any other friend line is
+    /// `other`. As in [`Self::nearest_ties`], the entities of a shared text are all tied to
+    /// each other.
     #[must_use]
     pub fn directly_tied(
         &self,

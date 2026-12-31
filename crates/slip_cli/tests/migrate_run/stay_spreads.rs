@@ -2,7 +2,7 @@
 //! and that others are tied to is an item of the list, ahead of the others, and the summary
 //! has each such entity.
 use super::conflict_list::{at, entities, id, items, readers, strings, what};
-use super::plan_gaps::{Ran, run_after};
+use super::plan_gaps::{REFUSED, Ran, run, run_after};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -26,8 +26,7 @@ const TAKEN: &str =
     "namespace acme { struct T { int v; }; }\nnamespace legacy { struct T {}; T t; }\n";
 
 fn wp1068(name: &str, files: &[(&str, &str)], configure: impl FnOnce(&Path)) -> Ran {
-    let more = ["--outcome-digest", "only"];
-    run_after(&format!("wp1068-{name}"), STANDARD, "", files, &more, configure)
+    run_after(&format!("wp1068-{name}"), STANDARD, "", files, &[], configure)
 }
 
 fn spreads(list: &Value) -> Vec<&Value> {
@@ -187,4 +186,123 @@ fn wp1068_a_stay_of_a_plan_that_looks_past_a_collision_is_no_item() {
     assert_eq!((get_u64(past, "plans"), strings(past, "stays")), (Some(1), vec!["legacy::T"]));
     assert!(spreads(&list).is_empty(), "{list:?}");
     assert_eq!(roots(&ran), (vec![], [0, 0]));
+}
+
+/// More members, direct followers and roots than are named: the item and the summary name
+/// the first ones and count all.
+#[test]
+fn wp1068_the_item_names_three_members_and_five_that_are_tied_to_it() {
+    let friends: String = (0..7).map(|n| format!("friend class F{n}; ")).collect();
+    let classes: String =
+        (0..7).map(|n| format!("class F{n} {{ public: int v = {n}; }};\n")).collect();
+    let header = format!(
+        "#pragma once\nnamespace legacy {{\nclass M {{ {friends}\n\
+         public: void a(); void b(); void c(); void d(); void e(); }};\n{classes}}}\n"
+    );
+    let main = "#include \"m.h\"\nint main() { legacy::M m; m.a(); m.b(); m.c(); m.d(); m.e(); \
+        return legacy::F0().v + legacy::F6().v; }\n";
+    let ran = wp1068("bounds", &[("m.cpp", main), ("m.h", &header), ("t.cpp", TAKEN)], |_| ());
+    assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
+    let list = ran.list();
+    let [item] = spreads(&list)[..] else { panic!("{list:?}") };
+    assert_eq!((get_str(item, "name"), get_str(item, "rule")), (Some("legacy::M"), Some("S2")));
+    let members: Vec<_> =
+        strings(item, "held_by_members").iter().map(|m| m.split('(').next().unwrap()).collect();
+    assert_eq!(members, ["legacy::M::a", "legacy::M::b", "legacy::M::c"], "{item:?}");
+    let tied: Vec<_> =
+        rows(item, "tied_first").iter().map(|t| get_str(t, "name").unwrap()).collect();
+    assert_eq!(tied, [0, 1, 2, 3, 4].map(|n| format!("legacy::F{n}")), "{item:?}");
+    let counts = ["members", "followers", "tied"].map(|key| get_u64(item, key).unwrap());
+    assert_eq!(counts, [5, 7, 7]);
+    let text = fs::read_to_string(ran.root.join("rounds/conflicts.txt")).unwrap();
+    let item = text.split("\n\n").nth(1).unwrap();
+    let ends = |start: &str, end: &str| {
+        item.lines().any(|line| line.trim().starts_with(start) && line.ends_with(end))
+    };
+    assert!(ends("held by legacy::M::a", " and 2 more"), "{text}");
+    assert!(ends("and 2 more tied to it", ""), "{text}");
+}
+
+/// §3: the summary has the first fifty roots, and their number.
+#[test]
+fn wp1068_the_summary_has_at_most_fifty_roots() {
+    let class = |n| format!("class C{n:02} {{ public: void go(); }};\n");
+    let classes: String = (0..55).map(class).collect();
+    let calls: String = (0..55).map(|n| format!("legacy::C{n:02}().go();\n")).collect();
+    let main = format!("namespace legacy {{\n{classes}}}\nint main() {{\n{calls}}}\n");
+    let ran = wp1068("fifty", &[("m.cpp", &main), ("t.cpp", TAKEN)], |_| ());
+    assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
+    let (listed, totals) = roots(&ran);
+    let names: Vec<_> = (0..50).map(|n| format!("legacy::C{n:02}")).collect();
+    assert_eq!(listed, names.iter().map(|n| (&**n, "S2", 0)).collect::<Vec<_>>());
+    assert_eq!(totals, [55, 0]);
+}
+
+/// §2: the sentence counts the units that did not parse, and no other gap of the plan. It
+/// names the first three of them by their paths.
+#[test]
+fn wp1068_the_item_counts_only_the_units_that_did_not_parse() {
+    let broken = "int bad = nowhere;\n";
+    let mut files = vec![("m.cpp", CALL), ("r.h", R), ("a.h", A), ("b.h", B), ("b.cpp", USE_B)];
+    // The survey refuses this unit, which parses. Its path is ahead of the others.
+    files.push(("a.cpp", REFUSED));
+    files.extend(["u4.cpp", "u2.cpp", "u5.cpp", "u1.cpp", "u3.cpp"].map(|path| (path, broken)));
+    let ran = wp1068("gaps", &files, |_| ());
+    let list = ran.writes_nothing(6);
+    assert_eq!(get_u64(&ran.summary, "units_not_parsed"), Some(5));
+    let first = &items(&list)[0];
+    assert_eq!((what(first), get_str(first, "name")), (ITEM, Some("legacy::R")), "{list:?}");
+    let said = "5 unit(s) of the database did not parse: a definition may be in one of them";
+    assert_eq!(get_str(first, "not_parsed"), Some(said));
+    let paths = strings(first, "not_parsed_first");
+    let paths: Vec<_> = paths.iter().map(|path| path.rsplit('/').next().unwrap()).collect();
+    assert_eq!(paths, ["u1.cpp", "u2.cpp", "u3.cpp"]);
+}
+
+/// §2: only a root by the rule `S2` has members that hold it. A read-only header declares
+/// `Gen` too, and nothing defines the member that the program calls. `K` stays by the
+/// policy, and nothing uses its member.
+#[test]
+fn wp1068_a_root_by_another_rule_has_no_members() {
+    let own = "#pragma once\n#include \"dep/gen.h\"\nnamespace legacy {\n\
+        class Gen { friend class N; public: void go(); };\n\
+        class N { public: int v = 1; };\n\
+        class K { friend class L; public: void never(); int v = 1; };\n\
+        class L { public: int v = 1; };\n}\n";
+    let main = "#include \"own.h\"\nint main() { legacy::Gen g; g.go(); \
+        return legacy::N().v + legacy::K().v + legacy::L().v; }\n";
+    let gen_h = "#pragma once\nnamespace legacy { class Gen; }\n";
+    let files = [("m.cpp", main), ("dep/gen.h", gen_h), ("own.h", own), ("t.cpp", TAKEN)];
+    let ran = run("wp1068-no-members", STANDARD, "stay legacy::K\n", &files, &[]);
+    assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
+    let list = ran.list();
+    let found: Vec<_> = spreads(&list)
+        .iter()
+        .map(|item| {
+            for key in ["members", "held_by_members"] {
+                assert!(get_field(item, key).is_none(), "{item:?}");
+            }
+            (get_str(item, "name").unwrap(), get_str(item, "rule").unwrap())
+        })
+        .collect();
+    assert_eq!(found, [("legacy::Gen", "S1"), ("legacy::K", "S3")], "{list:?}");
+}
+
+/// §2: the class is written in a file that the opening includes, so no opening writes it,
+/// and the place is the file that the rule has.
+#[test]
+fn wp1068_a_root_that_no_opening_writes_has_its_file() {
+    let r = "class R { friend class A; public: void go(); };\n";
+    let own = "#pragma once\nnamespace legacy {\n#include \"r.inc\"\n}\n\
+        namespace legacy { class A { public: int v = 1; }; }\n";
+    let main = "#include \"own.h\"\nint main() { legacy::R r; r.go(); return legacy::A().v; }\n";
+    let files = [("m.cpp", main), ("own.h", own), ("r.inc", r), ("t.cpp", TAKEN)];
+    let ran = wp1068("file", &files, |_| ());
+    assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
+    let list = ran.list();
+    let [item] = spreads(&list)[..] else { panic!("{list:?}") };
+    assert_eq!((what(item), get_str(item, "name")), (ITEM, Some("legacy::R")), "{list:?}");
+    let place = get_field(item, "place").unwrap();
+    let file = get_str(place, "file").unwrap_or_else(|| panic!("{item:?}"));
+    assert_eq!((file.rsplit('/').next(), get_u64(place, "line")), (Some("r.inc"), None));
 }
