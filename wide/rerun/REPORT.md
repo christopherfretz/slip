@@ -276,6 +276,8 @@ Each has one item in full in `analysis/largest-25.json`, and the source lines at
 | S2:declared_only | 0 | 2 |
 | all but `-:abandoned` | 730 | 1073 |
 
+Of the 730, 650 follow one class, `clang::IncrementalParser`, through friend lines. It stays because its `.cpp` file is one of the 6 units left out: `analysis/stay-chains.md`.
+
 `S7` together is 565 (old 492), pins 77 (old 486), `S2` 3 (old 10).
 
 ## (f) Memory
@@ -341,7 +343,7 @@ Starts that waited for the budget:
 
 ## Files
 
-`run.sh`, `survey.sh`: the scripts, changed as said above. `steps.py`, `listing.py`: the tables. `analysis/`: `steps.md`, `listing.md`, `blocking.md`, `largest-25.json` (the 25 roots, one item each), `counts.txt`, `records.md`, `narrow.txt`, `log-steps.txt`, `result.txt`.
+`run.sh`, `survey.sh`: the scripts, changed as said above. `steps.py`, `listing.py`: the tables. `analysis/`: `steps.md`, `listing.md`, `blocking.md`, `largest-25.json` (the 25 roots, one item each), `counts.txt`, `records.md`, `narrow.txt`, `log-steps.txt`, `result.txt`, `stay-chains.md` (which stays drag the others, and the six refused units).
 
 ## `counts.py --summary --conflicts`, in full
 
