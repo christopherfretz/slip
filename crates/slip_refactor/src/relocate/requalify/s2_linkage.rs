@@ -66,7 +66,7 @@ pub(super) fn check<L: BasisPartLoader>(
         return Ok(());
     }
     let rename = NamespaceRename { from: &from, to: &to };
-    let Ok(unmoved) = DeclIdentityMove::new(ast, sm, rename, &[], &[]) else {
+    let Ok(unmoved) = prepare(unit, rename, &[], &[]) else {
         return Ok(());
     };
     let mut search = Search::new(unit, rename, &movers, &retained);
@@ -146,6 +146,25 @@ pub(super) fn check<L: BasisPartLoader>(
         Some(compared) => compared.write(unit, &search),
         None => Ok(()),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The moves that [`prepare`] was asked for on this thread.
+    pub(in crate::relocate) static PREPARED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// One move, which the front end checks against every declaration of the unit.
+fn prepare<'a>(
+    unit: &'a Unit<'a>,
+    rename: NamespaceRename<'a>,
+    movers: &[DeclId],
+    retained: &[DeclId],
+) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
+    #[cfg(test)]
+    PREPARED.set(PREPARED.get() + 1);
+    DeclIdentityMove::new(unit.ast(), unit.sm(), rename, movers, retained)
 }
 
 /// The refusal-chain census's link for a linkage refusal (`spec/harness.md`
@@ -318,8 +337,7 @@ impl<'a> Search<'a> {
 
     fn moving(&mut self, movers: &[DeclId]) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
         self.tally.plans += 1;
-        let unit = self.unit;
-        DeclIdentityMove::new(unit.ast(), unit.sm(), self.rename, movers, self.retained)
+        prepare(self.unit, self.rename, movers, self.retained)
     }
 
     /// Asks the front end's record for the movers in the name of each of `rows`.

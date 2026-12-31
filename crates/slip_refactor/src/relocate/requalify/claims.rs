@@ -2153,17 +2153,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         builder,
         files,
     )?;
-    super::s2_linkage::check(
-        unit,
-        rule,
-        &mut world,
-        basis,
-        keys,
-        &mut file_cache,
-        files,
-        builder,
-        &mut counters,
-    )?;
+    // It only adds refusals, and asks for no placement.
+    if !builder.placements_only {
+        super::s2_linkage::check(
+            unit,
+            rule,
+            &mut world,
+            basis,
+            keys,
+            &mut file_cache,
+            files,
+            builder,
+            &mut counters,
+        )?;
+    }
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }

@@ -229,7 +229,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
 
 /// Runs only the product claim writers (`plan_blocks` and
 /// `write_requalify_claims`) needed for round >= 1 placement discovery
-/// (WP-482): skips `requalify::survey`, `s2_linkage::check`, chain
+/// (WP-482): skips `requalify::survey`, `s2_linkage::check` (WP-1040), chain
 /// capture, judge-site capture, and `finish_unit_plan`, constructing neither
 /// [`MigratePlan`] nor [`Survey`].
 ///
@@ -247,12 +247,26 @@ pub fn discover_round_placements<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<(), String> {
     require_harness_gate()?;
+    ask_placements(unit, rule, ownership, basis_root, part_loader, subject_path)
+}
+
+/// [`discover_round_placements`] behind its gate: plans `unit` and drops the claims.
+/// The unit keeps what its placement questions relied on.
+fn ask_placements<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(), String> {
     let input = unit_plan_input(unit, subject_path);
     let mut keys = Keys::new(&input);
     let mut basis = BasisLookup::new(basis_root, part_loader);
     let sites = slip_kiln::sites::Sites::new(unit, ownership);
     let files = |f| sites.file_ref(f);
     let mut builder = MigrateClaimBuilder::new();
+    builder.placements_only = true;
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
     write_requalify_claims(
         unit,
@@ -1057,6 +1071,9 @@ pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
     }
     out
 }
+
+#[cfg(test)]
+mod placement_tests;
 
 #[cfg(test)]
 mod tests {
