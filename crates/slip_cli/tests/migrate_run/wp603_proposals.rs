@@ -1831,7 +1831,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
-        judged: 4,
+        judged: 2,
         end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
 ];

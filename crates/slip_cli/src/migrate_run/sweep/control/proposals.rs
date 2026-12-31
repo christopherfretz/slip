@@ -200,7 +200,14 @@ impl Engine<'_, '_> {
             else {
                 continue;
             };
-            let mut both = format!("::{}; using namespace ", MigrateRule::format_path(old));
+            let old = format!("::{}", MigrateRule::format_path(old));
+            // The pair of the plan said that already.
+            let said =
+                |l: &Ladder| l.rungs().iter().any(|(_, r)| r.text() == Some(old.clone().into()));
+            if ladders.sites.get(at).is_some_and(said) {
+                continue;
+            }
+            let mut both = format!("{old}; using namespace ");
             both.push_str(&String::from_utf8_lossy(&new));
             let both = Rung::replace(vec![Piece::Literal(both.into_bytes())]);
             let next = step(ladders, at, &both);
