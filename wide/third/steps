@@ -1,0 +1,6 @@
+rename clang::format format_clang namespace
+rename clang::TargetOptions TargetOptions_clang class
+rename clang::isASCII isASCII_clang function
+rename clang::Module Module_clang class
+rename clang::isDigit isDigit_clang function
+rename clang::isHexDigit isHexDigit_clang function
