@@ -2,6 +2,7 @@
 //! ladders make of the programs. Each test pins what the run does today.
 use super::equal_undecided::NOT_CLOSED;
 use super::wp567_member_qualifier::refused_whole;
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
 pub(super) const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -24,8 +25,7 @@ fn run(tag: &str, files: &[(&str, &str)]) -> (Given, Value) {
     let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
     let tag = format!("wp569-limits-{tag}");
-    let (patch, report, summary) =
-        wp343_run_image(&tag, &all, &tus, false, None, &LADDERS, &|_, _| ());
+    let (patch, report, summary) = wp343_run_image(&tag, &all, &tus, false, &LADDERS, &|_, _| ());
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
@@ -226,7 +226,7 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide_are_refused() {
         let guide = format!("{class} template <class T> Dg(T *, Arg<{lambda}>) -> Dg<T>;");
         let root = test_root(&format!("wp569-limits-{tag}"));
         let files = [("a.cpp", &*source(argument, &guide)), OTHER, ("dep/dep.h", DEP)];
-        let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "b.cpp"], None, &[]);
+        let (code, said) = wp343_migrate(&root, "c++20", &files, &["a.cpp", "b.cpp"], &[]);
         assert_eq!(code, 1, "{tag}: {said}");
         let error = "unit_unknown: ownership_unkeyed: made entity legacy::<deduction guide for Dg>";
         assert!(said.contains(error), "{tag}: {said}");
@@ -236,24 +236,34 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide_are_refused() {
     }
 }
 
-/// A KNOWN LIMIT, not a wanted result: a move lost. A use through a namespace-scope
-/// `using enum E;`, from inside `legacy`, in the same opening or in another, or from outside
-/// (`legacy::a`), has a right image in which everything moves. The outcome digest of the
-/// unit is unknown ("no key says whether `legacy::E` moves"), so the one pass ends
-/// `conflicts` at no place.
+/// A use through a namespace-scope `using enum E;`, from inside `legacy`, in the same
+/// opening or in another, or from outside (`legacy::a`). Everything moves, and the name
+/// outside is respelled (`spec/landed/migrate/WP-1037.md` §1).
 #[test]
-fn wp569_known_limit_a_use_through_a_using_enum_at_namespace_scope_is_refused() {
+fn wp569_a_use_through_a_using_enum_at_namespace_scope_moves() {
     let scoped = "enum class E { a = 4 }; using enum E;";
     let inside = "int g() { return static_cast<int>(a); }";
     let outside = "}\nint g() { return static_cast<int>(legacy::a); }\nnamespace legacy {";
     let reopened = format!("}}\n// apart\n// apart\nnamespace legacy {{ {inside}");
-    for (tag, user) in
-        [("use-outside", outside), ("use-inside", inside), ("use-inside-reopened", &reopened)]
-    {
+    for (tag, user, call) in [
+        ("use-outside", outside, "g()"),
+        ("use-inside", inside, "legacy::g()"),
+        ("use-inside-reopened", &reopened, "legacy::g()"),
+    ] {
+        let program = source("", &format!("{scoped} {user}"));
+        let program = format!("{program}int main() {{ return {call}; }}\n");
         for standard in ["c++20", "c++23"] {
-            let tag = format!("{tag}-{standard}");
-            let causes = refused(standard, &tag, "", &format!("{scoped} {user}"));
-            assert_eq!(causes, ["digest_unknown"], "{tag}");
+            let tag = format!("limits-{tag}-{standard}");
+            let (patch, report, summary, values) =
+                migrated_with(&both_gcc(), &tag, standard, &[], &program, DEP);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            wp343_verified(&tag, &report, &patch);
+            let added = patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"));
+            let moved = program.replace("legacy", "acme");
+            let moved = moved.lines().filter(|line| line.contains("acme"));
+            assert_eq!(added.map(|l| &l[1..]).collect::<Vec<_>>(), moved.collect::<Vec<_>>());
+            assert_eq!(values.len(), 2, "{tag}: the program and its image");
+            assert!(values.iter().flatten().all(|&value| value == 4), "{tag}: {values:?}");
         }
     }
 }

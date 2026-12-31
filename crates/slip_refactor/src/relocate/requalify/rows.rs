@@ -903,7 +903,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let mut out: Vec<(DeclId, Vec<Vec<u8>>)> = self
             .fallback
             .iter()
-            .filter(|&&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
             .filter_map(|&d| {
                 let r = ast.written_refs.get(*self.targets.get(&d)?);
                 let n = ast.first(r.found.or(r.entity)?);

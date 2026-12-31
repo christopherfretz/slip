@@ -55,7 +55,6 @@ fn judged_beside(
         &[("a.cpp", &source), ("dep/dep.h", dep)],
         &["a.cpp"],
         true,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
@@ -124,7 +123,7 @@ pub(super) fn refused_whole(
     let root = test_root(tag);
     let rounds = root.join("rounds");
     let options = [&["--rounds-dir", rounds.to_str().unwrap()], options].concat();
-    let ended = wp343_migrate(&root, standard, files, &tus, None, &options);
+    let ended = wp343_migrate(&root, standard, files, &tus, &options);
     if let Some(value) = value {
         let (main, program) = (root.join("src").join(tus[0]), root.join("program"));
         assert_eq!(clang_runs_standard(standard, &main, &program, None), value, "{tag}");
@@ -648,7 +647,6 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
         &[("a.cpp", source), ("dep/dep.h", dep)],
         &["a.cpp"],
         false,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
@@ -675,7 +673,8 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
 /// `app::f<int>` is a changed row, which rejects the image since WP-609
 /// (`tests/wrong-images/wp609`, and `derived_rows/entity.txt` in C++20 and
 /// C++23). The name is still written, so the whole file pays for it. The one pass has
-/// that row as a cause of its `conflicts`.
+/// that row as a cause of its `conflicts`, and the outcome digest of the unit is
+/// different (`spec/landed/migrate/WP-1037.md` §2).
 #[test]
 fn wp567_c_linkage_redeclared_in_the_target_is_refused() {
     let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
@@ -697,7 +696,8 @@ fn wp567_c_linkage_redeclared_in_the_target_is_refused() {
     let node = get_str(get_field(row, "post").unwrap(), "node");
     assert_eq!(node, Some("RequiresExpr"));
 
-    conflicts_beside(dep, "c-linkage", body, 4, &[], &["DerivedChanged a.cpp:4", "digest_unknown"]);
+    let causes = ["DerivedChanged a.cpp:4", "digest_different a.cpp:4"];
+    conflicts_beside(dep, "c-linkage", body, 4, &[], &causes);
 }
 
 /// A KNOWN LIMIT, not a wanted result: a wrong spelling is written, and the

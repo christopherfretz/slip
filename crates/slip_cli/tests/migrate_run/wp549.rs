@@ -48,7 +48,7 @@ fn migrate(
         ],
         &[
             loop_,
-            "--rebuilt",
+            "--readonly",
             root.join("src/gen.inc").to_str().unwrap(),
             "--declared",
             root.join("declared").to_str().unwrap(),

@@ -26,7 +26,7 @@
 //! entries and [`Summary::outcomes`] included, are `spec/exec.md` §5.6 and
 //! §7.1; the interface is §5.7.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
@@ -45,7 +45,7 @@ use slip_model::{
 
 use crate::admission::{self, Admission, Decision, JobKey, Pick};
 use crate::jobserver::{self, Token};
-use crate::process::{self, Child, Io, Killed, Limits, Sampler};
+use crate::process::{self, Child, Io, Killed, Limits, Sample, Sampler};
 use crate::store::{Store, StoreError};
 use crate::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
@@ -520,7 +520,7 @@ pub fn run_with(
     let started_unix_ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
-    let previous = previous_peaks(store, plan_id, phase)?;
+    let previous = previous_peaks(store, plan_id, observers, phase)?;
     let (tx, rx) = mpsc::channel();
     let active = ActiveGuard::register(tx.clone(), crate::store::tmp_dir_of(store));
     let mut c = Coordinator {
@@ -563,19 +563,59 @@ pub fn run_with(
     }
 }
 
-/// The peak resident size of each observer in the most recent run record
-/// of `phase` (§6 "Estimate"); empty if there is none or it is not valid.
+/// What a map's peak is multiplied by for a verify before
+/// [`admission::estimate`] adds its quarter, as a fraction: together the factor
+/// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
+const VERIFY_FROM_MAP: (u64, u64) = (14, 5);
+
+/// How many run records of a phase are read for the peaks, the newest first
+/// (`spec/exec.md` §6.1 "Estimate").
+const PEAK_RECORDS: usize = 8;
+
+/// The peak resident size to expect of each of `observers` in `phase` (§6
+/// "Estimate"): its newest peak in the plan's records of `phase`; for a verify,
+/// else its newest peak in those of the map times [`VERIFY_FROM_MAP`]. An
+/// observer without either is absent.
 fn previous_peaks(
     store: &Store,
     plan: &Digest,
+    observers: &[Observer],
     phase: Phase,
 ) -> Result<HashMap<Digest, u64>, PoolError> {
+    let mut lacking: HashSet<Digest> = observers.iter().map(|o| o.id).collect();
+    let mut out = recorded_peaks(store, plan, phase, &mut lacking)?;
+    if phase == Phase::Verify {
+        let (times, over) = VERIFY_FROM_MAP;
+        let map = recorded_peaks(store, plan, Phase::Map, &mut lacking)?;
+        out.extend(map.into_iter().map(|(o, peak)| (o, peak.saturating_mul(times) / over)));
+    }
+    Ok(out)
+}
+
+/// The peak of each observer of `lacking` in the newest run record of `phase` that
+/// has one for it, which takes the observer out of `lacking`: the largest of its
+/// jobs there, where 0 is unknown. It reads the newest [`PEAK_RECORDS`] records, and
+/// none once `lacking` is empty. A record that is not valid has no peak.
+fn recorded_peaks(
+    store: &Store,
+    plan: &Digest,
+    phase: Phase,
+    lacking: &mut HashSet<Digest>,
+) -> Result<HashMap<Digest, u64>, PoolError> {
     let mut out = HashMap::new();
-    let Some(bytes) = store.latest_run(plan, phase)? else { return Ok(out) };
-    let Ok(record) = RunRecord::from_bytes(&bytes) else { return Ok(out) };
-    for j in &record.jobs {
-        let e = out.entry(j.observer).or_insert(0);
-        *e = (*e).max(j.peak_rss);
+    if lacking.is_empty() {
+        return Ok(out);
+    }
+    for bytes in store.runs_newest_first(plan, phase)?.take(PEAK_RECORDS) {
+        let Some(Ok(record)) = bytes?.map(|b| RunRecord::from_bytes(&b)) else { continue };
+        for j in record.jobs.iter().filter(|j| j.peak_rss != 0 && lacking.contains(&j.observer)) {
+            let e = out.entry(j.observer).or_insert(0);
+            *e = (*e).max(j.peak_rss);
+        }
+        lacking.retain(|o| !out.contains_key(o));
+        if lacking.is_empty() {
+            break;
+        }
     }
     Ok(out)
 }
@@ -1011,7 +1051,8 @@ impl Coordinator<'_> {
             if a.ending.is_some() {
                 continue;
             }
-            let s = w.child.sample(self.sampler);
+            // Until its `exec` a new process shows this one's size (§5.6 "Samples").
+            let s = if w.ready { w.child.sample(self.sampler) } else { Sample::default() };
             a.peak = a.peak.max(s.rss).max(if a.first { s.hwm } else { 0 });
             sum = sum.saturating_add(s.rss);
             if let Some(limit) = self.options.observer_timeout
@@ -1237,7 +1278,6 @@ impl Coordinator<'_> {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,
@@ -1499,7 +1539,6 @@ mod tests {
             names: None,
             negatives: None,
             found: None,
-            rebuilt_use: None,
             surplus: None,
             existing_use: None,
             ownership: None,

@@ -1,6 +1,7 @@
 //! WP-992 (`spec/landed/migrate/WP-992.md`): the units that a plan is made without.
 //! The fold makes such a plan only for a run that lists them and publishes nothing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
@@ -15,11 +16,16 @@ use crate::Shards;
 
 /// The kind of a unit that no members fact holds.
 const UNPLACED: &str = "unit_unknown";
+/// The kind of a translation unit that the front end did not parse.
+const UNPARSED: &str = "unit_not_parsed";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlanGapKind {
     /// The survey of a translation unit was refused, so the plan has no fact of it.
     Observer,
+    /// The front end did not parse a translation unit, or refused its command line
+    /// (WP-1028). The plan has no fact of it either.
+    Unparsed,
     /// A unit stays or a lookup names it, and no members fact holds it.
     Stayer,
     /// Only a unit that no members fact holds, which would have moved.
@@ -43,12 +49,45 @@ pub struct PlanGap {
     pub place: Option<(Vec<u8>, u64)>,
 }
 
-/// What the extract said if it refused the whole translation unit of `shard`. A worker that
-/// ended in another way, and a source that does not parse, are no refusal of it.
+/// Why a plan can be made without the translation unit of a survey shard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut<'a> {
+    /// `Observer` or `Unparsed`.
+    pub kind: PlanGapKind,
+    /// What the item of the unit says.
+    pub words: Cow<'a, str>,
+    pub place: Option<(&'a str, u64)>,
+}
+
+/// Whether a run that lists its causes makes the plan without the translation unit of
+/// `shard`, and why: the extract refused it, the front end did not parse it, or the front end
+/// refused its command line. A worker that ended in another way says nothing of the source,
+/// so no plan is made without its unit.
 #[must_use]
-pub fn refusal(shard: &Shard) -> Option<RefusedUnit<'_>> {
-    let failed = shard.outcome.status == Status::Failed;
-    RefusedUnit::read(&shard.outcome.message).filter(|_| failed)
+pub fn left_out(shard: &Shard) -> Option<LeftOut<'_>> {
+    let said = &*shard.outcome.message;
+    let unparsed = |what: &str| {
+        let words = Cow::Owned(format!("{what}: {said}"));
+        Some(LeftOut { kind: PlanGapKind::Unparsed, words, place: None })
+    };
+    match shard.outcome.status {
+        Status::Ok => None,
+        Status::Diagnosed => unparsed("this unit did not parse"),
+        Status::Rejected => unparsed("the front end refused the command"),
+        Status::Failed => RefusedUnit::read(said).map(|refused| LeftOut {
+            kind: PlanGapKind::Observer,
+            words: Cow::Borrowed(refused.words),
+            place: refused.place,
+        }),
+    }
+}
+
+impl PlanGapKind {
+    /// Whether the gap is a whole translation unit, a reader without facts.
+    #[must_use]
+    pub fn is_reader(self) -> bool {
+        matches!(self, Self::Observer | Self::Unparsed)
+    }
 }
 
 impl PlanGap {
@@ -59,22 +98,23 @@ impl PlanGap {
         index: usize,
         shard: &Shard,
     ) -> Option<Self> {
-        let refused = refusal(shard).filter(|_| options.list_plan_gaps)?;
+        let left_out = left_out(shard).filter(|_| options.list_plan_gaps)?;
         Some(Self {
-            kind: PlanGapKind::Observer,
+            kind: left_out.kind,
             what: shard.observer,
             name: None,
             file: Some(observer_error_file(shards, index, shard, shard.observer).into_bytes()),
-            words: refused.words.to_owned(),
-            place: refused.place.map(|(path, offset)| (path.as_bytes().to_vec(), offset)),
+            words: left_out.words.into_owned(),
+            place: left_out.place.map(|(path, offset)| (path.as_bytes().to_vec(), offset)),
         })
     }
 
-    /// The kind of the item: the first word of a refusal.
+    /// The kind of the item: for a refusal of the extract its first word.
     #[must_use]
     pub fn word(&self) -> &str {
         match self.kind {
             PlanGapKind::Observer => first_word(&self.words),
+            PlanGapKind::Unparsed => UNPARSED,
             PlanGapKind::Stayer | PlanGapKind::Mover => UNPLACED,
         }
     }

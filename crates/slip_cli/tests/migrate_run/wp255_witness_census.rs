@@ -25,7 +25,7 @@ static_assert(P{} == P{});
     let root = test_root("wp255-witness-census");
     let files = [("exact.cpp", exact), ("unknown.cpp", unknown)];
     let (code, said) =
-        wp343_migrate(&root, "c++20", &files, &["exact.cpp", "unknown.cpp"], None, &ONE_PASS);
+        wp343_migrate(&root, "c++20", &files, &["exact.cpp", "unknown.cpp"], &ONE_PASS);
     assert_eq!(code, 0, "{said}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let counts: Vec<(&str, Option<u64>)> = get_field(&summary, "udir_witness")

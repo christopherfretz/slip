@@ -184,7 +184,7 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
         to_parent: Parent::Root,
         to_name: Name::Identifier(b"acme".to_vec()),
     };
-    let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
+    let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![] };
     let ids = with_basis("wp636-ids", |basis| {
         // The set without an edit: both images are the sources.
         let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);

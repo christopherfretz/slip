@@ -48,7 +48,7 @@ mod frozen;
 mod macro_openings;
 pub use body::{Bodies, Body};
 mod plan_gaps;
-pub use plan_gaps::{PlanGap, PlanGapKind, refusal};
+pub use plan_gaps::{LeftOut, PlanGap, PlanGapKind, left_out};
 mod physical;
 pub use physical::{DeclarationRoot, Physical, Written};
 
@@ -116,9 +116,6 @@ pub struct EntityInfo {
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
     pub ever_owned: bool,
-    /// True if any observer/file saw this entity declared in a root opening
-    /// written in a `--rebuilt` file (OWN-G3, `S1g` while derived edits are unwired).
-    pub ever_rebuilt_opening: bool,
     /// True if any observer/file saw this entity as its own namespace-scope unit
     /// (`OwnershipEntry::is_unit`; WP-175 fix round 7, SF-G2).
     pub ever_unit: bool,
@@ -177,12 +174,6 @@ pub trait FoldRule {
         None
     }
 
-    /// Optional report lines emitted into [`FoldOutput::notes`] once the stay set
-    /// has converged.
-    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> {
-        Vec::new()
-    }
-
     /// Optional per-file basis extension rows emitted into `FileBasisPart::extensions`
     /// once the stay set has converged.
     fn finish_file(
@@ -202,21 +193,6 @@ pub trait FoldRule {
 
 // ---------------------------------------------------------------------------
 // Options, errors and output
-
-/// Whether derived edits for `--rebuilt` files are wired (`docs/design/notes/195ka-h-at-fold-names-macros.md` §5, OWN-G3).
-///
-/// Intentionally has no `Default`: every caller of [`FoldOptions::new`] chooses
-/// explicitly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Derived {
-    /// Derived edits (M4-G1) are not wired: a unit with a declaration that is a
-    /// member of a root opening written in a `--rebuilt` file stays with
-    /// [`StayReason::S1gGenerated`].
-    Unwired,
-    /// Derived edits are wired: rebuilt root openings are planned and no `S1g`
-    /// hold is applied.
-    Wired,
-}
 
 /// Whether the plan writes wraps around stayer runs (design 195-Ka §2.2, rule H-F).
 ///
@@ -267,13 +243,11 @@ pub struct FoldOptions {
     /// Whether stayer runs are wrapped (rule H-F, `spec/migrate.md` §4.4; WP-252). No
     /// default: production passes [`Wraps::Wired`].
     pub wraps: Wraps,
-    /// Whether derived edits for `--rebuilt` files are wired (OWN-G3, no default).
-    pub derived: Derived,
     /// OWN-G2: when `false` (the default), a file covered by none of `ownership`'s
-    /// three lists (`owned`, `readonly`, `rebuilt`) that declares an entity under
+    /// lists (`owned`, `readonly`) that declares an entity under
     /// `--from` fails the fold with [`FoldError::UnlistedDeclaringFiles`]. Setting
-    /// `true` (`--unlisted-readonly`) restores the old read-only default and records
-    /// those files in [`FoldOutput::unlisted_root_files`].
+    /// `true` (`--unlisted-readonly`) restores the old read-only default and counts
+    /// those files in `m4.fold.unlisted_root_files`.
     pub unlisted_readonly: bool,
     /// The shards are every unit of a closed world (`spec/migrate.md` §1.1), so a
     /// class allocation function that only constructor and destructor definitions use
@@ -301,7 +275,6 @@ impl fmt::Debug for FoldOptions {
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
             .field("wraps", &self.wraps)
-            .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
             .field("closed_world", &self.closed_world)
             .field("list_plan_gaps", &self.list_plan_gaps)
@@ -310,11 +283,11 @@ impl fmt::Debug for FoldOptions {
 }
 
 impl FoldOptions {
-    /// Creates options for the run's `rule`, `ownership`, `wraps` mode and `derived` mode,
+    /// Creates options for the run's `rule`, `ownership` and `wraps` mode,
     /// with no policy, no pins or frozen observers, strict unlisted-file checking
     /// (`unlisted_readonly: false`)
     /// and the default built-in rules ([`S4Adl`], [`U1Directives`], [`U3Aliases`]).
-    pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
+    pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps) -> Self {
         FoldOptions {
             physical_only: false,
             judged_pins: false,
@@ -332,7 +305,6 @@ impl FoldOptions {
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,
-            derived,
             unlisted_readonly: false,
             closed_world: false,
             list_plan_gaps: false,
@@ -481,8 +453,8 @@ pub enum FoldError {
     /// a namespace opening and no `ReadingFact` (`observer` `None`). A missing row would
     /// read as "did not read the file", so the fold fails closed.
     MissingReading { observer: Option<Digest>, file: Vec<u8>, why: &'static str },
-    /// WP-254 (OWN-G2, `spec/migrate.md` §10): one or more files covered by none
-    /// of `--owned`, `--readonly` or `--rebuilt` declared an entity under `--from`
+    /// WP-254 (OWN-G2, `spec/migrate.md` §10): one or more files covered by neither
+    /// `--owned` nor `--readonly` declared an entity under `--from`
     /// while `FoldOptions::unlisted_readonly` is `false`. Lists the canonical
     /// paths of every such file, sorted ascending.
     UnlistedDeclaringFiles { files: Vec<Vec<u8>> },
@@ -491,8 +463,7 @@ pub enum FoldError {
     /// kept root can change a using-directive's side through the stay fixed point, where
     /// no record lists the directive's users, so the fold settles no collision. Names a
     /// staying and a moving copy by `(file, offset)`. Raised only in a round with no block
-    /// refusal (WP-243); a refused round records its collisions in
-    /// `FoldOutput::provisional_collisions` instead.
+    /// refusal (WP-243).
     ContentKeySplit { id: Digest, staying: (Vec<u8>, u64), moving: (Vec<u8>, u64) },
 }
 
@@ -627,9 +598,9 @@ impl fmt::Display for FoldError {
                 let list: Vec<_> = files.iter().map(|p| String::from_utf8_lossy(p)).collect();
                 write!(
                     f,
-                    "fold: unlisted_declaring_file: {} not in --owned, --readonly or --rebuilt \
-                     declares an entity under `--from` (list under --owned, --readonly or \
-                     --rebuilt, or pass --unlisted-readonly)",
+                    "fold: unlisted_declaring_file: {} not in --owned or --readonly \
+                     declares an entity under `--from` (list under --owned or --readonly, \
+                     or pass --unlisted-readonly)",
                     list.join(", ")
                 )
             }
@@ -669,7 +640,7 @@ pub struct StayWhy {
     pub name: String,
     /// The entry's first (lowest) reason.
     pub rule: Option<StayReason>,
-    /// The arm: `dependency` (S1); `rebuilt_opening` (S1g); `declared_only` (S2, a
+    /// The arm: `dependency` (S1); `unwritable_opening` (S1g); `declared_only` (S2, a
     /// namespace-scope unit); `member[virtual=…,used=…,incomplete=…]` (S2, the class
     /// held by its declared-only members, counted by the first arm that holds each:
     /// virtual, used by some observer, or counted as used by an observer whose use
@@ -793,38 +764,18 @@ pub struct FoldOutput {
     /// WP-980. How a `stay` line can name each unit that a judged run pins. Diagnostic, as
     /// `stay_why` is.
     pub pin_names: BTreeMap<Digest, PinNames>,
-    /// What the fold did that the plan should say, in order: policy entries naming an
-    /// entity that is no unit of its own (SF-I2, WP-175 FR9); a name target binding two
-    /// or more units (`224r` §1.3); each root block kept under its old name for a unit
-    /// with no unit key (`refuse(unkeyed_unit)`, WP-175 FR10); and rule report lines
-    /// (including each `S4Adl` stayer with one witnessing site, WP-226); and each unit an
-    /// `only` entry binds that stays, with its rule and arm (`spec/migrate.md` §4.3).
-    pub notes: Vec<String>,
     /// Distinct pin keys by the cause of a macro-body block refusal this round.
     pub macro_block_pins: BTreeMap<&'static str, BTreeSet<Digest>>,
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
-    /// Review 243 SF-2: in a round with a block refusal, the content-key collisions Pass 5b
-    /// reads there (by the logic that fails a round with no block refusal), in id order.
-    /// They are provisional: such a round applies nothing, and its sides may change once
-    /// its pins are added. Empty in a round with no block refusal, where a collision fails
-    /// the fold (`FoldError::ContentKeySplit`). `slip migrate survey` reports them
-    /// (`spec/migrate.md` §10); whoever applies an accepted round can raise the error from
-    /// them (SF-1).
-    pub provisional_collisions: Vec<ContentKeyCollision>,
-    /// WP-254 (OWN-G2): canonical paths of files covered by none of `--owned`,
-    /// `--readonly` or `--rebuilt` that declared an entity under `--from`,
-    /// sorted ascending (non-empty only when `FoldOptions::unlisted_readonly` is
-    /// `true`; otherwise [`fold`] returns [`FoldError::UnlistedDeclaringFiles`]).
-    pub unlisted_root_files: Vec<Vec<u8>>,
     /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
     /// opening at, or whose readings disagree on the name token),
     /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading) and
     /// `m4.fold.macro_name`; WP-252: `m4.fold.stay_not_honoured` (root openings refused
     /// by rule H-F) and `m4.fold.mixed_roots` (root openings whose disposition is
     /// `Mixed`; under `Wraps::Unwired` the two are equal); WP-254:
-    /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
+    /// `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
     /// and `m4.fold.stayers` (owned units under `--from` the stay set does not, resp. does,
     /// hold).
     pub counters: Vec<Counter>,
@@ -907,32 +858,14 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
                 .any(|other| other.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi)))
 }
 
-/// A content-key collision Pass 5b reads (design 232r §5.5): two copies of unit `id`, one
-/// staying and one moving, named by `(file, offset)` as `FoldError::ContentKeySplit`
-/// names them (the first staying and the first moving copy of `id`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ContentKeyCollision {
-    pub id: Digest,
-    pub staying: (Vec<u8>, u64),
-    pub moving: (Vec<u8>, u64),
-}
-
-impl ContentKeyCollision {
-    /// The fold's error for this collision.
-    fn into_error(self) -> FoldError {
-        FoldError::ContentKeySplit { id: self.id, staying: self.staying, moving: self.moving }
-    }
-}
-
 /// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
 /// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
 /// shown to leave every using-directive on its side (a pin spreads through the stay
 /// fixed point into other roots, re-check c WA 1), so in a round with no refusal the
 /// first collision (the smallest colliding id) fails the fold with
 /// `FoldError::ContentKeySplit`. Refusing the minimum is design work (232r CS-1).
-/// Returns every colliding id in id order, each with its first staying and first moving
-/// copy.
-fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
+/// The error names the first staying and the first moving copy of that id.
+fn unnamed_collision(files: &[PendingFile<'_>]) -> Option<FoldError> {
     let mut staying: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     for (fi, pf) in files.iter().enumerate() {
@@ -944,17 +877,14 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
             }
         }
     }
-    moving
-        .iter()
-        .filter_map(|(id, &(mf, mlo))| {
-            let &(sf, slo) = staying.get(id)?;
-            Some(ContentKeyCollision {
-                id: *id,
-                staying: (files[sf].file.clone(), slo),
-                moving: (files[mf].file.clone(), mlo),
-            })
+    moving.iter().find_map(|(id, &(mf, mlo))| {
+        let &(sf, slo) = staying.get(id)?;
+        Some(FoldError::ContentKeySplit {
+            id: *id,
+            staying: (files[sf].file.clone(), slo),
+            moving: (files[mf].file.clone(), mlo),
         })
-        .collect()
+    })
 }
 
 /// Whether the round refuses: some opening of some file records a block refusal (its
@@ -995,7 +925,7 @@ struct Pass1Summary {
     blob_counts: BTreeMap<Digest, (u64, u32)>,
     /// Per-observer interned blob indices for per-observer `incomplete` scoping (SF2').
     observer_blobs: Vec<Vec<u32>>,
-    /// The observer of each `observer_blobs` entry (WP-193 K2: notes and completeness).
+    /// The observer of each `observer_blobs` entry (WP-193 K2: completeness).
     observer_ids: Vec<Digest>,
     /// WP-193 K2: each observer's owned inputs (`FoldOptions::ownership`), in
     /// `observer_blobs` order.
@@ -1050,21 +980,26 @@ fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Di
         }
         return String::from_utf8_lossy(&inputs[0].path).into_owned();
     }
-    let msg = shard.outcome.message.as_str();
-    if let Some(colon_space) = msg.find(": ") {
-        let prefix = &msg[..colon_space];
-        let mut parts = prefix.rsplitn(3, ':');
-        if let (Some(col), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next())
-            && !file.is_empty()
-            && !line.is_empty()
-            && !col.is_empty()
-            && line.bytes().all(|b| b.is_ascii_digit())
-            && col.bytes().all(|b| b.is_ascii_digit())
-        {
-            return file.to_owned();
-        }
-    }
-    obs.to_string()
+    let place =
+        split_place(&shard.outcome.message).0.and_then(|place| place.rsplitn(3, ':').last());
+    place.map_or_else(|| obs.to_string(), str::to_owned)
+}
+
+/// The first error of a shard as its `<file>:<line>:<col>`, if it has one, and its text.
+#[must_use]
+pub fn split_place(message: &str) -> (Option<&str>, &str) {
+    let number = |part: Option<&str>| {
+        part.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    message
+        .split_once(": ")
+        .filter(|(place, _)| {
+            let mut parts = place.rsplitn(3, ':');
+            number(parts.next())
+                && number(parts.next())
+                && parts.next().is_some_and(|file| !file.is_empty())
+        })
+        .map_or((None, message), |(place, text)| (Some(place), text))
 }
 
 /// Folds the raw facts of every observer in `shards` into a canonical basis
@@ -1337,7 +1272,7 @@ fn fold_from_summary(
     let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
     // WP-193 FR4 (WD1): the least declaration that the new prefix of `--to` would be
     // found together with, or would hide (`to_ambiguous`).
-    let mut dest_ambiguous: Option<(u64, Vec<u8>, u64, String)> = None;
+    let mut dest_ambiguous = false;
     // WP-193 FR3 (WC1, WC3): the openings of `--from` some observer records as
     // forbidding a multi-component tail, and the least `--to` component that is an
     // object-like macro there (`0`: none), by `(file, open offset)`.
@@ -1349,8 +1284,8 @@ fn fold_from_summary(
     let mut shared_text = BTreeSet::new();
     let mut macro_opening_facts = macro_openings::Facts::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
-    // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
-    // `--rebuilt` that carry an ownership row declaring an entity under `--from`.
+    // WP-254 (OWN-G2): canonical paths of files in neither `--owned` nor
+    // `--readonly` that carry an ownership row declaring an entity under `--from`.
     let mut unlisted_root_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut blob_decodes: u64 = 0;
     let mut row_visits: u64 = 0;
@@ -1458,7 +1393,6 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
-                                cur.ever_rebuilt_opening |= ent.rebuilt_opening;
                                 cur.ever_unit |= ent.is_unit;
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
@@ -1495,7 +1429,6 @@ fn fold_from_summary(
                                     designator: ent.designator,
                                     ever_dependency: ent.dependency,
                                     ever_owned: !ent.dependency,
-                                    ever_rebuilt_opening: ent.rebuilt_opening,
                                     ever_unit: ent.is_unit,
                                     units: ent.unit.into_iter().collect(),
                                 }
@@ -1519,7 +1452,6 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
-                                cur.ever_rebuilt_opening |= ent.rebuilt_opening;
                                 cur.ever_unit |= ent.is_unit;
                                 cur.units.extend(ent.unit);
                                 if ent.name < cur.name {
@@ -1556,7 +1488,6 @@ fn fold_from_summary(
                                     designator: ent.designator,
                                     ever_dependency: ent.dependency,
                                     ever_owned: !ent.dependency,
-                                    ever_rebuilt_opening: ent.rebuilt_opening,
                                     ever_unit: ent.is_unit,
                                     units: ent.unit.into_iter().collect(),
                                 }
@@ -1930,12 +1861,7 @@ fn fold_from_summary(
                                     dest_conflict = Some(cand);
                                 }
                             }
-                            DestinationKind::Ambiguous => {
-                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
-                                if dest_ambiguous.as_ref().is_none_or(|cur| cand < *cur) {
-                                    dest_ambiguous = Some(cand);
-                                }
-                            }
+                            DestinationKind::Ambiguous => dest_ambiguous = true,
                         }
                     }
                     for op in fact.openings {
@@ -2002,15 +1928,6 @@ fn fold_from_summary(
             });
         }
     }
-    // WP-193 K2: an observer of each blob with a reading, for the guard's notes.
-    let mut reading_observer: HashMap<u32, Digest> = HashMap::new();
-    for (obs, obs_blobs) in observer_ids.iter().zip(&observer_blobs) {
-        for b in obs_blobs {
-            if reading_blob_file.contains_key(b) {
-                reading_observer.entry(*b).or_insert(*obs);
-            }
-        }
-    }
     let mut frozen_observers = Vec::new();
     let mut direct_pins = BTreeMap::<Digest, usize>::new();
     for ((&id, inputs), blobs) in observer_ids.iter().zip(&owned_inputs).zip(&observer_blobs) {
@@ -2028,7 +1945,7 @@ fn fold_from_summary(
     drop(blob_doms);
     drop(incomplete_blob_ids);
 
-    // WP-254 (OWN-G2): a file in none of `--owned`, `--readonly` or `--rebuilt` that
+    // WP-254 (OWN-G2): a file in neither `--owned` nor `--readonly` that
     // declares an entity under `--from` is an input error naming every such file,
     // unless `--unlisted-readonly` (`options.unlisted_readonly`) restores the old
     // read-only default.
@@ -2056,27 +1973,8 @@ fn fold_from_summary(
         &blobs_without_designators,
         &inline_root_labels,
     )?;
-    let Resolved {
-        stay: policy_stay,
-        moves: policy_moves,
-        only: policy_only,
-        bindings,
-        unbound,
-        mut notes,
-    } = resolved;
-    if let Some((depth, file, offset, what)) = &dest_ambiguous {
-        let depth = *depth as usize;
-        notes.push(format!(
-            "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
-             {}@{offset}: every opening of `{}` that would be renamed {}",
-            MigrateRule::format_path(&options.rule.to[..depth]),
-            String::from_utf8_lossy(&options.rule.to[depth - 1]),
-            String::from_utf8_lossy(file),
-            MigrateRule::format_path(&options.rule.from),
-            if options.physical_only { "requires judgement" } else { "refuses" },
-        ));
-    }
-
+    let Resolved { stay: policy_stay, moves: policy_moves, only: policy_only, bindings, unbound } =
+        resolved;
     // WP-992: the units that the run lists instead of failing. They stay, and nothing
     // else is said of them.
     let mut unplaced: BTreeSet<Digest> = BTreeSet::new();
@@ -2086,12 +1984,8 @@ fn fold_from_summary(
         let locals =
             local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
         let all = entities.iter().map(|(key, info)| (*key, info)).chain(locals);
-        // An opening of a rebuilt file has no members fact, and is held by S1g.
         let unknown = all.filter(|(key, info)| {
-            info.ever_owned
-                && info.ever_unit
-                && !info.ever_rebuilt_opening
-                && !all_member_units.contains(key)
+            info.ever_owned && info.ever_unit && !all_member_units.contains(key)
         });
         unplaced.extend(unknown.map(|(key, _)| key));
     }
@@ -2111,9 +2005,7 @@ fn fold_from_summary(
                 if !info.ever_unit {
                     return false;
                 }
-                if (info.ever_dependency && !info.ever_owned)
-                    || (options.derived == Derived::Unwired && info.ever_rebuilt_opening)
-                {
+                if info.ever_dependency && !info.ever_owned {
                     return true;
                 }
                 all_member_units.contains(k)
@@ -2179,59 +2071,8 @@ fn fold_from_summary(
                 .insert(StayReason::S1Dependency);
         }
     }
-    // S1g (WP-254, OWN-G3): while derived edits are unwired, any unit with a declaration
-    // that is a member of a root opening written in a `--rebuilt` file stays, fixed in
-    // every observer like S1 (never overridden by policy `moves`). A non-unit member
-    // (`!info.ever_unit`, such as a class method `KS::m()`) is never itself a stay-set
-    // unit; its enclosing namespace-scope unit(s) in `info.units` stay instead (N2).
-    let mut generated_held: u64 = 0;
-    if options.derived == Derived::Unwired {
-        for (key, info) in &entities {
-            if !info.ever_rebuilt_opening {
-                continue;
-            }
-            if info.ever_unit {
-                if stay_set.entry(*key).or_default().insert(StayReason::S1gGenerated) {
-                    generated_held += 1;
-                }
-            } else {
-                for &u in &info.units {
-                    if stay_set.entry(u).or_default().insert(StayReason::S1gGenerated) {
-                        generated_held += 1;
-                    }
-                }
-            }
-        }
-        for ((raw_key, file), info) in &local_entities {
-            if !info.ever_rebuilt_opening {
-                continue;
-            }
-            if info.ever_unit {
-                if stay_set
-                    .entry(local_unit_key(raw_key, file))
-                    .or_default()
-                    .insert(StayReason::S1gGenerated)
-                {
-                    generated_held += 1;
-                }
-            } else {
-                for &u in &info.units {
-                    if stay_set.entry(u).or_default().insert(StayReason::S1gGenerated) {
-                        generated_held += 1;
-                    }
-                }
-            }
-        }
-    }
-    for (key, reasons) in &stay_set {
-        for (r, arm) in [
-            (StayReason::S1Dependency, "dependency"),
-            (StayReason::S1gGenerated, "rebuilt_opening"),
-        ] {
-            if reasons.contains(&r) {
-                prov.entry((*key, r)).or_insert_with(|| Prov::arm(arm));
-            }
-        }
+    for key in stay_set.keys() {
+        prov.entry((*key, StayReason::S1Dependency)).or_insert_with(|| Prov::arm("dependency"));
     }
     // S2 joins the ODR-use and definition evidence across observers.
     let t2_entities = odr_used
@@ -2351,8 +2192,8 @@ fn fold_from_summary(
             &entities,
             &all_lookup_holds,
         ) {
-            stay_set.entry(key).or_default().insert(StayReason::S1gGenerated);
-            prov.entry((key, StayReason::S1gGenerated))
+            stay_set.entry(key).or_default().insert(StayReason::S1gUnwritable);
+            prov.entry((key, StayReason::S1gUnwritable))
                 .or_insert(Prov { at: Some(at), ..Prov::arm("unwritable_opening") });
         }
         table.name_locals(local_entities.iter().map(|((raw, file), info)| {
@@ -2545,15 +2386,7 @@ fn fold_from_summary(
     if !options.physical_only {
         check_holds(&all_lookup_holds, &|k| stay_set.contains_key(k))?;
     }
-    // The units check below takes such an entity through its units (including enclosing
-    // namespace-scope units held by S1g in a rebuilt root opening).
-    let is_held_rebuilt_unit = |k: &Digest| {
-        options.derived == Derived::Unwired
-            && entities
-                .get(k)
-                .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
-                .is_some_and(|i| i.ever_rebuilt_opening && i.ever_unit)
-    };
+    // The units check below takes such an entity through its units.
     let units_known = |k: &Digest| {
         let info = entities
             .get(k)
@@ -2561,7 +2394,7 @@ fn fold_from_summary(
         info.is_some_and(|i| {
             !i.ever_unit
                 && !i.units.is_empty()
-                && i.units.iter().all(|u| all_member_units.contains(u) || is_held_rebuilt_unit(u))
+                && i.units.iter().all(|u| all_member_units.contains(u))
         })
     };
 
@@ -2581,20 +2414,12 @@ fn fold_from_summary(
             entities.get(key).or_else(|| local_pair.and_then(|lp| local_entities.get(lp)));
         let dep_in_every_observer =
             entity_info.is_some_and(|info| info.ever_dependency && !info.ever_owned);
-        // N2: the `held_in_rebuilt_opening` bypass of WA3 is for real namespace-scope
-        // units (`info.ever_unit`, `is_held_rebuilt_unit`).
-        let held_in_rebuilt_opening = is_held_rebuilt_unit(key);
         if unplaced.contains(key) {
             // WP-992: listed. The kept export names only what a members fact holds.
         } else if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
-            // fail-closed error (`unit_unknown`), never a silent move. Units held by S1g
-            // in an unedited `--rebuilt` root opening have no owned `MembersFact` row
-            // (rebuilt files are not in `MembersFact`), and MUST still be exported into
-            // `kept` / `local_kept` so `slip verify` treats them as kept stayers and
-            // guard RB stays quiet.
-            let unknown =
-                !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening;
+            // fail-closed error (`unit_unknown`), never a silent move.
+            let unknown = !all_member_units.contains(key) && !units_known(key);
             if unknown && options.list_plan_gaps {
                 unplaced.insert(*key);
                 entries_map.insert(*key, reasons_list);
@@ -2607,7 +2432,7 @@ fn fold_from_summary(
                 });
             }
             // Design 254r §3.2 (class C): the claimant decides nothing about a key. Every
-            // owned stayer is exported, a rebuilt root's as an owned block's; what a
+            // owned stayer is exported; what a
             // non-unit key means is `cover()`'s answer and verify's (verify §9.2).
             if let Some((raw_key, file)) = local_pair {
                 local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
@@ -2952,10 +2777,6 @@ fn fold_from_summary(
                         if stayer_spans.contains(&(lo, hi))
                             && let Some(mvs) = movers_by_span.get(&(lo, hi))
                         {
-                            notes.push(format!(
-                                "member {}@{lo}..{hi}: refuse(macro_body): one invocation contains a mover and a stayer (cause mixed_member_invocation)",
-                                String::from_utf8_lossy(file)
-                            ));
                             refusal_maps[i]
                                 .entry((lo, hi, BlockRefusalKind::MacroBody))
                                 .or_default()
@@ -3016,11 +2837,6 @@ fn fold_from_summary(
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
-                    let cause = macro_openings.cause(file, root_open);
-                    notes.push(format!(
-                        "block {}@{root_open}..{}: refuse(macro_body): macro-written braces (cause kiln/token-uses:{cause})",
-                        String::from_utf8_lossy(file), root_acc.close_offset
-                    ));
                     refusal_maps[root]
                         .entry((root_open, root_acc.close_offset, BlockRefusalKind::MacroBody))
                         .or_default()
@@ -3066,22 +2882,19 @@ fn fold_from_summary(
             // edit would be to a macro body token: `refuse(macro_body)`, cause
             // `kiln/token-uses` (I-b).
             let readings = file_readings.get(file).map_or(&[][..], Vec::as_slice);
-            let short = |d: &Digest| d.to_string().chars().take(12).collect::<String>();
-            let reader = |b: u32| reading_observer.get(&b).map_or_else(String::new, short);
             for i in 0..n {
                 if dispositions[i] == BlockDisposition::AllStayers {
                     continue;
                 }
                 let (open_offset, acc) = ordered[i];
                 let (lo, hi) = (open_offset, acc.close_offset);
-                let mut opaque: Option<String> = None;
-                let mut first: Option<(String, Vec<RoleKey<'_>>)> = None;
-                let mut fault: Option<String> = None;
-                for (rf, b) in readings {
-                    for (k, r) in rf.instances.iter().enumerate() {
-                        let who = format!("reading {k} of observer {}", reader(*b));
+                let mut opaque = false;
+                let mut first: Option<Vec<RoleKey<'_>>> = None;
+                let mut fault = false;
+                for (rf, _) in readings {
+                    for r in &rf.instances {
                         if r.opaque {
-                            opaque.get_or_insert(who);
+                            opaque = true;
                             continue;
                         }
                         if !r.lexes(lo, hi) {
@@ -3089,34 +2902,20 @@ fn fold_from_summary(
                         }
                         let list: Vec<RoleKey<'_>> =
                             r.roles_at(lo).iter().map(|x| RoleKey::of(rf, x)).collect();
-                        if fault.is_some() {
-                            continue;
-                        }
-                        if list.is_empty() {
-                            fault = Some(format!(
-                                "{who} lexes the opening's text and records no opening there"
-                            ));
-                        } else if let Some(gap) = list.iter().find_map(|x| x.complete) {
-                            fault = Some(format!(
-                                "{who} records the opening with an incomplete role ({})",
-                                gap.name()
-                            ));
-                        } else if let Some((w0, l0)) = &first {
-                            if *l0 != list {
-                                fault = Some(format!(
-                                    "{who} and {w0} record different roles there ({})",
-                                    role_diff(l0, &list)
-                                ));
-                            }
+                        // A reading that records no opening there, or an incomplete role, or
+                        // another role than the first reading, is at fault.
+                        if list.is_empty() || list.iter().any(|x| x.complete.is_some()) {
+                            fault = true;
+                        } else if let Some(l0) = &first {
+                            fault |= *l0 != list;
                         } else {
-                            first = Some((who, list));
+                            first = Some(list);
                         }
                     }
                 }
-                let at = format!("block {}@{lo}..{hi}", String::from_utf8_lossy(file));
-                let unspelled = fault.is_none()
-                    && opaque.is_none()
-                    && first.as_ref().is_some_and(|(_, l)| {
+                let unspelled = !fault
+                    && !opaque
+                    && first.as_ref().is_some_and(|l| {
                         l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
                     });
                 let kind = if unspelled
@@ -3126,7 +2925,7 @@ fn fold_from_summary(
                         .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
                 {
                     BlockRefusalKind::MacroBody
-                } else if opaque.is_some() || fault.is_some() {
+                } else if opaque || fault {
                     BlockRefusalKind::IncludeSplit
                 } else {
                     continue;
@@ -3142,24 +2941,12 @@ fn fold_from_summary(
                         block_refused[b] = true;
                     }
                 }
-                let rec = first.map_or_else(|| "no reading".to_owned(), |(w, _)| w);
-                if let Some(who) = opaque {
+                if opaque {
                     opaque_blocks += 1;
-                    notes.push(format!(
-                        "{at}: refuse(include_split): {who} is not recorded (cause \
-                         kiln/per-inclusion-reading); {rec} records the opening"
-                    ));
-                } else if let Some(why) = fault {
+                } else if fault {
                     unaccounted_blocks += 1;
-                    notes.push(format!("{at}: refuse(include_split): {why}; {rec} records it"));
                 } else {
                     macro_name_blocks += 1;
-                    notes.push(format!(
-                        "{at}: refuse(macro_body): the name of `{}` is not spelled in the file \
-                         in any reading (cause kiln/token-uses:{})",
-                        MigrateRule::format_path(&options.rule.from),
-                        macro_openings.cause(file, open_offset)
-                    ));
                 }
             }
 
@@ -3210,7 +2997,7 @@ fn fold_from_summary(
             // across every observer; with none, the empty-pin rule below keeps it whole.
             // WP-471: the existing opening edit is a proposal in the
             // ladder driver. Judge its effect on the actual readers.
-            if dest_ambiguous.is_some() && !options.physical_only {
+            if dest_ambiguous && !options.physical_only {
                 for i in 0..n {
                     let (open_offset, acc) = ordered[i];
                     if dispositions[i] == BlockDisposition::AllStayers
@@ -3274,16 +3061,9 @@ fn fold_from_summary(
             // ancestor renames it), keeps its name. `refuse(unkeyed_unit)` at the root pins
             // the root's subtree movers, which then stay by the pinned-block rules; with no
             // mover the root is kept whole. The cost is that root block, not the extract.
-            let mut unkeyed_roots: BTreeMap<usize, Vec<&UnkeyedUnit>> = BTreeMap::new();
-            for i in 0..n {
-                if !ordered[i].1.unkeyed.is_empty() {
-                    unkeyed_roots
-                        .entry(root_of[i])
-                        .or_default()
-                        .extend(ordered[i].1.unkeyed.iter());
-                }
-            }
-            for (&r, held) in &unkeyed_roots {
+            let unkeyed_roots: BTreeSet<usize> =
+                (0..n).filter(|&i| !ordered[i].1.unkeyed.is_empty()).map(|i| root_of[i]).collect();
+            for r in unkeyed_roots {
                 let (root_open, root_acc) = ordered[r];
                 if subtree_movers[r].is_empty() {
                     keep_whole[r] = true;
@@ -3299,19 +3079,6 @@ fn fold_from_summary(
                     }
                 }
                 unkeyed_blocks += 1;
-                for u in held {
-                    notes.push(format!(
-                        "block {}@{}..{}: refuse(unkeyed_unit): `{}` at {}..{} has no unit key \
-                         ({}); the block keeps its name",
-                        String::from_utf8_lossy(file),
-                        root_open,
-                        root_acc.close_offset,
-                        u.name,
-                        u.lo,
-                        u.hi,
-                        u.cause
-                    ));
-                }
             }
             for i in 0..n {
                 if keep_whole[root_of[i]] {
@@ -3569,20 +3336,15 @@ fn fold_from_summary(
     // and its sides are provisional (for example, a unit in a refused span or a
     // `block_refused` opening reads as moving, although its refusal's pins keep it in
     // place next round; and a pin reaches other blocks through the stay fixed point), so
-    // its collisions, read by the same logic, are only recorded
-    // (`FoldOutput::provisional_collisions`, which the survey reports, review 243 SF-2):
-    // the driver adds the pins and folds again, and the first round with no block refusal
-    // is checked. A refusal the map writes (`inline_mismatch`) is no
-    // block refusal, so such a round is still checked: it fails closed (review 243 SF-1).
-    let collisions = unnamed_collisions(&pending_files);
-    let provisional_collisions = if round_refuses(&pending_files) {
-        collisions
-    } else {
-        if let Some(c) = collisions.into_iter().next() {
-            return Err(c.into_error());
-        }
-        Vec::new()
-    };
+    // its collisions are not read: the driver adds the pins and folds again, and the first
+    // round with no block refusal is checked. A refusal the map writes (`inline_mismatch`)
+    // is no block refusal, so such a round is still checked: it fails closed (review 243
+    // SF-1).
+    if !round_refuses(&pending_files)
+        && let Some(e) = unnamed_collision(&pending_files)
+    {
+        return Err(e);
+    }
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, scope_file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
@@ -3705,7 +3467,6 @@ fn fold_from_summary(
                 });
             }
         }
-        notes.extend(rule.report_notes(&ctx));
     }
     let root_extensions: Vec<FactRow> =
         root_ext_map.into_iter().map(|(kind, payload)| FactRow { kind, payload }).collect();
@@ -3722,8 +3483,6 @@ fn fold_from_summary(
     };
     let root_digest = basis.root_digest();
 
-    let unlisted_root_files: Vec<Vec<u8>> = unlisted_root_files.into_iter().collect();
-    let unlisted_root_files_count = unlisted_root_files.len() as u64;
     // WP-295: the stay explanation, one row per stay-set entry.
     let name_of = |k: &Digest| {
         entities
@@ -3775,9 +3534,6 @@ fn fold_from_summary(
     } else {
         collect_reach(&all_lookup_holds, &|key| stay_set.contains_key(key), &name_of, false)
     };
-    // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
-    // the report, with the rule and arm that keep it.
-    only_stayer_notes(&bindings, &stay_why, &mut notes);
     let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
         physical,
@@ -3796,11 +3552,8 @@ fn fold_from_summary(
         work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
         pin_names,
-        notes,
         macro_block_pins,
         unkeyed_blocks,
-        provisional_collisions,
-        unlisted_root_files,
         stay_why,
         local_movers: local_entities
             .into_keys()
@@ -3823,10 +3576,9 @@ fn fold_from_summary(
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
             Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
-            Counter { name: "m4.fold.generated_held".to_owned(), value: generated_held },
             Counter {
                 name: "m4.fold.unlisted_root_files".to_owned(),
-                value: unlisted_root_files_count,
+                value: unlisted_root_files.len() as u64,
             },
             Counter {
                 name: "m4.fold.stay_not_honoured".to_owned(),
@@ -3865,14 +3617,13 @@ fn fold_from_summary(
 
 /// What [`resolve_policy`] binds: the units of the `stay` entries, of the `moves` entries,
 /// and of the `only` entries (`None` when the policy has no `only` entry, so the
-/// allow-list is off), the bindings in policy order, and the notes.
+/// allow-list is off), and the bindings in policy order.
 struct Resolved {
     stay: BTreeSet<Digest>,
     moves: BTreeSet<Digest>,
     only: Option<BTreeSet<Digest>>,
     bindings: Vec<PolicyBinding>,
     unbound: Vec<PolicyEntry>,
-    notes: Vec<String>,
 }
 
 /// WP-193 K3: one role row of a reading with its path resolved, the tuple (A′)
@@ -3907,34 +3658,6 @@ impl<'a> RoleKey<'a> {
             complete: r.complete,
         }
     }
-}
-
-/// The first field two role lists differ in, for the refusal note.
-fn role_diff(a: &[RoleKey<'_>], b: &[RoleKey<'_>]) -> &'static str {
-    if a.len() != b.len() {
-        return "the number of components";
-    }
-    for (x, y) in a.iter().zip(b) {
-        let field = if x.component != y.component {
-            "component"
-        } else if x.path != y.path {
-            "path"
-        } else if x.name != y.name {
-            "name range"
-        } else if x.spelled != y.spelled {
-            "spelled"
-        } else if x.inline != y.inline {
-            "inline"
-        } else if x.in_included_root != y.in_included_root {
-            "in_included_root"
-        } else if x.under_from != y.under_from {
-            "under_from"
-        } else {
-            continue;
-        };
-        return field;
-    }
-    "role"
 }
 
 /// WP-193 K3 (design revisit §3.1): the blob's reading row has a complete role
@@ -4042,85 +3765,6 @@ fn map_to_units<'a>(
     out
 }
 
-/// Emits SF-I2 notes for non-unit entities mapped to their enclosing units.
-fn emit_sf_i2_notes<'a>(
-    entry: &PolicyEntry,
-    keys: &[Digest],
-    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
-    notes: &mut Vec<String>,
-) {
-    if is_wildcard_target(&entry.target) {
-        return;
-    }
-    for k in keys {
-        if let Some(info) = info_of(k)
-            && !info.ever_unit
-            && !info.units.is_empty()
-        {
-            let units: Vec<String> = info
-                .units
-                .iter()
-                .map(|u| info_of(u).map_or_else(|| u.to_string(), |i| i.name.clone()))
-                .collect();
-            notes.push(format!(
-                "policy: {} {}: `{}` is a member of unit {}; the policy applies to the unit",
-                entry.kind.directive(),
-                entry.target,
-                info.name,
-                units.join(", ")
-            ));
-        }
-    }
-}
-
-/// `spec/migrate.md` §4.3: one note per unit an `only` entry binds that ends in the stay
-/// set, in policy order then unit id order: `policy: only <target>: <name> (@<id>) stays
-/// (<reasons>; arm <arm>)`, the arm being the first reason's (`stay_why`).
-fn only_stayer_notes(bindings: &[PolicyBinding], stay_why: &[StayWhy], notes: &mut Vec<String>) {
-    for b in bindings.iter().filter(|b| b.entry.kind == PolicyKind::Only) {
-        let labels = unit_ref::short_labels(&b.units);
-        for u in &b.units {
-            let Ok(i) = stay_why.binary_search_by(|w| w.key.cmp(u)) else { continue };
-            let w = &stay_why[i];
-            let lbl = labels.get(u).map_or_else(|| u.to_string(), String::clone);
-            let name = if w.name.is_empty() { String::new() } else { format!("{} ", w.name) };
-            let rule = w.rule.map_or_else(|| "-".to_owned(), |r| format!("{r:?}"));
-            notes.push(format!(
-                "policy: only {}: {name}(@{lbl}) stays ({rule}; arm {})",
-                b.entry.target, w.arm
-            ));
-        }
-    }
-}
-
-/// Emits the `224r` §1.3 multi-unit binding note when a name target binds two or
-/// more distinct units, using `unit_ref::short_labels` (16 digits, or 64 on collision).
-fn emit_multi_unit_note<'a>(
-    entry: &PolicyEntry,
-    units: &[Digest],
-    info_of: &impl Fn(&Digest) -> Option<&'a EntityInfo>,
-    notes: &mut Vec<String>,
-) {
-    let labels = unit_ref::short_labels(units);
-    let items: Vec<String> = units
-        .iter()
-        .map(|u| {
-            let lbl = labels.get(u).map_or_else(|| u.to_string(), String::clone);
-            match info_of(u) {
-                Some(info) => format!("{} (@{lbl})", info.name),
-                None => format!("@{lbl}"),
-            }
-        })
-        .collect();
-    notes.push(format!(
-        "policy: {} {} binds {} units: {}",
-        entry.kind.directive(),
-        entry.target,
-        units.len(),
-        items.join(", ")
-    ));
-}
-
 fn make_ambiguous<'a>(
     entry: &PolicyEntry,
     unit_ids: BTreeSet<Digest>,
@@ -4218,11 +3862,7 @@ impl<'a> PolicyIndex<'a> {
     }
 
     /// The units that a `stay`, `moves` or `only` entry binds.
-    fn bind(
-        &self,
-        entry: &PolicyEntry,
-        notes: &mut Vec<String>,
-    ) -> Result<PolicyBinding, FoldError> {
+    fn bind(&self, entry: &PolicyEntry) -> Result<PolicyBinding, FoldError> {
         let info_of = |k: &Digest| self.info(k);
         let bound = |form, units: BTreeSet<Digest>| PolicyBinding {
             entry: entry.clone(),
@@ -4234,7 +3874,6 @@ impl<'a> PolicyIndex<'a> {
         if let Some(hex) = entry.target_key_prefix() {
             return match unit_ref::resolve(hex, &self.all_unit_ids) {
                 Resolution::One(key) => {
-                    emit_sf_i2_notes(entry, &[key], &info_of, notes);
                     Ok(bound(PolicyTargetForm::Key, map_to_units(&[key], &info_of)))
                 }
                 Resolution::Many(keys) => {
@@ -4276,18 +3915,12 @@ impl<'a> PolicyIndex<'a> {
                     return Err(make_ambiguous(entry, all, &info_of));
                 }
             }
-            emit_sf_i2_notes(entry, name_hits, &info_of, notes);
-            let binding = bound(PolicyTargetForm::Name, name_units);
-            if binding.units.len() >= 2 {
-                emit_multi_unit_note(entry, &binding.units, &info_of, notes);
-            }
-            Ok(binding)
+            Ok(bound(PolicyTargetForm::Name, name_units))
         } else if !label_hits.is_empty() {
             let label_units = map_to_units(label_hits, &info_of);
             if label_hits.len() >= 2 && label_units.len() >= 2 {
                 return Err(make_ambiguous(entry, label_units, &info_of));
             }
-            emit_sf_i2_notes(entry, label_hits, &info_of, notes);
             Ok(bound(PolicyTargetForm::Label, label_units))
         } else {
             Err(FoldError::PolicyNamesNothing { entry: entry.clone(), hint: None })
@@ -4304,7 +3937,7 @@ impl<'a> PolicyIndex<'a> {
                 return None;
             }
             // A refused entry binds nothing.
-            let bound = self.bind(entry, &mut Vec::new()).ok()?;
+            let bound = self.bind(entry).ok()?;
             Some((entry.clone(), bound.units.into_iter().collect::<BTreeSet<_>>()))
         };
         PinNames {
@@ -4337,9 +3970,8 @@ fn resolve_policy(
     // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
     let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
     let (mut bindings, mut unbound) = (Vec::new(), Vec::new());
-    let mut notes = Vec::new();
     if policy.entries.is_empty() && pins.is_empty() {
-        return Ok((Resolved { stay, moves, only, bindings, unbound, notes }, BTreeMap::new()));
+        return Ok((Resolved { stay, moves, only, bindings, unbound }, BTreeMap::new()));
     }
 
     // 224r §1.1: fail closed when any blob carried ownership entries without designator
@@ -4365,7 +3997,7 @@ fn resolve_policy(
                 continue;
             }
         };
-        let binding = match index.bind(entry, &mut notes) {
+        let binding = match index.bind(entry) {
             Err(FoldError::PolicyNamesNothing { entry, .. }) if refused => {
                 unbound.push(entry);
                 continue;
@@ -4376,10 +4008,9 @@ fn resolve_policy(
         bindings.push(binding);
     }
 
-    notes.dedup();
     let old_blob = !blobs_without_designators.is_empty();
     let pins = pins.iter().map(|key| (*key, index.names(key, old_blob))).collect();
-    Ok((Resolved { stay, moves, only, bindings, unbound, notes }, pins))
+    Ok((Resolved { stay, moves, only, bindings, unbound }, pins))
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
@@ -4647,7 +4278,7 @@ fn row_staying_units(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Vec<Dige
 /// while any route is alive under the current stay set, no unit is added. For each
 /// violated row, picks the smallest repair (fewest units, ties broken by ADL-first
 /// route order then least key), adds the chosen units with [`StayReason::S4Adl`], and
-/// records one canonical witnessing site per stayer for the fold report.
+/// records one canonical witnessing site per stayer for the stay explanation.
 #[derive(Clone, Debug, Default)]
 pub struct S4Adl {
     rows: Vec<(Vec<u8>, HoldRow)>,
@@ -4738,46 +4369,6 @@ impl FoldRule for S4Adl {
             via: w.staying.clone(),
             at: Some((w.file.clone(), w.site)),
         })
-    }
-
-    fn report_notes(&mut self, ctx: &FoldContext<'_>) -> Vec<String> {
-        if self.witnesses.is_empty() {
-            return Vec::new();
-        }
-        let local_names: HashMap<Digest, &str> = ctx
-            .local_entities
-            .iter()
-            .map(|((raw, file), info)| (local_unit_key(raw, file), info.name.as_str()))
-            .collect();
-        let mut out = Vec::new();
-        for (key, w) in &self.witnesses {
-            let Some(reasons) = ctx.stay_set.get(key) else {
-                continue;
-            };
-            if !reasons.contains(&StayReason::S4Adl) {
-                continue;
-            }
-            let file_s = String::from_utf8_lossy(&w.file);
-            let name = ctx
-                .entities
-                .get(key)
-                .map(|i| i.name.as_str())
-                .or_else(|| local_names.get(key).copied());
-            let line = match name {
-                Some(n) => {
-                    format!(
-                        "s4_adl: `{n}` ({key}) stays via {} at {file_s}@{}",
-                        w.class.name(),
-                        w.site
-                    )
-                }
-                None => {
-                    format!("s4_adl: {key} stays via {} at {file_s}@{}", w.class.name(), w.site)
-                }
-            };
-            out.push(line);
-        }
-        out
     }
 }
 

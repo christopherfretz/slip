@@ -2677,7 +2677,6 @@ mod judge_tests {
         let own = Ownership {
             owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
             readonly: Vec::new(),
-            rebuilt: Vec::new(),
         };
         let (_, result) = tree
             .parse(&observer, &options, |unit| {
@@ -3692,7 +3691,6 @@ mod wp404_tests {
             let ownership = Ownership {
                 owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
                 readonly: vec![tree.root().join("dep").as_os_str().as_encoded_bytes().to_vec()],
-                rebuilt: Vec::new(),
             };
             let observer = tree.observer("m.cpp", "c++17", &[]);
             let (_, result) = tree
@@ -4046,7 +4044,6 @@ int cl::flag = 1;
                 let own = Ownership {
                     owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
                     readonly: vec![],
-                    rebuilt: vec![],
                 };
                 let sites = Sites::new(unit, &own);
                 let builder = MigrateClaimBuilder::new();
@@ -4235,7 +4232,6 @@ int cl::flag = 1;
                 let own = Ownership {
                     owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
                     readonly: vec![],
-                    rebuilt: vec![],
                 };
                 let (sites, builder) = (Sites::new(unit, &own), MigrateClaimBuilder::new());
                 let world = World::build(unit, &rule, &own, &builder).unwrap();

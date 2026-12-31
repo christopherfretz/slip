@@ -50,6 +50,27 @@ fn wp1036_an_alias_of_a_relative_name_is_published() {
     }
 }
 
+/// The alias's target is itself an alias, read-only, of a namespace that moves. The target is
+/// the new path of the namespace that it names, not of the one that holds that. The image is
+/// published, and the program returns 0 before and after (`migrate_at` runs both).
+#[test]
+fn wp1036_an_alias_of_a_read_only_alias_names_the_moved_namespace() {
+    let part = "#pragma once\nnamespace legacy::proj::inst { inline int part() { return 6; } }\n";
+    let alias =
+        "#pragma once\n#include \"part.h\"\nnamespace legacy::proj { namespace L = inst; }\n";
+    let own = "#pragma once\n#include \"dep/al.h\"\n\
+        namespace legacy::proj::inst { enum Id { real_id = 1 }; }\n";
+    let unit = "#pragma once\n#include \"own.h\"\nnamespace legacy::proj::unit {\n\
+        namespace V = L;\ninline int h() { return V::real_id; }\n}\n";
+    let main = "#include \"u.h\"\nint main() { return legacy::proj::unit::h() == 1 ? 0 : 1; }\n";
+    let files = [("dep/part.h", part), ("dep/al.h", alias), ("own.h", own), ("u.h", unit)];
+    let run = migrate_at("gnu++23", "wp1036-alias-of-alias", main, &files, "", ONE_PASS, None);
+    assert_eq!((run.stop(), run.code), ("refusal_free", 0), "{:?}", run.summary);
+    let new = "\n+namespace acme::proj::unit {\n+namespace V = ::acme::proj::inst;\n \
+        inline int h() { return V::real_id; }\n";
+    assert!(run.patch.contains(new), "{}", run.patch);
+}
+
 fn moved(text: &str) -> String {
     text.replace("legacy::proj::unit", "acme::proj::unit")
 }
@@ -203,21 +224,30 @@ fn wp1045_a_directive_is_an_item_where_a_reader_uses_the_part_that_stays() {
     );
 }
 
-/// The relative name is another namespace in each reader, and both stay, so no one text is right
-/// for both: each reader's own is refused by the other one.
+/// The relative name is another namespace in each reader, so no one text is right for both: each
+/// reader's own is refused by the other one. The nearer namespace is read-only, or owned and
+/// moves with the block, where the text as written is right for `b.cpp`.
 #[test]
 fn wp1036_a_directive_is_left_where_two_readers_find_two_namespaces() {
     let near = "#pragma once\nnamespace legacy::proj::vend { enum N { real_id = 1 }; }\n";
-    left(
-        "near",
-        &[("dep/vend.h", VEND), ("dep/near.h", near)],
-        ("", "using namespace vend;\n"),
-        &format!("#include \"dep/near.h\"\n{B}"),
-        ("proof", "using_directive", "b.cpp"),
-        &[
-            ("vend", &["parse_expected_namespace_name"], &["b.cpp", "m.cpp"]),
-            ("::legacy::proj::vend", &["sema_no_member"], &["m.cpp"]),
-            ("::legacy::vend", &["Added", "Removed"], &["b.cpp"]),
-        ],
-    );
+    let unread: &[_] = &["parse_expected_namespace_name"];
+    let far: (_, &[_], &[_]) = ("::legacy::vend", &["Added", "Removed"], &["b.cpp"]);
+    let stays: &[(_, &[_], &[_])] = &[
+        ("vend", unread, &["b.cpp", "m.cpp"]),
+        ("::legacy::proj::vend", &["sema_no_member"], &["m.cpp"]),
+        far,
+    ];
+    let moves = &[("vend", unread, &["m.cpp"][..]), far];
+    for (name, file, forms) in
+        [("near-read-only", "dep/near.h", stays), ("near-owned", "near.h", moves)]
+    {
+        left(
+            name,
+            &[("dep/vend.h", VEND), (file, near)],
+            ("", "using namespace vend;\n"),
+            &format!("#include \"{file}\"\n{B}"),
+            ("proof", "using_directive", "b.cpp"),
+            forms,
+        );
+    }
 }

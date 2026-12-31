@@ -93,11 +93,8 @@ fn m4_claim_wholly_inside_inserted_text() {
     let point = Place { file: 0, lo: 0, hi: 0 };
     // The pass asks for an exemption. Once projected to a point there is
     // no original byte that can justify it in the judge's declaration.
-    let ownership = slip_model::transform::Ownership {
-        owned: vec![b"/a".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let ownership =
+        slip_model::transform::Ownership { owned: vec![b"/a".to_vec()], readonly: vec![] };
     let exemptions =
         |set: &EditSet| slip_reduce::declared(set, &ownership).unwrap().unwrap().changed().to_vec();
     assert_eq!(exemptions(&next), vec![d(2)]);

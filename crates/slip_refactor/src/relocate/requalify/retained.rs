@@ -1166,11 +1166,7 @@ pub(super) mod tests {
                     size: source.len() as u64,
                     content: content_digest(source),
                 };
-                let own = Ownership {
-                    owned: vec![source.path.clone()],
-                    readonly: vec![],
-                    rebuilt: vec![],
-                };
+                let own = Ownership { owned: vec![source.path.clone()], readonly: vec![] };
                 let root = ast.namespace_defs().filter(|def| def.parent == ast.tu).nth(1).unwrap();
                 let name = root.name.unwrap();
                 let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
