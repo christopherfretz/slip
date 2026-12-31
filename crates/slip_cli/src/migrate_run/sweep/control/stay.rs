@@ -361,11 +361,9 @@ impl Projection {
         tracks: &[UnitTrack],
         last: bool,
     ) -> (Units, Vec<Whole>) {
-        // Nothing has to stay for a name whose reader has no verdict (WP-1072).
-        let silent = self
-            .checked_slots
-            .iter()
-            .filter(|(at, answer)| **answer != SiteAnswer::Confirmed && !m.unheard.contains(at));
+        // Each reader is accepted here, so each has a verdict (WP-1083).
+        let silent =
+            self.checked_slots.iter().filter(|(_, answer)| **answer != SiteAnswer::Confirmed);
         let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
         let failed = m.verdict.issues.iter();
         let failed = failed.filter(|i| matches!(i.source, issues::Source::Spelling { .. }));

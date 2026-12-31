@@ -3123,5 +3123,11 @@ mod wp1054_opening_with_a_list;
 #[path = "migrate_run/wp1073_name_after_a_line_splice.rs"]
 mod wp1073_name_after_a_line_splice;
 
+#[path = "migrate_run/wp1074_directive_not_pinned.rs"]
+mod wp1074_directive_not_pinned;
+
 #[path = "migrate_run/wp1075_two_stay_seeds.rs"]
 mod wp1075_two_stay_seeds;
+
+#[path = "migrate_run/wp1077_braces_in_a_fragment.rs"]
+mod wp1077_braces_in_a_fragment;

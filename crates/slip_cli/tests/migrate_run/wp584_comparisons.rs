@@ -123,8 +123,7 @@ fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_publishe
     let old = "#pragma once\nnamespace legacy { struct Dep { int v; }; }\n";
     let with = |parts: &[&str]| parts.concat();
     let programs = [
-        // The directive that leads on to the operator stays.
-        ("directive", String::new(), with(&[E, THIRD, MOVER, directive]), ""),
+        // The directive that leads on to the operator is a dependency's and stays.
         ("directive-dep", with(&[E, THIRD, directive]), MOVER.to_owned(), ""),
         // The same with the using-declaration of a dependency.
         ("using-dep", with(&[E, THIRD, using]), MOVER.to_owned(), ""),
@@ -133,8 +132,8 @@ fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_publishe
         ("stayer", String::new(), with(&[E, stayer]), "stay legacy::s\n"),
         ("dependency", old.to_owned(), with(&[E, operator]), ""),
     ];
-    // The using-declaration moves along, and the image is right.
-    let twin = with(&[E, THIRD, MOVER, using]);
+    // The using-declaration, or the directive (WP-1074), moves along, and the image is right.
+    let twins = [("using", using), ("directive", directive)];
     for standard in ["c++20", "c++23"] {
         for (tag, dep, main, policy) in &programs {
             for (mode, options) in
@@ -161,7 +160,9 @@ fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_publishe
                 }
             }
         }
-        let codes = migrated("using", standard, "", &twin, "");
-        assert!(codes.iter().all(|&code| code == 7), "using {standard}: {codes:?}");
+        for (tag, line) in twins {
+            let codes = migrated(tag, standard, "", &with(&[E, THIRD, MOVER, line]), "");
+            assert!(codes.iter().all(|&code| code == 7), "{tag} {standard}: {codes:?}");
+        }
     }
 }

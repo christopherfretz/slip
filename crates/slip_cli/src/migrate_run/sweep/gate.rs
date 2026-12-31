@@ -69,7 +69,7 @@ impl Projection {
         context: Context<'_>,
         movers: &BTreeSet<Digest>,
         image: &Compared<'_>,
-        mut verdict: publication::Verdict,
+        verdict: publication::Verdict,
     ) -> Judged {
         let &Compared { round, overlay, report, checked, evidence, slots, sites } = image;
         let mut blame = blame::Round::default();
@@ -92,7 +92,6 @@ impl Projection {
         // refutes nothing. It confirms nothing either (`unheard`), and `verdict.missing`
         // keeps the image from being clean.
         blame.no_verdict.clone_from(&verdict.missing);
-        verdict.rejected.retain(|id, _| !verdict.missing.contains(id));
         let lost = report.migration_unheard();
         let mut unheard = BTreeSet::new();
         let base_readers = report.migration_base_readers();
