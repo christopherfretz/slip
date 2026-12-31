@@ -76,9 +76,19 @@ pub struct ImageId {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Reader {
     pub accepted: bool,
+    /// Rejected, but for rows alone over which the end of the search can accept it. A trial
+    /// that leaves a reader so made it no worse. It still holds the image back.
+    pub overruled: bool,
     pub rows: BTreeSet<Digest>,
     pub untargeted: BTreeSet<Digest>,
     pub inputs: Rc<BTreeSet<Vec<u8>>>,
+}
+
+impl Reader {
+    /// Whether nothing is left for a step to cure.
+    pub fn holds(&self) -> bool {
+        self.accepted || self.overruled
+    }
 }
 
 #[derive(Debug)]
@@ -115,6 +125,10 @@ pub enum Retry<E> {
     Reconciled { reader: Reader, evidence: E },
 }
 
+/// What gets the images of [`Driver::project_each`]: the driver, the number of the
+/// unit, and its image if it has one.
+pub type Each<'a, D, Image> = &'a mut dyn FnMut(&D, usize, Option<Image>);
+
 /// The caller supplies the real image builder and judge. Project must not
 /// change the control, even on failure. All forward images use the same
 /// plan and base files, without file creation, pins or key-adding repairs.
@@ -129,6 +143,9 @@ pub trait Driver {
 
     fn identity(&self, image: &Self::Image) -> ImageId;
     fn files<'a>(&self, image: &'a Self::Image) -> &'a Files;
+    /// The image was judged whole and is the control now. It is not judged again, nor is
+    /// one reader of it, so what only a judgment reads of it can go.
+    fn settled(&mut self, _image: &mut Self::Image) {}
     /// Judge the image whole: answer for every reader, not only for those the
     /// last change can reach. A listed reader without an answer is rejected,
     /// and so is a trial that an unlisted reader rejects.
@@ -181,6 +198,21 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         units: &[Unit],
     ) -> Result<Option<Self::Image>, Self::Error>;
+    /// [`Driver::project`] for each of `units` alone. `each` gets the number of the unit
+    /// and its image, in the order of `units`, and no image has to live longer. A driver
+    /// that does this at once gives the same images and the same first error (WP-1048).
+    fn project_each(
+        &mut self,
+        control: &Control<Self::Image, Self::Evidence>,
+        units: &[Unit],
+        each: Each<'_, Self, Self::Image>,
+    ) -> Result<(), Self::Error> {
+        for (n, unit) in units.iter().enumerate() {
+            let image = self.project(control, std::slice::from_ref(unit))?;
+            each(self, n, image);
+        }
+        Ok(())
+    }
     /// Return only the additional repairs for a useful but refuted unit. The
     /// two are then tried as one unit, also on an unchanged control. This is
     /// the one way back for a refuted unit before a file of its readers

@@ -2,8 +2,7 @@
 //! overload set is respelled with no key. Which members the set has depends
 //! on what each reader included, so a key (the target one reader saw) would
 //! fail its spelling obligation in another reader; the digest comparison
-//! carries what the set denotes instead. A using-declaration whose set really
-//! changes is still refused and pinned, and the final verify holds.
+//! carries what the set denotes instead, and the final verify holds.
 use super::*;
 
 struct HarnessRun {
@@ -14,14 +13,6 @@ struct HarnessRun {
 }
 
 impl HarnessRun {
-    fn rounds(&self) -> &[Value] {
-        get_field(&self.summary, "rounds").and_then(Value::as_array).unwrap()
-    }
-
-    fn pins_added(&self) -> u64 {
-        self.rounds().iter().filter_map(|r| get_u64(r, "pins_added")).sum()
-    }
-
     /// The final verify verified every observer, nothing failed the run and
     /// no spelling obligation failed.
     fn assert_final_verified(&self, tag: &str) {
@@ -54,9 +45,6 @@ impl HarnessRun {
     }
 }
 
-/// [`ONE_PASS`] of a run that names `--closed-world` itself.
-const SEARCH: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
-
 /// `slip migrate run` over `files` (`readonly` read-only, the rest owned),
 /// then the final verify of its image as the harness runs it. A run that
 /// publishes nothing has no final verify: its report is null.
@@ -78,7 +66,7 @@ fn harness_run(
     fs::write(&policy, "").unwrap();
     let cdb = write_cdb(&root, oracle::oracle().as_command_word(), units);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    args.extend(os(&["--closed-world", "--placement-assumptions"]));
+    args.extend(os(&["--placement-assumptions"]));
     args.extend(scope.iter().cloned());
     for (flag, path) in [
         ("--db", cdb.clone()),
@@ -174,7 +162,7 @@ fn wp469_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
              return legacy::hash_combine(x);\n}\n";
     let files = [("apint.h", APINT), ("hashing.h", HASHING), ("a.cpp", a), ("b.cpp", HASHING_B)];
     let tag = "wp469-overload-set";
-    let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], &SEARCH);
+    let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], &ONE_PASS);
     let moved = run
         .patch
         .lines()
@@ -182,29 +170,6 @@ fn wp469_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
     assert!(moved, "{tag}: {}", run.patch);
     assert_eq!(run.obligations_in("hashing.h", "using ::acme::hash_value;"), 0, "{tag}");
     run.assert_final_verified(tag);
-}
-
-/// The twin whose set really changes: the `APInt` overload is declared in a
-/// read-only header, so it stays in `legacy` while the template moves. The
-/// using-declarator's found declarations are on two sides (a split), so the
-/// site is refused and its movers pinned (`found_split`),
-/// `using ::legacy::hash_value;` is never respelled to the new root, and the
-/// final image verifies.
-#[test]
-fn wp469_a_using_declaration_whose_set_changes_is_still_refused() {
-    let a = "#include \"apint.h\"\n#include \"hashing.h\"\nunsigned long use_a() {\n\
-             legacy::APInt x{1};\n  return legacy::hash_combine(x);\n}\n";
-    let files = [("apint.h", APINT), ("hashing.h", HASHING), ("a.cpp", a), ("b.cpp", HASHING_B)];
-    let tag = "wp469-set-changes";
-    let run = harness_run(tag, &files, &["apint.h"], &["a.cpp", "b.cpp"], &[ORDINARY]);
-    assert!(run.pins_added() > 0, "{tag}: {:?}", run.summary);
-    let census = get_field(&run.summary, "stayer_census").unwrap();
-    let split = get_field(census, "pinned_by_class").and_then(|m| get_u64(m, "found_split"));
-    assert!(split.is_some_and(|n| n >= 1), "{tag}: {census:?}");
-    assert!(!run.patch.contains("using ::acme::hash_value;"), "{tag}: {}", run.patch);
-    if run.report != Value::Null {
-        run.assert_final_verified(tag);
-    }
 }
 
 /// A using-declaration of one class keeps its keyed anchor: the respelled
@@ -217,7 +182,7 @@ fn wp469_a_using_declaration_of_one_class_keeps_its_key() {
     let a = "#include \"code.h\"\nint use_a() { return legacy::detail::read(); }\n";
     let files = [("code.h", h), ("a.cpp", a)];
     let tag = "wp469-one-class";
-    let run = harness_run(tag, &files, &[], &["a.cpp"], &SEARCH);
+    let run = harness_run(tag, &files, &[], &["a.cpp"], &ONE_PASS);
     assert!(run.patch.contains("\n+using ::acme::Code;\n"), "{tag}: {}", run.patch);
     assert_eq!(run.obligations_in("code.h", "using ::acme::Code;"), 1, "{tag}");
     run.assert_final_verified(tag);

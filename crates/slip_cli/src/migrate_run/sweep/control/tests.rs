@@ -138,6 +138,28 @@ fn with_engine<R>(
 pub(super) fn with_engine_over<R>(
     basis: &Basis<'_>,
     movers: &[Digest],
+    p: Projection,
+    declare: &Declare<'_>,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    with_engine_and(&Physical::default(), basis, movers, p, declare, test)
+}
+
+/// [`with_engine`] over files with the declarations `table`.
+pub(super) fn with_table<R>(
+    table: &Physical,
+    p: Projection,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    with_basis("wp1045-engine", |basis| {
+        with_engine_and(table, basis, &[], p, &|_, _| panic!("no image is built"), test)
+    })
+}
+
+fn with_engine_and<R>(
+    table: &Physical,
+    basis: &Basis<'_>,
+    movers: &[Digest],
     mut p: Projection,
     declare: &Declare<'_>,
     test: impl FnOnce(&mut Engine<'_, '_>) -> R,
@@ -146,10 +168,7 @@ pub(super) fn with_engine_over<R>(
         p: &mut p,
         basis,
         offers: &Offers::default(),
-        context: Context {
-            table: &Physical::default(),
-            rule: &MigrateRule::parse("legacy", "acme").unwrap(),
-        },
+        context: Context { table, rule: &MigrateRule::parse("legacy", "acme").unwrap() },
         declare,
         driver: &mut Driver::default(),
         err: &mut Vec::new(),
@@ -166,14 +185,17 @@ pub(super) fn with_engine_over<R>(
         late: late::Late::default(),
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
+        turned: BTreeMap::new(),
+        alone: BTreeMap::new(),
     })
 }
 
-/// WP-636. Two images with the same text are two images if other units stay
-/// in them, so an answer for one is none for the other.
-#[test]
-fn wp636_two_staying_sets_with_one_text_have_two_ids() {
-    let units = [Digest([1; 32]), Digest([2; 32])];
+/// The sources as the image in which only `unit` stays.
+fn with_unedited<R>(
+    basis: &Basis<'_>,
+    unit: Digest,
+    test: impl FnOnce(&mut Engine<'_, '_>, Prepared) -> R,
+) -> R {
     let rule = Rule {
         parent: Parent::Root,
         kind: KeyKind::Namespace,
@@ -183,46 +205,92 @@ fn wp636_two_staying_sets_with_one_text_have_two_ids() {
         to_name: Name::Identifier(b"acme".to_vec()),
     };
     let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![] };
+    let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);
+    let (source, path) = (b"int n;\n", basis.store.root().join("n.cpp"));
+    std::fs::write(&path, source).unwrap();
+    ordinary.files = vec![FileRef {
+        path: path.into_os_string().into_vec(),
+        size: source.len() as u64,
+        content: content_digest(source),
+    }];
+    ordinary.state = SetState::Refused;
+    ordinary.refusals = vec![Refusal {
+        cause: Cause::NoEdit,
+        file: None,
+        lo: 0,
+        hi: 0,
+        reason: Reason::None,
+        subject: None,
+        display: None,
+        macro_site: None,
+        other: None,
+        observers: 0,
+        first: vec![],
+    }];
+    let fold = fold_with_movers(&[unit]);
+    let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
+    let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
+        let kept = applied.iter().copied().collect();
+        let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
+        Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
+    };
+    with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
+        let image = engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap();
+        test(engine, image)
+    })
+}
+
+/// WP-636. Two images with the same text are two images if other units stay
+/// in them, so an answer for one is none for the other.
+#[test]
+fn wp636_two_staying_sets_with_one_text_have_two_ids() {
+    let units = [Digest([1; 32]), Digest([2; 32])];
     let ids = with_basis("wp636-ids", |basis| {
-        // The set without an edit: both images are the sources.
-        let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);
-        let (text, path) = (b"int n;\n", basis.store.root().join("n.cpp"));
-        std::fs::write(&path, text).unwrap();
-        ordinary.files = vec![FileRef {
-            path: path.into_os_string().into_vec(),
-            size: text.len() as u64,
-            content: content_digest(text),
-        }];
-        ordinary.state = SetState::Refused;
-        ordinary.refusals = vec![Refusal {
-            cause: Cause::NoEdit,
-            file: None,
-            lo: 0,
-            hi: 0,
-            reason: Reason::None,
-            subject: None,
-            display: None,
-            macro_site: None,
-            other: None,
-            observers: 0,
-            first: vec![],
-        }];
-        units.map(|unit| {
-            let fold = fold_with_movers(&[unit]);
-            let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
-            let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
-                let kept = applied.iter().copied().collect();
-                let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
-                Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
-            };
-            with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
-                engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap().id
-            })
-        })
+        units.map(|unit| with_unedited(basis, unit, |_, image| image.id))
     });
     assert_eq!((ids[0].plan, ids[0].overlay), (ids[1].plan, ids[1].overlay));
     assert_ne!(ids[0].declared, ids[1].declared);
     assert_ne!(ids[0], ids[1]);
+}
+
+/// WP-1050. Of an image that was judged the run holds no reader of a place and no role
+/// of a spelling. What is published is the overlay that the judgment read, roles and all.
+#[test]
+fn wp1050_a_judged_image_lets_go_of_what_only_its_judgment_reads() {
+    use slip_model::overlay::{Obligation, SpellingRole};
+    use slip_verify::run::migration::final_sites;
+
+    with_basis("wp1050-settled", |basis| {
+        with_unedited(basis, Digest([1; 32]), |engine, mut image| {
+            let mut whole = (*image.overlay).clone();
+            whole.spellings = vec![Obligation { file: 0, lo: 4, hi: 5, key: ENTITY }];
+            let role = |reader| SpellingRole {
+                spelling: 0,
+                observer: Digest([reader; 32]),
+                role: 0,
+                pre_lo: 4,
+                pre_hi: 5,
+                candidate_only: true,
+            };
+            whole.spelling_roles = (1..=50).map(role).collect();
+            whole.validate().unwrap();
+            let stored = engine.basis.store.publish_object(Object::Overlay, &whole.to_bytes());
+            image.id.overlay = stored.unwrap().0;
+            image.sites = final_sites(&whole);
+            assert_eq!(image.sites.as_ref().unwrap()[0].readers.as_ref().unwrap().len(), 50);
+            image.overlay = Arc::new(whole.clone());
+
+            protocol::Driver::settled(engine, &mut image);
+
+            assert!(image.sites.is_none());
+            assert_eq!(image.overlay.spelling_roles.capacity(), 0);
+            let rest = Overlay { spelling_roles: vec![], ..whole.clone() };
+            assert_eq!(*image.overlay, rest);
+            assert_eq!(*image.stored_overlay(engine.basis.store).unwrap(), whole);
+            // It cannot be judged as an image without readers.
+            assert!(image.judged_sites().is_err());
+        });
+    });
 }
 
 fn paths(files: &[&str]) -> BTreeSet<Vec<u8>> {
@@ -284,7 +352,7 @@ fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, 
     let Case { track, movers, projection, report, checked, evidence, judged, reading } = case;
     let location =
         PhysicalSite { path: b"/src/n.cpp".to_vec(), pre_content: ENTITY, lo: 10, hi: 16 };
-    let readers = Some(BTreeMap::from([(READER, reading)]));
+    let readers = Some([(READER, reading)].into_iter().collect());
     let overlay = Overlay {
         edits: ENTITY,
         files: vec![],
@@ -500,7 +568,7 @@ fn next_plan(
 ) -> (bool, Option<BTreeSet<Digest>>) {
     let asked = std::cell::RefCell::new(None);
     let again = with_basis("wp636-next-plan", |basis| {
-        let refold = |pins: &Pins, _: &Driver| {
+        let refold = |pins: &Pins| {
             *asked.borrow_mut() = Some(all(pins));
             Ok(crate::migrate_run::census::Follows::new())
         };
@@ -553,7 +621,7 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
         let m = Measured { unread: BTreeMap::from([(READER, why)]), ..measured(&p, &[], &[]) };
         let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
         let round = with_basis("wp793-unread", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, mut driver) = (Physical::default(), Driver::default());
@@ -581,7 +649,7 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     let m = Measured { unread, ..measured(&p, &[], &[]) };
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp793-pinned", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, mut driver) = (Physical::default(), Driver::default());
@@ -618,7 +686,7 @@ fn stays_for_obligation(
     m.verdict.issues = vec![issues::Issue::new("spelling", source, fields)];
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp897-obligation", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let far = track(Digest([9; 32]), &["/src/far.cpp"]);
         let tracks = [track(READER, &["/src/m.cpp", "/src/h.h", "/src/o.h"]), far];
         assert_eq!(basis.args.judge_rounds, 2);
@@ -721,7 +789,7 @@ fn stays_after(refusals: &[&[&str]]) -> Vec<Digest> {
         let movers = movers.filter(|unit| !p.pins.contains(unit)).collect();
         let before = p.pins.clone();
         let round = with_basis("wp863-stays", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, mut driver) = (Physical::default(), Driver::default());
@@ -773,7 +841,7 @@ fn stays_in(
     let m = Measured { around, unread, ..measured(p, failed, &[]) };
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp884-refuted-name", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let movers = BTreeSet::from([UNIT, OWN, NEAR]);
@@ -817,7 +885,7 @@ fn wp884_a_refuted_place_holds_what_its_name_was_found_to_name() {
     ] {
         let mut p = projection();
         let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
-        ladder.subjects = subjects.iter().copied().collect();
+        ladder.subjects = Arc::new(subjects.iter().copied().collect());
         ladder.reasons = reasons.iter().copied().collect();
         let stays: Vec<_> = stays.iter().map(|&(key, why)| (key, why.to_owned())).collect();
         assert_eq!(stays_at(&mut p, &[at(failed)], around), stays, "{reasons:?} {failed}");
@@ -834,7 +902,7 @@ fn wp884_the_reason_of_an_unnamed_namespace_wins() {
         let ladder = p.ladders.sites[&at(10)].clone();
         for (lo, reason) in [10, 20].into_iter().zip(reasons) {
             let mut ladder = ladder.clone();
-            ladder.subjects = BTreeSet::from([UNIT]);
+            ladder.subjects = BTreeSet::from([UNIT]).into();
             ladder.reasons = BTreeSet::from([reason]);
             p.ladders.sites.insert(at(lo), ladder);
         }
@@ -860,7 +928,7 @@ fn wp884_a_refuted_directive_holds_nothing_that_is_found_through_it() {
         let ladder = p.ladders.sites[&at(10)].clone();
         for (lo, subject) in [(10, UNIT), (20, NEAR)] {
             let mut ladder = ladder.clone();
-            ladder.subjects = BTreeSet::from([subject]);
+            ladder.subjects = BTreeSet::from([subject]).into();
             p.ladders.sites.insert(at(lo), ladder);
         }
         let failed: Vec<_> = failed.iter().map(|&lo| at(lo)).collect();
@@ -880,7 +948,7 @@ fn wp858_the_hold_of_a_refused_name_answers_the_readers_that_failed_there() {
     {
         let mut p = projection();
         let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
-        ladder.subjects = BTreeSet::from([UNIT]);
+        ladder.subjects = BTreeSet::from([UNIT]).into();
         ladder.reasons = BTreeSet::from([Reason::UnnamedView]);
         let mut m = measured(&p, &[at(10)], &[]);
         for (reader, lo) in [(READER, 10), (other, 20)] {
@@ -1138,7 +1206,7 @@ fn wp820_the_origin_leaves_out_the_readers_that_a_step_does_not_answer() {
         judgment.readers =
             readers.iter().map(|(id, ..)| (id.0, protocol::Reader::default())).collect();
         let round = with_basis("wp820-origin", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
             let tracks: Vec<_> = readers.iter().map(|(id, main, _)| track(*id, &[main])).collect();
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, mut driver) = (Physical::default(), Driver::default());
@@ -1186,7 +1254,7 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
     let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
     let asked = std::cell::RefCell::new(vec![]);
     let round = with_basis("wp636-refused-plan", |basis| {
-        let refold = |pins: &Pins, _: &Driver| {
+        let refold = |pins: &Pins| {
             asked.borrow_mut().push(all(pins));
             Err(words.to_owned())
         };
@@ -1444,17 +1512,88 @@ fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
     let target = BTreeSet::from([(16, 22, ENTITY, false)]);
     table.directives.insert(path.clone(), BTreeMap::from([((0, 23), target)]));
     let slot = |at, (side, rank)| {
-        proposals::directive(
-            &table,
-            &Site::Insert(Insertion { path: path.clone(), at, side, rank }),
-        )
+        directive(&table, &Site::Insert(Insertion { path: path.clone(), at, side, rank }))
     };
-    assert!(proposals::directive(&table, &at(16)));
-    assert!(!proposals::directive(&table, &at(23)));
+    assert!(directive(&table, &at(16)));
+    assert!(!directive(&table, &at(23)));
     assert!(slot(23, PAIR_ORDER));
     assert!(!slot(22, PAIR_ORDER));
     assert!(!slot(23, (Side::Before, 0)));
     assert!(!slot(23, (Side::After, 0)));
+}
+
+/// A file whose directive at 0 has its name at 16.
+pub(super) fn one_directive() -> Physical {
+    let name = BTreeSet::from([(16, 22, ENTITY, false)]);
+    let directives = BTreeMap::from([((0, 23), name)]);
+    let mut table = Physical::default();
+    table.directives.insert(b"/src/n.cpp".to_vec(), directives);
+    table
+}
+
+/// Where a pair writes the new name of [`one_directive`].
+pub(super) fn second_name() -> Site {
+    let (side, rank) = PAIR_ORDER;
+    Site::Insert(Insertion { path: b"/src/n.cpp".to_vec(), at: 23, side, rank })
+}
+
+/// The pair of a plan for [`one_directive`], and what is left for its old name.
+fn pair() -> Projection {
+    let mut pass = Sweep::default();
+    let old = vec![(0, write(b"legacy::a")), (1, write(b"a"))];
+    let new = vec![(0, write(b"using namespace ::acme::a;"))];
+    for (site, rungs) in [(at(16), old), (second_name(), new)] {
+        pass.proposals.add(Proposal { site, rungs, subjects: vec![ENTITY], unit: vec![] });
+    }
+    let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+    let names = BTreeSet::from([vec![b"legacy".to_vec(), b"a".to_vec()]]);
+    p.survey.directives.insert((b"/src/n.cpp".to_vec(), 0), names);
+    p
+}
+
+/// WP-1045: the new name of a pair is written alone only where no reader refutes it too.
+/// Else what comes next is what each of the two names has left.
+#[test]
+fn wp1045_the_new_name_of_a_pair_is_alone_only_where_none_refutes_it() {
+    let ledger = protocol::Ledger::default();
+    let next = |refuted: &[Site]| {
+        let m = measured(&pair(), &[], refuted);
+        with_table(&one_directive(), pair(), |engine| {
+            let alone = engine.new_alone(&m, &ledger).into_iter();
+            let alone: Vec<Vec<_>> = alone
+                .map(|steps| steps.into_iter().map(|(_, at, rung)| (at, rung)).collect())
+                .collect();
+            (alone, offered(engine, &m, &ledger))
+        })
+    };
+    let left = || vec![write(b"a"), Rung::Base];
+    let alone = vec![(at(16), write(b"::acme::a")), (second_name(), Rung::Base)];
+    assert_eq!(next(&[at(16)]), (vec![alone], vec![left()]));
+    assert_eq!(next(&[at(16), second_name()]), (vec![], vec![left(), vec![Rung::Base]]));
+    assert_eq!(next(&[second_name()]), (vec![], vec![vec![Rung::Base]]));
+}
+
+/// WP-1045: where the reader that asked for the new name alone is still refused, both names
+/// come from the root. One that is refused for rows of the directive alone does not ask for
+/// that: the end of the search can accept it as it is.
+#[test]
+fn wp1045_an_overruled_reader_asks_for_no_pair_from_the_root() {
+    let ledger = protocol::Ledger::default();
+    let refused = measured(&pair(), &[], &[at(16)]);
+    with_table(&one_directive(), pair(), |engine| {
+        let steps = engine.new_alone(&refused, &ledger).remove(0);
+        assert!(engine.apply(&refused.frame, steps.iter().map(|(delta, ..)| delta)));
+        // It says so at another name now.
+        let mut m = measured(engine.p, &[], &[at(40)]);
+        let texts = |engine: &mut Engine<'_, '_>, m: &Measured| -> Vec<Vec<Rung>> {
+            let units = engine.whole(m, &ledger).into_iter();
+            units.map(|u| u.deltas.iter().map(|d| engine.steps[d].1.clone()).collect()).collect()
+        };
+        let both = write(b"::legacy::a; using namespace ::acme::a");
+        assert_eq!(texts(engine, &m), [[both]]);
+        m.overruled.insert(READER.0);
+        assert!(texts(engine, &m).is_empty());
+    });
 }
 
 /// The readers are in the summary by their ids. In the text they are by path:
@@ -1565,7 +1704,7 @@ fn written_after(
     m.verdict.emitted.insert(READER, refusal);
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     with_basis("wp919-written", |basis| {
-        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, mut driver) = (Physical::default(), Driver::default());

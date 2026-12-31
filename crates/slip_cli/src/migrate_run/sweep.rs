@@ -43,6 +43,7 @@ use unwritten::Unwritten;
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
+use super::readings::{Clash, Readings};
 use super::repairs::{Context, Trials};
 use super::{
     commands, head_obligations, json_obj, json_u64, kept_spellings, map_to_json, publication,
@@ -50,7 +51,7 @@ use super::{
 use crate::args::RunArgs;
 use crate::commands::{Failure, Result};
 use crate::image::Image;
-use crate::transform::reduce::{JudgeClaims, Reduced, reduce_round_with_claims};
+use crate::transform::reduce::{Reduced, reduce_round_with_ladders};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 #[derive(Default)]
@@ -66,6 +67,8 @@ pub(super) struct Sweep {
     declarations: census::Declarators,
     stringized: BTreeSet<Site>,
     refusals: unwritten::Refusals,
+    /// What each reader's uses want at the places of macros.
+    pub readings: Readings,
 }
 
 pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
@@ -77,6 +80,11 @@ impl Sweep {
         survey.stringized.clear();
         survey.refused_names.clear();
         Self { survey, ..Self::default() }
+    }
+
+    /// The run compares what each reader does before and after (WP-1055).
+    pub fn judge_by_outcome(&mut self) {
+        self.proposals.judge_by_outcome();
     }
 
     /// The survey, for another plan.
@@ -272,7 +280,9 @@ impl Sweep {
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
         offers.propose(&mut self.proposals);
+        self.survey.calls = offers.calls();
         self.proposals.reserve_definitions(&self.tokens);
+        self.proposals.join_qualifiers();
         for write in self.writes {
             self.proposals.add(write);
         }
@@ -284,8 +294,14 @@ impl Sweep {
                 .or_default()
                 .extend(comparisons.into_iter().map(|r| (r.path, r.lo, r.hi)));
         }
-        let mut ladders = self.proposals.reduce(|_, _| Base {
-            rank: u32::MAX,
+        // Such a place keeps its text. The rest of the image is judged without it.
+        let clashes = self.readings.clashes();
+        for at in clashes.keys() {
+            self.proposals.withhold(at);
+        }
+        let names_first = offers.names_first();
+        let mut ladders = self.proposals.reduce(|at, _| Base {
+            rank: if names_first.contains(at) { 0 } else { u32::MAX },
             // The bridge-free migration pass ranks the original last.
             // The whole-image comparison checks stringized copies too.
             start: false,
@@ -311,6 +327,7 @@ impl Sweep {
             stringized: self.stringized,
             refusals: self.refusals,
             contested,
+            clashes,
             ..Projection::default()
         }
     }
@@ -328,20 +345,9 @@ pub(super) fn project(
     ladders: &Ladders,
     withheld: &BTreeSet<Digest>,
 ) -> Result<Reduced> {
-    let claims =
-        JudgeClaims { alternatives: &BTreeMap::new(), preview: false, ladders: Some(ladders) };
     commands::with_reduce_threads(run, |threads| {
-        reduce_round_with_claims(
-            store,
-            plan_id,
-            plan,
-            round,
-            selection,
-            request,
-            threads,
-            None,
-            Some(&claims),
-            Some(withheld),
+        reduce_round_with_ladders(
+            store, plan_id, plan, round, selection, request, threads, ladders, withheld,
         )
     })
     .map_err(crate::transform::failure)
@@ -466,19 +472,26 @@ pub(super) fn publishable(
     slots: usize,
     observers: usize,
 ) -> bool {
-    verdict.accepts() && whole(checked, verdict, slots, observers)
+    verdict.accepts() && whole(checked, verdict, slots, observers, |_| false)
 }
 
-/// The same but for what verify finds against single readers.
+/// The same but for what verify finds against single readers. `open` says of a slot whether
+/// its answer decides nothing.
 fn whole(
     checked: &MigrationReport,
     verdict: &publication::Verdict,
     slots: usize,
     observers: usize,
+    open: impl Fn(usize) -> bool,
 ) -> bool {
     use slip_verify::run::migration::MigrationReason;
+    let answered = |(n, a): (usize, &SiteAnswer)| match a {
+        SiteAnswer::Confirmed => true,
+        SiteAnswer::Refuted | SiteAnswer::Unobserved => open(n),
+        SiteAnswer::Blinded => false,
+    };
     checked.sites.len() == slots
-        && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
+        && checked.sites.iter().enumerate().all(answered)
         && verdict.whole()
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
@@ -554,6 +567,8 @@ pub(super) struct Projection {
     refusals: unwritten::Refusals,
     refused: unwritten::Movers,
     contested: BTreeSet<Site>,
+    /// The places of macros where two readings want different text.
+    pub clashes: BTreeMap<Site, Clash>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
     /// The readers of a place that the last comparison did not ask, because
@@ -627,6 +642,35 @@ impl PinCause<'_> {
 
 /// Nothing is proposed beside the original text, and that is what stands there. A
 /// kept name with late rungs is such a place until a judgment leads to one.
+/// Writes `doc`, the text of a report without places, with `rows` as its places. Tens of
+/// thousands of rows are never there at once (WP-1050).
+fn write_with_sites(
+    out: &mut dyn Write,
+    doc: &str,
+    rows: impl Iterator<Item = Value>,
+) -> std::io::Result<std::result::Result<(), slip_model::json::WriteError>> {
+    // No text of the report can be this line: a string has no line break.
+    const NONE: &str = "\n    \"sites\": []";
+    let (before, after) = doc.split_once(NONE).expect("a report with its places left out");
+    let (list, level) = (&NONE[..NONE.len() - 1], 3);
+    write!(out, "{before}{list}")?;
+    let mut row = String::new();
+    let mut any = false;
+    for value in rows {
+        row.clear();
+        if any {
+            row.push(',');
+        }
+        any = true;
+        if let Err(e) = slip_model::json::write_pretty_element(&mut row, &value, level) {
+            return Ok(Err(e));
+        }
+        out.write_all(row.as_bytes())?;
+    }
+    let end = if any { "\n    ]" } else { "]" };
+    write!(out, "{end}{after}").map(Ok)
+}
+
 fn unedited(l: &Ladder) -> bool {
     l.rungs().len() == 1 && l.number() == 0
 }
@@ -1289,75 +1333,89 @@ impl Projection {
     }
 
     fn report(&self, passes: u64, terminal: Option<u64>, held: &BTreeMap<Digest, Hold>) -> Value {
+        let sites = Value::Array(self.site_rows().collect());
+        self.report_with(passes, terminal, held, sites)
+    }
+
+    /// The rows of [`Self::report`], one for each place.
+    fn site_rows(&self) -> impl Iterator<Item = Value> {
+        self.ladders.sites.iter().map(|(at, l)| {
+            let (path, lo, hi, slot) = coordinates(at);
+            let answer = self.checked_slots.get(at).map_or("reader", |a| match a {
+                SiteAnswer::Confirmed => "confirmed",
+                SiteAnswer::Blinded => "blinded",
+                SiteAnswer::Refuted => "refuted",
+                SiteAnswer::Unobserved => "unobserved",
+            });
+            let records = self
+                .history
+                .get(at)
+                .into_iter()
+                .flatten()
+                .map(|(round, rung, why)| {
+                    json_obj(vec![
+                        ("verify_round", json_u64(*round)),
+                        ("rung", json_u64(*rung as u64)),
+                        ("reason", Value::Str((*why).into())),
+                    ])
+                })
+                .collect();
+            json_obj(vec![
+                ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+                ("lo", json_u64(lo)),
+                ("hi", json_u64(hi)),
+                ("slot", slot),
+                (
+                    "classes",
+                    Value::Array(
+                        self.classes(at).into_iter().map(|c| Value::Str(c.into())).collect(),
+                    ),
+                ),
+                ("candidates", json_u64((l.rungs().len() - 1) as u64)),
+                ("rung", json_u64(l.number() as u64)),
+                ("comparison", Value::Str(answer.to_owned())),
+                (
+                    "base_readers",
+                    Value::Array(
+                        [&self.withdrawal.retired, &self.base_readers]
+                            .into_iter()
+                            .filter_map(|readers| readers.get(at))
+                            .flatten()
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .map(|id| Value::Str(id.to_string()))
+                            .collect(),
+                    ),
+                ),
+                ("refutations", Value::Array(records)),
+            ])
+        })
+    }
+
+    fn report_with(
+        &self,
+        passes: u64,
+        terminal: Option<u64>,
+        held: &BTreeMap<Digest, Hold>,
+        sites: Value,
+    ) -> Value {
         let mut counts = BTreeMap::new();
         let mut no_candidate = BTreeMap::new();
         let mut hard = BTreeMap::new();
-        let rows = self
-            .ladders
-            .sites
-            .iter()
-            .map(|(at, l)| {
-                let (path, lo, hi, slot) = coordinates(at);
-                let answer = self.checked_slots.get(at).map_or("reader", |a| match a {
-                    SiteAnswer::Confirmed => "confirmed",
-                    SiteAnswer::Blinded => "blinded",
-                    SiteAnswer::Refuted => "refuted",
-                    SiteAnswer::Unobserved => "unobserved",
-                });
-                let classes = self.classes(at);
-                if unedited(l) {
-                    for &class in &classes {
-                        *no_candidate.entry(class.to_owned()).or_default() += 1;
-                        if self.trials.hard.contains(at) {
-                            *hard.entry(class.to_owned()).or_default() += 1;
-                        }
+        for (at, l) in &self.ladders.sites {
+            let classes = self.classes(at);
+            if unedited(l) {
+                for &class in &classes {
+                    *no_candidate.entry(class.to_owned()).or_default() += 1;
+                    if self.trials.hard.contains(at) {
+                        *hard.entry(class.to_owned()).or_default() += 1;
                     }
                 }
-                for c in &classes {
-                    *counts.entry((*c).to_owned()).or_default() += 1;
-                }
-                let records = self
-                    .history
-                    .get(at)
-                    .into_iter()
-                    .flatten()
-                    .map(|(round, rung, why)| {
-                        json_obj(vec![
-                            ("verify_round", json_u64(*round)),
-                            ("rung", json_u64(*rung as u64)),
-                            ("reason", Value::Str((*why).into())),
-                        ])
-                    })
-                    .collect();
-                json_obj(vec![
-                    ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
-                    ("lo", json_u64(lo)),
-                    ("hi", json_u64(hi)),
-                    ("slot", slot),
-                    (
-                        "classes",
-                        Value::Array(classes.into_iter().map(|c| Value::Str(c.into())).collect()),
-                    ),
-                    ("candidates", json_u64((l.rungs().len() - 1) as u64)),
-                    ("rung", json_u64(l.number() as u64)),
-                    ("comparison", Value::Str(answer.to_owned())),
-                    (
-                        "base_readers",
-                        Value::Array(
-                            [&self.withdrawal.retired, &self.base_readers]
-                                .into_iter()
-                                .filter_map(|readers| readers.get(at))
-                                .flatten()
-                                .collect::<BTreeSet<_>>()
-                                .into_iter()
-                                .map(|id| Value::Str(id.to_string()))
-                                .collect(),
-                        ),
-                    ),
-                    ("refutations", Value::Array(records)),
-                ])
-            })
-            .collect();
+            }
+            for c in classes {
+                *counts.entry(c.to_owned()).or_default() += 1;
+            }
+        }
         let guards = self.live_guards();
         json_obj(vec![
             ("ledger", self.trace.ledger.report()),
@@ -1384,7 +1442,7 @@ impl Projection {
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
-            ("sites", Value::Array(rows)),
+            ("sites", sites),
             ("macro_definitions", Value::Array(self.definitions.clone())),
         ])
     }
@@ -1399,14 +1457,23 @@ impl Projection {
         terminal: Option<u64>,
     ) -> Result<()> {
         let Some(dir) = &basis.args.rounds_dir else { return Ok(()) };
+        let report = self.report_with(
+            counts.passes.len() as u64,
+            terminal,
+            &self.held,
+            Value::Array(vec![]),
+        );
         let doc = json_obj(vec![
             ("map_round", json_u64(basis.round)),
             ("verify_round", json_u64(round)),
-            ("site_ladders", self.report(counts.passes.len() as u64, terminal, &self.held)),
+            ("site_ladders", report),
         ]);
-        let text = slip_model::json::write_pretty(&doc)
-            .map_err(|e| Failure::Input(format!("site ladders {round}: {e}")))?;
-        super::write_file_atomic(&dir.join(format!("site-ladders-{round}.json")), text.as_bytes())
+        let path = dir.join(format!("site-ladders-{round}.json"));
+        let failed = |e| Failure::Input(format!("site ladders {round}: {e}"));
+        let text = slip_model::json::write_pretty(&doc).map_err(failed)?;
+        super::write_file_atomic_by(&path, |file| {
+            Ok(write_with_sites(file, &text, self.site_rows())?.map_err(failed))
+        })
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -1440,7 +1507,7 @@ impl Projection {
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
-        if complete && self.keep_unwritten(basis, first_id, context.table, driver)? {
+        if complete && self.keep_unwritten(basis, first_id, (context.table, &plan.stay_why))? {
             self.trace.refutations = refutations;
             let pins = Pins::Add(self.pins.clone());
             return Ok(self.plan_again((basis.round, basis_id, 0), counts, judges, pins));
@@ -1507,8 +1574,16 @@ impl Projection {
                     .map(|t| t.observer)
                     .collect();
                 let live = movers.difference(applied).copied().collect();
-                let rechecked =
-                    offers.recheck_definitions(basis, context.rule, &live, &affected, err)?;
+                let held = &mut driver.rereads;
+                let moving = BTreeSet::clone(&live);
+                let rechecked = offers.recheck_definitions(
+                    basis,
+                    context.rule,
+                    held,
+                    moving,
+                    &affected,
+                    err,
+                )?;
                 let round = gate.as_ref().map(|v| v.verify_round);
                 if let Some(failure) = rechecked.failure()
                     && self.repair_recheck(failure, context.table, &live, round)
@@ -1633,12 +1708,9 @@ impl Projection {
                 basis.publish(&set, id)?;
                 winning_holds = holds;
                 winner = Some(Winner {
-                    carried: None,
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),
-                    sites: choices.into_iter().collect(),
-                    rejected: None,
                 });
                 stop = if unchanged { "base_verified" } else { "refusal_free" };
                 break;
@@ -2506,7 +2578,7 @@ mod tests {
             let mut pass = Sweep::default();
             pass.observe_name(&row);
             let projection = pass.finish(&Offers::default(), &ContestTally::default());
-            assert_eq!(projection.ladders.sites[&at].subjects, BTreeSet::from([class]));
+            assert_eq!(*projection.ladders.sites[&at].subjects, BTreeSet::from([class]));
         }
     }
 
@@ -2531,7 +2603,7 @@ mod tests {
             }
             let projection = pass.finish(&Offers::default(), &ContestTally::default());
             assert_eq!(
-                projection.ladders.sites[&at].subjects,
+                *projection.ladders.sites[&at].subjects,
                 BTreeSet::from([first, second, a, b, claim])
             );
             rows.reverse();
@@ -2833,6 +2905,45 @@ mod physical_tests {
         assert!(p.trials.exhausted.contains(&at));
     }
 
+    /// WP-1050. The file of a judgment is the text of the whole report, and each place is
+    /// in the file before the row of the next one is made.
+    #[test]
+    fn wp1050_the_places_of_a_judgment_are_written_one_by_one() {
+        use std::cell::Cell;
+        struct Counted<'a>(Vec<u8>, &'a Cell<usize>);
+        impl Write for Counted<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.extend(bytes);
+                self.1.set(self.0.len());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut p = plan(Reason::SpellRejected);
+        p.definitions.push(Value::Str("\n    \"sites\": []".into()));
+        let at = site(FILE, 42, 43);
+        p.history.entry(at.clone()).or_default().push((3, 1, "binding"));
+        p.base_readers.insert(at, BTreeSet::from([OTHER]));
+        for places in [p.ladders.sites.len(), 1, 0] {
+            while p.ladders.sites.len() > places {
+                p.ladders.sites.pop_last();
+            }
+            let text = |sites| {
+                let report = p.report_with(1, None, &p.held, Value::Array(sites));
+                let report = json_obj(vec![("map_round", json_u64(1)), ("site_ladders", report)]);
+                slip_model::json::write_pretty(&report).unwrap()
+            };
+            let (written, before) = (Cell::new(0), Cell::new(0));
+            let rows =
+                p.site_rows().inspect(|_| assert!(written.get() > before.replace(written.get())));
+            let mut file = Counted(vec![], &written);
+            write_with_sites(&mut file, &text(vec![]), rows).unwrap().unwrap();
+            assert_eq!(String::from_utf8(file.0).unwrap(), text(p.site_rows().collect()));
+        }
+    }
+
     #[test]
     fn wp466_ordinary_and_adl_follow_only_the_broken_route_after_refutation() {
         for ordinary in [false, true] {
@@ -3107,7 +3218,7 @@ mod physical_tests {
             if independent {
                 // A second refutation holds the same key on its own merits.
                 p.ladders.sites.get_mut(&site(FILE, 60, 61)).unwrap().subjects =
-                    BTreeSet::from([MOVING]);
+                    BTreeSet::from([MOVING]).into();
                 let other = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
                 p.step(&other, 2, false, &movers, cx);
             }

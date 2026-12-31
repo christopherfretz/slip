@@ -53,6 +53,21 @@ pub struct Physical {
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
+    /// What keeps the old name of a root opening, by file and opening (WP-1054).
+    pub holders: BTreeMap<Vec<u8>, BTreeMap<u64, BTreeSet<Holder>>>,
+}
+
+/// A declaration that stays in an opening which holds movers. Where the fold refuses
+/// the opening for some of them alone, it is one of these.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Holder {
+    /// Where the text of the opening has it: itself, or the `#include` or the macro
+    /// that writes it.
+    pub lo: u64,
+    /// None for a unit that has no key.
+    pub key: Option<Digest>,
+    /// The name and the cause of a unit without a key, else empty.
+    pub unkeyed: (String, String),
 }
 
 /// One member extent, regardless of observer count or template expansion
@@ -265,6 +280,16 @@ impl Physical {
         self.locals.get(key).map(|(raw, file)| (raw, file.as_slice()))
     }
 
+    /// The one entity that the reports call `name`: of those that are local to a file, one
+    /// of `file`. None if the plan has none, or several.
+    pub fn named(&self, name: &str, file: &[u8]) -> Option<Digest> {
+        let here = |key: &Digest| self.local(key).is_none_or(|(_, of)| of == file);
+        let residents = self.residents.iter().map(|(key, (_, of))| (key, of));
+        let all = self.labels.iter().chain(residents).filter(|(key, of)| *of == name && here(key));
+        let mut all: BTreeSet<_> = all.map(|(key, _)| *key).collect();
+        all.pop_first().filter(|_| all.is_empty())
+    }
+
     /// The units that are local to a file and have the key `raw` without it.
     pub fn locals(&self, raw: &Digest) -> impl Iterator<Item = Digest> {
         self.locals.iter().filter(move |(_, (of, _))| of == raw).map(|(key, _)| *key)
@@ -275,6 +300,14 @@ impl Physical {
         residents: impl Iterator<Item = (Digest, KeyKind, String)>,
     ) {
         self.residents.extend(residents.map(|(key, kind, name)| (key, (kind, name))));
+    }
+
+    /// The first written declaration of a unit, by its file and its first byte.
+    pub fn declared(&self, key: &Digest) -> Option<(&[u8], u64)> {
+        self.declarations.iter().find_map(|(file, rows)| {
+            let row = rows.iter().find(|row| row.keys.contains(key))?;
+            Some((file.as_slice(), row.lo))
+        })
     }
 
     pub fn kind(&self, key: &Digest) -> Option<KeyKind> {
@@ -641,6 +674,25 @@ fn wp820_the_name_and_then_the_place_choose_a_tie() {
         table.declarations = [(b"/a.h".to_vec(), vec![row(9, first), row(5, second)])].into();
         assert_eq!(of(&table), ties(tie));
     }
+}
+
+/// `spec/landed/migrate/WP-1047.md` §2: a name leads to a key only if one entity has it.
+/// Two overloads can have one name, and then nothing says which of them is meant. Two
+/// entities that are local to their files are told apart by the file.
+#[test]
+fn wp1057_a_name_leads_to_the_one_entity_that_has_it() {
+    let [a, b, one, two] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+    let mut table = Physical::default();
+    table.labels.insert(a, "old::f".to_owned());
+    assert_eq!(table.named("old::f", b"/a.cpp"), Some(a));
+    table.labels.insert(b, "old::f".to_owned());
+    assert_eq!(table.named("old::f", b"/a.cpp"), None);
+
+    let local = [(one, &b"/a.cpp"[..]), (two, b"/b.cpp")]
+        .map(|(key, file)| (key, (key, file), KeyKind::Function, "old::g".to_owned()));
+    table.name_locals(local.into_iter());
+    let of = |file: &[u8]| table.named("old::g", file);
+    assert_eq!([of(b"/a.cpp"), of(b"/b.cpp"), of(b"/c.cpp")], [Some(one), Some(two), None]);
 }
 
 /// WP-820. The links of a shared text all go to its lowest key, `hub`. The

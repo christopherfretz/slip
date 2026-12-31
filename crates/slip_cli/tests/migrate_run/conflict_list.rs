@@ -472,9 +472,37 @@ fn wp945_a_namespace_has_no_side() {
 }
 
 /// The directive of a source file is in no plan either, and what it names is a
-/// namespace.
+/// namespace: another one in each of the two readers. What is gone and what is new is one
+/// item.
 #[test]
 fn wp945_a_using_directive_has_no_side() {
+    let header = "#include \"dep/far.h\"\nnamespace old { namespace sub {\n\
+                  using namespace vend;\ninline int h() { return v; }\n} }\n";
+    let files = [
+        ("dep/far.h", "#pragma once\nnamespace old { namespace vend { enum E { v = 1 }; } }\n"),
+        (
+            "dep/near.h",
+            "namespace old { namespace sub { namespace vend { enum N { v = 1 }; } } }\n",
+        ),
+        ("u.h", header),
+        ("b.cpp", "#include \"dep/near.h\"\n#include \"u.h\"\nint b() { return old::sub::h(); }\n"),
+    ];
+    let main = "#include \"u.h\"\nint m() { return old::sub::h(); }\n";
+    let (list, _) = listed(&test_root("wp945-directive"), main, &files, "", &[]);
+    let kinds: Vec<_> = items(&list).iter().map(|item| get_str(item, "kind").unwrap()).collect();
+    assert_eq!(kinds, ["using_directive", "Changed"], "{list:?}");
+    let mut all = items(&list).iter().flat_map(|item| rows(item, "entities"));
+    let name = Some("old::sub::<using_directive old::sub::vend>");
+    let removed = all.find(|e| get_str(e, "name") == name).unwrap();
+    assert_eq!(get_str(removed, "kind"), Some("using_directive"));
+    assert_eq!(get_str(removed, "side"), Some("unknown"));
+    assert_eq!(get_field(removed, "owned"), Some(&Value::Null));
+}
+
+/// A part of the namespace that stays is declared after the directive, and nothing is found
+/// in it. The records have another directive, the digest has the same program (WP-1045).
+#[test]
+fn wp945_a_using_directive_before_a_part_that_stays_is_published() {
     let main = "#include \"x.h\"\nusing namespace old;\nusing namespace sub;\n\
                 #include \"dep/other.h\"\n";
     let x = "#include \"dep/d.h\"\nnamespace old { namespace sub { int f() { return 4; } } \
@@ -484,14 +512,14 @@ fn wp945_a_using_directive_has_no_side() {
         ("dep/d.h", "namespace old { int dep(); }\n"),
         ("dep/other.h", "namespace old { namespace sub { int keep(); } }\n"),
     ];
-    let (list, _) = listed(&test_root("wp945-directive"), main, &files, "", &[]);
-    let kinds: BTreeSet<_> = items(&list).iter().map(|item| get_str(item, "kind")).collect();
-    assert_eq!(kinds, [Some("Added"), Some("Removed")].into());
-    let mut all = items(&list).iter().flat_map(|item| rows(item, "entities"));
-    let removed = all.find(|e| get_str(e, "name") == Some("<using_directive old::sub>")).unwrap();
-    assert_eq!(get_str(removed, "kind"), Some("using_directive"));
-    assert_eq!(get_str(removed, "side"), Some("unknown"));
-    assert_eq!(get_field(removed, "owned"), Some(&Value::Null));
+    let root = test_root("wp945-later");
+    let options = [ONE_PASS, &["--from", "old", "--to", "neu"]].concat();
+    let (code, out, _) = run_to_end(&root, "40", main, "", &files, (&options, "c++17"), |_| {});
+    assert_eq!(code, 0, "{out}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let written = "\n-using namespace old;\n+using namespace old; using namespace ::neu;\n \
+                   using namespace sub;\n";
+    assert!(patch.contains(written), "{patch}");
 }
 
 const PASTE: &str = "#define CAT2(a, b) a##b\n#define CAT(a, b) CAT2(a, b)\n";
@@ -718,18 +746,14 @@ fn wp945_a_run_that_fails_early_leaves_no_list() {
     let files = [("dep/neu.h", TAKEN), ("t.h", T_H)];
     let rounds = root.join("rounds");
     let names = ["conflicts.json", "conflicts.txt"];
-    for judged in [true, false] {
-        listed(&root, main, &files, "", &[]);
-        assert!(names.iter().all(|name| rounds.join(name).exists()));
-        let mut options =
-            vec!["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
-        options.extend(ONE_PASS.iter().filter(|_| judged));
-        let parse = (&options[..], "c++17");
-        let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
-        assert_ne!(code, 0, "{out}");
-        assert!(names.iter().all(|name| !rounds.join(name).exists()), "{judged}: {out}");
-        fs::remove_dir_all(root.join("store")).unwrap();
-    }
+    listed(&root, main, &files, "", &[]);
+    assert!(names.iter().all(|name| rounds.join(name).exists()));
+    let options = ["--from", "old", "--to", "neu", "--rounds-dir", rounds.to_str().unwrap()];
+    let options = [&options[..], ONE_PASS].concat();
+    let parse = (&options[..], "c++17");
+    let (code, out) = run_text(&root, "40", main, "no such line\n", &files, parse, |_| {});
+    assert_ne!(code, 0, "{out}");
+    assert!(names.iter().all(|name| !rounds.join(name).exists()), "{out}");
 }
 
 /// The call of `g` finds another function because the type of its argument
@@ -989,5 +1013,43 @@ fn wp945_a_name_between_two_file_local_movers_is_a_gap() {
         }
         let messages = items(&list).iter().map(|i| get_str(i, "message").unwrap());
         assert!(!messages.chain([&*text]).any(has_key), "{text}");
+    }
+}
+
+/// WP-1045: a place has only what the readers of its own file find there. `z.h` comes after
+/// `a.h` and is as long, so its name is as far from the start. `z.cpp` never reads `a.h`.
+#[test]
+fn wp1045_a_place_is_refused_by_the_readers_of_its_file_alone() {
+    let both = "#pragma once\nnamespace neu {\ninline int pick(char) { return 1; }\n\
+        inline int qick(char) { return 1; }\n}\n";
+    let header = |name: &str, of: &str| {
+        format!(
+            "#pragma once\n#include \"dep/neu.h\"\n\
+             namespace old {{ inline int {name}(unsigned char) {{ return 2; }} }}\n\
+             inline int {of}_use() {{ char c = 0; return old::{name}(c) - 2; }}\n"
+        )
+    };
+    let (a, z) = (header("pick", "a"), header("qick", "z"));
+    let files = [
+        ("dep/neu.h", both),
+        ("a.h", &*a),
+        ("z.h", &*z),
+        ("a.cpp", "#include \"a.h\"\nint a() { return a_use(); }\n"),
+        ("z.cpp", "#include \"z.h\"\nint z() { return z_use(); }\n"),
+    ];
+    let main = "int a();\nint z();\nint main() { return a() + z(); }\n";
+    let root = test_root("wp1045-own-file");
+    let (list, _) = judged(&root, main, &files, ("c++17", "1"));
+    for (header, reader) in [("a.h", "a.cpp"), ("z.h", "z.cpp")] {
+        let of: Vec<_> = items(&list).iter().filter(|item| at(item).0 == header).collect();
+        assert!(!of.is_empty(), "{header}: {list:?}");
+        let tried: Vec<_> = of.iter().flat_map(|item| rows(item, "tried")).collect();
+        assert!(!tried.is_empty(), "{header}: {of:?}");
+        for entry in tried {
+            let of = readers(entry);
+            assert_eq!(get_u64(of, "count"), Some(1), "{header}: {entry:?}");
+            let first = strings(of, "first")[0].rsplit('/').next();
+            assert_eq!(first, Some(reader), "{header}: {entry:?}");
+        }
     }
 }

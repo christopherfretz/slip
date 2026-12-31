@@ -2,7 +2,10 @@
 //! first declares is that function's own, not one of the block around a local class; and the
 //! limits of the places where a class can be declared.
 use super::refused::{TEXTS, refused_for};
-use super::wp652_placed_class::{CXX, MODES, MOVES, OLD_MODES, Run, migrated, publishes};
+use super::wp567_member_qualifier::refused_whole;
+use super::wp652_placed_class::{
+    CXX, JUDGED_MODES, MODES, MOVES, Run, migrated, publishes, publishes_by_code,
+};
 use super::*;
 
 /// The member function whose noexcept-specifier declares the class `E`, by form. `pick` of it is
@@ -83,21 +86,23 @@ fn publishes_nothing(tag: &str, run: &Run, stop: &str, value: i32) {
     assert!(run.values.iter().flatten().all(|v| *v == value), "{tag}: {:?}", run.values);
 }
 
-/// The class goes into the stream of the function that the front end names as its context.
-/// Where it stood in the list of the function AROUND the local class, that function had no
-/// digest, and the ordinary mode published the image that returns 3.
-///
-/// Without the digest of this unit the engine and the site ladders publish nothing for any of
-/// these, and the ordinary mode never the value 3.
+/// How a judged mode ends where verify accepts no image.
+fn stop_of(mode: &str) -> &'static str {
+    if mode == "engine" { "base_verified" } else { "reader_not_accepted" }
+}
+
+/// The class goes into the stream of the function that the front end names as its context, and
+/// not into the list of the function AROUND the local class, which then had no digest. Without
+/// the digest of this unit the engine and the site ladders publish nothing for any of these.
 ///
 /// Now verify refuses the image that moves the function, it stays, and the other image is
-/// verified. In the ordinary mode nothing is left to publish for the two.
+/// verified.
 #[test]
 fn wp652_a_class_of_a_member_s_noexcept_specifier_does_not_become_the_destinations() {
     let _back_out = back_out::back_out();
     for &(form, functions) in MEMBERS {
         let source = taken(functions);
-        for (mode, options) in OLD_MODES {
+        for (mode, options) in JUDGED_MODES {
             for standard in CXX {
                 if standard != "c++23" && form != "plain" {
                     continue;
@@ -105,19 +110,32 @@ fn wp652_a_class_of_a_member_s_noexcept_specifier_does_not_become_the_destinatio
                 let tag = format!("signature-{form}-{mode}-{standard}");
                 let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
                 let run = migrated(&tag, standard, options, &files);
-                if mode == "ordinary" && matches!(form, "method" | "class-of-the-namespace") {
-                    publishes_nothing(&tag, &run, "base_verified", 5);
-                } else {
-                    publishes(&tag, &run, [5, 5]);
-                }
+                publishes(&tag, &run, [5, 5]);
             }
         }
     }
 }
 
+/// The same programs in one pass: it keeps no function back, and refuses the image.
+#[test]
+fn wp652_the_one_pass_refuses_a_class_of_a_member_s_noexcept_specifier() {
+    for &(form, functions) in MEMBERS {
+        let source = taken(functions);
+        let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
+        let mut expected =
+            vec!["Changed a.cpp:7", "DerivedChanged a.cpp:7", "denotes_other a.cpp:7"];
+        if form == "class-of-the-namespace" {
+            expected.insert(1, "Changed a.cpp:8");
+        }
+        for standard in CXX {
+            let tag = format!("wp652-signature-{form}-one-pass-{standard}");
+            assert_eq!(refused_whole(&tag, standard, &files, &[], Some(5)), expected, "{tag}");
+        }
+    }
+}
+
 /// The harmless form, in code that no move touches, beside the movers in one file. Without the
-/// digest of this unit the engine and the site ladders publish nothing, and the ordinary mode an
-/// image that is not verified. Now all three publish.
+/// digest of this unit the engine and the site ladders publish nothing. Now each mode publishes.
 #[test]
 fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_run() {
     for (form, functions) in [
@@ -144,63 +162,95 @@ fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_ru
     }
 }
 
+/// Functions with a local class whose friend declaration is the first of `E`, by form.
+fn befriended() -> [(&'static str, String); 2] {
+    [
+        ("member", "struct L { friend struct E; int k = 1; };"),
+        ("alone", "struct L { friend struct E; };"),
+    ]
+    .map(|(form, class)| {
+        (form, taken(&format!("int f() {{ {class} struct E *p = nullptr; return pick(p); }}")))
+    })
+}
+
 /// LIMIT: a friend declaration in a local class declares the class of the block first, and no
 /// list has it. The function stays indeterminate, also where the class is named again behind
-/// it. The engine and the site ladders publish nothing. The ordinary mode keeps the function,
-/// since what the two images recorded differs, and publishes 5, not verified. The ends are
-/// those without the digest of this unit.
+/// it. By the records alone the engine and the site ladders publish nothing. The comparison finds
+/// the same code, and then both publish.
 #[test]
 fn wp652_limit_a_class_that_a_friend_declares_first() {
     let _back_out = back_out::back_out();
-    for (form, class) in [
-        ("member", "struct L { friend struct E; int k = 1; };"),
-        ("alone", "struct L { friend struct E; };"),
-    ] {
-        let source =
-            taken(&format!("int f() {{ {class} struct E *p = nullptr; return pick(p); }}"));
-        for (mode, options) in OLD_MODES {
+    for (form, source) in befriended() {
+        for (mode, options) in JUDGED_MODES {
             for standard in CXX {
                 let tag = format!("friend-{form}-{mode}-{standard}");
                 let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
-                let run = migrated(&tag, standard, options, &files);
-                match mode {
-                    "engine" => publishes_nothing(&tag, &run, "base_verified", 5),
-                    "ladders" => publishes_nothing(&tag, &run, "reader_not_accepted", 5),
-                    _ => {
-                        assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"));
-                        assert!(run.patch.contains("+} namespace legacy { int f()"), "{tag}");
-                        assert_eq!(get_str(&run.report, "verdict"), Some("not_verified"), "{tag}");
-                        // One value for each compiler that the host has.
-                        let row = vec![5; run.values[0].len()];
-                        assert_eq!(run.values, [row.clone(), row], "{tag}");
-                    }
-                }
+                let compared = migrated(&format!("{tag}-compared"), standard, options, &files);
+                publishes_by_code(&tag, &compared, [5, 5]);
+                let options = [options, &["--records-only"]].concat();
+                let run = migrated(&tag, standard, &options, &files);
+                publishes_nothing(&tag, &run, stop_of(mode), 5);
             }
         }
     }
 }
 
+/// The same programs in one pass.
+#[test]
+fn wp652_limit_the_one_pass_refuses_a_class_that_a_friend_declares_first() {
+    let expected =
+        ["DerivedIndeterminate a.cpp:3", "Indeterminate a.cpp:7", "denotes_other a.cpp:7"];
+    for (form, source) in befriended() {
+        let files = [("a.cpp", source.as_str()), ("dep/dep.h", DESTINATION)];
+        for standard in CXX {
+            let tag = format!("wp652-friend-{form}-one-pass-{standard}");
+            assert_eq!(refused_whole(&tag, standard, &files, &[], Some(5)), expected, "{tag}");
+        }
+    }
+}
+
+const ENUMERATOR: [(&str, &str); 2] = [
+    (
+        "a.cpp",
+        "#include \"dep/dep.h\"\nconstexpr int pick(long) { return 5; }\n\
+         namespace legacy { enum { A = [] { return pick(0); }() }; int f() { return A; } }\n\
+         int main() { return legacy::f(); }\n",
+    ),
+    ("dep/dep.h", "namespace acme { constexpr int pick(int) { return 3; } }\n"),
+];
+
 /// LIMIT, with no class of a block in it: a lambda in the initializer of an enumerator has no
 /// digest, so the enumerator is indeterminate. The destination's `pick` is the better match for
-/// the call in it. No mode publishes.
+/// the call in it. No mode publishes the enumerator, and only the site ladders with the comparison
+/// publish the rest.
 #[test]
 fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
     let _back_out = back_out::back_out();
-    let dependency = "namespace acme { constexpr int pick(int) { return 3; } }\n";
-    let source = "#include \"dep/dep.h\"\nconstexpr int pick(long) { return 5; }\n\
-                  namespace legacy { enum { A = [] { return pick(0); }() }; int f() { return A; } }\n\
-                  int main() { return legacy::f(); }\n";
-    for (mode, options) in OLD_MODES {
+    for (mode, options) in JUDGED_MODES {
         for standard in ["c++20", "c++23"] {
             let tag = format!("enumerator-{mode}-{standard}");
-            let files = [("a.cpp", source), ("dep/dep.h", dependency)];
-            let stop = match mode {
-                "engine" => "base_verified",
-                "ladders" => "reader_not_accepted",
-                _ => "verify_rejected",
-            };
-            publishes_nothing(&tag, &migrated(&tag, standard, options, &files), stop, 5);
+            let mut options = options.to_vec();
+            if mode == "ladders" {
+                // With the comparison `A` alone stays: `f` moves, and names it by its path.
+                let tag = format!("{tag}-compared");
+                let run = migrated(&tag, standard, &options, &ENUMERATOR);
+                publishes_by_code(&tag, &run, [5, 5]);
+                assert!(run.patch.contains("return ::legacy::A;"), "{tag}: {}", run.patch);
+                options.push("--records-only");
+            }
+            let run = migrated(&tag, standard, &options, &ENUMERATOR);
+            publishes_nothing(&tag, &run, stop_of(mode), 5);
         }
+    }
+}
+
+/// The same program in one pass.
+#[test]
+fn wp652_limit_the_one_pass_refuses_a_lambda_in_an_enumerator_s_initializer() {
+    for standard in CXX {
+        let tag = format!("wp652-enumerator-one-pass-{standard}");
+        let causes = refused_whole(&tag, standard, &ENUMERATOR, &[], Some(5));
+        assert_eq!(causes, ["DerivedChanged a.cpp:3", "DerivedChanged dep/dep.h:1"], "{tag}");
     }
 }
 
@@ -208,14 +258,16 @@ fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
 /// `typeid(T).name()`, which is not compared ("Open questions" there). The move
 /// changes the text of `__PRETTY_FUNCTION__` and of `typeid(...).name()`, and a program that
 /// reads it returns another value. The control has no class of a block and always ended like
-/// this in all three modes. With such a class beside it the function had no digest, which hid
+/// this in the two judged modes. With such a class beside it the function had no digest, which hid
 /// the limit from the engine and the site ladders: they published nothing. These two compare the
 /// compiled programs and refuse the changed text of `__PRETTY_FUNCTION__` (WP-713), so the run
-/// releases the reader; the image with `typeid` they publish.
+/// releases the reader; the image with `typeid` they publish. The one pass publishes that one too,
+/// and refuses the other.
 #[test]
 fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
     let refused = refused_for(TEXTS);
     let class = "struct Q *p = nullptr; if (p) return 99; ";
+    let mut programs = Vec::new();
     for (form, values) in [("pretty", [108, 97]), ("typeid", [101, 99])] {
         for (beside, class) in [("control", ""), ("class", class)] {
             let source = if form == "pretty" {
@@ -230,7 +282,8 @@ fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
                      int main() {{ {class}return typeid(legacy::S).name()[3]; }}\n"
                 )
             };
-            for (mode, options) in OLD_MODES {
+            programs.push((form, beside, source.clone(), values));
+            for (mode, options) in JUDGED_MODES {
                 for standard in CXX {
                     if standard != "c++20" && mode != "engine" {
                         continue;
@@ -243,4 +296,16 @@ fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
         }
     }
     refused.runs(8);
+    for (form, beside, source, values) in &programs {
+        for standard in CXX {
+            let tag = format!("name-{form}-{beside}-one-pass-{standard}");
+            let files = [("a.cpp", source.as_str())];
+            if *form == "typeid" {
+                publishes(&tag, &migrated(&tag, standard, &ONE_PASS, &files), *values);
+            } else {
+                let causes = refused_whole(&format!("wp652-{tag}"), standard, &files, &[], None);
+                assert_eq!(causes, ["name_text a.cpp:2"], "{tag}");
+            }
+        }
+    }
 }

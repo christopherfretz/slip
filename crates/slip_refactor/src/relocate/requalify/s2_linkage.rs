@@ -31,7 +31,6 @@ use slip_model::edits::{Reason, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule, StayReason};
 
 use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
-use super::super::chains::{Link, Step};
 use super::super::defined;
 use super::super::holder;
 use super::super::{FileCache, is_synthetic_or_invalid, namespace_scope_unit};
@@ -66,7 +65,7 @@ pub(super) fn check<L: BasisPartLoader>(
         return Ok(());
     }
     let rename = NamespaceRename { from: &from, to: &to };
-    let Ok(unmoved) = DeclIdentityMove::new(ast, sm, rename, &[], &[]) else {
+    let Ok(unmoved) = prepare(unit, rename, &[], &[]) else {
         return Ok(());
     };
     let mut search = Search::new(unit, rename, &movers, &retained);
@@ -134,10 +133,6 @@ pub(super) fn check<L: BasisPartLoader>(
             None,
             files,
         )?;
-        if builder.census() {
-            let link = linkage_link(pre.is_ok(), search.whole.is_some());
-            builder.record_chain((file, lo, hi), display_name(ast, first), vec![link], files);
-        }
         *counters
             .entry(format!("m4.rq.refused.{}", Reason::LinkageIdentity.name()))
             .or_default() += 1;
@@ -148,16 +143,23 @@ pub(super) fn check<L: BasisPartLoader>(
     }
 }
 
-/// The refusal-chain census's link for a linkage refusal (`spec/harness.md`
-/// §6.6), from Kiln's declaration key before and after the move: unknown before
-/// it, no identity plan for the whole move, or a key that changes.
-fn linkage_link(key_known: bool, move_planned: bool) -> Link {
-    let cause = match (key_known, move_planned) {
-        (false, _) => "key_unknown",
-        (true, false) => "move_refused",
-        (true, true) => "key_changed",
-    };
-    Link::refused(Step::Linkage, format!("{}:{cause}", Reason::LinkageIdentity.name()))
+#[cfg(test)]
+thread_local! {
+    /// The moves that [`prepare`] was asked for on this thread.
+    pub(in crate::relocate) static PREPARED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// One move, which the front end checks against every declaration of the unit.
+fn prepare<'a>(
+    unit: &'a Unit<'a>,
+    rename: NamespaceRename<'a>,
+    movers: &[DeclId],
+    retained: &[DeclId],
+) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
+    #[cfg(test)]
+    PREPARED.set(PREPARED.get() + 1);
+    DeclIdentityMove::new(unit.ast(), unit.sm(), rename, movers, retained)
 }
 
 /// External-linkage mangled staying functions and variables in this TU whose
@@ -318,8 +320,7 @@ impl<'a> Search<'a> {
 
     fn moving(&mut self, movers: &[DeclId]) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
         self.tally.plans += 1;
-        let unit = self.unit;
-        DeclIdentityMove::new(unit.ast(), unit.sm(), self.rename, movers, self.retained)
+        prepare(self.unit, self.rename, movers, self.retained)
     }
 
     /// Asks the front end's record for the movers in the name of each of `rows`.

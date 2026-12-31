@@ -71,8 +71,7 @@ const MAX_CHAIN: usize = 256;
 pub const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 
 /// The prefix of the note a `directive_visibility_unknown` refusal carries at its
-/// site, followed by its [`VisibilityArm::name`] (diagnostic only: the run's pin
-/// explanation reads it, `spec/harness.md` §6.6).
+/// site, followed by its [`VisibilityArm::name`] (diagnostic only).
 pub const VISIBILITY_NOTE: &str = "directive_visibility_unknown: ";
 
 /// Which rule refused a directive `directive_visibility_unknown` (the note's code).
@@ -1080,12 +1079,13 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let (file_cache, ns_cache) = caches;
     let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let fallback = fallback_set(basis)?;
-    let aliases = moved_aliases(unit, basis, file_cache, ns_cache)?;
+    let (aliases, split_aliases) = moved_aliases(unit, basis, file_cache, ns_cache)?;
     let fallen: HashSet<DeclId> = sites
         .iter()
         .filter(|(_, (file, off))| fallback.contains(file, *off))
         .map(|(&d, _)| d)
         .collect();
+    let kept: HashSet<DeclId> = fallen.union(&split_aliases).copied().collect();
     let withheld: AfterImage = unpaired
         .iter()
         .chain(&fallen)
@@ -1130,7 +1130,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             decisions,
             rooted,
             pair_paths,
-            fallen.clone(),
+            kept.clone(),
             bringer_holders.clone(),
             aliases.clone(),
             world.every_build,

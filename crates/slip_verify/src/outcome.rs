@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::compare::AssertionPair;
 use slip_model::digests::{Group, Unit};
+use slip_model::formats::{MESSAGE_MAX, clip_message};
+use slip_model::hash::content_digest;
 use slip_model::keys::{Key, KeyKind};
 use slip_model::verdict::{
     ByOutcome, ClearedNomination, Finding, FindingKind, NotWaived, Waived, WaivedTemplate,
@@ -387,7 +389,8 @@ pub fn by_outcome_with_nominations(
         for c in causes {
             *census.entry((c.to_owned(), shown.subst_kind.clone())).or_insert(0) += 1;
         }
-        *templates.entry(clip(owner.copied().unwrap_or(&shown.template))).or_insert(0) += 1;
+        *templates.entry(clip_template(owner.copied().unwrap_or(&shown.template))).or_insert(0) +=
+            1;
     }
     for n in nominations {
         let kind = if n.is_alias() { "namespace_alias" } else { "using_directive" };
@@ -894,7 +897,27 @@ fn lost_attempt(key: &Digest, pre: &[&Group], post: &[&Group]) -> bool {
     }
 }
 
-/// A template's name, at most 4096 bytes, cut at a character boundary.
-fn clip(name: &str) -> String {
-    slip_model::formats::clip_message(name).to_owned()
+/// `text`, at most 4096 bytes, cut at a character boundary.
+fn clip(text: &str) -> String {
+    clip_message(text).to_owned()
+}
+
+/// A template's name as [`ByOutcome::templates`] stores it, for every writer
+/// (`spec/model.md` §8, section 49). A name of at most 4096 bytes is stored as
+/// it is. Of a longer one the beginning is stored, cut at a character
+/// boundary, then ` #` and the first 16 hexadecimal digits of the digest of
+/// the whole name: 4096 bytes at most, and two long names with one beginning
+/// stay two.
+#[must_use]
+pub fn clip_template(name: &str) -> String {
+    if name.len() <= MESSAGE_MAX {
+        return name.to_owned();
+    }
+    let digest = content_digest(name.as_bytes()).to_string();
+    let mark = format!(" #{}", &digest[..16]);
+    let mut end = MESSAGE_MAX - mark.len();
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{mark}", &name[..end])
 }

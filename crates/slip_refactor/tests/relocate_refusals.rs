@@ -747,6 +747,125 @@ fn wp394_alias_chain_to_a_moved_namespace_is_respelled() {
     }
 }
 
+/// Moves `legacy` to `acme` in `u.h`, which is the text `unit` after its includes, and expects
+/// `image` there in the first round. `dep/dep.h` (read-only) and `own.h` (owned) hold the
+/// namespaces that an alias names. The image compiles, and the program returns 0 with it as
+/// before.
+#[track_caller]
+fn wp1036(name: &str, policy: &str, [dep, own]: [&str; 2], unit: &str, image: &str) {
+    const HEAD: &str = "#pragma once\n#include \"dep/dep.h\"\n#include \"own.h\"\n";
+    let main = |root: &str| {
+        format!("#include \"u.h\"\nint main() {{ return {root}::proj::unit::h() == 1 ? 0 : 1; }}\n")
+    };
+    let (dep, own) = (format!("#pragma once\n{dep}"), format!("#pragma once\n{own}"));
+    let (unit, before) = (format!("{HEAD}{unit}"), main("legacy"));
+    let files = [("dep/dep.h", &*dep), ("own.h", &own), ("u.h", &unit), ("a.cpp", &before)];
+    let name = format!("wp1036-{name}");
+    let lp = pin_loop(&name, &rule(), policy, &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{name}: {:?}", lp.refusals);
+    assert_eq!(post(&lp, "u.h"), format!("{HEAD}{image}"), "{name}");
+    let post = lp.last.as_ref().unwrap().actual_post.clone();
+    let (_scratch, tree, compiled) = compile(&name, &post, None);
+    compiled.unwrap();
+    let old = tree.root().join("old");
+    std::fs::create_dir_all(old.join("dep")).unwrap();
+    for (file, text) in files {
+        std::fs::write(old.join(file), text).unwrap();
+    }
+    for dir in [&*old, tree.root()] {
+        let codes = returned(dir, "a.cpp");
+        assert!(codes.iter().all(|&code| code == Some(0)), "{name}: {}: {codes:?}", dir.display());
+    }
+}
+
+/// The read-only namespace that stays, and the owned one that moves.
+const WP1036_STAYS: &str = "namespace legacy::vend {\nenum Id { real_id = 1 };\n\
+    namespace sub { inline int one() { return 1; } }\n}\n";
+const WP1036_MOVES: &str = "namespace legacy::proj::inst { enum Id { real_id = 1 }; }\n";
+
+/// WP-1036 (`spec/migrate.md`, the U3 decision): the target of an alias that moves with its
+/// block finds its namespace by a relative name. The namespace is read-only and stays, so the
+/// target is written from the root, as a using-directive's is. What is found through the alias
+/// keeps its text, a second alias too.
+#[test]
+fn wp1036_an_alias_of_a_relative_name_of_a_namespace_that_stays_is_respelled() {
+    let unit = |root: &str, text: &str| format!("namespace {root}::proj::unit {{\n{text}\n}}\n");
+    for (name, before, after) in [
+        (
+            "stays",
+            "namespace V = vend;\ninline V::Id h() { return V::real_id; }",
+            "namespace V = ::legacy::vend;\ninline V::Id h() { return V::real_id; }",
+        ),
+        (
+            "stays-qualified",
+            "namespace V = vend::sub;\ninline int h() { return V::one(); }",
+            "namespace V = ::legacy::vend::sub;\ninline int h() { return V::one(); }",
+        ),
+        (
+            "stays-unused",
+            "namespace V = vend;\ninline int h() { return 1; }",
+            "namespace V = ::legacy::vend;\ninline int h() { return 1; }",
+        ),
+        (
+            "stays-block",
+            "inline int h() { namespace V = vend; return V::real_id; }",
+            "inline int h() { namespace V = ::legacy::vend; return V::real_id; }",
+        ),
+        (
+            "stays-chain",
+            "namespace V = vend;\nnamespace W = V;\ninline int h() { return W::real_id; }",
+            "namespace V = ::legacy::vend;\nnamespace W = V;\ninline int h() { return W::real_id; }",
+        ),
+    ] {
+        wp1036(name, "", [WP1036_STAYS, ""], &unit("legacy", before), &unit("acme", after));
+    }
+}
+
+/// WP-1036: the same where nothing is lost. A relative name of a namespace that moves too, at
+/// namespace scope and in a function, a rooted name, and one at file scope that a directive before
+/// it still finds keep their text.
+#[test]
+fn wp1036_an_alias_whose_target_is_found_in_the_image_keeps_its_text() {
+    const USE: &str = "inline int h() { return V::real_id; }";
+    const LEGACY: &str = "using namespace legacy;";
+    let pair = format!("{LEGACY} namespace acme {{ }} using namespace ::acme;");
+    for (name, own, dep, file, text) in [
+        ("moves", WP1036_MOVES, "", "", format!("namespace V = inst;\n{USE}")),
+        (
+            "moves-block",
+            WP1036_MOVES,
+            "",
+            "",
+            "inline int h() { namespace V = inst; return V::real_id; }".into(),
+        ),
+        ("rooted", "", WP1036_STAYS, "", format!("namespace V = ::legacy::vend;\n{USE}")),
+        ("stays-file", "", WP1036_STAYS, "namespace V = vend;", USE.into()),
+        ("moves-file", WP1036_MOVES, WP1036_STAYS, "namespace V = proj::inst;", USE.into()),
+    ] {
+        let unit = |root: &str, directive: &str| {
+            let file =
+                if file.is_empty() { String::new() } else { format!("{directive}\n{file}\n") };
+            format!("{file}namespace {root}::proj::unit {{\n{text}\n}}\n")
+        };
+        wp1036(name, "", [dep, own], &unit("legacy", LEGACY), &unit("acme", &pair));
+    }
+}
+
+/// WP-1036: the alias is in a function that stays, and its namespace moves: the target has the
+/// spelling of the destination.
+#[test]
+fn wp1036_an_alias_that_stays_names_a_moved_namespace_by_its_new_name() {
+    let unit = |target: &str| {
+        format!(
+            "namespace legacy::proj::unit {{\n\
+             inline int h() {{ namespace V = {target}; return V::real_id; }}\n}}\n"
+        )
+    };
+    let policy = "stay legacy::proj::unit::h\n";
+    let image = unit("::acme::proj::inst");
+    wp1036("block-stays", policy, ["", WP1036_MOVES], &unit("inst"), &image);
+}
+
 /// WP-394, a shape that the plan finishes refusal-free with an image that clang rejects, under
 /// both rules. It fails closed: `slip verify` rejects the image (`not_parsed`, "expected
 /// namespace name"). Pinned so that the flip is seen when the plan stops writing it. A
@@ -1172,12 +1291,11 @@ fn migration_harness_uses_the_product_plan() {
     plan.unwrap();
 }
 
-/// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
-/// pins. The subsequent clean set no longer reports those refusals. The stayer
+/// §6.6, MF-1. The reduced set has its refusal and pins. The subsequent clean set no longer reports those refusals. The stayer
 /// `anchor` needs a wrap through an inline namespace, which P-open refuses.
 #[test]
 fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
-    use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
+    use slip_refactor::relocate::harness::count_edit_set_refusals;
     let files = [
         ("dep/keep.h", "namespace legacy { inline namespace sub { int anchor(); } }"),
         (
@@ -1193,14 +1311,12 @@ fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
             .unwrap()
     };
     let first = run("harness-pin-source", "");
-    let pins = collect_refusal_pins(&first);
     let counts = count_edit_set_refusals(&first);
-    assert!(pins.has_blocking_refusal && !pins.has_pin_none);
-    assert_eq!(pins.pin_keys.len(), 1);
+    let pins: Vec<_> = first.pins.iter().map(|entry| entry.pins.len()).collect();
+    assert_eq!(pins, [1]);
     assert_eq!(counts.stay_not_honoured, 1);
     assert_eq!(counts.block_refusals.get("stay_not_honoured"), Some(&1));
     let pinned = run("harness-pinned-set", "stay legacy::mover()\n");
-    assert!(!collect_refusal_pins(&pinned).has_blocking_refusal);
     assert!(count_edit_set_refusals(&pinned).block_refusals.is_empty());
 }
 
@@ -4421,7 +4537,7 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
     // Two namespaces reached through inline namespaces (`legacy::sub::Z` and
     // `legacy::v1::sub::Z`) both render `sub::Z` (`224r` §1.3): `stay sub::Z` is a
     // name target (a set, with no ambiguity guard), so the fold converges with both
-    // units staying and the binding note listing both unit ids.
+    // units staying and both bound to the entry.
     let a = "#include \"dep/acme.h\"\ninline namespace legacy {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\ninline namespace v1 {\nnamespace sub {\ntemplate <class T> struct Z {};\n}\n}\n}\n";
     let files = [("dep/acme.h", "#pragma once\nnamespace acme {}\n"), ("a.cpp", a)];
     let lp = pin_loop("n-f1-mid-inline", &rule(), "", &files, None);
@@ -4430,12 +4546,10 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
         BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin sub::Z, sub::Z".to_owned()])
     );
     assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2));
-    let notes = &lp.last.as_ref().expect("converged round").fold_notes;
+    let bindings = &lp.last.as_ref().expect("converged round").fold_bindings;
     assert!(
-        notes
-            .iter()
-            .any(|n| n.starts_with("policy: stay sub::Z binds 2 units:") && n.contains("(@")),
-        "expected multi-unit binding note with unit ids, got {notes:?}"
+        bindings.iter().any(|b| b.entry.target == "sub::Z" && b.units.len() == 2),
+        "{bindings:?}"
     );
     assert_eq!(
         lp.last.as_ref().unwrap().actual_post.get("a.cpp").unwrap().as_slice(),
@@ -6951,8 +7065,7 @@ fn k3_q1_v9_only_the_path_differs_refuses() {
 // WP-243's `round_refuses` does not see it and Pass 5b reads that round's sides,
 // although the round is never applied and its pins join the stay set next round
 // (`09` §11.3). `spec/migrate.md` kind 3 records the limit; the full fix is for whoever
-// applies an accepted round to raise the error from the fold's collision data
-// (`FoldOutput::provisional_collisions` is a step toward it).
+// applies an accepted round to raise the error from the fold's collision data.
 
 const WP243_ACME_DEP: &str = "#pragma once\ninline namespace acme {\nint x;\n}\n";
 

@@ -883,8 +883,9 @@ generated macro, say) is reported with the others, marked `generated`.
 
 ### 11.1 The survey report (round 0)
 
-The command that printed it was removed by WP-1022; `spec/migrate.md` §10.2
-says what is left. Before any edit, for the operator's real codebase as much as for LLVM:
+WP-1022 removed the command that printed it, and WP-1039 its code: the table records the
+design, and nothing prints this report now. Before any edit, for the operator's real codebase
+as much as for LLVM:
 
 | Section | Content |
 |---|---|
@@ -1005,6 +1006,10 @@ holds every template of that name, which is conservative). They are listed in th
 declarations.
 
 ### 11.3 Repair
+
+(What is built is one judged pass, `spec/migrate.md` and
+`spec/landed/migrate/WP-942.md`. The rounds of `pin` below were built as the
+R-loop and removed with their limits by WP-1032.)
 
 A refused site leaves the run in one of two states, by `--on-refusal`:
 

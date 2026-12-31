@@ -20,7 +20,7 @@ const SAID: &str = "lookup_unknown: check<legacy::Node>(void (legacy::Node::*)()
 const BY_HAND: &str = "no step lifts a plan gap: qualify the name at the item's place by hand, as in \
     `::f(x)`, then run again; report it with the item's words";
 const UNCHECKED: &str = "the lines of the steps file could not be checked for this reader";
-const UNLISTED: [&str; 3] = ["--closed-world", "--placement-assumptions", "--unlisted-readonly"];
+const UNLISTED: [&str; 2] = ["--placement-assumptions", "--unlisted-readonly"];
 
 fn wp1007(name: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
     run(&format!("wp1007-{name}"), STANDARD, steps, files, more)
@@ -133,8 +133,9 @@ fn wp1007_a_file_that_only_a_refused_reader_reads_does_not_end_the_run() {
     let [gap] = items(&list) else { panic!("{list:?}") };
     assert_eq!((what(gap)[1], at(gap)), ("lookup_unknown", ("m.cpp", 5, 21)));
     // A run that lists nothing ends with it as before.
+    let unlisted = [&UNLISTED[..], &["--site-ladders"]].concat();
     let root = test_root("wp1007-closure-not-judged");
-    let (code, said) = run_text(&root, "40", &main, "", &files[1..], (&UNLISTED, STANDARD), |_| ());
+    let (code, said) = run_text(&root, "40", &main, "", &files[1..], (&unlisted, STANDARD), |_| ());
     assert_eq!(code, 2, "{said}");
     assert!(said.contains("closure_gap: 1 owned file(s) read by no unit"), "{said}");
     assert!(!said.contains("fold_error"), "{said}");

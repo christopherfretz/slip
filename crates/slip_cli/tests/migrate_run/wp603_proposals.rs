@@ -7,7 +7,7 @@ use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
 use super::wp636_proposals::first_run;
-use super::wp636_stays::rejection;
+use super::wp636_stays::{answered, rejection, same_value};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -1460,7 +1460,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "macro-reopens-both",
@@ -1485,7 +1485,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::L0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace ::mason::yaml;"]),
     },
     Case {
         name: "outer-namespace-split",
@@ -1510,7 +1510,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::L0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
     },
     Case {
         name: "macro-declares-the-stayer",
@@ -1650,7 +1650,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
         judged: 2,
-        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "companion-would-steal-a-call",
@@ -1734,7 +1734,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "global-namespace-in-a-kept-function",
@@ -1764,7 +1764,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
         judged: 2,
-        end: Rejected(&["m.cpp: binding", "m.cpp: finding: Added"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
         name: "nothing-to-find",
@@ -1793,7 +1793,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
         judged: 2,
-        end: Rejected(&["m.cpp: diagnostic: expected namespace name"]),
+        end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason::yaml;", "int run() { return ::mason::A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + mason::yaml::pick(1) + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
 ];
 
@@ -1963,31 +1963,6 @@ namespace llvm { namespace detail { inline int Take(int e) { return e; } } }
         policy: "",
         judged: 2,
         end: Rejected(&["m.cpp: finding: Changed"]),
-    },
-    Case {
-        name: "kept-constant",
-        main: r#"#include "h.h"
-namespace llvm { int spare; }
-int f(int x){switch(x){CASE(first) return 1;} return 0;}
-int g(int);
-int main(){ return f(0)==1 && g(42)==1 ? 0 : 1; }
-"#,
-        extra: &[("dep/a.h", "namespace llvm { namespace Intrinsic { enum Keeper {keep=42}; } }
-"), ("h.h", r#"#pragma once
-#include "dep/a.h"
-namespace llvm { namespace Intrinsic {
-#if 1
-enum ID {first, second};
-#endif
-} }
-using namespace llvm;
-#define CASE(x) case Intrinsic::x:
-"#), ("k.cpp", r#"#include "h.h"
-int g(int x){switch(x){CASE(keep) return 1;} return 0;}
-"#)],
-        policy: "",
-        judged: 1,
-        end: Rejected(&["m.cpp: diagnostic: no member named 'first' in namespace 'llvm::Intrinsic'"]),
     },
     Case {
         name: "one-bad-unit-of-two",
@@ -2222,14 +2197,22 @@ fn wp603_tries_a_directives_original_text_last() {
     check("directive", DIRECTIVE);
 }
 
+/// The original text finds `::yaml` or nothing in the image. The new name in full is right
+/// (WP-1045).
 #[test]
-fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
-    let _back_out = back_out::back_out();
-    check("directive-taken", DIRECTIVE_TAKEN);
+fn wp603_a_directive_whose_original_text_finds_another_namespace_gets_the_new_name() {
+    // `migrate` compares the values.
+    for Case { name, main, extra, policy, judged, end } in DIRECTIVE_TAKEN {
+        let Published(lines) = end else { panic!("{name}") };
+        let run = migrate(&format!("wp603-taken-{name}"), main, extra, policy, JUDGED, None);
+        assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
+        assert_eq!(judgments(&run), *judged, "{name}");
+        assert_eq!(added(&run.patch), *lines, "{name}");
+    }
 }
 
-/// WP-884. The name holds what it names. The directive holds nothing for what is found
-/// through it: the next step holds the file, as where there is no such name.
+/// WP-884. The name holds what it names, and nothing else stays: the directive gets the new
+/// name in full (WP-1045).
 #[test]
 fn wp884_a_refuted_name_beside_a_refuted_directive_holds_what_it_names() {
     let _back_out = back_out::back_out();
@@ -2278,6 +2261,70 @@ int main() { return call(3); }
 fn wp603_known_limits_publish_nothing() {
     let _back_out = back_out::back_out();
     check("limits", LIMITS);
+}
+
+/// Behaviour changed: this case now publishes, because two readers need different text at
+/// the qualifier in `CASE`, so it keeps the text of the source (WP-1055). The error of the
+/// first image is then at that place and names `Intrinsic::ID` alone. It was one of a macro
+/// argument, without a name, and all that its reader reads stayed.
+#[test]
+fn wp603_a_constant_that_a_kept_qualifier_finds_stays_alone() {
+    let _back_out = back_out::back_out();
+    let main = r#"#include "h.h"
+namespace llvm { int spare; }
+int f(int x){switch(x){CASE(first) return 1;} return 0;}
+int g(int);
+int main(){ return f(0)==1 && g(42)==1 ? 0 : 1; }
+"#;
+    let extra = [
+        (
+            "dep/a.h",
+            "namespace llvm { namespace Intrinsic { enum Keeper {keep=42}; } }
+",
+        ),
+        (
+            "h.h",
+            r#"#pragma once
+#include "dep/a.h"
+namespace llvm { namespace Intrinsic {
+#if 1
+enum ID {first, second};
+#endif
+} }
+using namespace llvm;
+#define CASE(x) case Intrinsic::x:
+"#,
+        ),
+        (
+            "k.cpp",
+            r#"#include "h.h"
+int g(int x){switch(x){CASE(keep) return 1;} return 0;}
+"#,
+        ),
+    ];
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp603-kept-constant-{standard}");
+        let run = migrate_at(standard, &tag, main, &extra, "", JUDGED, None);
+        let first = ["k.cpp", "m.cpp"]
+            .map(|reader| format!("{reader}: diagnostic: reference to 'Intrinsic' is ambiguous"));
+        let stays = ["refuted_name: llvm::Intrinsic::ID"];
+        answered(&run.root, &run.summary, &first.each_ref().map(|s| &**s), "refusal_free", &stays);
+        let lines = [
+            "--- h.h",
+            "+++ h.h",
+            "-using namespace llvm;",
+            "+using namespace llvm; namespace mason { } using namespace ::mason;",
+            "--- m.cpp",
+            "+++ m.cpp",
+            "-namespace llvm { int spare; }",
+            "+namespace mason { int spare; }",
+        ];
+        let changed = run.patch.lines().filter(|line| line.starts_with(['-', '+']));
+        assert_eq!(changed.collect::<Vec<_>>(), lines, "{tag}");
+        // Every reader accepts the image, and each program returns 0.
+        verified(&run, 0);
+        same_value(standard, &run.root, &run.summary, 0);
+    }
 }
 
 /// The program of `cases` with this name.

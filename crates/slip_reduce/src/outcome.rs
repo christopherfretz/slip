@@ -379,14 +379,22 @@ pub(crate) fn chosen_range(
     let mut out =
         SiteOut { outcome: Outcome::Kept, blocking: None, least_subject: None, edits: Vec::new() };
     let Some(ladder) = ladder else { return Ok(out) };
-    let crate::ladder::Rung::Write { pieces, token: None } = ladder.chosen() else {
+    let chosen = ladder.chosen();
+    let crate::ladder::Rung::Write { pieces, token: None } = chosen else {
         return Ok(out);
     };
     // Sidecar spellings inherit the original record. A refused argument,
     // stringized or offered for its unanswered lookup (WP-885), keeps its
     // T1 provenance and invocation in the overlay.
     let exact = claims.iter().position(|(s, p, _)| *s == Stance::Replace && p == pieces);
+    // The record of a reader that expects one of the entities (WP-1055).
+    let equal = || {
+        claims.iter().position(|(s, p, _)| {
+            *s == Stance::Replace && crate::ladder::Rung::replace(p.clone()).is_edit_of(chosen)
+        })
+    };
     let index = exact
+        .or_else(equal)
         .or_else(|| claims.iter().position(|(_, _, v)| v.tiers == tiers::T0))
         .or_else(|| {
             // Equal refusals merge across readers, including one
@@ -421,12 +429,16 @@ pub(crate) fn chosen_insert(
     let mut out =
         InsertSiteOut { outcome: InsertOutcome::Kept, least_subject: None, edits: Vec::new() };
     let Some(ladder) = ladder else { return Ok(out) };
-    let crate::ladder::Rung::Write { pieces, token: Some(token) } = ladder.chosen() else {
+    let chosen = ladder.chosen();
+    let crate::ladder::Rung::Write { pieces, token: Some(token) } = chosen else {
         return Ok(out);
     };
     let (_, _, _, mut val) = claims
         .into_iter()
-        .find(|(s, t, p, _)| *s == InsertStance::Insert && *t == Some(*token) && p == pieces)
+        .find(|(s, t, p, _)| {
+            let written = crate::ladder::Rung::Write { pieces: p.clone(), token: *t };
+            *s == InsertStance::Insert && written.is_edit_of(chosen)
+        })
         .ok_or("an insertion rung has no matching map record")?;
     val.subjects = ladder.subjects.iter().copied().collect();
     out.least_subject = val.subjects.first().copied();

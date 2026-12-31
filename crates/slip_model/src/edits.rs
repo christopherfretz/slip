@@ -120,6 +120,16 @@ pub enum Piece {
     Dependent { text: Vec<u8>, was: Vec<u8> },
 }
 
+/// `text`, the spelling of a name, as what stands before its last identifier and that
+/// identifier. The second is empty if `text` does not end with one.
+pub fn split_name(mut text: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    let part = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | 0x80..);
+    let at = text.iter().rposition(|b| !part(b)).map_or(0, |at| at + 1);
+    let name = text.get(at).is_some_and(|b| !b.is_ascii_digit());
+    let name = if name { text.split_off(at) } else { Vec::new() };
+    (text, name)
+}
+
 /// Why a claim refuses (§2.3, §4.2), or why an `unresolved` claim was left
 /// (`OutcomeOnly`). `None` for `Replace` and `Keep`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

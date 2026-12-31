@@ -48,7 +48,6 @@ fn plan(tag: &str) -> Plan {
     let command =
         Cmd { directory: b"/".to_vec(), argv: vec![b"cc".to_vec(), tag.into()], env: vec![] };
     Plan {
-        closed_world: false,
         tool_slip: "s".into(),
         tool_kiln: "k".into(),
         configurations: vec![Configuration {
@@ -552,6 +551,33 @@ fn s2_latest_run_any_round() {
     fs::write(s.join("runs").join(p.to_string()).join("map.0.099999.run"), "x").unwrap();
     assert_eq!(store.latest_run(&p, Phase::Map).unwrap(), Some(later));
     assert_eq!(store.latest_run(&d(8), Phase::Map).unwrap(), None);
+}
+
+/// §2.2: `runs_newest_first` has every record of the phase in the order of
+/// `latest_run`, equal starts by the greater round, and reads each when it is
+/// reached.
+#[test]
+fn s2_runs_newest_first() {
+    let s = scratch("newest-first");
+    let store = Store::open(&s, Access::Shared).unwrap();
+    let p = d(7);
+    assert_eq!(store.runs_newest_first(&p, Phase::Map).unwrap().count(), 0);
+    for (phase, round, ns) in [
+        (Phase::Map, 5, 100),
+        (Phase::Map, 0, 1000),
+        (Phase::Map, 9, 200),
+        (Phase::Map, 10, 200),
+        (Phase::Verify, 0, 900),
+    ] {
+        store.publish_run(&p, phase, round, ns, &run(p, phase, round, ns, 1).to_bytes()).unwrap();
+    }
+    let mut runs = store.runs_newest_first(&p, Phase::Map).unwrap();
+    assert_eq!(runs.next().unwrap().unwrap(), store.latest_run(&p, Phase::Map).unwrap());
+    fs::remove_file(store.run_path(&p, Phase::Map, 10, 200)).unwrap();
+    assert_eq!(runs.next().unwrap().unwrap(), None);
+    let rest: Vec<_> = runs.map(|r| r.unwrap().unwrap()).collect();
+    let expected = [(9, 200), (5, 100)].map(|(r, ns)| run(p, Phase::Map, r, ns, 1).to_bytes());
+    assert_eq!(rest, expected);
 }
 
 // ---------------------------------------------------------------------------

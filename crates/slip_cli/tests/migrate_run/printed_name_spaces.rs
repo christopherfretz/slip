@@ -27,8 +27,8 @@ fn stays_there(tag: &str, body: &str, name: &str) {
     let case = Case::new(tag, &[("m.cpp", &main)]);
     for compiler in compilers() {
         for standard in ["c++17", "c++23"] {
-            for mode in [&[ENGINE][..], &[LADDERS], &[]] {
-                let ran = case.run(&compiler, standard, &[mode, &["--closed-world"]].concat());
+            for mode in [ENGINE, LADDERS] {
+                let ran = case.run(&compiler, standard, &[mode]);
                 let [_, image] = moved(&ran, &compiler, standard, [7, 7]);
                 let image = fs::read_to_string(image.join("m.cpp")).unwrap();
                 assert!(image.contains(name), "{}:\n{image}", ran.at);

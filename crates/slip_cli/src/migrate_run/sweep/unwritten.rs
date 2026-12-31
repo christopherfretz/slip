@@ -14,7 +14,7 @@
 //! back there is for the list of causes, and the image is not published.
 use std::collections::btree_map::Entry;
 
-use slip_reduce::fold::DeclarationRoot;
+use slip_reduce::fold::{DeclarationRoot, StayWhy};
 
 use super::*;
 use crate::migrate_run::census::Follows;
@@ -70,6 +70,57 @@ pub(super) struct Gap {
     /// plan of the run can say another.
     said: BTreeSet<(String, String)>,
     pub movers: BTreeSet<Digest>,
+    /// The declarations that hold the opening in the first plan that did not write it
+    /// (WP-1054). In a later one the movers above stay too.
+    pub holders: Vec<Holding>,
+}
+
+/// A declaration that stays in the opening, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Holding {
+    pub key: Option<Digest>,
+    pub name: String,
+    /// Where the text of the opening has it.
+    pub lo: u64,
+    /// The rule of the plan as the census writes it, or why the unit has no key.
+    pub why: String,
+    /// The first entity that it stays for.
+    pub through: Option<String>,
+}
+
+impl Holding {
+    /// It stays only because another declaration does.
+    fn follows(&self) -> bool {
+        self.why.starts_with("S7:") || self.why.starts_with("PhysicalFriend:")
+    }
+
+    fn all(table: &Physical, (file, open): (&[u8], u64), stays: &[StayWhy]) -> Vec<Self> {
+        let holders = table.holders.get(file).and_then(|of| of.get(&open));
+        let holding = holders.into_iter().flatten().map(|holder| {
+            let (name, cause) = holder.unkeyed.clone();
+            let Some(key) = holder.key else {
+                return Self { key: None, name, lo: holder.lo, why: cause, through: None };
+            };
+            let why = stays.iter().find(|why| why.key == key);
+            let through = why.and_then(|why| why.via.first()).map(|(of, name)| {
+                Some(name).filter(|name| !name.is_empty()).cloned().unwrap_or(of.to_string())
+            });
+            Self {
+                key: Some(key),
+                name: table.label(&key).map_or_else(|| key.to_string(), ToOwned::to_owned),
+                lo: holder.lo,
+                why: crate::migrate_run::census::label(why, false),
+                through,
+            }
+        });
+        let mut all: Vec<_> = holding.collect();
+        // Those that one `#include` writes have one place.
+        all.sort_by(|a, b| {
+            let order = |of: &Self| (of.key.is_some(), of.follows(), of.lo);
+            order(a).cmp(&order(b)).then_with(|| (&a.name, a.key).cmp(&(&b.name, b.key)))
+        });
+        all
+    }
 }
 
 impl Gap {
@@ -164,8 +215,7 @@ impl Projection {
         &mut self,
         basis: &Basis<'_>,
         first_id: Digest,
-        table: &Physical,
-        driver: &Driver,
+        (table, stays): (&Physical, &[StayWhy]),
     ) -> Result<bool> {
         self.trace.unwritten_off = basis.args.passes > 1;
         let Ok((_, set, _)) = self.edits(basis, Some(first_id))? else { return Ok(false) };
@@ -184,12 +234,13 @@ impl Projection {
             return Ok(false);
         }
         let (mut unwritten, mut origins) = (BTreeMap::new(), BTreeMap::new());
-        let mut gaps = Vec::new();
+        let (mut gaps, mut opened) = (Vec::new(), BTreeMap::new());
         for opening in openings {
             for (key, held) in self.held(&opening, &moved) {
                 let at = held.at.clone();
                 let (path, lo, ..) = coordinates(&at);
                 let said = (held.reason.clone(), held.said.clone());
+                opened.insert((path.to_vec(), lo), opening.root.open);
                 gaps.push(((path.to_vec(), lo), said, key));
                 origins.entry(at).or_insert_with(BTreeSet::new).extend(&opening.units);
                 unwritten.entry(key).or_insert(held);
@@ -206,7 +257,7 @@ impl Projection {
             Pins::Add(self.pins.iter().chain(unwritten.keys()).copied().collect())
         };
         let Some(refold) = basis.refold else { return Ok(false) };
-        let (follows, refused) = match refold(&pins, driver) {
+        let (follows, refused) = match refold(&pins) {
             Ok(follows) => (follows, None),
             Err(why) => (Follows::new(), Some(why)),
         };
@@ -241,7 +292,11 @@ impl Projection {
             // one asked for, and an opening can be refused for them alone.
             if judged && !basis.args.back_out && self.trace.past.plans == 0 {
                 for (at, said, key) in gaps {
-                    let gap = self.trace.gaps.entry(at).or_default();
+                    let open = opened.get(&at).copied();
+                    let gap = self.trace.gaps.entry(at).or_insert_with_key(|(path, _)| {
+                        let of = open.map(|open| Holding::all(table, (path, open), stays));
+                        Gap { holders: of.unwrap_or_default(), ..Gap::default() }
+                    });
                     gap.said.insert(said);
                     gap.movers.insert(key);
                 }
@@ -364,6 +419,20 @@ const KEPT: &str = "openings_not_written_movers";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WP-1054: a unit without a key holds an opening under its own name, and what holds it
+    /// is why it has no key.
+    #[test]
+    fn wp1054_a_holder_without_a_key_is_told_by_name_and_cause() {
+        let [name, cause] = ["legacy::rf", "indeterminate"].map(str::to_owned);
+        let holder =
+            slip_reduce::fold::Holder { lo: 44, key: None, unkeyed: (name.clone(), cause.clone()) };
+        let holders = BTreeMap::from([(b"/x.h".to_vec(), BTreeMap::from([(0, [holder].into())]))]);
+        let mut table = Physical::default();
+        table.holders = holders;
+        let told = Holding { key: None, name, lo: 44, why: cause, through: None };
+        assert_eq!(Holding::all(&table, (b"/x.h", 0), &[]), [told]);
+    }
 
     /// A shard with one claim of the golden one, changed to these words.
     fn claim(stance: Stance, reason: Reason, note: Option<&str>, subject: u8) -> Shard {

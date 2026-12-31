@@ -128,7 +128,7 @@ pub(super) fn run_to_end(
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
-    command.arg("--closed-world").args(mode);
+    command.args(mode);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -142,7 +142,7 @@ pub(super) fn run_to_end(
         command.arg(flag).arg(path);
     }
     back_out::add_to(&mut command);
-    command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS");
+    command.env("SLIP_HARNESS", "1");
     let out = command.output().unwrap();
     let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
     said += &String::from_utf8_lossy(&out.stderr);

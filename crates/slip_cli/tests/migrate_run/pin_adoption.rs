@@ -5,10 +5,11 @@
 use super::*;
 
 /// The only opening of `legacy` before the directive moves, and a read-only header
-/// opens it again after the directive. Kept, the directive names a namespace that
-/// is not declared yet, or loses the movers; written for `acme`, it loses `stays`.
+/// opens it again after the directive. Kept, the directive names a namespace that is
+/// not declared yet. It is written for `acme`, and `stays`, which it finds no more, is
+/// written in full (WP-1045).
 #[test]
-fn a_directive_before_a_staying_opening_is_refused() {
+fn a_directive_before_a_staying_opening_names_the_new_namespace() {
     let files = [
         ("dep/late.h", "namespace legacy { inline int stays() { return 2; } }\n"),
         (
@@ -18,17 +19,18 @@ fn a_directive_before_a_staying_opening_is_refused() {
              int user() { return moves() + other() + stays(); }\n",
         ),
     ];
-    assert_eq!(
-        wp343_refused("directive-before-opening", &files, &["a.cpp"]),
-        ["parse_expected_namespace_name a.cpp:2"]
-    );
+    let written = [
+        "+using namespace ::acme;\n",
+        "+int user() { return ::acme::moves() + ::acme::other() + legacy::stays(); }\n",
+    ];
+    wp343_published("directive-before-opening", &files, &["a.cpp"], &written);
 }
 
 /// WP-266 (`KnownBitsTest.h`, qualified uses only): a directive in an unnamed
 /// namespace reaches only movers, and a read-only header reopens `legacy` after it.
-/// Its retarget would drop the nomination of the stayers' part (U1).
+/// It is written for the new name alone: the part that stays is not there yet (WP-1045).
 #[test]
-fn a_directive_in_a_header_before_a_staying_opening_is_refused() {
+fn a_directive_in_a_header_before_a_staying_opening_names_the_new_namespace() {
     let files = [
         (
             "h.h",
@@ -47,10 +49,11 @@ fn a_directive_in_a_header_before_a_staying_opening_is_refused() {
              int user() { return f(legacy::APInt{1}) + legacy::stays(); }\n",
         ),
     ];
-    assert_eq!(
-        wp343_refused("header-directive-before-opening", &files, &["a.cpp"]),
-        ["parse_expected_namespace_name t.h:4"]
-    );
+    let written = [
+        "+using namespace ::acme;\n",
+        "+int user() { return f(acme::APInt{1}) + legacy::stays(); }\n",
+    ];
+    wp343_published("header-directive-before-opening", &files, &["a.cpp"], &written);
 }
 
 /// WP-250's unparsable-reader fixture: `dep/use.h`, which no edit may touch, reads
@@ -90,9 +93,10 @@ fn a_read_only_reader_of_a_mover_through_directives_is_refused() {
 }
 
 /// WP-266 review (F4): `a.cpp`'s directive comes after a read-only opening of
-/// `legacy`, `t.h`'s in an unnamed namespace before any opening that stays.
+/// `legacy`, `t.h`'s in an unnamed namespace before any opening that stays. The first
+/// stays as written and the second gets the new name alone (WP-1045).
 #[test]
-fn two_directives_on_both_sides_of_a_staying_opening_are_refused() {
+fn two_directives_on_both_sides_of_a_staying_opening_get_a_name_each() {
     let files = [
         (
             "h.h",
@@ -111,10 +115,12 @@ fn two_directives_on_both_sides_of_a_staying_opening_are_refused() {
              int user() { return f(APInt{1}) + stays(); }\n",
         ),
     ];
-    assert_eq!(
-        wp343_refused("directives-around-opening", &files, &["a.cpp"]),
-        ["parse_expected_namespace_name t.h:4"]
-    );
+    let written = [
+        " using namespace legacy;\n",
+        "+using namespace ::acme;\n",
+        "+int user() { return f(::acme::APInt{1}) + stays(); }\n",
+    ];
+    wp343_published("directives-around-opening", &files, &["a.cpp"], &written);
 }
 
 /// WP-266 review (F4), WP-351's contested header target: `a.cpp` needs both sides of
@@ -145,7 +151,7 @@ fn a_header_directive_whose_nominee_one_reader_lacks_is_refused() {
     ];
     assert_eq!(
         wp343_refused("nominee-lacking", &files, &["a.cpp", "b.cpp"]),
-        ["parse_expected_namespace_name uses.h:2", "sema_ambiguous_reference uses.h:3"]
+        ["sema_no_member uses.h:3"]
     );
 }
 

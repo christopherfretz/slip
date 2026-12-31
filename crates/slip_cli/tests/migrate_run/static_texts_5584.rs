@@ -37,14 +37,13 @@ fn wp903_known_loss_a_stringized_name_in_a_static_value_is_refused() {
                 for mode in MODES {
                     let at = format!("wp903-text-{name}-{}-{standard}{mode}", database.name);
                     let root = test_root(&at);
-                    let options = ["--closed-world", mode];
                     let (_, said, _) = run_switched(
                         &root,
                         "40",
                         &program,
                         "",
                         &[],
-                        (&options, standard),
+                        (&[mode], standard),
                         |db| compiled_by(db, database.path.to_str().unwrap()),
                         None,
                     );

@@ -269,6 +269,40 @@ fn an_uncertified_alias_target_has_candidates_that_name_the_namespace() {
     assert_eq!(candidates.collect::<Vec<_>>(), expected);
 }
 
+/// WP-1045: so has the name of a using-directive, where the destination is declared already.
+/// The last component is written once.
+#[test]
+fn a_directive_has_candidates_that_name_the_namespace() {
+    const SOURCE: &str = "namespace acme::in { inline int there() { return 1; } }\n\
+                          namespace legacy::in { inline int f() { return 1; } }\n\
+                          using namespace legacy;\n\
+                          using namespace in;\n\
+                          int u() { return f(); }\n";
+    let c = Case {
+        name: "directive-candidates",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let mut seen = run_with_judge_sites(&c, true);
+    let claims = seen.pop().unwrap().claims.unwrap();
+    let at = SOURCE.find("in;").unwrap();
+    let site = claims.judge_sites.iter().find(|s| s.lo as usize == at);
+    let site = site.unwrap_or_else(|| panic!("{:#?}", claims.judge_sites));
+    let candidates = site.candidates.iter().map(|c| match &c.action {
+        JudgeAction::Replace(text) => String::from_utf8_lossy(text),
+        JudgeAction::Keep => "keep".into(),
+    });
+    assert_eq!(candidates.collect::<Vec<_>>(), ["keep", "acme::in", "::acme::in"]);
+}
+
 /// WP-630. What a template's definition finds for a name that a specialization can look
 /// up again gives the judge something to try, unless a base of the object can hide the
 /// name: the class of `n` has a base `T`, and the class of `t` is not known at all. The
@@ -3661,6 +3695,180 @@ fn rq_row_class_x_macro_mid_qualifier() {
     let c = s.row(5, "legacy::a::f");
     assert_eq!((c.class, c.site), (RowClass::N, true), "{d}");
     assert_eq!(s.sites.len(), 2, "{d}");
+}
+
+/// The read-only header of the WP-1034 rows: `legacy::vend` stays.
+const MACRO_LAST: &str = "namespace legacy { namespace vend { enum Id { real_id = 1, other_id = 2 }; inline int make(int x) { return x; } struct Class { static int member(); }; } }\n#define ALIAS_ID other_id\n#define MAKE(x) make(x)\n#define CLASS Class\n";
+
+/// One unit in `legacy::proj` beside [`MACRO_LAST`], with `line` on its line 3.
+fn macro_last(name: &str, line: &str) -> Seen {
+    let main =
+        format!("#include \"dep/vend.h\"\nnamespace legacy {{ namespace proj {{\n{line}\n}} }}\n");
+    one(name, &[("dep/vend.h", MACRO_LAST), ("a.cpp", &main)], Some("dep"), "")
+}
+
+/// WP-1034 (`spec/migrate.md` §11.3 X, `spec/landed/migrate/WP-1034.md` §1): the qualifier is
+/// file text and an object-like macro after its `::` spells the last name. The site is the
+/// qualifier, which gets the path that it gets before a last name of the file (the control,
+/// `vend::real_id`); the macro's use is not edited.
+#[test]
+fn rq_macro_last_name_object_like() {
+    let s = macro_last(
+        "rq-macro-last-object",
+        "inline int f() { return vend::real_id; }\ninline int g() { return vend::ALIAS_ID; }",
+    );
+    let d = dump(&s);
+    let real = s.claim("a.cpp", "vend::real_id");
+    assert_eq!((real.stance, &real.image[..]), (Stance::Replace, "::legacy::vend::real_id"), "{d}");
+    let alias = s.claim("a.cpp", "vend");
+    assert_eq!((alias.stance, &alias.image[..]), (Stance::Replace, "::legacy::vend"), "{d}");
+    assert_eq!((alias.tiers, real.tiers), (tiers::T0, tiers::T0), "{d}");
+}
+
+/// The same with a function-like macro: `vend::MAKE(1)`.
+#[test]
+fn rq_macro_last_name_function_like() {
+    let s = macro_last("rq-macro-last-function", "inline int g() { return vend::MAKE(1); }");
+    let made = s.claim("a.cpp", "vend");
+    let want = (Stance::Replace, "::legacy::vend", tiers::T0);
+    assert_eq!((made.stance, &made.image[..], made.tiers), want, "{}", dump(&s));
+}
+
+/// WP-1034 §1: a qualifier that names a namespace that moves gets the spelling of the
+/// destination, led by `::` when it was, as before a last name of the file.
+#[test]
+fn rq_macro_last_name_in_a_namespace_that_moves() {
+    let s = one(
+        "rq-macro-last-moves",
+        &[(
+            "a.cpp",
+            "#define LAST value\nnamespace legacy { namespace proj { inline int value = 1; } }\nint a() { return legacy::proj::LAST; }\nint b() { return ::legacy::proj::LAST; }\nint c() { return legacy::proj::value; }\n",
+        )],
+        None,
+        "",
+    );
+    let d = dump(&s);
+    for (text, image) in [
+        ("legacy::proj", "acme::proj"),
+        ("::legacy::proj", "::acme::proj"),
+        ("legacy::proj::value", "acme::proj::value"),
+    ] {
+        let claim = s.claim("a.cpp", text);
+        assert_eq!((claim.stance, &claim.image[..]), (Stance::Replace, image), "{d}");
+    }
+}
+
+/// WP-1034 §1: a declarative name (class D) has the same site: a using-declaration, and the
+/// member function that a friend declaration names.
+#[test]
+fn rq_macro_last_name_that_declares() {
+    for line in ["using vend::ALIAS_ID;", "struct S { friend int vend::CLASS::member(); };"] {
+        let s = macro_last("rq-macro-last-declares", line);
+        let d = dump(&s);
+        assert!(
+            s.rows.iter().any(|r| r.class == RowClass::D && r.site && r.text == "<macro>"),
+            "{d}"
+        );
+        let head = s.claim("a.cpp", "vend");
+        assert_eq!((head.stance, &head.image[..]), (Stance::Replace, "::legacy::vend"), "{d}");
+    }
+}
+
+/// WP-1034 §1: the qualifier is spelled in the form that the whole name has before a last name
+/// of the file, here with no leading `::`, since the written one starts at `legacy`.
+#[test]
+fn rq_macro_last_name_keeps_the_written_form() {
+    let s = one(
+        "rq-macro-last-form",
+        &[
+            (
+                "dep/vend.h",
+                "#define LAST value\nnamespace legacy { namespace dep { inline int value = 1; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/vend.h\"\nnamespace legacy { using namespace dep; inline int m() { return 1; } }\nint a() { return legacy::value; }\nint b() { return legacy::LAST; }\n",
+            ),
+        ],
+        Some("dep"),
+        "",
+    );
+    let d = dump(&s);
+    let whole = s.claim("a.cpp", "legacy::value");
+    assert_eq!((whole.stance, &whole.image[..]), (Stance::Replace, "legacy::dep::value"), "{d}");
+    let line = s.claims().iter().filter(|c| c.text == "legacy" && c.image == "legacy::dep");
+    assert_eq!(line.count(), 1, "{:#?}", s.claims());
+}
+
+/// WP-1034 §1: the edit of a qualifier has the rung that the edit of the whole name has before a
+/// last name of the file: 1 for the written form and for a renamed root, 3 for the full path.
+#[test]
+fn rq_macro_last_name_has_the_rung_of_its_form() {
+    let lib = "#define LAST value\nnamespace legacy { namespace dep { inline int value = 1; } }\n";
+    for (i, (root, written, rungs)) in [
+        // `legacy::dep` stays: the written form, with no leading `::` and with one.
+        ("using namespace dep; inline int m() { return 1; } } namespace {", "legacy::", [1, 0]),
+        ("using namespace dep; inline int m() { return 1; } } namespace {", "::legacy::", [1, 0]),
+        // `legacy::proj` moves: its root is renamed.
+        ("namespace proj { inline int value = 1; }", "legacy::proj::", [1, 0]),
+        // `dep` is not found from `acme`: the full path.
+        ("", "dep::", [0, 1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for last in ["LAST", "value"] {
+            let main = format!(
+                "#include \"dep/vend.h\"\nnamespace legacy {{ {root}\ninline int a() {{ return {written}{last}; }} }}\n"
+            );
+            let files = [("dep/vend.h", lib), ("a.cpp", &main[..])];
+            let s = one(&format!("rq-macro-last-rung-{i}-{last}"), &files, Some("dep"), "");
+            let got = [1, 3].map(|rung| {
+                s.claim_counters().get(&format!("m4.rq.edits.rung{rung}")).copied().unwrap_or(0)
+            });
+            assert_eq!(got, rungs, "{written}{last}: {}", dump(&s));
+        }
+    }
+}
+
+/// WP-1034 §1: before a template-id whose name a macro spells the site is the qualifier too. The
+/// row then has no place of the template-id's name (`Row::template_id`, WP-973): that is the
+/// macro's use, and the claim's bytes are the qualifier's.
+#[test]
+fn rq_macro_last_name_of_a_template_id() {
+    let lib = "namespace legacy { namespace vend { template <class A> long make(long v) { return v; } } }\n#define MAKE make\n";
+    let main = "#include \"dep/vend.h\"\nnamespace legacy { namespace proj {\ntemplate <class T> long a(T v) { return vend::MAKE<int>(v); }\ninline long b() { return vend::MAKE<int>(1); }\ninline long c() { return vend::make<int>(1); }\n} }\n";
+    let files = [("dep/vend.h", lib), ("a.cpp", main)];
+    let s = one("rq-macro-last-template-id", &files, Some("dep"), "");
+    let d = dump(&s);
+    for line in [3, 4] {
+        let row = s.row(line, "<macro>");
+        assert_eq!((row.class, row.site), (RowClass::N, true), "{d}");
+        assert!(!row.template_id, "{line}: {d}");
+    }
+    let row = s.row(5, "vend::make");
+    assert!(row.site && row.template_id, "{d}");
+    // Without the judge the dependent call is refused, at the qualifier.
+    let heads = s.claims().iter().filter(|c| c.file == "a.cpp" && c.text == "vend");
+    let heads: Vec<_> = heads.map(|c| (c.stance, &c.image[..])).collect();
+    let want = [(Stance::Refuse, ""), (Stance::Replace, "::legacy::vend")];
+    assert_eq!(heads, want, "{:#?}", s.claims());
+}
+
+/// WP-1034 §2: no site when the `::` is not the file's (`vend LAST` with
+/// `#define LAST ::other_id`, or `vend COLONS ALIAS_ID`), when another invocation stands before
+/// it, when a macro spells the qualifier, and when the whole name is in the argument of a macro.
+/// Nothing of any of them is edited.
+#[test]
+fn rq_macro_last_name_without_a_qualifier_of_the_file() {
+    let s = macro_last(
+        "rq-macro-last-none",
+        "#define LAST ::other_id\n#define SPACE vend\n#define WHOLE(x) (x)\ninline int a() { return vend LAST; }\ninline int b() { return SPACE::ALIAS_ID; }\ninline int c() { return WHOLE(vend::ALIAS_ID); }\n#define COLONS ::\n#define NOTHING\ninline int d() { return vend COLONS ALIAS_ID; }\ninline int e() { return vend NOTHING::ALIAS_ID; }",
+    );
+    let d = dump(&s);
+    assert!(s.sites.is_empty(), "{d}");
+    let replaced = s.claims().iter().filter(|c| c.stance == Stance::Replace && c.text != "legacy");
+    assert_eq!(replaced.count(), 0, "{:#?}", s.claims());
 }
 
 /// WP-248 re-check e N2 (E12): H skips implicit and invalid members
@@ -8119,9 +8327,10 @@ int main() { return client::h(); }
     }
 }
 
-/// WP-973 (`spec/landed/migrate/WP-973.md` §1): the bare `name<...>` of a dependent call has a
-/// path when it stands in text that moves, and what its definition found needs one and is in one
-/// namespace on one side. No other call has it, and the row stays class A without a site.
+/// WP-973 (`spec/landed/migrate/WP-973.md` §1) and WP-1038: the bare callee of a dependent call,
+/// with template arguments or without, has a path when it stands in text that moves, and what its
+/// definition found needs one and is in one namespace on one side. No other call has it, and the
+/// row stays class A without a site.
 #[test]
 fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let lib = "namespace legacy {\n\
@@ -8156,7 +8365,9 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         }\n\
         namespace legacy { template <class A> long goes(long v) { return v; }\n\
         template <class T> long stays(T v) { return goes<int>(v); }\n\
-        }\n";
+        namespace proj { template <class T> long idle(T v) { return same(v); }\n\
+        inline long uses(long v) { return plain(v); }\n\
+        } }\n";
     let case = Case {
         name: "wp973-callees",
         files: &[("dep/lib.h", lib), ("a.cpp", main)],
@@ -8175,7 +8386,10 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let paths = s.rows.iter().filter(|r| r.class == RowClass::A && r.template_id);
     let paths = paths.filter(|r| r.proposal_text.starts_with("spell"));
     let lines: Vec<_> = paths.map(|r| r.line).collect();
-    assert_eq!(lines, [6], "{d}");
+    // A plain name has one only where an instance needs it: `idle` has none.
+    assert_eq!(lines, [6, 7], "{d}");
+    let row = s.row(23, "same");
+    assert_eq!((row.class, row.template_id), (RowClass::A, false), "{d}");
     // The text that stays has a path into the new namespace, and keeps the name.
     let row = s.row(22, "goes");
     assert_eq!((row.class, row.proposal_text.as_str()), (RowClass::A, "spell_m"), "{d}");

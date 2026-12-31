@@ -19,6 +19,8 @@ pub mod rejected;
 pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
+#[cfg(test)]
+pub(super) use s2_linkage::PREPARED;
 mod spell;
 pub(super) mod udir;
 pub mod world;
@@ -47,7 +49,7 @@ pub use judge::{
     PostReason,
 };
 pub use outcome::ReaderOutcome;
-pub use outcome_map::with_judged_move;
+pub use outcome_map::{NoMove, REFUSED_MOVE, with_judged_move};
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
@@ -92,9 +94,6 @@ pub struct Survey {
     /// holder for the next round rather than freezing the observer
     /// (`spec/migrate.md` §11.3).
     pub brought: Vec<Digest>,
-    /// The refusal-chain census of the unit's plan (`spec/harness.md` §6.6,
-    /// [`crate::relocate::chains`]): empty unless census mode is on.
-    pub chains: Vec<crate::relocate::chains::Chain>,
 }
 
 /// P0's proposal at one claim site, as one observer sees it.
@@ -307,7 +306,6 @@ pub fn survey<L: BasisPartLoader>(
         unplanned_waived: 0,
         counters,
         brought,
-        chains: Vec::new(),
     })
 }
 
@@ -590,8 +588,9 @@ fn claim_sites(
             found_refused,
             demanded: row.demanded.clone(),
             head: row.head.and_then(|h| {
+                let hi = h.carrier_hi?;
                 claims::head_member(unit, ast, keys, row).map(|(ident, key)| HeadProposal {
-                    hi: h.carrier_hi,
+                    hi,
                     ident,
                     key,
                 })

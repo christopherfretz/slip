@@ -49,7 +49,7 @@ fn run(name: &str, digest: &str, policy: &str, files: &[(&str, &str)]) -> Ran {
     fs::write(&db, commands).unwrap();
     fs::write(root.join("policy"), policy).unwrap();
     let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
-    args.extend(os(&["--closed-world", "--placement-assumptions", "--judged-control"]));
+    args.extend(os(&["--placement-assumptions", "--judged-control"]));
     args.extend(os(&["--outcome-digest", digest, "--unlisted-readonly"]));
     for (flag, path) in [
         ("--owned", "src"),
@@ -301,15 +301,17 @@ inline int g() { return 4; }
 }
 int main() { return legacy::identity(3) + legacy::g() - 7; }\n";
     let policy = "stay legacy::(anonymous namespace)::identity\n";
-    let why = "source: the front end refuses the move of the plan: StayInUnnamedNamespace";
+    let why = "source: the front end refuses the move of the plan: StayInUnnamedNamespace: \
+               `legacy::(anonymous namespace)::identity`, at ";
     let files = [("dep/m.h", TEMPLATE), ("src/a.cpp", main)];
     let only = run("stay", "only", policy, &files);
     let item = only.item();
-    let message = format!("the outcome digest is unknown: {why}");
+    let message = format!("the outcome digest is unknown: {why}a.cpp:3");
     assert_eq!(words(&item), ["proof", "digest_unknown", &message]);
     // The compiler has the last word.
     let first = run("stay", "first", policy, &files);
-    assert_eq!((first.code, first.unknown()), (0, vec![why]), "{}", first.said);
+    let why = format!("{why}{}:3", first.root.join("src/a.cpp").display());
+    assert_eq!((first.code, first.unknown()), (0, vec![&*why]), "{}", first.said);
     assert_eq!(get_u64(&first.summary, "decided_by_digest"), Some(0));
     assert!(first.patch.contains("+int main() { return legacy::identity(3) + acme::g()"));
     assert_eq!(first.value(), 0);

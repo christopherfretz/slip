@@ -23,6 +23,7 @@ mod late;
 mod past;
 mod prepare;
 mod proposals;
+pub(super) use proposals::directive;
 mod rows;
 mod stay;
 mod written;
@@ -51,6 +52,9 @@ struct Engine<'a, 'b> {
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
+    /// Those of them that write the new name of a pair alone ([`Engine::new_alone`]), with a reader
+    /// that asks for it.
+    alone: BTreeMap<Delta, Option<Digest>>,
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
@@ -65,6 +69,8 @@ struct Engine<'a, 'b> {
     front_end: front_end::FrontEnd,
     /// What each judged image refuted, for the list of causes.
     tried: conflicts::Tried,
+    /// The images that a step of a directive leads to, for the same list.
+    turned: BTreeMap<protocol::Digest, conflicts::Turned>,
 }
 
 impl protocol::Driver for Engine<'_, '_> {
@@ -80,13 +86,20 @@ impl protocol::Driver for Engine<'_, '_> {
         &image.files
     }
 
+    fn settled(&mut self, image: &mut Prepared) {
+        image.settle();
+    }
+
     fn judge(&mut self, image: &Prepared) -> Result<protocol::Judgment<Measured>> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
         self.front_end.judged(image.id, m);
         if self.basis.args.rounds_dir.is_some() {
-            conflicts::refuted(&mut self.tried, m);
+            conflicts::refuted(&mut self.tried, m, self.context.table);
+            if let Some(turned) = self.turned.get_mut(&image.id.overlay) {
+                turned.says(m);
+            }
         }
         Ok(answer)
     }
@@ -135,15 +148,43 @@ impl protocol::Driver for Engine<'_, '_> {
             return Ok(None);
         }
         let image = self.prepare_like(None, Some(&c.judgment.evidence.frame))?.ok();
-        self.late.image = image.as_ref().map(|image| image.id);
-        if let Some(id) = self.late.image {
-            self.front_end.projected(id, &self.p.ladders);
-        }
+        self.projected(image.as_ref(), units);
         Ok(image)
+    }
+
+    fn project_each(
+        &mut self,
+        c: &Control,
+        units: &[Unit],
+        each: protocol::Each<'_, Self, Prepared>,
+    ) -> Result<()> {
+        self.prepare_each(&c.judgment.evidence.frame, units, each)
     }
 }
 
 impl Engine<'_, '_> {
+    /// Takes note of the image that the projection has now, with these units, if one can hold it.
+    fn projected(&mut self, image: Option<&Prepared>, units: &[Unit]) {
+        self.late.image = image.map(|image| image.id);
+        if let Some(id) = self.late.image {
+            self.front_end.projected(id, &self.p.ladders);
+            if self.basis.args.rounds_dir.is_some() {
+                self.turn(id, units);
+            }
+        }
+    }
+
+    /// Keep what the directives that these units step say in the image.
+    fn turn(&mut self, id: protocol::ImageId, units: &[Unit]) {
+        let steps = units.iter().flat_map(|unit| &unit.deltas).filter_map(|d| self.steps.get(d));
+        let form = |at| proposals::form(self.context.table, |at| self.p.ladders.sites.get(at), at);
+        let forms: BTreeMap<_, _> =
+            steps.filter_map(|(at, _)| Some((at.clone(), form(at)?))).collect();
+        if !forms.is_empty() {
+            self.turned.insert(id.overlay, conflicts::Turned::new(forms));
+        }
+    }
+
     /// Search from the image of the first edit set, if there is one.
     fn start(
         &mut self,
@@ -200,7 +241,7 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
-    if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
+    if complete && p.keep_unwritten(basis, first_id, (context.table, &plan.stay_why))? {
         let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }
@@ -217,6 +258,7 @@ pub(super) fn run(
         err,
         movers,
         steps: BTreeMap::new(),
+        alone: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
@@ -225,6 +267,7 @@ pub(super) fn run(
         late: late::Late::default(),
         front_end: front_end::FrontEnd::default(),
         tried: conflicts::Tried::new(),
+        turned: BTreeMap::new(),
     };
     let searched = engine.start(complete, first_id)?;
     let end = searched.as_ref().ok().and_then(|result| result.control.as_ref());
@@ -238,11 +281,13 @@ pub(super) fn run(
         steps,
         stopped,
         movers,
-        tried,
+        mut tried,
+        turned,
         front_end,
         ..
     } = engine;
     if let Ok(result) = &searched {
+        conflicts::lost(&mut tried, &turned, &steps, &result.generations);
         p.read_holds(basis.round, result, &movers);
         if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
             let pins = Pins::Exactly(p.trace.run.pins());
@@ -400,7 +445,7 @@ pub(super) fn run(
                         stop = crate::migrate_run::one_pass::CONFLICTS;
                         set_stop(&mut trace, stop);
                     }
-                    if p.look_past(list, basis, context.table, driver, judges)? {
+                    if p.look_past(list, basis, context.table, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
                         if looks_past {
                             let at = (basis.round, basis_id, p.last_round);
@@ -416,16 +461,14 @@ pub(super) fn run(
                 } else {
                     let image = c.image;
                     basis.publish(&image.set, image.set_id)?;
+                    let overlay = image.stored_overlay(basis.store)?;
                     p.placement = m.evidence;
                     stop = if image.unchanged { "base_verified" } else { "refusal_free" };
                     held = if image.unchanged { std::mem::take(&mut p.held) } else { image.holds };
                     winner = Some(Winner {
-                        carried: None,
                         set_id: image.set_id,
                         set: image.set,
-                        final_image: Some((Digest(c.id.overlay), image.overlay, image.lines)),
-                        sites: image.choices.into_iter().collect(),
-                        rejected: None,
+                        final_image: Some((Digest(c.id.overlay), overlay, image.lines)),
                     });
                 }
                 gate = Some(m.verdict);

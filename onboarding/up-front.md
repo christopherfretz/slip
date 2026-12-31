@@ -5,7 +5,7 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: v0.15, 2026-12-30. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
+Status: v0.16, 2026-12-31. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The pass
 of Step 1 was run as written on an open-source component that moves into a populated namespace (GCC 13,
 `-std=gnu++23`, `-DNDEBUG`). With 104 translation units it published with **no `stay` line**, after 4 renames
 by `slip rename`; with 168 it published with no `stay` line after the same renames and **one edit of the
@@ -58,7 +58,9 @@ owned=(--owned "$ROOT/component" --owned "$ROOT/tests")   # the --owned pairs of
 touch "$OUT/steps"                                        # your steps file, empty at first
 ```
 
-The database must cover every build in scope: `--closed-world` says so.
+The database must cover every build in scope: the tool answers for the builds that it shows, and for no
+other. Since v0.16 that is its only behaviour, and the option `--closed-world` that asked for it is gone:
+a command that still passes it is refused as an unknown option.
 
 ## Step 1: the one pass
 
@@ -66,7 +68,7 @@ The database must cover every build in scope: `--closed-world` says so.
 export SLIP_HARNESS=1
 unset SLIP_REQUAL_CENSUS SLIP_MUT_ADL SLIP_TRIAL_REACH_HOLDS
 "$S" migrate run --db db-b.json --from "$OLD" --to "$NEW" \
-  --closed-world --placement-assumptions --judged-control --max-rounds 12 \
+  --placement-assumptions --judged-control \
   --outcome-digest only \
   "${compilers[@]}" --relative-to "$ROOT" "${ownership[@]}" --unlisted-readonly \
   --steps "$OUT/steps" \
@@ -298,7 +300,7 @@ to write if the name also stands in text that no build compiles, such as the arg
 `NDEBUG`. So make a plan that says so, and name the plan instead:
 
 ```bash
-"$S" plan --closed-world --db db-b.json --store "$OUT/store" -j "$JOBS" > "$OUT/plan.txt"
+"$S" plan --db db-b.json --store "$OUT/store" -j "$JOBS" > "$OUT/plan.txt"
 PLAN=$(sed -n 's/^plan //p' "$OUT/plan.txt")
 "$S" rename --plan "$PLAN" --from "$OLD::Widget" --to Widget_old --kind class --free-in "$NEW" \
   "${owned[@]}" --store "$OUT/store" -j "$JOBS" --memory 9G --write > "$OUT/rename.log" 2>&1
@@ -342,7 +344,7 @@ the `rename` lines into a file and give it with `--renames`, in place of `--from
 
 ```bash
 grep '^rename ' "$OUT/rounds/steps.proposed" > "$OUT/renames"    # then delete and edit lines as you decided
-"$S" plan --closed-world --db db-b.json --store "$OUT/store" -j "$JOBS" > "$OUT/plan.txt"
+"$S" plan --db db-b.json --store "$OUT/store" -j "$JOBS" > "$OUT/plan.txt"
 PLAN=$(sed -n 's/^plan //p' "$OUT/plan.txt")
 "$S" rename --plan "$PLAN" --renames "$OUT/renames" --free-in "$NEW" \
   "${owned[@]}" --store "$OUT/store" -j "$JOBS" --memory 9G --write > "$OUT/rename.log" 2>&1
@@ -415,8 +417,8 @@ column number (`position`) is never accepted by it. See limit 6 for what the lin
 
 ### `waive`
 
-The steps file also has `waive <id> <evidence> "<reason>"`, for rows that the records could not decide. With
-`--closed-world` the pass settles those by itself, so **there is nothing to waive with it here**. It never
+The steps file also has `waive <id> <evidence> "<reason>"`, for rows that the records could not decide. The
+pass settles those by itself, so **there is nothing to waive here**. It never
 applies to a collision, a spelling or a differing result. The similar line `accept-change` is reserved and is
 refused as `not available`. If you need to accept a change that is real and is no string made from a name,
 report the class and the kind of the item: this version has no step for it.
@@ -493,8 +495,8 @@ first, with the kind of the item.
 2. **A printed rename command can be refused.** Seen for a member of an explicit specialization, a name
    written by a macro of a read-only header, and a name declared by a block-scope `extern`. The next pass
    prints the same command again. Report the form, and rename by hand ("Choose", 2).
-3. **Places that no build compiles.** With a plan made with `--closed-world`, `slip rename` leaves such a
-   place as it is and lists it (changed in v0.10). `--write-unjudged` writes these places too, and lists them
+3. **Places that no build compiles.** `slip rename` leaves such a
+   place as it is and lists it (changed in v0.10; since v0.16 with every plan). `--write-unjudged` writes these places too, and lists them
    as written unjudged.
 4. **Templates that nothing instantiates.** A call in a template that no command instantiates has no result to
    compare. It is not judged and not listed.
@@ -753,7 +755,7 @@ The lines that begin with `conflicts` are:
 | exit status 3 at a `waive-class` line | the line needs `--outcome-digest only`, as in Step 1, and a reason that is not empty |
 | `judged_control.stop` in the summary is `budget_exhausted` | the list may be incomplete. Resolve it, or run again with `--judge-rounds 80` |
 | status 1 and no `conflicts.json` | look for the three stops above; also check that `--rounds-dir` was given |
-| `slip rename` refuses with `not_compiled` places | you used `--db`: use the plan made with `--closed-world`. Else see which places the log lists |
+| `slip rename` refuses with `not_compiled` places | the tool is older than v0.16: update and rebuild. Else see which places the log lists |
 | `slip: command not found` for a copied command | write `"$S"` in place of `slip` |
 | the build fails after a rename | go back to the last commit and report the shape of the error: it is a defect of the rename. Go on by "Choose", 3 |
 | the build or a test fails on the published patch | **the most important finding there is.** Keep everything, and report it first |

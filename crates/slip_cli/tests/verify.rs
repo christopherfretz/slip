@@ -635,6 +635,40 @@ fn s8_7_empty_selection_is_incomplete() {
     );
 }
 
+// spec/exec.md §6 "Estimate": the first verify of a store starts each unit with an
+// estimate from the unit's peak in the map before it (rule 2, F = 3.5), and the next
+// verify with one from its peak in the first (rule 1, 1.25).
+#[test]
+fn s6_first_verify_is_estimated_from_the_map() {
+    use slip_model::Phase;
+
+    let f = two_units("estimate");
+    let plan = f.parse();
+    let id = Digest::from_hex(&plan).unwrap();
+    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let map = RunRecord::from_bytes(&store.latest_run(&id, Phase::Map).unwrap().unwrap()).unwrap();
+    drop(store);
+    let peak = |run: &RunRecord, o: &Digest| {
+        let peaks = run.jobs.iter().filter(|j| j.observer == *o).map(|j| j.peak_rss);
+        peaks.max().filter(|p| *p != 0).expect("a measured peak")
+    };
+    let estimates = |run: &RunRecord| -> Vec<(Digest, u64)> {
+        run.jobs.iter().map(|j| (j.observer, j.estimate)).collect()
+    };
+    let (first, _) = f.verify_report(&plan, &[]);
+    let first = Fixture::run_record(&first);
+    assert_eq!(first.jobs.len(), 2);
+    for (o, estimate) in estimates(&first) {
+        let expected = 14 * peak(&map, &o) / 5;
+        assert_eq!(estimate, expected + expected / 4, "from the map");
+    }
+    let (second, _) = f.verify_report(&plan, &["--round", "1"]);
+    for (o, estimate) in estimates(&Fixture::run_record(&second)) {
+        let expected = peak(&first, &o);
+        assert_eq!(estimate, expected + expected / 4, "from the first verify");
+    }
+}
+
 // spec/exec.md §8.7 `--round`: the pre shards are always round 0 of the
 // map phase; a round run again has its shards replaced and its report
 // names the round.
@@ -3296,7 +3330,7 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         ("u2.cpp", "-DDEP_NO_A=1 -DDEP_WANT_B=1 -UDEP_WANT_B"),
         ("u3.cpp", "-DDEP_WANT_B=1 -UDEP_WANT_B"),
     ];
-    let cdb: Vec<String> = entries
+    let mut cdb: Vec<String> = entries
         .iter()
         .map(|(u, flags)| {
             format!(
@@ -3305,6 +3339,11 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
             )
         })
         .collect();
+    // A compile that the plan leaves out: the skipped includes stay undecided.
+    cdb.push(format!(
+        "{{\"directory\": \"{dir}\", \"file\": \"left.cpp\", \
+         \"arguments\": [\"cl\", \"/c\", \"left.cpp\"]}}"
+    ));
     f.write("cdb.json", &format!("[\n{}\n]\n", cdb.join(",\n")));
     let plan = f.parse();
 
@@ -4502,6 +4541,23 @@ fn wp261_verifies(name: &str, pre: &str, post: &str, dep: Option<&str>) {
     assert_verdict(&out, &report, "verified");
     assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
     assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// An anonymous union's other member gets a new name: that indirect field is
+/// lost and added, and the one the function reads is no finding.
+#[test]
+fn wp532_anonymous_union_field_rename_changes_the_indirect_field() {
+    let pre = "namespace other { static union { int i; long l; }; }\n\
+               int read() { return other::i; }\n\
+               namespace legacy { void moved() {} }\n";
+    let post = pre.replace("long l", "long k").replace("namespace legacy", "namespace acme");
+    let (out, report) = wp261_one("wp532-field", pre, &post, None);
+    assert_verdict(&out, &report, "not_verified");
+    let rows = groups(&report);
+    for row in [("removed", "other::l"), ("added", "other::k")] {
+        assert!(rows.contains(&(row.0.to_owned(), row.1.to_owned())), "{row:?}: {rows:?}");
+    }
+    assert!(!rows.iter().any(|(_, name)| name == "other::i"), "{rows:?}");
 }
 
 /// WP-318 reads the binding reached before a failed partial match.

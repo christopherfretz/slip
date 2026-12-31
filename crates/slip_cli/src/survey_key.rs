@@ -249,6 +249,11 @@ pub(crate) enum Stale {
     Input(Vec<u8>),
     /// Condition 7: a negative input now exists.
     Negative(Vec<u8>),
+    /// Condition 7: no `found` section.
+    NoFound,
+    /// Condition 7: a lookup now leads to another file, or the inputs are other files
+    /// ([`crate::negatives::relocated`]).
+    Relocated(String),
 }
 
 impl fmt::Display for Stale {
@@ -269,6 +274,8 @@ impl fmt::Display for Stale {
             Stale::NoInputs => f.write_str("the shard has no inputs section"),
             Stale::Input(p) => write!(f, "input {} changed", String::from_utf8_lossy(p)),
             Stale::Negative(p) => write!(f, "{} now exists", String::from_utf8_lossy(p)),
+            Stale::NoFound => f.write_str("the shard does not say where its lookups led"),
+            Stale::Relocated(why) => f.write_str(why),
         }
     }
 }
@@ -278,6 +285,7 @@ impl fmt::Display for Stale {
 pub(crate) struct Memo {
     inputs: HashMap<(Vec<u8>, u64, Digest), bool>,
     negatives: HashMap<Vec<u8>, bool>,
+    leads: crate::negatives::Leads,
     blobs: HashSet<Digest>,
 }
 
@@ -310,8 +318,9 @@ fn keyed(shard: &Shard, key: &Key, observer: &Digest, round: u64) -> Result<(), 
 /// 5. `made_by.files == key.files`;
 /// 6. `digests` and every blob of `facts.blobs` are present, along with the
 ///    cover records blob if DECL output was requested;
-/// 7. every `inputs` entry has its recorded size and content on disk, and every
-///    `negatives` path is still absent.
+/// 7. every `inputs` entry has its recorded size and content on disk, every
+///    `negatives` path is still absent, and every place of `found` still leads to its
+///    input ([`crate::negatives::relocated`], WP-1031).
 ///
 /// # Errors
 ///
@@ -373,6 +382,10 @@ pub(crate) fn valid(
         if !absent {
             return Err(Stale::Negative(neg.clone()));
         }
+    }
+    let Some(found) = &shard.found else { return Err(Stale::NoFound) };
+    if let Some(why) = crate::negatives::relocated(&mut memo.leads, found, inputs) {
+        return Err(Stale::Relocated(why));
     }
     Ok((shard, id))
 }
@@ -623,7 +636,7 @@ pub(crate) mod tests {
             spellings: None,
             names: None,
             negatives: None,
-            found: None,
+            found: Some(slip_model::Found::default()),
             surplus: None,
             existing_use: None,
             ownership: None,
@@ -690,7 +703,6 @@ pub(crate) mod tests {
 
     pub(crate) fn plan_of(observers: Vec<Observer>) -> Plan {
         Plan {
-            closed_world: false,
             tool_slip: String::new(),
             tool_kiln: String::new(),
             configurations: Vec::new(),
@@ -789,6 +801,7 @@ pub(crate) mod tests {
         };
         failed.facts = None;
         failed.inputs = None;
+        failed.found = None;
         let failed_id = put(&o3, &failed);
         let all = [o1.clone(), o2.clone(), o3.clone()];
         let rec = record(vec![(o1.id, Some(good)), (o2.id, Some(bare)), (o3.id, Some(failed_id))]);
@@ -855,7 +868,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// `spec/migrate.md` §10, rule R: reuse requires the inputs section.
+    /// `spec/migrate.md` §10, rule R: reuse requires the inputs section, and the found
+    /// section beside it (`spec/landed/migrate/WP-1031.md` §1).
     #[test]
     fn valid_rejects_missing_inputs_section() {
         use slip_model::digests::{Digests, SCHEME, tu_digest};
@@ -873,6 +887,10 @@ pub(crate) mod tests {
 
         let good = t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
         assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap(), (shard.clone(), good));
+
+        shard.found = None;
+        t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
+        assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap_err(), Stale::NoFound);
 
         shard.inputs = None;
         t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();

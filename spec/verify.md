@@ -58,23 +58,23 @@ entity is on one side only. It does not claim the names inside the
 substitutions Kiln did not record (§8). The two claims are counted apart
 everywhere and never summed; `verified` keeps its meaning.
 
-### 1.1 Closed-world premise
+### 1.1 The closed-world premise
 
-A closed-world plan declares that its observers include every translation
-unit that can include or import the run's owned files (`migrate.md` §1.1).
-Verify uses that declaration only if the full stored observer set is
-selected and can participate in comparison. A plan exclusion for a
-compilation, an omitted observer or an observer that cannot be compared
-withholds the closed-world exemptions for the run. The report gives the
-declared premise and its availability.
+The tool answers for the builds the compilation database gives, and for nothing else
+(`migrate.md` §1.1). A run rests on that, the **premise**, only if it sees
+every one of these builds: the plan left out no compile, all its observers
+are selected, and each can be compared. Otherwise the exemptions below are
+withheld for the run. The report says whether the premise held
+(`closed_world_effective`). A lost premise is no difference that was found:
+a run that has nothing else against it is **incomplete** (§7).
 
 The premise extends step 2r to selected changes of found sets in owned
 files. Every instantiated selection still compares in both images. When
 the full run records no instantiation at an eligible owned site, the
 outcome tier can accept the site while listing the difference (§9.3).
-`--strict-patterns` requests the open-world comparison and outcome rules
-for this run. The report still states the stored declaration and reports
-the premise as ineffective.
+The judge of a migration and the check of the tree it publishes do not ask
+for this extension: they compare such a site by the ordinary rules, and
+report the premise as not used.
 
 **What the premise is for, and what happens without it.** If a unit
 outside the run instantiates a template of the run, the edit can change
@@ -406,7 +406,14 @@ is a **dependency entity** if
   only one that has it. Linkage specifications and `export` are no
   scopes here. Every other declaration keeps the rule, one that also
   declares no entity (a namespace alias, a using-enum-declaration, a
-  using-declaration of a class) included. A declaration with
+  using-declaration of a class) included. A **declaration of a class that
+  is no definition and no template** (`class X;`) is decided by the braces
+  around it, whoever writes it (WP-1054): if they open namespaces, and each
+  of these openings is in an owned file with its name spelled there, it lies
+  in an owned file. It defines nothing, and the braces alone say of which
+  namespace `X` is a member. What other openings that namespace has does not
+  matter, and another declaration of `X` in a read-only opening is a
+  read-only declaration as before. A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -491,7 +498,7 @@ is a **dependency entity** if
   one named by an owned macro is a read of it, `r4b`, refused); (V2)
   every read-only instance that this build enters through read-only
   text outside every owned or influenced group, under an inclusion
-  directive that is not computed (g), or under a closed world is judged
+  directive that is not computed (g), or in a whole run is judged
   as a written one (g), is taken as entered there too
   (limit (iv): an assumption, not a fact of every variant; an owned
   `#undef` of a read-only guard re-enters here a file a variant skips,
@@ -553,7 +560,7 @@ is a **dependency entity** if
   malformed, `<order>` is indeterminate with this rule's cause naming
   the directive: the dependency's build may enter another file
   (`wp180r3_computed_include_in_ro_context_refused`). The operand is
-  not judged, unless the run declares its closed world. Then a directive
+  not judged, unless the run is whole (`migrate.md` §1.1). Then a directive
   that names a file, is not influenced and lies in an ordered stream is
   judged as the inclusion of the same header written out, when the record
   says what its operand read and each definition read is clean: made by a
@@ -664,7 +671,7 @@ is a **dependency entity** if
   bring in owned code. What a skipped inclusion directive there would name
   decides, not what skipped the group: a group that holds one (an `#embed`
   too) of an owned file, or of a macro, makes `<order>` **indeterminate**, unless
-  the run declares its closed world (`spec/landed/verify/WP-242.md`). A
+  the run is whole (`spec/landed/verify/WP-242.md`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
   group is **not refused**; the answer is wrong where the dependency's
@@ -720,7 +727,7 @@ is a **dependency entity** if
   no macro directives in skipped groups (WP-3728 records only the
   inclusion family), until a token-level content check of skipped groups;
   (L2) a computed inclusion whose header name comes from a `-D` macro,
-  which a closed world accepts and the open one refuses (g)
+  which a whole run accepts and any other refuses (g)
   (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
   `WA-g2`), because the stream records no reads for inclusion operands
   at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
@@ -821,7 +828,7 @@ is a **dependency entity** if
   read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
   `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
   translation unit that reaches a computed inclusion in read-only text,
-  whatever its outcome (`k_r3_once`, `k_r3_guard`), under a closed world
+  whatever its outcome (`k_r3_once`, `k_r3_guard`), in a whole run
   only one whose operand is not clean (g); every guard skip of a
   disturbed guard, and every once or import skip of a file an influenced
   inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
@@ -841,20 +848,21 @@ is a **dependency entity** if
   once` in a skipped group (`vg`) is limit (ii); command-line once and
   guard skips (`vc3`, `vc5`) are counted under limit (iii). Clang 19
   proofs: `refs/archive/design-180r3`; (vii) **a computed inclusion that
-  names another file in a build the database does not show**: under a
-  closed world (g) accepts it, the change is published, and that build can
-  have another value afterwards. The open world refuses the first three.
+  names another file in a build the database does not show**: in a whole
+  run (g) accepts it, the change is published, and that build can
+  have another value afterwards. A run that lacks a compile refuses the first
+  three.
   An identifier that the operand leaves unexpanded has no read, so an owned
   `#undef` of it is not seen
-  (`wp901_known_limit_closed_world_identifier_left_in_the_operand`); the
+  (`wp901_known_limit_identifier_left_in_the_operand`); the
   other definition of the operand is in a group skipped here, which records
   none (limit (ii);
-  `wp901_known_limit_closed_world_operand_defined_in_a_skipped_group`); the
+  `wp901_known_limit_operand_defined_in_a_skipped_group`); the
   operand is a command-line macro
-  (`wp901_known_limit_closed_world_operand_of_the_command_line`); and the
-  same choice between two inclusions that are written out, which both worlds
-  accept
-  (`wp901_known_limit_closed_world_written_choice_in_a_skipped_group`). The
+  (`wp901_known_limit_operand_of_the_command_line`); and the
+  same choice between two inclusions that are written out, which every
+  run accepts
+  (`wp901_known_limit_written_choice_in_a_skipped_group`). The
   dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
@@ -1020,6 +1028,19 @@ came from, and nothing about the rest:
   block a using-declaration is part of the class or of the function,
   which decide as before (`dependency-macro-using-class-scope`,
   `dependency-macro-using-block-scope`).
+- A read-only list of names that an owned opening reads with a macro of its
+  own (`#define ITEM(C) class C;`, then `#include "list.inc"`, whose lines are
+  `ITEM(Gen)`) declares classes of the owned opening (WP-1054,
+  `list-declares-class-owned-definition`, `list-declares-class-never-defined`):
+  after the move the same list declares them in `acme`. A list that defines the
+  class (`generated-fragment-in-moved-block`), a class that a read-only opening
+  declares or defines too (`list-declares-class-read-only-definition`), a
+  function (`list-declares-function`) and a template
+  (`list-declares-class-template`) stay the dependency's. So does a class with
+  a read-only opening around the owned one
+  (`list-declares-class-read-only-outer-opening`) or with no opening around it
+  (`list-declares-class-at-global-scope`). A linkage specification between the
+  two is no opening (`list-declares-class-in-linkage-block`).
 - An owned explicit specialisation of a dependency template, an owned
   definition of a function the dependency declares, a function a
   dependency class befriends: dependency entities. They cannot move, and
@@ -2739,6 +2760,14 @@ with another spelling or another set, and a form in one image alone. The selecti
 instantiations are in the relaxed digests as for every set site. An instantiation that selects another
 function makes them unequal, wherever it is needed, and the row is not marked.
 
+For a plain name (WP-1038) the image with the path can have no record of the selections. So where a
+callee has a path in one image alone, the pair compares `open` and not `relaxed` (`digest.md` §8.1).
+A class compares `open` too where such a callee is in one of its assertions, which are a pair by
+their `open` then. In any other pair another selection of a plain callee is an unequal relaxed digest. The
+selections are in the form too (`picks`). Their rows have to be equal in
+both images, or `sole` holds in both: each instantiation then calls the only function of the one set.
+Two callees of one form have to have equal rows.
+
 A pair of `V` is never marked. Where only the classes of the elements, or a
 statement site that differs, refuse one, its row is a `derived_changed` like any
 other (counted in `.refused.site`), and its key is **not** in
@@ -2914,8 +2943,8 @@ same in both images, and refuses the image. For the same cause `source`, `source
 `second_opened`, `other_class` and `ordinary_lookup` are accepted by outcome
 only (§7.1). They are wrong images all the same.
 
-The ordinary mode and a run that the outcome digest decides publish one more
-form, the ordinary mode as *published, not verified*. In a `requires` clause or a concept, an operand names something undeclared, and the
+A run that the outcome digest decides publishes one more form. In
+a `requires` clause or a concept, an operand names something undeclared, and the
 lookup is behind it. Such a row is always indeterminate
 (`substitution/row-unresolved`), so no finding decides. A read-only file declares
 the function in the destination. GCC tries it, 7 and 50, and Clang does not. The
@@ -4411,7 +4440,7 @@ or carry the fact before enabling reuse.
 | G4 | step 2: no word of the post command after `argv[0]` is a response file (`@` and a name, as Kiln's driver reads one) | `post-image: the command names the response file <word>, whose words slip cannot examine` |
 | G5 | step 2, tree form: the post command's map pairs (§5.1) are consistent: (a) none other than the identity has a post prefix that is empty or holds `=`; (b) when one pair's post prefix is a prefix of another's, the first applied to the second's post prefix gives the second's written prefix; (c) no `-fmacro-prefix-map=` or `-ffile-prefix-map=` of the command's own (alone, after `-Xclang` or `-Xpreprocessor`, in a `-Wp,` list) has an old prefix prefix-related to a post or written prefix of a pair other than the identity; (d) no `#line` name of the post parse begins with the post prefix of such a pair; (e), checked first: the post prefix of each pair other than the identity and the roots' is under a post root, by real paths; (f), checked last: the command's directory, and every path-bearing word with a `..`, walks names of the subject's directories that have the same kind in the post tree, and has no `..` after a component that does not exist | (a) `post-image: <word> is rewritten to <path>, which no -fmacro-prefix-map word can map back`; (b) `post-image: <word> and <word> spell the files under <post prefix> differently (<pair> and <pair>)`; (c) `post-image: <option word> maps <old>, which overlaps <prefix> of <word>; slip does not compose prefix maps`; (d) `post-image: the #line name <name> begins with <post prefix>, which the post command maps`; (e) `post-image: <word> is spelled through the subject and leaves it (<post prefix> is under no post root)`; (f) `post-image: <word, or "the directory <dir>"> walks <path>, which is <kind> in the subject and <kind> in the post tree` or `post-image: <word> has a `..` after <path>, which does not exist; slip cannot tell where it ends` |
 | O1 | step 2, overlay form: first, every entry of the post-image parse's `inputs` that is an overlay file (by path, or else by identity, device and file number now) was read by the front end through the overlay (`slip_kiln::Unit::overlaid`; a path consulted and not entered, as by `__has_include`, only if the overlay file was given); then every entry whose path the overlay names has the overlay's `post` size and content digest | `post-image: <path> was not read through the overlay` (the first such path, in path order, of the first part, then of the second) |
-| O2 | step 2, overlay form, and tree form other than the identity: (i) every entry of the post-image parse's `inputs` whose path the overlay does not name (tree form: that is under no post root) and the pre shard's `inputs` also list has the size and content digest the pre shard gives it; (ii), tree form, after (i): every entry of the pre shard's `inputs` that is under no subject root (`Resolver::under_subject`, judged on the path as recorded: when the nearest of the path and its ancestors that exists now is not its own real path, a link made since, the entry is taken as under no root) and whose path the post-image parse's `inputs` do not list (the same identity as (i): the path's bytes; both are real paths) is, now, links followed, a regular file whose real path is the path itself (the map parse recorded real paths) and of the size and content digest listed; overlay form: (ii) runs within the subject's sums, over every entry of the pre shard's `inputs` the post-image parse's do not list (there is no subject root) | (i) `pre-image: <path> changed since the map phase` (the first such path, in path order), followed, when the path is a rebuilt file, by ` (a rebuilt file under no root: give its directory as a root)` (WP-118), or, overlay form, when the entry is an overlay file by identity and not by path, `pre-image: <path> is another name of the overlay's <overlay path>`; (ii) `pre-image: <path> is gone since the map phase (run `slip parse` again)` when no regular file is there, `pre-image: <path> now leads to <real path>, not the file the map parse read (run `slip parse` again)` when its real path is now another, `pre-image: <path> changed since the map phase (run `slip parse` again)` when its size or content differs or it cannot be read (the first such path, in path order) |
+| O2 | step 2, overlay form, and tree form other than the identity: (i) every entry of the post-image parse's `inputs` whose path the overlay does not name (tree form: that is under no post root) and the pre shard's `inputs` also list has the size and content digest the pre shard gives it; (ii), tree form, after (i): every entry of the pre shard's `inputs` that is under no subject root (`Resolver::under_subject`, judged on the path as recorded: when the nearest of the path and its ancestors that exists now is not its own real path, a link made since, the entry is taken as under no root) and whose path the post-image parse's `inputs` do not list (the same identity as (i): the path's bytes; both are real paths) is, now, links followed, a regular file whose real path is the path itself (the map parse recorded real paths) and of the size and content digest listed; overlay form: (ii) runs within the subject's sums, over every entry of the pre shard's `inputs` the post-image parse's do not list (there is no subject root) | (i) `pre-image: <path> changed since the map phase` (the first such path, in path order), or, overlay form, when the entry is an overlay file by identity and not by path, `pre-image: <path> is another name of the overlay's <overlay path>`; (ii) `pre-image: <path> is gone since the map phase (run `slip parse` again)` when no regular file is there, `pre-image: <path> now leads to <real path>, not the file the map parse read (run `slip parse` again)` when its real path is now another, `pre-image: <path> changed since the map phase (run `slip parse` again)` when its size or content differs or it cannot be read (the first such path, in path order) |
 | N1 | step 2, tree form other than the identity, after O2, and overlay form: the pre shard has a `negatives` section (`model.md` §8.6), and no path of it at which a file now exists is, in the tree form, outside every subject root, judged by the file's real path now (links and `..` resolved; `Resolver::under_subject`, its directory by identity), not by the path as written (`s/../ext/h.h` is outside); in the overlay form none may exist. A file exists as Kiln's lookup decides it: the path, links followed now, names a regular file that can be opened (a directory, a dangling link, a device, a file that cannot be opened are none) | `pre-image: the map shard has no negative inputs (run `slip parse` again)`; `pre-image: <path> appeared since the map phase` (the first such path, in path order) |
 | S | step 2, overlay form, after O2 (the subject's sums): every entry of the pre shard's `inputs` whose path the overlay names has the overlay's `pre` size and content digest (the overlay was made from the pre-image the map phase read); then O2 (ii), over every entry | `pre-image: the overlay was made from another <path> than the map phase read` (the first such path, in path order); then O2 (ii)'s |
 | O-spans | step 2, overlay form (`OVLY` version 2 with spans, WP-188): for every loaded file of the overlay, the pre bytes on disk match `file.pre` and outside `file.spans` `pre` and `post` are byte-for-byte equal gap by gap and end with equal tails (`edits.md` §7.1) | `overlay: spans do not match the contents` |
@@ -5717,7 +5746,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   Neither tier accepts it. At namespace scope the declaration's unit has
   alternates for this (`digest.md` §3.4); a function's unit has none.
 
-  What is lost is more than the function. The ordinary loop and site ladders
+  What is lost is more than the function. Site ladders
   freeze each compile command that sees it, with everything the command would
   have moved. When it is defined in a header, that is every command that
   includes the header and the dependency's. A run whose loop has no such
@@ -5733,9 +5762,8 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   right image is refused if a failed substitution looks a name up in the
   namespaces of a class that moves and a read-only file opens its destination,
   whatever that file declares there (`digest.md` §2.5), unless §4 step 3 shows
-  the selection unchanged. Since WP-609 the ordinary mode does not publish such
-  an image either, unless the row is indeterminate and what is recorded of it is
-  the same. Many wrong images are refused for this reason only, so a rule that
+  the selection unchanged. No mode publishes such
+  an image. Many wrong images are refused for this reason only, so a rule that
   accepts the right ones must tell them apart (`slip_cli` `verify` and
   `migrate_run`, `failed_lookup`).
 
@@ -5780,19 +5808,16 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 
   What a run publishes depends on its mode, and on which namespace moves.
 
-  - *The ordinary mode*, when the namespace that holds the closure moves: the
+    - When the namespace that holds the closure moves, the
     declaration in it is not edited, and finds the destination's `sys` or `E`
     in place of the one it found before. For a closure in a type at namespace
     scope and for the two assertions a row says that something changed, and
-    since WP-609 the gate refuses the image. For a closure in a base or a
-    member's type of a local class no finding says so, and the wrong image is
-    published, as before WP-602. So is one for a closure that a type only
-    measures, where no value depends on the declaration.
-    (`a_moved_closure_with_a_changed_row_is_refused`. That the other two modes
-    withhold the last two is `a_moved_closure_of_a_local_class_is_withheld` and
-    `a_moved_closure_a_type_measures_is_withheld`.)
-    When instead the namespace that the directive names moves, the ordinary
-    mode leaves the tests' programs as they are.
+    since WP-609 the gate refuses the image
+    (`a_moved_closure_with_a_changed_row_is_refused`). For a closure in a base
+    or a member's type of a local class, and for one that a type only
+    measures, no finding says so. Both modes withhold these
+    (`a_moved_closure_of_a_local_class_is_withheld`,
+    `a_moved_closure_a_type_measures_is_withheld`).
   - *Site ladders* publish none of these wrong images. For a using-directive,
     as in the tests' programs, a ladder run publishes nothing when verify does
     not accept a reader (WP-571). That is not a finding: the right images are
@@ -5824,9 +5849,8 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   of its local types does not find the closure in it (`undeclared_local`,
   `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
   and the right image is `not_verified`. Before WP-602 nothing was written and
-  the right image was `verified`, as was the wrong one. The ordinary mode still
-  publishes the right image; site ladders withhold it, because verify does not
-  accept the reader (WP-571).
+  the right image was `verified`, as was the wrong one. No mode publishes
+  the right image, because verify does not accept the reader (WP-571).
   (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
   `lost_move_a_lambda_in_a_dependent_qualifier_is_not_published`.)
 
@@ -6688,7 +6712,7 @@ operands `f10`, a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
 breakdown crediting each macro of a site's union with the site's whole
 count) and under-counts L1–L7 (directives in a skipped group `MF-g1`;
 macro-named `#include` `WA-g2`, `g10`, refused by §2.1 (g) in read-only
-text unless a closed world accepts it; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
+text unless a whole run accepts it; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
 never mentions; predefines and other flags; a `-D` macro whose
 replacement in the dependency's build would run a stack event or
 `__COUNTER__`, or name another macro in a pragma operand, `k1`–`k4`;
@@ -6742,7 +6766,7 @@ the walk keeps the first inclusion influenced throughout;
 design 180r3): under F1, rule (2) (d), (f), (g), (h) refuse every judged
 read of an evented name or of `__COUNTER__`, `__LINE__`,
 `__INCLUDE_LEVEL__`, every translation unit that reaches a computed
-inclusion in read-only text (under a closed world, one whose operand is not
+inclusion in read-only text (in a whole run, one whose operand is not
 clean) and every guard skip of a disturbed guard,
 named over-refusals until the rule moves onto Kiln's shadow preprocess
 (P3). A push and its pop both hidden in owned macros (`j1`), an
@@ -7049,24 +7073,24 @@ for `verified-by-outcome` if every contributing comparison records it as
 owned. The report retains the site in the unwitnessed listing and identifies
 the outcome-tier acceptance. An observer gets that tier only when all its
 remaining findings and unwitnessed sites are eligible for it. Its strict
-verdict and residue are retained. With `--strict-patterns`, the usual
-open-world comparison, verdict and residue rules apply. An actual
+verdict and residue are retained. Where the comparison did not ask for the
+premise (§1.1), the ordinary comparison, verdict and residue rules apply. An actual
 difference in a selection row remains a finding.
 
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`. Every report gives the
-booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
+boolean `closed_world_effective` (§1.1).
 When comparison used the premise, `observers.strict_verified` counts
 strictly verified observers after accounting for pattern residue,
 whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.
-For a closed-world plan or a run that used a whole-entity change,
-`outcome_verdict` is `verified`,
+In every report `outcome_verdict` is `verified`,
 `verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
 `by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.
 When any selected observer could not be compared, a run that used the
-closed-world comparison reports a run-wide failure.
+closed-world comparison accepts no observer by outcome, and its verdict is
+at best **incomplete**.
 
 The D-1 migration verdicts in §10.5 describe individual observers. The
 run-wide verdict, `closed_world_effective` and agreement, ownership and
@@ -7935,10 +7959,9 @@ ordinary obligation.
 
 A parse failure in an identified observer may coexist with acceptance of
 an independent observer. Once the closed-world premise is ineffective, an
-individual verdict may use evidence valid under the existing open-world
-comparison and acceptance rules. If the available evidence relied on
-closed-world exemptions, compare the same parsed image under the open-world
-rules. An observer without that evidence remains unverified. The whole-run
+individual verdict may use evidence that is valid without the premise. If
+the available evidence relied on its exemptions, compare the same parsed
+image without them. An observer without that evidence remains unverified. The whole-run
 verdict and its failures remain as in §§7 and 9.4. For example, if A fails
 to parse and B
 is a clean reader of an independent, confirmed site, the run remains not

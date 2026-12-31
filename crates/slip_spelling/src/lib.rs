@@ -30,9 +30,12 @@
 //!   directory not yet decided (a casefolding directory finds a stored
 //!   `1\u{200B}3` as `13`).
 //!
-//! The cache keys each directory's state by its identity (device and
-//! inode) and each walked prefix by its spelling on disk, never by the
-//! spelling asked.
+//! The cache keys each walked prefix by its spelling on disk, never by the
+//! spelling asked, and each directory's state by that spelling and its
+//! identity (device and inode) together. The identity alone names no
+//! directory for the walk's life: ext4 gives a new directory the inode
+//! number of one just removed, and the listing of the removed one would
+//! pass a name the new one does not list.
 
 #![forbid(unsafe_code)]
 
@@ -181,8 +184,8 @@ struct Listing {
 struct Cache {
     /// Each walked prefix, by its spelling on disk: which file it is.
     prefixes: HashMap<Vec<u8>, Id>,
-    /// Each directory, by its identity.
-    dirs: HashMap<Id, Dir>,
+    /// Each directory, by its spelling on disk and its identity.
+    dirs: HashMap<(Vec<u8>, Id), Dir>,
 }
 
 /// The walk and its cache. Shared: `on_disk` takes `&self`, and holds the
@@ -297,7 +300,7 @@ impl<L: Lookup> Spelling<L> {
     ) -> Result<(Vec<u8>, Id), SpellingError> {
         let at = join(dir_path, name);
         let missing = || SpellingError::Missing { path: path.to_vec(), at: at.clone() };
-        let state = cache.dirs.entry(dir).or_default();
+        let state = cache.dirs.entry((dir_path.to_vec(), dir)).or_default();
         if state.not_folding && name.is_ascii() {
             let id = self.lstat(path, &at)?.ok_or_else(missing)?;
             return Ok((name.to_vec(), id));

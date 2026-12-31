@@ -43,6 +43,53 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
+**v0.16, 2026-12-31.** Update as above (**the front end's revision changed**: do not skip the
+`git submodule update` line), rebuild, and use a new output directory with a new `--store`. Run
+[up-front.md](up-front.md). **The command of the pass lost one word: delete `--closed-world`**, there and in
+`slip plan`. The tool now has one behaviour, the one that option asked for: it answers for the builds the
+database shows. A command that still passes it is refused as an unknown option. `--max-rounds` (an option
+of the older search) is gone from the commands in the same way: delete it too. `--open-world` and the
+command `slip migrate survey` no longer exist. For a run over a whole code base keep `--judge-rounds 3`: the
+first change below needs the later judgments.
+
+- **A `using namespace` on which the readers of a header disagree is decided by the judge.** After a move a
+  namespace can be in two views: one reader of a header still has a part of it under the old root (from a
+  read-only header), another has only the new one. Before, such a directive got one text, and each reader
+  that it did not fit ended with an error in its image. Now the directive gets forms, in this order: the
+  new name alone; the old name and the new one; what each reader's records give. The first form that every
+  reader accepts is taken. If none passes, the list has ONE item at the directive (class `proof`, kind
+  `using_directive`, or class `spelling` where the image does not parse there) with each form that was
+  tried and how many readers refused it. **Do differently:** nothing. Send the counts of that kind.
+- **A relative qualifier before a name that a macro spells is requalified** (`part::NAME` where `NAME` is a
+  macro, in a namespace that moves). Before: a spelling item for each such place.
+- **The plain callee of a dependent call gets the path that its definition found.** In a template that
+  moves, a call `name(args)` whose arguments depend on a template parameter, and whose `name` the definition
+  found in a namespace that stays (a function of a read-only header under the old root), is written with
+  that path (`swab(v)` becomes `::legacy::swab(v)`). Before: a proof item for each reader of the template.
+- **The target of a namespace alias that is a relative name is requalified** (`namespace a = part::sub;`).
+- **One place of a macro's text that two uses read as two entities is no clash if both need the same text
+  there.** Where they need different texts the list has one item of the kind `place_read_two_ways` with
+  both readings.
+- **A unit that the front end cannot parse is an item of the list, and the run goes on.** Before, one such
+  unit ended the run with `fold_error` before any reader was judged. Now the unit is left out, every other
+  unit is planned and judged, nothing is published, and the list has an item of class `plan`, kind
+  `unit_not_parsed`, for the unit with the first error's text. **Do differently:** if the code's own compiler accepts the unit, send the
+  error's text and the smallest program you can make: that is a defect of the front end.
+- **An opening of a namespace that the plan does not write names what holds it.** The item
+  (`opening_not_written`) now lists the holders: the declarations in the opening that stay for a reason of
+  their own. The entities of the item are the effect, the holders are the cause: a `stay` line or a rename
+  belongs to a holder.
+- **A move that the front end refuses names its declarations.** An item of the kind `digest_unknown` is now
+  of the declaration that the refusal names (name, file, line), with the readers that it blocks, and no
+  longer one item for each reader.
+- **Time and memory.** A judgment keeps only small forms of what it read. A batch of steps that is refuted
+  asks its readers once for all single steps, not once for each. The first verify starts with estimates
+  from the map step, so it starts as many workers as the memory allows from the first minute. A second run
+  on a store maps again only the units whose stored result is stale. Plan discovery no longer searches
+  linkage names. No result changes. **Do differently:** nothing; send `counts.py --run-times` as before.
+- **What a text says** (no step changes): "the database must cover every build in scope" stands; the
+  option that said so is gone from every command of these files.
+
 **v0.15, 2026-12-30 (night).** Update as above (**the front end's revision changed**: do not skip the
 `git submodule update` line), rebuild, and use a new output directory with a new `--store`. Run
 [up-front.md](up-front.md); the command of the pass is the same. For a run over a whole code base two numbers

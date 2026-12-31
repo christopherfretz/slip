@@ -89,7 +89,7 @@ fn wp462_disagreement_is_rank_then_bytes_in_every_observer_order() {
     for order in [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
         let mut ls = run(order);
         assert_eq!(ls, reference);
-        assert_eq!(ls.sites[&s].subjects, BTreeSet::from([key(1), key(2), key(4)]));
+        assert_eq!(*ls.sites[&s].subjects, BTreeSet::from([key(1), key(2), key(4)]));
         assert_eq!(ls.sites[&s].rungs().len(), 4);
         assert_eq!(
             ls.sites[&s].chosen(),
@@ -249,6 +249,55 @@ fn wp462_crossing_drops_only_the_lower_ranked_group_and_releases_its_ranges() {
     for at in [site(10, 14), site(10, 13), site(2, 5), site(14, 16)] {
         assert_eq!(ls.sites[&at].number(), 1);
     }
+}
+
+/// Of two offers with one start the wider is written, in either order of the readers. An offer
+/// with another start, one in a unit, and one beside a wider one that copies stay.
+#[test]
+fn wp1034_a_qualifier_gives_way_to_the_whole_name() {
+    let whole = |copies: bool| {
+        let mut whole = offer(&site(1, 9), 0, b"::a::b", 1);
+        if copies {
+            let copy = Range { path: b"/t.h".to_vec(), lo: 1, hi: 4 };
+            whole.rungs = vec![(0, Rung::replace(vec![Piece::Copy(copy)]))];
+        }
+        whole
+    };
+    let qualifier = || offer(&site(1, 4), 0, b"::a", 2);
+    for (swap, copies, unit) in
+        [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+    {
+        let mut p = Proposals::default();
+        let mut offers = [whole(copies), qualifier()];
+        if swap {
+            offers.reverse();
+        }
+        for offer in offers {
+            p.add(offer);
+        }
+        p.add(offer(&site(6, 8), 0, b"c", 3));
+        if unit {
+            p.tie([&site(1, 4), &site(20, 21)]);
+            p.add(offer(&site(20, 21), 0, b"d", 4));
+        }
+        p.join_qualifiers();
+        let ls = p.reduce(terminal);
+        let written = |lo, hi| ls.sites[&site(lo, hi)].chosen() != &Rung::Base;
+        assert!(written(1, 9) && written(6, 8), "{swap} {copies} {unit}");
+        assert_eq!(written(1, 4), copies || unit, "{swap} {copies} {unit}");
+    }
+}
+
+/// A wider range that a reader only observes has no write, so it is no whole name that the
+/// qualifier gives way to.
+#[test]
+fn wp1034_a_wider_place_without_a_write_takes_no_place() {
+    let mut p = Proposals::default();
+    p.add(offer(&site(1, 4), 0, b"::a", 1));
+    p.observe(site(1, 9), &[key(2)], Reason::None);
+    p.join_qualifiers();
+    let ls = p.reduce(terminal);
+    assert_ne!(ls.sites[&site(1, 4)].chosen(), &Rung::Base);
 }
 
 #[test]
@@ -553,6 +602,47 @@ fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
     assert_eq!(count(copy(11), copy(12)), 3);
 }
 
+/// WP-1055. Equal texts that name two entities are one rung. It names none where a
+/// reader is judged by what it does, and else the first, from which verify starts.
+#[test]
+fn wp1055_a_text_of_two_entities_names_none_only_where_the_outcome_decides() {
+    let at = site(10, 19);
+    let kept = |by_outcome: bool, offers: &[Vec<Piece>]| {
+        let mut proposals = Proposals::default();
+        if by_outcome {
+            proposals.judge_by_outcome();
+        }
+        for (rank, pieces) in (1..).zip(offers) {
+            let mut p = offer(&at, rank, b"", 1);
+            p.rungs = vec![(rank, Rung::replace(pieces.clone()))];
+            proposals.add(p);
+        }
+        let mut rungs = proposals.reduce(terminal).sites[&at].rungs.to_vec();
+        // The original spelling is the last one.
+        assert_eq!(rungs.pop().unwrap().1, Rung::Base);
+        assert_eq!(rungs.len(), 1);
+        let (_, Rung::Write { pieces, .. }) = rungs.remove(0) else { panic!() };
+        pieces
+    };
+    let spelled = |id| vec![Piece::Spelled { key: key(id), text: b"::a::f".to_vec() }];
+    let unnamed = vec![
+        Piece::Literal(b"::a::".to_vec()),
+        Piece::Identifier { text: b"f".to_vec(), key: None },
+    ];
+    for (offers, by_outcome, by_names) in [
+        ([spelled(1), spelled(1)], spelled(1), spelled(1)),
+        ([spelled(1), spelled(2)], unnamed.clone(), spelled(1)),
+        ([spelled(2), spelled(1)], unnamed.clone(), spelled(2)),
+        ([spelled(1), unnamed.clone()], unnamed.clone(), spelled(1)),
+        ([unnamed.clone(), spelled(1)], unnamed.clone(), spelled(1)),
+    ] {
+        assert_eq!(kept(true, &offers), by_outcome, "{offers:?}");
+        assert_eq!(kept(false, &offers), by_names, "{offers:?}");
+    }
+    let three = [spelled(1), spelled(2), spelled(1)];
+    assert_eq!(kept(true, &three), unnamed);
+}
+
 fn late(at: &Site, rungs: &[(u32, &[u8])]) -> Proposals {
     let mut p = Proposals::default();
     p.observe(at.clone(), &[key(1)], Reason::None);
@@ -712,4 +802,21 @@ fn wp973_a_path_goes_to_its_last_component() {
     ] {
         assert_eq!(goes_to_name(forms), goes, "{forms:?}");
     }
+}
+
+/// WP-1050: a copy of a ladder shares its rungs and subjects.
+#[test]
+fn wp1050_a_copy_of_a_ladder_shares_its_rungs_and_subjects() {
+    let ladder = Ladder {
+        rungs: Arc::default(),
+        proposed: 0,
+        chosen_late: 0,
+        subjects: Arc::default(),
+        reasons: BTreeSet::new(),
+        unit: None,
+        current: 0,
+    };
+    let copy = ladder.clone();
+    assert!(Arc::ptr_eq(&ladder.rungs, &copy.rungs), "the rungs were copied");
+    assert!(Arc::ptr_eq(&ladder.subjects, &copy.subjects), "the subjects were copied");
 }

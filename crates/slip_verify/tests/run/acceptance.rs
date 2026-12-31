@@ -14,7 +14,7 @@ use slip_verify::run::migration::{MigrationReason, MigrationTier};
 
 use super::migration::{add_parse, input, overlay_only, rule_shard, with_overlay};
 use super::{
-    Declared, FindingKind, MAP_OK, Report, Shard, State, Status, d, existing_declared,
+    Declared, FindingKind, MAP_OK, Report, RunVerdict, Shard, State, Status, d, existing_declared,
     existing_report, finding, golden, header, mismatch, tier_shard, unparsed_shard, verified,
 };
 
@@ -290,6 +290,24 @@ fn s7_4_a_requested_incomplete_premise_accepts_nothing_by_outcome() {
     assert_eq!(tiers(&a), [Tier::Strict, Tier::NotAccepted]);
     assert_eq!(a.reasons, [RunReason::Partial, RunReason::PatternPremiseIncomplete]);
     assert_eq!(a.run, Tier::NotAccepted);
+}
+
+/// §7: a run whose comparison used the premise that it sees every compile is not
+/// `verified` while an observer of the plan was not compared, though each that was
+/// compared is. It is incomplete: nothing was found to differ.
+#[test]
+fn s7_a_run_that_lost_its_premise_is_incomplete() {
+    let verdict = |premise, observers: u8| {
+        let mut r = plain(2, &[]);
+        r.set_pattern_premise(premise);
+        for s in (1..=observers).map(verified) {
+            r.add(&s.observer, b"/s/main.cpp", Some(&s), MAP_OK);
+        }
+        r.verdict()
+    };
+    assert_eq!(verdict(true, 1), RunVerdict::Incomplete);
+    assert_eq!(verdict(false, 1), RunVerdict::Verified);
+    assert_eq!(verdict(true, 2), RunVerdict::Verified);
 }
 
 /// §7.4: the tier is the comparison's, never the consumer's. The same run

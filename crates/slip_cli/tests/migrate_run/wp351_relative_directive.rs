@@ -5,7 +5,6 @@
 //! with real `clang++` on every post-image and `slip verify` on every edited
 //! observer ([`wp343_run`]); `static_assert`s on return types make a lookup that
 //! resolves differently in the image a Clang rejection.
-use super::wp361_dir_residue::{SoftRun, wp361_run_soft};
 use super::*;
 
 /// The read-only part of `legacy`, `legacy::sys` and `legacy::sys::fs` that stays.
@@ -471,37 +470,8 @@ fn wp351_contested_header_target_is_a_conflict() {
     ];
     assert_eq!(
         wp343_refused("header-contested", &files, &["a.cpp", "b.cpp"]),
-        ["parse_expected_namespace_name uses.h:2", "sema_ambiguous_reference uses.h:3"]
+        ["sema_no_member uses.h:3"]
     );
-}
-
-/// The program of [`wp351_contested_header_target_is_a_conflict`] on the old loop,
-/// for `wp361_growth_rounds_do_not_count_toward_the_round_limit`.
-pub(super) fn contested_header_target_run() -> &'static SoftRun {
-    static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
-    RUN.get_or_init(|| {
-        let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
-            namespace sys {\n#define OWN_SYS 1\nint moving_sys(); }\n}\n";
-        let a = format!(
-            "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n{DEFS}\
-             int user() {{ return owned_fn() + stays_sys() + moving_sys(); }}\n"
-        );
-        wp361_run_soft(
-            "header-contested",
-            &[
-                ("dep/keep.h", DEP),
-                ("own.h", own),
-                ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n"),
-                ("a.cpp", &a),
-                (
-                    "b.cpp",
-                    "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
-                ),
-            ],
-            &["a.cpp", "b.cpp"],
-            &["--max-rounds", "2", ORDINARY],
-        )
-    })
 }
 
 /// The convergence review's repro, reduced from `SlowDynamicAPInt.cpp`: pairing
@@ -979,12 +949,14 @@ fn wp448_rooted_follower_needs_no_pair_of_its_own() {
 }
 
 #[test]
-fn wp448_follower_cannot_drop_the_moved_nominee() {
+fn wp448_follower_does_not_drop_the_moved_nominee() {
     let files = wp448_follower_files("int nested_mover() { return 2; }");
     let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
-    // The block reader of `follower.inc` has no room for a second leg.
-    assert_eq!(
-        wp343_refused("wp448-divided-follower", &files, &["a.cpp", "b.cpp"]),
-        ["slot follower.inc:1"]
-    );
+    // The block reader of `follower.inc` has no room for a second leg. The file stays as it
+    // is, and the directives before it say what it finds (WP-1045).
+    let written = [
+        "+int affect() { return anchor() + ::acme::mover() + (Big{1} + 2).v; }\n",
+        "+using namespace legacy; namespace acme { } using namespace ::acme;\n",
+    ];
+    wp343_published("wp448-divided-follower", &files, &["a.cpp", "b.cpp"], &written);
 }

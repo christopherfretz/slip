@@ -403,7 +403,8 @@ fn published_value_changes_with_gcc(
 
 /// The one pass publishes the image, and says that a row stayed undecided. The
 /// program returns 7 as written. As published it returns 7 with Clang and 50 with
-/// each GCC. The database names Clang, or `compiler`.
+/// each GCC. The patch gives that same image. The database names Clang, or
+/// `compiler`.
 pub(super) fn one_pass_changes_the_value_with_gcc(
     tag: &str,
     dep: &str,
@@ -426,7 +427,10 @@ pub(super) fn one_pass_changes_the_value_with_gcc(
             stayed undecided; 0 accepted by the compiled comparison; 0 refused";
         assert!(said.lines().any(|line| line == undecided), "{at}: {said}");
         assert!(!said.contains("records overruled"), "{at}: {said}");
-        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (published(&root), 50)] {
+        let image = published(&root);
+        let read = |file: &Path| fs::read_to_string(file).unwrap();
+        assert_eq!(read(&patched(&at, &root)), read(&image), "{at}: the patch");
+        for (file, by_gcc) in [(root.join("src/m.cpp"), 7), (image, 50)] {
             let value = code_at(standard, &root, oracle::oracle().link(), &file);
             assert_eq!(value, Some(7), "{at}, Clang");
             for gcc in &gccs {
@@ -435,6 +439,22 @@ pub(super) fn one_pass_changes_the_value_with_gcc(
             }
         }
     }
+}
+
+/// `m.cpp` of a copy of the sources with `final.patch` applied.
+fn patched(at: &str, root: &Path) -> PathBuf {
+    let applied = root.join("applied");
+    fs::create_dir_all(applied.join("dep")).unwrap();
+    for file in ["m.cpp", "dep/dep.h"] {
+        fs::copy(root.join("src").join(file), applied.join(file)).unwrap();
+    }
+    // In a repository `git apply` skips, with success, what is outside the
+    // current directory.
+    let mut git = proc::tool("git");
+    git.current_dir(&applied).env("GIT_CEILING_DIRECTORIES", root);
+    let out = git.args(["apply", "-p0"]).arg(root.join("final.patch")).output().unwrap();
+    assert!(out.status.success(), "{at}: {}", String::from_utf8_lossy(&out.stderr));
+    applied.join("m.cpp")
 }
 
 /// The one pass ends with `conflicts` and publishes nothing. The result is its
@@ -748,10 +768,12 @@ int main() { return n; }
 /// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
 /// the front end stop at `foo`, so no row says that something changed. Of the
 /// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The judged
-/// engine and the site ladders publish none of the four. The one pass publishes
-/// the last, which the next test has, and no other.
+/// engine and the site ladders ask the compiler of the database, Clang here: they
+/// publish the last, for which Clang's code is the same, and none of the others.
+/// So does the one pass, which the next test has.
 #[test]
 fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
+    let gcc = gcc("the arguments of a failed member call");
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; }
 int asked = hit(legacy::E{});
@@ -787,6 +809,9 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 (&["--judged-control"][..], "base_verified"),
                 (&["--site-ladders"], "reader_not_accepted"),
             ] {
+                // The comparison asks the compiler of the database, and it is Clang here.
+                let equal = name == "pointer-to-member";
+                let stop = if equal { "refusal_free" } else { stop };
                 let at = format!("member-call-{name}-{standard}{}", mode.concat());
                 let root = test_root(&at);
                 let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
@@ -794,8 +819,12 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
                 let extra = [("dep/dep.h", dep.as_str())];
                 let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
-                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                assert!(patch.is_empty(), "{at}: published\n{patch}");
+                if equal {
+                    published_value_changes_with_gcc(&at, standard, &root, gcc.as_ref());
+                } else {
+                    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                    assert!(patch.is_empty(), "{at}: published\n{patch}");
+                }
                 if stop == "base_verified" {
                     // The engine keeps `E` for rows that nothing decides.
                     let rows = refusals_at("post", &summary);

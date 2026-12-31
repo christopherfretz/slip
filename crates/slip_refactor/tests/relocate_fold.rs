@@ -5391,16 +5391,12 @@ fn fold_wp224_repro_ambiguous_full_name_and_disambiguation() {
     assert_eq!(out_both.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
     assert!(!out_both.stay_set.contains(&k_int));
 
-    // 3. Name target `stay legacy::use` binds the whole overload set with a note.
+    // 3. Name target `stay legacy::use` binds the whole overload set.
     let out_base = run("stay legacy::use\n").unwrap();
     assert_eq!(out_base.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_base.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_base.stay_set.get(&k_int), Some(&[StayReason::S3Policy][..]));
-    assert!(
-        out_base.notes.iter().any(|n| n.starts_with("policy: stay legacy::use binds 3 units:")),
-        "{:?}",
-        out_base.notes
-    );
+    assert_eq!(out_base.bindings[0].units.len(), 3);
 
     // 4. Unique label still binds one.
     let out_uniq = run("stay legacy::use(int)\n").unwrap();
@@ -6377,7 +6373,7 @@ fn fold_tu_local_spec_on_unnamed_arg_two_tus_two_units() {
 /// by name target `stay legacy::counter`, with a multi-unit note listing both unit ids, while
 /// `@<unit_id>` binds only one file's unit.
 #[test]
-fn fold_wp224_name_target_binds_tu_local_in_two_files_with_note() {
+fn fold_wp224_name_target_binds_tu_local_in_two_files() {
     let fx = Fixture::build(
         "wp224_f6b_tu_local_name_set",
         &[
@@ -6397,7 +6393,7 @@ fn fold_wp224_name_target_binds_tu_local_in_two_files_with_note() {
     let (k1, k2) = (counters[0].0, counters[1].0);
     assert_ne!(k1, k2);
 
-    // Name target binds both TU-local units and emits a multi-unit note listing both unit ids.
+    // Name target binds both TU-local units.
     let mut opts = fx.opts();
     opts.policy = Policy::parse("stay legacy::counter\n").unwrap();
     let out = fx.fold_with(&mut opts).unwrap();
@@ -6406,16 +6402,6 @@ fn fold_wp224_name_target_binds_tu_local_in_two_files_with_note() {
     assert_eq!(out.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out.bindings[0].units, vec![k1, k2]);
     let k1_short = &k1.to_string()[..16];
-    let k2_short = &k2.to_string()[..16];
-    assert!(
-        out.notes.iter().any(|n| {
-            n.starts_with("policy: stay legacy::counter binds 2 units:")
-                && n.contains(k1_short)
-                && n.contains(k2_short)
-        }),
-        "expected multi-unit note listing both unit ids, got {:?}",
-        out.notes
-    );
 
     // Unit-id prefix pins only one file's counter.
     let mut opts1 = fx.opts();
@@ -7239,8 +7225,8 @@ fn own_g_unlisted_file_declaring_under_root_is_input_error() {
     assert!(err.to_string().contains("build/abi-breaking.h"), "{err}");
 }
 
-/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default and lists the file in
-/// `unlisted_root_files`, making its entities S1 dependency stayers.
+/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default and counts the file that
+/// the fold names without the flag, making its entities S1 dependency stayers.
 #[test]
 fn own_g_unlisted_readonly_flag_restores() {
     let fx = Fixture::build_with_ownership(
@@ -7259,14 +7245,19 @@ fn own_g_unlisted_readonly_flag_restores() {
     let mut opts = fx.opts();
     opts.unlisted_readonly = true;
     let out = fx.fold_with(&mut opts).expect("fold succeeds with --unlisted-readonly");
-    assert_eq!(out.unlisted_root_files, vec![fx.path("build/abi-breaking.h")]);
+    let err = fx.fold_with(&mut fx.opts()).unwrap_err();
+    let named = vec![fx.path("build/abi-breaking.h")];
+    assert!(
+        matches!(&err, FoldError::UnlistedDeclaringFiles { files } if *files == named),
+        "{err}"
+    );
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(1));
     let k = fx.key_named("legacy::DisableABI");
     assert_eq!(own_g_reasons(&out, &k), Some(&[StayReason::S1Dependency][..]));
 }
 
 /// Design 195-Ka §11 A3: a file explicitly listed in `--readonly` declaring under `--from`
-/// succeeds with `unlisted_root_files` empty and S1 dependency stay reasons.
+/// succeeds, counts no unlisted file and gives S1 dependency stay reasons.
 #[test]
 fn own_g_listed_readonly_is_s1() {
     let fx = Fixture::build_with_ownership(
@@ -7280,7 +7271,6 @@ fn own_g_listed_readonly_is_s1() {
         &["dep"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k = fx.key_named("legacy::ThirdParty");
     assert_eq!(own_g_reasons(&out, &k), Some(&[StayReason::S1Dependency][..]));
@@ -7314,7 +7304,6 @@ fn own_g_generated_opening_units_are_s1() {
         &["build"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
     assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k_disable = fx.key_named("legacy::DisableABIBreakingChecks");
     let k_verify = fx.key_named("legacy::VerifyDisableABIBreakingChecks");
@@ -7353,7 +7342,7 @@ fn own_g_generated_fragment_in_owned_block() {
         &["gen"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
+    assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k = fx.key_named("legacy::frag_val");
     assert_eq!(
         own_g_reasons(&out, &k),
@@ -7393,7 +7382,7 @@ fn own_g_longest_entry_readonly_inside_owned() {
         &["build/_deps"],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
+    assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     let k_gen = fx.key_named("legacy::GenVal");
     let k_dep = fx.key_named("legacy::DepVal");
     assert_eq!(own_g_reasons(&out, &k_gen), None, "a mover of an owned file");
@@ -7422,7 +7411,7 @@ fn own_g_probe_unlisted_outside_from_and_ref_only_allowed() {
         &[],
     );
     let out = fx.fold_default();
-    assert!(out.unlisted_root_files.is_empty());
+    assert_eq!(own_g_counter(&out, "m4.fold.unlisted_root_files"), Some(0));
     assert_eq!(own_g_reasons(&out, &fx.key_named("legacy::ok")), None);
 }
 
@@ -8295,9 +8284,7 @@ fn wp426_macro_body_refusals_report_pin_causes() {
             BTreeMap::from([(
                 subreason,
                 [fixture.key_named("legacy::mover")].into_iter().collect()
-            )]),
-            "{:?}",
-            folded.notes,
+            )])
         );
     }
 }
@@ -8318,9 +8305,7 @@ fn wp426_read_only_macro_definition_pins_the_opening() {
         BTreeMap::from([(
             "read_only_definition",
             [fixture.key_named("legacy::mover")].into_iter().collect(),
-        )]),
-        "{:?}",
-        folded.notes,
+        )])
     );
 }
 
@@ -8339,7 +8324,7 @@ fn wp426_a_stayer_in_one_expansion_rules_out_a_shared_definition_edit() {
     let mut opts = fixture.opts();
     opts.policy = Policy::parse("stay legacy::retain\n").unwrap();
     let folded = fixture.fold_with(&mut opts).unwrap();
-    assert!(folded.macro_block_pins.is_empty(), "{:?}", folded.notes);
+    assert!(folded.macro_block_pins.is_empty(), "{:?}", folded.macro_block_pins);
     for (file, source, first_name) in [("a.cpp", a, "first"), ("b.cpp", b, "second")] {
         let part = &folded.file_parts[&fixture.path(file)];
         let payload = &part

@@ -578,8 +578,27 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
     all
 }
 
+/// The options of the site ladders for the fixture `tag`. They go by the rows alone, but
+/// where the comparison of the compiled code has to list the texts.
+fn ladders(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "documented" => &["--site-ladders", "--judge-rounds", "20"],
+        _ => &["--site-ladders", "--judge-rounds", "20", "--records-only"],
+    }
+}
+
+/// The same of the judged engine. For a program of three more fixtures the comparison
+/// names what stays, and the rest is published (WP-799).
+fn engine(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "documented" | "library" | "entity" | "one-image" => &["--judged-control"],
+        _ => &["--judged-control", "--records-only"],
+    }
+}
+
 /// Runs the programs of `fixture` as one migration with site ladders and one
-/// with the judged engine, and compares each program's own result with what its
+/// with the judged engine, as [`ladders`] and [`engine`] say, and compares each
+/// program's own result with what its
 /// first line says, which must be `right` for this fixture. Where readers stop
 /// the run with site ladders or with the engine, their programs are held, or
 /// kept if the gate gave the reader up, as the summary says; the others are run
@@ -638,8 +657,7 @@ fn check_with(tag: &str, programs: &[Program<'_>], right: impl Fn(&Program<'_>) 
 
     let mut left: Vec<_> = programs.iter().collect();
     for again in 0.. {
-        let flags = ["--site-ladders", "--judge-rounds", "20"];
-        let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
+        let run = Run::new(root.join(format!("ladders-{again}")), &left, ladders(tag));
         if again == 0 {
             for (p, exit) in left.iter().zip(exits(&run.root, &left, None, |_| true)) {
                 assert_eq!(exit, Some(p.before), "{tag}: {} before, {}", p.name, p.standard);
@@ -662,7 +680,7 @@ fn check_with(tag: &str, programs: &[Program<'_>], right: impl Fn(&Program<'_>) 
 
     let mut left: Vec<_> = programs.iter().collect();
     for again in 0.. {
-        let run = Run::new(root.join(format!("engine-{again}")), &left, &["--judged-control"]);
+        let run = Run::new(root.join(format!("engine-{again}")), &left, engine(tag));
         let rejected = run.rejected_by_the_engine();
         if again == 0 {
             let first = (rejected.len(), run.published_files());
@@ -682,7 +700,7 @@ fn check_with(tag: &str, programs: &[Program<'_>], right: impl Fn(&Program<'_>) 
         assert!(!stopped.is_empty(), "{tag}: {rejected:?}");
         let finding = |p: &Program<'_>| rejected.iter().any(|&(r, f)| f && p.has(r, "main"));
         let again = root.join(format!("engine-{again}-beside"));
-        let kept = kept_by_the_engine(&again, &run, &stopped);
+        let kept = kept_by_the_engine(&again, &run, &stopped, engine(tag));
         let named: Vec<_> = stopped.iter().filter(|p| p.rest.is_some()).map(|p| p.name).collect();
         assert_eq!(kept, named, "{tag}: the programs of which a rest is published");
         let result = |p| if finding(p) { After::Kept } else { After::Held };
@@ -698,7 +716,12 @@ fn check_with(tag: &str, programs: &[Program<'_>], right: impl Fn(&Program<'_>) 
 /// Which of the programs that the engine rejected at first it publishes a rest
 /// of. It publishes nothing at all beside a reader that it still rejects at the
 /// end, so the others are then run again without that one's program.
-fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> Vec<&'a str> {
+fn kept_by_the_engine<'a>(
+    again: &Path,
+    run: &Run,
+    stopped: &[&Program<'a>],
+    options: &[&str],
+) -> Vec<&'a str> {
     let stop = get_str(&run.summary, "stop_reason").unwrap();
     if stop != "rejected" {
         assert!(["refusal_free", "base_verified"].contains(&stop), "{stop}: {}", again.display());
@@ -712,8 +735,8 @@ fn kept_by_the_engine<'a>(again: &Path, run: &Run, stopped: &[&Program<'a>]) -> 
     if rest.is_empty() {
         return Vec::new();
     }
-    let run = Run::new(again.to_owned(), &rest, &["--judged-control"]);
-    kept_by_the_engine(&again.join("again"), &run, &rest)
+    let run = Run::new(again.to_owned(), &rest, options);
+    kept_by_the_engine(&again.join("again"), &run, &rest, options)
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program when
@@ -812,42 +835,6 @@ fn a_changed_row_rejects() {
     check("entity", include_str!("derived_rows/entity.txt"), kept);
     check("one-image", include_str!("derived_rows/one_image.txt"), kept);
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
-}
-
-/// The one pass publishes the images of these six programs, which the old loop
-/// refuses (WP-1018), each at its own standard, for the row that its first line
-/// names. The two modes above refuse them too.
-#[test]
-fn the_old_loop_refuses_a_label_or_a_friend_of_one_image() {
-    for (tag, fixture, names) in [
-        (
-            "old-one-image",
-            include_str!("derived_rows/one_image.txt"),
-            &["pre_asm_label_var", "post_asm_label_var", "pre_asm_label_fn", "post_asm_label_fn"][..],
-        ),
-        (
-            "old-other-callee",
-            include_str!("derived_rows/other_callee.txt"),
-            &["pre_friend_auto_req", "post_friend_auto_req"],
-        ),
-    ] {
-        let mut programs = programs(fixture);
-        programs.retain(|p| p.name.starts_with("control_") || names.contains(&p.name));
-        assert_eq!(programs.len(), names.len() + 1, "{tag}");
-        let all: Vec<_> = programs.iter().collect();
-        let root = test_root(&format!("wp609-{tag}"));
-        let run = Run::new(root.join("ordinary"), &all, &[ORDINARY]);
-        let before = exits(&run.root, &all, None, |_| true);
-        for ((p, before), after) in all.iter().zip(before).zip(run.published(&all)) {
-            assert_eq!(before, Some(p.before), "{tag}: {} before the move", p.name);
-            if p.name.starts_with("control_") {
-                assert_eq!(after, After::Published(p.before), "{tag}: {}", p.name);
-            } else {
-                assert_eq!(after, After::Kept, "{tag}: {}", p.name);
-                assert_eq!(run.why(p), p.why, "{tag}: {}", p.name);
-            }
-        }
-    }
 }
 
 /// One pass over a closed world publishes the image of `name` alone, and prints
@@ -1101,6 +1088,18 @@ fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) 
     assert!(err.contains(error), "{}, {mode}: {err}", p.name);
 }
 
+/// [`stops`] with a command in the database that Slip cannot read, so the run does not
+/// see every compile.
+fn stops_with_a_command_left_out(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str]) {
+    let dir = root.join("left_out");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("other.cpp"), "int other_build;\n").unwrap();
+    let db = write_cdb_standard(&dir, Path::new("cl"), &["other.cpp"], p.standard);
+    let second = format!("other={}", db.display());
+    let added = ["--db", &second, "--allow-not-compiled=cl"];
+    stops(root, p, mode, &[flags, &added].concat(), NOT_WHOLE);
+}
+
 /// As [`run_all`], of a run that publishes nothing. The result has the exit code,
 /// the output and the errors.
 fn run_nothing_published(
@@ -1135,9 +1134,10 @@ fn run_all(
     let db = write_cdb_standard(&src, compiler, &sources, p.standard);
     let patch = root.join(format!("{mode}.patch"));
     let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
+    // `flags` may have a second database, and then each needs a name.
+    args.extend(os(&["--db", &format!("own={}", db.display())]));
     args.extend(os(flags));
     for (flag, path) in [
-        ("--db", &db),
         ("--owned", &src),
         ("--store", &root.join(format!("{mode}-store"))),
         ("--patch", &patch),
@@ -1169,10 +1169,16 @@ fn known_front_end_error_of_a_defaulted_unequal() {
 const MARKED: &str = include_str!("derived_rows/marked_lookup_sets.txt");
 const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not-searched;";
 
+/// The two ways to run a program beside the one pass, with what each is called.
+const FORMS: [(&str, &[&str]); 2] =
+    [("ladders", &["--site-ladders"]), ("engine", &["--judged-control"])];
+
 /// KNOWN LIMIT: a lookup that the front end marks as not whole stops the run
-/// (`marked_lookup_sets.txt`), but for one pass over a closed world, see
-/// [`a_lookup_that_is_not_whole_does_not_stop_the_files_beside_it`]. What the
-/// run would publish without the mark is wrong for each `_other_` program.
+/// (`marked_lookup_sets.txt`), but for the one pass, see
+/// [`a_lookup_that_is_not_whole_does_not_stop_the_files_beside_it`]. What the run
+/// would publish without the mark is wrong for each `_other_` program. In a `_same_` twin
+/// the destination has no function of that name. A run that sees every compile says so: the
+/// twin keeps its name, and nothing stops. Where a command is left out it stops as well.
 #[test]
 fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
     let programs = programs(MARKED);
@@ -1185,8 +1191,16 @@ fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
         write_files(&moved, p, |text| text.replace("llvm::sys", "llvm::msys"));
         let by_hand = if is_same(p) { p.before } else { Some(50) };
         assert_eq!(exit(&moved, p, None), by_hand, "{}", p.name);
-        for (mode, flags) in [("ladders", &["--site-ladders"]), ("engine", &["--judged-control"])] {
-            stops(&root, p, mode, flags, NOT_WHOLE);
+        for (mode, flags) in FORMS {
+            if is_same(p) {
+                let compiler = oracle::oracle().as_command_word();
+                let (code, out, err) = run_nothing_published(&root, p, mode, flags, compiler);
+                assert_eq!(code, 0, "{}, {mode}: {out}\n{err}", p.name);
+                assert!(!err.contains(NOT_WHOLE), "{}, {mode}: {err}", p.name);
+            } else {
+                stops(&root, p, mode, flags, NOT_WHOLE);
+            }
+            stops_with_a_command_left_out(&root, p, &format!("{mode}-left-out"), flags);
         }
     }
 }
@@ -1214,8 +1228,8 @@ fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
         for compiler in &compilers {
             for (mode, flags) in [
                 ("ladders", &["--site-ladders"][..]),
+                ("records", &["--judged-control", "--records-only"]),
                 ("engine", &["--judged-control"]),
-                ("closed", &["--judged-control", "--closed-world"]),
             ] {
                 let at = format!("{}, {mode}, {}", p.name, compiler.name);
                 let mode = format!("{mode}-{}", compiler.name);
@@ -1237,7 +1251,7 @@ fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
     }
 }
 
-/// One pass over a closed world holds the file with the lookup alone: a file beside
+/// The one pass holds the file with the lookup alone: a file beside
 /// it moves, and nothing of the program does.
 #[test]
 fn a_lookup_that_is_not_whole_does_not_stop_the_files_beside_it() {

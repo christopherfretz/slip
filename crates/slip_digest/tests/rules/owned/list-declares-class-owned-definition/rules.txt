@@ -1,0 +1,3 @@
+# spec/verify.md §2.1, WP-1054. A read-only list names classes for a macro of the owned file that
+# declares them between owned braces. The definition is owned too: the class moves with them.
+relocate legacy => :: acme

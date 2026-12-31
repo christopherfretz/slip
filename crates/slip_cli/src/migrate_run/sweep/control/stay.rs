@@ -275,7 +275,7 @@ impl Projection {
         // The search is over, so its answer stands if there is no such plan.
         let Some(refold) = basis.refold else { return Ok(None) };
         let pins = self.trace.run.pins_with(units.keys().copied());
-        let follows = match refold(&Pins::Exactly(pins), driver) {
+        let follows = match refold(&Pins::Exactly(pins)) {
             Ok(follows) => follows,
             Err(why) => {
                 let why = Value::Str(why);

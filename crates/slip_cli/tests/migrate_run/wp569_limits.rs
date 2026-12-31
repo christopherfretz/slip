@@ -1,7 +1,7 @@
 //! The limits `spec/landed/migrate/WP-569.md` states: what the one pass and the site
 //! ladders make of the programs. Each test pins what the run does today.
-use super::equal_undecided::NOT_CLOSED;
 use super::wp567_member_qualifier::refused_whole;
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
 pub(super) const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -18,13 +18,15 @@ type Given = (String, String, Vec<String>);
 /// Why no comparison decides a reader that no edit reaches.
 pub(super) const NOT_REACHED: &str = "it reads no file that the image changes";
 
-fn run(tag: &str, files: &[(&str, &str)]) -> (Given, Value) {
+/// The site ladders, with `more` options.
+fn run(tag: &str, files: &[(&str, &str)], more: &[&str]) -> (Given, Value) {
     let mut all = vec![("dep/dep.h", DEP)];
     all.extend(files);
     let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
     let tag = format!("wp569-limits-{tag}");
-    let (patch, report, summary) = wp343_run_image(&tag, &all, &tus, false, &LADDERS, &|_, _| ());
+    let options = [&LADDERS[..], more].concat();
+    let (patch, report, summary) = wp343_run_image(&tag, &all, &tus, false, &options, &|_, _| ());
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
@@ -93,10 +95,16 @@ fn gives(stop: &str, verdict: &str, lines: &[&str]) -> Given {
 
 /// In the site ladders nothing is published, and the readers verify does not
 /// accept are those of `unaccepted`. Only undecided rows that are equal in both
-/// images speak against each, and `detail` says why no comparison decides them
+/// images speak against each, and `detail` says why the comparison does not decide them
 /// (WP-794).
-fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]) {
-    let (given, summary) = run(tag, files);
+fn withheld(
+    tag: &str,
+    files: &[(&str, &str)],
+    options: &[&str],
+    detail: Option<&str>,
+    unaccepted: &[&str],
+) {
+    let (given, summary) = run(tag, files, options);
     assert_eq!(given, gives("reader_not_accepted", "no image", &[]), "{tag}");
     let listed = get_field(&summary, "not_accepted").unwrap();
     let Some(Value::Array(readers)) = get_field(listed, "readers") else {
@@ -108,8 +116,16 @@ fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]
         names.push(main.file_name().unwrap().to_str().unwrap());
         assert_eq!(get_str(reader, "state"), Some("mismatch"), "{tag}: {reader:?}");
         let reason = get_field(reader, "reason").unwrap();
-        assert_eq!(get_str(reason, "reason"), Some("undecided"), "{tag}: {reader:?}");
-        assert_eq!(get_str(reason, "detail"), Some(detail), "{tag}: {reader:?}");
+        // On the records alone the row itself is the reason.
+        let (why, kind) = match detail {
+            Some(_) => ("undecided", None),
+            None => ("finding", Some("derived_indeterminate")),
+        };
+        assert_eq!(get_str(reason, "reason"), Some(why), "{tag}: {reader:?}");
+        assert_eq!(get_str(reason, "detail"), detail, "{tag}: {reader:?}");
+        if kind.is_some() {
+            assert_eq!(get_str(reason, "kind"), kind, "{tag}: {reader:?}");
+        }
     }
     assert_eq!(names, unaccepted, "{tag}");
 }
@@ -119,7 +135,7 @@ fn withheld(tag: &str, files: &[(&str, &str)], detail: &str, unaccepted: &[&str]
 #[test]
 fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
     let body = "struct alignas(DEPK()) A { int v; };";
-    let (given, _) = run("head-ladders", &[("a.cpp", &source("", body)), OTHER]);
+    let (given, _) = run("head-ladders", &[("a.cpp", &source("", body)), OTHER], &[]);
     assert_eq!(given, gives("refusal_free", "verified", &[ELSEWHERE]));
 }
 
@@ -129,11 +145,12 @@ fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
 /// local/closure-owner`, equal before and after), and a ladder run publishes
 /// only what verify accepts for every reader (WP-571). Before that rule it
 /// published a right image with both functions moved, as `not_verified`.
-/// The reason is that of WP-794: in the closed world the comparison decides the
+/// That is so with `--records-only`: otherwise the comparison decides the
 /// row (`closed_world_limits.rs`). WP-643 is to let verify read the unit.
 #[test]
 fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
-    withheld("instantiation", &texts(&instantiation()), NOT_CLOSED, &["a.cpp"]);
+    let files = instantiation();
+    withheld("instantiation", &texts(&files), &["--records-only"], None, &["a.cpp"]);
 }
 
 /// A refused name in a header, in the site ladders. The files that include the
@@ -141,8 +158,8 @@ fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
 /// lambda of its `static_assert` nothing is published: verify accepts neither of the files
 /// that include it (`unsupported local/closure-owner`, equal before and after),
 /// though the run edits neither (WP-571). Before that rule the third file's
-/// function moved here too, in a right image. The reason is that of WP-794. It
-/// is the same in the closed world (`closed_world_limits.rs`), as no edit
+/// function moved here too, in a right image. The comparison does
+/// not decide them (WP-794, `closed_world_limits.rs`), as no edit
 /// reaches the two files. WP-643 is to let verify read them.
 #[test]
 fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
@@ -150,9 +167,9 @@ fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
         let files = header_with(value);
         let files = texts(&files);
         if value == LAMBDA {
-            withheld(tag, &files, NOT_REACHED, &["a.cpp", "b.cpp"]);
+            withheld(tag, &files, &[], Some(NOT_REACHED), &["a.cpp", "b.cpp"]);
         } else {
-            let ((stop, _, lines), _) = run(tag, &files);
+            let ((stop, _, lines), _) = run(tag, &files, &[]);
             assert_eq!((stop.as_str(), lines), ("refusal_free", vec![THIRD.to_owned()]), "{tag}");
         }
     }
@@ -235,24 +252,34 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide_are_refused() {
     }
 }
 
-/// A KNOWN LIMIT, not a wanted result: a move lost. A use through a namespace-scope
-/// `using enum E;`, from inside `legacy`, in the same opening or in another, or from outside
-/// (`legacy::a`), has a right image in which everything moves. The outcome digest of the
-/// unit is unknown ("no key says whether `legacy::E` moves"), so the one pass ends
-/// `conflicts` at no place.
+/// A use through a namespace-scope `using enum E;`, from inside `legacy`, in the same
+/// opening or in another, or from outside (`legacy::a`). Everything moves, and the name
+/// outside is respelled (`spec/landed/migrate/WP-1037.md` §1).
 #[test]
-fn wp569_known_limit_a_use_through_a_using_enum_at_namespace_scope_is_refused() {
+fn wp569_a_use_through_a_using_enum_at_namespace_scope_moves() {
     let scoped = "enum class E { a = 4 }; using enum E;";
     let inside = "int g() { return static_cast<int>(a); }";
     let outside = "}\nint g() { return static_cast<int>(legacy::a); }\nnamespace legacy {";
     let reopened = format!("}}\n// apart\n// apart\nnamespace legacy {{ {inside}");
-    for (tag, user) in
-        [("use-outside", outside), ("use-inside", inside), ("use-inside-reopened", &reopened)]
-    {
+    for (tag, user, call) in [
+        ("use-outside", outside, "g()"),
+        ("use-inside", inside, "legacy::g()"),
+        ("use-inside-reopened", &reopened, "legacy::g()"),
+    ] {
+        let program = source("", &format!("{scoped} {user}"));
+        let program = format!("{program}int main() {{ return {call}; }}\n");
         for standard in ["c++20", "c++23"] {
-            let tag = format!("{tag}-{standard}");
-            let causes = refused(standard, &tag, "", &format!("{scoped} {user}"));
-            assert_eq!(causes, ["digest_unknown"], "{tag}");
+            let tag = format!("limits-{tag}-{standard}");
+            let (patch, report, summary, values) =
+                migrated_with(&both_gcc(), &tag, standard, &[], &program, DEP);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            wp343_verified(&tag, &report, &patch);
+            let added = patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"));
+            let moved = program.replace("legacy", "acme");
+            let moved = moved.lines().filter(|line| line.contains("acme"));
+            assert_eq!(added.map(|l| &l[1..]).collect::<Vec<_>>(), moved.collect::<Vec<_>>());
+            assert_eq!(values.len(), 2, "{tag}: the program and its image");
+            assert!(values.iter().flatten().all(|&value| value == 4), "{tag}: {values:?}");
         }
     }
 }

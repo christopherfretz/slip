@@ -731,7 +731,6 @@ impl TaskTree {
             .collect();
         observers.sort_by_key(|o| o.id);
         let plan = Plan {
-            closed_world: false,
             tool_slip: "s".into(),
             tool_kiln: "k".into(),
             configurations: vec![Configuration {

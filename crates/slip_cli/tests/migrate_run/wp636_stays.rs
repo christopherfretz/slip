@@ -135,14 +135,10 @@ pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
 
 /// A right image that no mode publishes: the run ends with the program as it is.
 /// What rejects the first image, for each of its rows the reason with the
-/// message or the kind. The ordinary mode names only the cause of the reader.
+/// message or the kind.
 pub(super) fn lost(tag: &str, summary: &Value, patch: &str) -> Vec<String> {
     let stop = get_str(summary, "stop_reason");
     assert_eq!((stop, patch), (Some("base_verified"), ""), "{tag}");
-    if get_field(summary, "site_ladders") != Some(&Value::Bool(true)) {
-        let readers = rows(summary, "frozen_observers").iter();
-        return readers.map(|r| get_str(r, "cause").unwrap().to_owned()).collect();
-    }
     let ladders = report(summary);
     let refused: Vec<_> = match get_field(ladders, "judged_control") {
         None | Some(Value::Null) => {
@@ -925,24 +921,20 @@ int main() { return Gl::read(legacy::F{}); }
         let run = run("global-friend", standard, main, &extra, "");
         assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnostic", vec!["m.cpp"])]);
         assert!(control(&run.summary).get("refused_stay").is_none(), "{:?}", run.summary);
-        let tag = format!("wp636-global-friend-ordinary-{standard}");
-        let ordinary = migrate_at(standard, &tag, main, &extra, "", &[], None);
-        for run in [run, ordinary] {
-            assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-            assert_eq!(run.code, 4);
-            assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
-            one_is_kept(&run);
-            assert!(run.patch.contains("+namespace acme { int elsewhere()"), "{}", run.patch);
-            assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
-        }
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(run.code, 4);
+        assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
+        one_is_kept(&run);
+        assert!(run.patch.contains("+namespace acme { int elsewhere()"), "{}", run.patch);
+        assert!(!run.patch.contains("m.cpp"), "{}", run.patch);
     }
 }
 
 /// KNOWN LOST, not wanted behaviour (WP-683). A header has a using-directive
 /// of the old namespace, and only what stays opens that namespace, after
-/// that header. The plan writes both names there and has no second choice,
-/// and the old one does not exist yet. An opening of the old namespace before
-/// the directive would be right. In the second program the stay is a policy's.
+/// that header. The plan writes both names there, and the old one does not exist
+/// yet. The records refuse the new one alone, and this run does not ask the digest. An
+/// opening of the old namespace before the directive would be right. In the second program the stay is a policy's.
 /// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
 fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
@@ -993,7 +985,8 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             };
             let [site] = sites.filter(at).collect::<Vec<_>>()[..] else { panic!("{name}") };
             assert_eq!(rows(site, "classes"), [Value::Str("proposed".into())], "{name}");
-            assert_eq!(get_u64(site, "candidates"), Some(1), "{name}");
+            // The new name alone is the second (WP-1045): the records refuse it.
+            assert_eq!(get_u64(site, "candidates"), Some(2), "{name}");
         }
     }
 }

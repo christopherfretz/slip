@@ -3,7 +3,7 @@
 //!
 //! No line accepts a reader whose compiled code no judge found equal in the run.
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
-use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value};
+use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value, wrapper};
 use super::one_pass::{ONE_PASS, by_compiler};
 use super::skipped_includes::copy_tree;
 use super::wp438_judge::run_text;
@@ -13,6 +13,8 @@ use std::env;
 use std::rc::Rc;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+const CLANG_99: &str = "clang version 99.1.0";
+const GCC_99: &str = "g++ (GCC) 99.1.0";
 
 /// A program, and the directory in which it is run again and again.
 struct Program<'a> {
@@ -23,8 +25,9 @@ struct Program<'a> {
     files: Vec<(&'a str, String)>,
     /// More options of the run.
     options: Vec<&'a str>,
-    /// Other builds than those of the database can use the files.
-    open_world: bool,
+    /// Another version of the compiler compares, which `--allow-not-compiled` takes: it
+    /// finds the reader equal, and that does not accept it.
+    another: bool,
     compiler: Rc<Compiler>,
 }
 
@@ -35,12 +38,21 @@ impl Program<'_> {
         let [from, to] = self.names;
         let mut options = vec!["--from", from, "--to", to];
         let has = |option| self.options.contains(&option);
-        if self.open_world || [LADDERS, "--records-only", "--outcome-digest"].into_iter().any(has) {
+        if self.another || [LADDERS, "--records-only", "--outcome-digest"].into_iter().any(has) {
             // `--site-ladders` is the other engine.
             options.extend((!has(LADDERS)).then_some(ENGINE));
-            options.extend((!self.open_world).then_some("--closed-world"));
         } else {
             options.extend(ONE_PASS);
+        }
+        let own = self.compiler.path.display();
+        let allowed = format!("--allow-not-compiled={own}");
+        let another = self.another.then(|| {
+            let version = if self.compiler.name == "clang" { CLANG_99 } else { GCC_99 };
+            wrapper(self.root, &self.compiler, "-fno-ident", Some(version))
+        });
+        let another = another.map(|path| format!("{own}={}", path.display()));
+        if let Some(another) = &another {
+            options.extend(["--compiler", another, &allowed]);
         }
         options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
         options.extend(&self.options);
@@ -135,7 +147,7 @@ fn equal<'a>(root: &'a Path, standard: &'a str, name: &str) -> Program<'a> {
         main,
         files,
         options,
-        open_world: false,
+        another: false,
         compiler: Rc::new(clang()),
     }
 }
@@ -157,7 +169,7 @@ fn differing<'a>(root: &'a Path, standard: &'a str) -> Program<'a> {
         main,
         files,
         options: Vec::new(),
-        open_world: false,
+        another: false,
         compiler: Rc::new(clang()),
     }
 }
@@ -173,40 +185,30 @@ fn states(items: &[Value]) -> Vec<&str> {
     items.iter().map(|item| text(item, "state")).collect()
 }
 
-/// The readers and the items that the summary counts.
-fn counts(summary: &Value) -> [u64; 2] {
-    let waived = get_field(summary, "waived").unwrap();
-    let count = get_field(waived, "waived_uncertified").unwrap();
-    ["readers", "items"].map(|of| get_u64(count, of).unwrap())
-}
-
 const NOT_COMPARED: &str = "not compared: no judge of compiled code ran on it and found it equal";
 const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
                              entity; this tool has none yet; nothing is published";
 
-/// §3: the compiled comparison finds the reader equal and does not accept it, for the
-/// world is not closed. That is what `waive` is for.
+/// §3: the compiler of the command finds the reader equal, which accepts it, and a line
+/// about it is stale. If another version of the compiler finds it equal the reader is
+/// refused, and no line accepts it.
 #[test]
-fn wp952_a_row_that_is_only_not_certified_is_waived() {
+fn wp952_a_row_that_is_only_not_certified_needs_no_line() {
+    // It is about the comparison of the compiled code.
+    let _judge = by_compiler();
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-equal-{standard}"));
         let mut program = equal(&root, standard, "other");
         program.options.clear();
-        program.open_world = true;
+        program.another = true;
         let items = program.refused("");
         assert_eq!(items.len(), 3, "{items:?}");
         program.fails(&all("accept-change", &items), NOT_AVAILABLE);
-        // 6: a reader with one more open row stays refused.
-        let some = program.refused(&all("waive", &items[..2]));
-        assert_eq!(states(&some), ["waived", "waived", "open"]);
-        let (out, summary) = program.published(&all("waive", &items));
-        assert!(out.starts_with("moved 2/2, declared stays 0, waived 1\n"), "{out}");
-        assert!(out.contains("\nwaived_uncertified 1 reader(s), 3 item(s)\n"), "{out}");
-        let line = out.lines().find(|line| line.contains("src/m.cpp:8:5: ")).unwrap();
-        assert!(line.starts_with("waive "), "{line}");
-        let end = "1 reader(s), equal by the compiled comparison: \"equal code, reviewed\"";
-        assert!(line.ends_with(end), "{line}");
-        assert_eq!(counts(&summary), [1, 3]);
+        program.fails(&all("waive", &items), NOT_COMPARED);
+        program.another = false;
+        program.fails(&all("waive", &items), "stale");
+        let (out, _) = program.published("");
+        assert!(out.starts_with("moved 2/2, declared stays 0, waived 0\n"), "{out}");
         assert_eq!(program.values(), [7, 7]);
     }
 }
@@ -215,15 +217,17 @@ fn wp952_a_row_that_is_only_not_certified_is_waived() {
 /// run before published is gone.
 #[test]
 fn wp952_a_stale_line_publishes_nothing() {
+    // It is about the comparison of the compiled code.
+    let _judge = by_compiler();
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-stale-{standard}"));
         let mut program = equal(&root, standard, "other");
-        program.options.clear();
-        program.open_world = true;
         let lines = all("waive", &program.refused(""));
-        program.published(&lines);
+        program.options.clear();
+        program.published("");
+        program.options.push("--records-only");
         program.fails(
-            &format!("{lines}waive 0123456789abcdef 01234567 \"no such item\"\n"),
+            "waive 0123456789abcdef 01234567 \"no such item\"\n",
             "stale: the list has no such item",
         );
         // Another constant in the function that the row is about, at the same place.
@@ -364,14 +368,14 @@ impl Program<'_> {
     /// No lines about the items publish the program: about all, about each alone, and
     /// about all that the list has after that.
     fn no_lines_publish(&self) {
-        for open_world in [false, true] {
+        for another in [false, true] {
             let program = Program {
                 names: self.names,
                 main: self.main.clone(),
                 files: self.files.clone(),
                 options: self.options.clone(),
                 compiler: Rc::clone(&self.compiler),
-                open_world,
+                another,
                 ..*self
             };
             let first = program.refused("");
@@ -490,6 +494,8 @@ fn wp952_a_collision_and_an_image_that_does_not_parse_are_not_waivable() {
 /// §1: the plan does not know of the lines, and it does of the policy.
 #[test]
 fn wp952_the_plan_id_is_that_of_the_policy_alone() {
+    // It is about the comparison of the compiled code.
+    let _judge = by_compiler();
     let root = test_root("wp952-plan-id");
     let mut program = equal(&root, "c++17", "other");
     program.options.clear();
@@ -511,15 +517,9 @@ fn wp952_the_plan_id_is_that_of_the_policy_alone() {
     assert_eq!(plan(), without);
     assert!(out.contains("\nchecked: rename legacy::f g function\n"), "{out}");
     assert_eq!(strs(&summary, "renames_checked"), ["rename legacy::f g function"]);
-    // In an open world the image is another one. Its reader is refused, and lines accept it.
-    program.open_world = true;
-    let lines = all("waive", &program.refused(""));
-    let without = plan();
-    program.published(&format!("{rename}{lines}"));
-    assert_eq!(plan(), without);
-    let (code, out) = program.run(&format!("{rename}{lines}stay legacy::g\n"));
+    let (code, out) = program.run(&format!("{rename}stay legacy::g\n"));
     assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with("moved 1/2, declared stays 1, waived 1\n"), "{out}");
+    assert!(out.starts_with("moved 1/2, declared stays 1, waived 0\n"), "{out}");
     let [basis, image] = plan();
     assert!(basis != without[0] && image != without[1]);
 }
@@ -756,7 +756,6 @@ fn wp952_a_declaration_without_a_record_is_not_checkable() {
         ("member", "neu", "struct S { int x(); int y(); };", "S::x y function", place),
         ("union", "old", "static union { int x; int z; };", "x y", "can be a data member"),
         ("lambda", "old", &format!("struct S {{ {lambda} int y(); }};"), "S::x y function", digest),
-        ("diagnosed", "old", "int x(); int z = nope;", "x y", "no declaration of 1 reader"),
     ] {
         let root = test_root(&format!("wp952-unrecorded-{tag}"));
         let main = format!(
@@ -786,6 +785,23 @@ fn wp1007_a_rename_of_what_the_extract_refuses_is_not_checked() {
     assert_eq!((text(item, "class"), text(item, "kind")), ("plan", "unit_unknown"));
     let why = "unit_unknown: ownership_unkeyed: made entity old::x at ";
     assert!(text(item, "message").starts_with(why), "{item:?}");
+    let unchecked = "the lines of the steps file could not be checked for this reader";
+    assert_eq!(text(item, "steps_file"), unchecked);
+}
+
+/// WP-1028 §2: the same where the front end does not parse the unit.
+#[test]
+fn wp1028_a_rename_of_what_a_unit_with_an_error_declares_is_not_checked() {
+    let main = "namespace old { int x(); int z = nope; int y(int) { return 0; } }\n\
+                namespace old { int moves() { return 0; } }\n\
+                int main() { return old::moves(); }\n";
+    let root = test_root("wp1028-unrecorded-diagnosed");
+    let [item] = &renaming(&root, "c++20", main).refused("rename old::x y\n")[..] else {
+        panic!("not one item")
+    };
+    assert_eq!((text(item, "class"), text(item, "kind")), ("plan", "unit_not_parsed"));
+    let why = "m.cpp:1:34: use of undeclared identifier 'nope'";
+    assert_eq!(text(item, "message"), format!("this unit did not parse: {why}"));
     let unchecked = "the lines of the steps file could not be checked for this reader";
     assert_eq!(text(item, "steps_file"), unchecked);
 }

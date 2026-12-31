@@ -47,6 +47,7 @@ use slip_kiln::kiln::ast::written_refs::{
     QualStep, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
     RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
+use slip_kiln::kiln::lex::{Punct, TokKind};
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -78,8 +79,9 @@ pub struct BodyKey {
 /// The head of a head site (design macro-viability §3.1, H1 (b)): a name
 /// whose anchor is not written where its namespace qualifier is (an argument
 /// used in a replacement list, or a `##` result), its qualifier written in
-/// one replacement list. The site is the qualifier's bytes; the anchor is
-/// never edited.
+/// one replacement list; or whose anchor a macro after the qualifier spells,
+/// its qualifier plain file text (WP-1034). The site is the qualifier's
+/// bytes; the anchor is never edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeadAnchor {
     /// The last row of the qualifier (the anchor's `qualifier` entry).
@@ -88,8 +90,10 @@ pub struct HeadAnchor {
     /// the body token of the parameter that delivered it, or the body
     /// tokens of its paste chain (also when the right operand of a paste of
     /// two was empty, WP-897), in the head's definition, from Kiln's
-    /// `PpRecord::origin` and `PpRecord::body_tokens` (KM-5).
-    pub carrier_hi: u32,
+    /// `PpRecord::origin` and `PpRecord::body_tokens` (KM-5). `None` for a
+    /// qualifier in file text: no macro expansion shares it, so it has no head
+    /// obligation.
+    pub carrier_hi: Option<u32>,
 }
 
 /// The operands of the paste of two whose left operand is body token `tok`,
@@ -289,11 +293,22 @@ pub struct Row {
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
     /// Where the name of a written template-id stands, by Kiln's record (`spec/ast.md`
-    /// §18.18), if it is plain tier-0 text of an owned file, in a declaration that
-    /// moves. In class A it is the bare callee `name<...>` of a call whose function an
-    /// argument can find. That gets the path that the row proposes, for the judged
-    /// search alone (`spec/landed/migrate/WP-973.md`).
+    /// §18.18), or the plain callee of a dependent call ([`Classifier::first_form`]),
+    /// if it is plain tier-0 text of an owned file, in a declaration that moves. In
+    /// class A it is the bare callee of a call whose function an argument can find. That
+    /// gets the path that the row proposes, for the judged search alone
+    /// (`spec/landed/migrate/WP-973.md`, `spec/landed/migrate/WP-1038.md`).
     pub template_id: Option<Site>,
+    /// Whether the name at `template_id` is the first form there, and the path is tried
+    /// only where a judgment refuses it ([`FirstForm::Name`]).
+    pub(super) name_first: bool,
+}
+
+/// Which form of the callee of a dependent call is first (WP-973, WP-1038).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstForm {
+    Path,
+    Name,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -401,6 +416,8 @@ pub(in crate::relocate) struct RowsOut {
     /// terminal row of the target: a namespace under the root, or the root) the
     /// image declares on no stayers' opening in this unit
     /// ([`Classifier::fallen_without_stayers`]), each with its nominee's path.
+    /// WP-1036: an alias with two targets can be here too, since it is in that
+    /// set. It is never read.
     pub(in crate::relocate) fallen_unseen: Vec<(DeclId, Vec<Vec<u8>>)>,
 }
 
@@ -432,6 +449,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// Pattern entries with a `SpecRef` whose lookup was argument-dependent
     /// (built once).
     spec_adl: HashSet<WrittenRefId>,
+    /// Pattern entries with a `SpecRef` whose function ordinary lookup found, alone or as
+    /// the arguments did too (built once).
+    spec_definition: HashSet<WrittenRefId>,
     /// Each namespace alias's and using-directive's target name: the terminal
     /// row of role `ns-alias` or `using-directive` the declaration holds
     /// (`enclosing`, Kiln §18.3), built once (design 253r2 §3).
@@ -455,6 +475,7 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// WP-361: the directives of the plan's directive fallback set (a contest
     /// between includers over one of them, [`super::udir::fallback_set`]): a kept
     /// one is never written from the global namespace ([`Self::kept_rooted_view`]).
+    /// WP-1036: and the aliases with two targets ([`super::nsalias`]), kept as written.
     fallback: HashSet<DeclId>,
     /// WP-264: the holders (`enclosing`) of written names whose unit is in the
     /// plan's bringer holders ([`super::bringer_holders`]): their names are
@@ -698,6 +719,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
+        let spec_definition =
+            spec_entries(&ast.written_refs, &[RefLookup::Unqualified, RefLookup::Both]);
         let targets = targets(ast);
         let declarators = declarators(ast);
         Classifier {
@@ -706,6 +729,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             rule,
             tokens: unit.tokens(),
             spec_adl,
+            spec_definition,
             targets,
             declarators,
             udirs,
@@ -887,13 +911,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
         })
     }
 
-    /// WP-361: the directives of the plan's fallback set (`fallback`) whose
+    /// WP-361: the directives, and since WP-1036 the aliases, of the plan's
+    /// fallback set (`fallback`: the fallen directives and the aliases with two
+    /// targets) whose
     /// nominee (Kiln's terminal row of the target, as [`Self::rooted_view`] reads
     /// it) is the root or a namespace under it that the image declares on no
     /// stayers' opening in this unit ([`Self::presence`], the openings'
     /// placement). Kept as written there, such a directive would name a namespace
     /// the unit's image no longer declares on the stayers' side, which the pair
-    /// the fallback withholds was the only image directive to answer.
+    /// the fallback withholds was the only image directive to answer. An alias in
+    /// the result is never read.
     fn fallen_without_stayers(
         &self,
         cx: &mut WalkCx<'_, '_, '_, '_>,
@@ -1019,6 +1046,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             head,
             definition_only,
             template_id,
+            name_first,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -1026,8 +1054,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let (landing, body) = if class == RowClass::X {
             (None, None)
         } else if let Some((site, key, _)) = head {
-            // H1 (b): the landing of the head's site.
-            (Some(site), Some(key))
+            // H1 (b): the landing of the head's site. A head in file text is a
+            // claim site of its own, not a landing.
+            (key.map(|_| site), key)
         } else {
             let (id, r) = (chain[last], wr.get(chain[last]));
             match self.argument_site(id, r, cx.file_cache) {
@@ -1070,6 +1099,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     past_bringer: false,
                     definition_only: None,
                     template_id: None,
+                    name_first: false,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -1093,7 +1123,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
                         definition_only,
-                        template_id: template_id.filter(|_| landing.is_none()),
+                        template_id: template_id.filter(|_| landing.is_none() && head.is_none()),
+                        name_first,
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1210,8 +1241,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-973: text that stays keeps the bare name. Verify can refuse the path in the
         // signature of a declaration that stays, and no unit that moves leads back from it.
         let moves = start == Start::Holder(Some(Side::M));
-        let named = self.ast.written_refs.template_id_recognition(terminal).is_some();
-        let template_id = classes[last].1.filter(|_| moves && named);
+        let first = moves.then(|| self.first_form(terminal)).flatten();
+        let template_id = classes[last].1.filter(|_| first.is_some());
         Ok(Named {
             classes,
             last,
@@ -1226,7 +1257,24 @@ impl<'u, 'c> Classifier<'u, 'c> {
             head,
             definition_only,
             template_id,
+            name_first: first == Some(FirstForm::Name),
         })
+    }
+
+    /// The form that is judged first for the dependent callee `terminal`: the path for
+    /// `name<...>`, the name for a plain one.
+    ///
+    /// WP-1038: a plain callee keeps its name until a judgment refuses it, and only then gets
+    /// the path. It has one where an instance in this unit selected a function that the
+    /// definition found, by Kiln's record of these (`spec/ast.md` §18.12.8). `None` where the
+    /// unit has no such record: nothing is proposed, and the other units decide.
+    fn first_form(&self, terminal: WrittenRefId) -> Option<FirstForm> {
+        let wr = &self.ast.written_refs;
+        if wr.template_id_recognition(terminal).is_some() {
+            return Some(FirstForm::Path);
+        }
+        wr.get(terminal).held_by_mangled_type()?;
+        self.spec_definition.contains(&terminal).then_some(FirstForm::Name)
     }
 
     /// Where the walk of a name starts that is written from `first` to the row `last`.
@@ -1309,19 +1357,23 @@ impl<'u, 'c> Classifier<'u, 'c> {
 
     /// H1 (b) (design macro-viability §3.1): a name whose anchor `chain[a]`
     /// (class X) is not written where its head is, the head written in one
-    /// replacement list, is a head site: its anchor's class is its role's
-    /// (D or N), its site the head's bytes, set in `classes`.
+    /// replacement list or as file text ([`Self::file_head`]), is a head site:
+    /// its anchor's class is its role's (D or N), its site the head's bytes,
+    /// set in `classes`.
     fn head_of(
         &self,
         chain: &[WrittenRefId],
         a: usize,
         classes: &mut [(RowClass, Option<Site>)],
         file_cache: &mut FileCache<'_>,
-    ) -> Option<(Site, BodyKey, HeadAnchor)> {
+    ) -> Option<(Site, Option<BodyKey>, HeadAnchor)> {
         if a == 0 || classes[a].0 != RowClass::X {
             return None;
         }
-        let (site, key, h) = self.head_site(chain, a, file_cache)?;
+        let (site, key, h) = self
+            .head_site(chain, a, file_cache)
+            .map(|(site, key, h)| (site, Some(key), h))
+            .or_else(|| self.file_head(chain, a, file_cache).map(|(site, h)| (site, None, h)))?;
         let class = self.class_by_role(chain[a], self.ast.written_refs.get(chain[a])).ok()?;
         matches!(class, RowClass::D | RowClass::N).then(|| {
             classes[a] = (class, Some(site));
@@ -1380,10 +1432,40 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return (carrier.file == file && carrier.lo >= hi).then_some((
                 site,
                 key,
-                HeadAnchor { head, carrier_hi: carrier.hi },
+                HeadAnchor { head, carrier_hi: Some(carrier.hi) },
             ));
         }
         None
+    }
+
+    /// WP-1034 (`spec/landed/migrate/WP-1034.md`): the head of the name `chain`
+    /// whose anchor is `chain[a]`, when the head (leader through
+    /// `chain[a - 1]`) is plain file text of an owned file and a macro invoked
+    /// after the `::` that follows it spells the anchor. Each place is Kiln's:
+    /// the head's range, the outermost invocation that gives the anchor's first
+    /// token, and the two tokens its lexer finds before that invocation, the
+    /// `::` and the head's last one. A `::` that a macro gives, a `template`
+    /// between them, or an invocation in another file makes no such site.
+    fn file_head(
+        &self,
+        chain: &[WrittenRefId],
+        a: usize,
+        file_cache: &mut FileCache<'_>,
+    ) -> Option<(Site, HeadAnchor)> {
+        let wr = &self.ast.written_refs;
+        let (head, anchor) = (chain[a - 1], wr.get(chain[a]).range.lo);
+        if !anchor.is_macro() {
+            return None;
+        }
+        let r = wr.get(head);
+        let site =
+            self.editable_span(Span::new(wr.qualified_lo(head), r.range.hi), r, file_cache)?;
+        let colons = self.tokens.token_before(self.unit.sm().expansion_loc(anchor))?;
+        if self.tokens.kind_of(colons.lo) != Some(TokKind::Punct(Punct::ColonColon)) {
+            return None;
+        }
+        let last = self.tokens.token_before(colons.lo)?;
+        (last.hi == r.range.hi).then_some((site, HeadAnchor { head, carrier_hi: None }))
     }
 
     /// The routes of one walked component as events, and the found declaration
@@ -1953,11 +2035,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
             cx.respell.insert(d, Ok((Side::S, view)));
             return Ok(Side::S);
         }
+        // An alias that is not in `aliases` keeps its text, at any scope, as a block
+        // directive does: both take their target from the namespace it names. One that
+        // names two namespaces in two readers keeps its text whatever it finds.
+        let alias =
+            ast.decls.get(d).kind() == DeclKind::NamespaceAlias && !self.fallback.contains(&d);
+        let kept = alias || (self.block_directive(d) && !self.udirs.contains_key(&d));
         let side = walked?;
-        if ast.decls.get(d).kind() == DeclKind::UsingDirective
-            && self.block_directive(d)
-            && !self.udirs.contains_key(&d)
-            && let Some(respell) = self.nominee_respell(&components, &found, start, cx)
+        if kept && let Some(respell) = self.nominee_respell(&components, &found, (start, alias), cx)
         {
             cx.respell.insert(d, respell);
             return respell.map(|(side, _)| side);
@@ -1996,23 +2081,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
         self.rooted_view(d, cx)
     }
 
-    /// A block using-directive (namespace-scope ones are U1's) whose target, as
-    /// written, no longer finds its nominee (WP-343): some namespace under the
-    /// root, not the root, that a component of the target found (Kiln's route
-    /// records) is not declared in the image on the side the walk is on there
-    /// (its openings' placement), so the target's lookup changes; e.g.
+    /// A block using-directive (namespace-scope ones are U1's), or a namespace alias at
+    /// any scope that U3 does not turn (`alias`, WP-1036), whose target, as written,
+    /// no longer finds its nominee (WP-343): some namespace under the root, not the
+    /// root, that a component of the target found (Kiln's route records) is not
+    /// declared in the image on the side the walk is on there (its openings'
+    /// placement), so the target's lookup changes; e.g.
     /// `using namespace sys::fs;` in the body of a function that moves, where
     /// `sys` would find the moved part of `sys` first. `None` when every step is
     /// declared on its side. Else the nominee (the one namespace the last
     /// component found) is written directly toward the one side that declares
-    /// it in the image: its side and its holding namespace; a nominee declared
-    /// on both sides (each directive would nominate one part), on neither, or
-    /// not one namespace under the root cannot be written exactly: `alias_dead`.
+    /// it in the image: its side, and its holding namespace or, for an alias, the
+    /// nominee itself; a nominee declared on both sides (each directive would
+    /// nominate one part), on neither, or not one namespace under the root cannot be
+    /// written exactly: `alias_dead`.
     fn nominee_respell(
         &self,
         components: &[Component],
         found: &[Vec<DeclId>],
-        start: Start,
+        (start, alias): (Start, bool),
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Option<Result<(Side, DeclId), Cause>> {
         let ast = self.ast;
@@ -2043,6 +2130,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 (false, true) => Side::M,
                 (true, true) | (false, false) => return None,
             };
+            // The path that an alias's target is written with ends at the view.
+            if alias {
+                return Some((side, ast.primary_context(n)));
+            }
             let parent = ast.enclosing_namespace(ast.decls.get(n).ctx()?);
             (ast.decls.get(parent).kind() == DeclKind::Namespace).then_some((side, parent))
         });
@@ -2168,8 +2259,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
 
     /// [`Self::nominee_respell`]'s answer, as P0's outcome, for a name with no
     /// anchor that is a written using-directive's target (Kiln's
-    /// `using-directive` row the directive holds), or the target of an alias at the
-    /// movers' view: `spell` toward the nominee, or `unseen` with its cause.
+    /// `using-directive` row the directive holds), or a namespace alias's target
+    /// (U3's at the movers' view, or `nominee_respell`'s): `spell` toward the nominee,
+    /// or `unseen` with its cause.
     fn target_respell(
         &self,
         anchor: Option<usize>,
@@ -2180,9 +2272,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if anchor.is_some() {
             return None;
         }
-        // For safety: a kept alias keeps its text.
-        let alias =
-            holder::namespace_alias_of(self.ast, terminal).filter(|d| self.aliases.contains_key(d));
+        let alias = holder::namespace_alias_of(self.ast, terminal);
         let d = alias.or_else(|| holder::using_directive_of(self.ast, terminal))?;
         if self.targets.get(&d) != Some(&terminal) {
             return None;
@@ -2770,11 +2860,13 @@ struct Named {
     bringers: Vec<DeclId>,
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
-    head: Option<(Site, BodyKey, HeadAnchor)>,
+    head: Option<(Site, Option<BodyKey>, HeadAnchor)>,
     /// [`Row::definition_only`].
     definition_only: Option<Proposal>,
     /// [`Row::template_id`].
     template_id: Option<Site>,
+    /// [`Row::name_first`].
+    name_first: bool,
 }
 
 impl Named {
@@ -2796,6 +2888,7 @@ impl Named {
             head: None,
             definition_only: None,
             template_id: None,
+            name_first: false,
         }
     }
 }
@@ -3488,7 +3581,12 @@ fn spell_toward(side: Side, views: impl IntoIterator<Item = Option<DeclId>>) -> 
 /// Entries with a per-specialisation row (`SpecRef`, Kiln §18.9) whose lookup
 /// was argument-dependent.
 fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
-    wr.specs().filter(|(_, s)| s.how == RefLookup::Adl).map(|(_, s)| s.entry).collect()
+    spec_entries(wr, &[RefLookup::Adl])
+}
+
+/// Entries with a per-specialisation row whose function was found in one of the ways `how`.
+fn spec_entries(wr: &WrittenRefs, how: &[RefLookup]) -> HashSet<WrittenRefId> {
+    wr.specs().filter(|(_, s)| how.contains(&s.how)).map(|(_, s)| s.entry).collect()
 }
 
 /// The records `v` took from `mark` on (a name's own share), sorted, each once.

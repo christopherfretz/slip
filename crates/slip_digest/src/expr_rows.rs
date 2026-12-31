@@ -146,6 +146,7 @@ fn render(w: &Walk<'_>, items: &[Item]) -> Vec<String> {
             Item::Exec(..) => "exec".to_owned(),
             Item::LeaveDependent => "leave".to_owned(),
             Item::ZeroBytes(n) => format!("zeros {n}"),
+            Item::EndCallee(_) => "end-callee".to_owned(),
         })
         .collect()
 }

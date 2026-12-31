@@ -94,26 +94,7 @@ fn stayers(run: &Run) -> (BTreeSet<String>, u64) {
 
 /// What stays and what moves, also by the policy of the program.
 const PUBLISHED: &[(&str, &[&str], &[&str])] = &[
-    (
-        "directive-taken-global-namespace-in-a-kept-block",
-        &["llvm::R", "llvm::only()", "llvm::run()", "llvm::yaml::K0", "llvm::yaml::pick(long)"],
-        &HEADERS,
-    ),
-    (
-        "directive-taken-global-namespace-in-a-kept-function",
-        &["llvm::run()", "llvm::yaml::K0", "llvm::yaml::pick(long)"],
-        &HEADERS,
-    ),
-    (
-        "directive-taken-nothing-to-find",
-        &["llvm::R", "llvm::only()", "llvm::run()", "llvm::yaml::K0", "llvm::yaml::pick(long)"],
-        &HEADERS,
-    ),
-    (
-        "directive-beside-a-name",
-        &["llvm::run()", "llvm::top", "llvm::yaml::K0", "llvm::yaml::pick(long)"],
-        &HEADERS,
-    ),
+    ("directive-beside-a-name", &["llvm::run()", "llvm::top", "llvm::yaml::K0"], &HEADERS),
     ("limits-one-bad-unit-of-two", &["llvm::pick"], &["llvm::free_one(int)"]),
     ("argument-taken-variable", &["llvm::is_contained"], &["llvm::V"]),
     ("keeps-entity-function", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
@@ -151,8 +132,8 @@ const PUBLISHED: &[(&str, &[&str], &[&str])] = &[
     ("limits-body-leaves-out-an-inline-namespace", &["llvm::Q", "llvm::Take(long)"], &[]),
 ];
 
-/// What `a.h` and `b.h` of the directive programs declare.
-const HEADERS: [&str; 23] = [
+/// What `a.h` and `b.h` of the directive programs declare, and the overload of `m.cpp`.
+const HEADERS: [&str; 24] = [
     "llvm::A0",
     "llvm::A1",
     "llvm::A2",
@@ -176,6 +157,7 @@ const HEADERS: [&str; 23] = [
     "llvm::yaml::Seq",
     "llvm::yaml::Seq<int>",
     "llvm::L0",
+    "llvm::yaml::pick(long)",
 ];
 
 /// STATED LIMIT, not wanted behaviour (WP-694). The unit with the rejected name
@@ -184,7 +166,6 @@ const HEADERS: [&str; 23] = [
 /// policy line keeps that entity (the first name), the other unit moves and the
 /// image is right.
 const CURED: &[(&str, &str, &str)] = &[
-    ("limits-kept-constant", "llvm::Intrinsic::ID", "llvm::spare"),
     ("argument-taken-better-overload", "llvm::is_contained", "llvm::V"),
     ("argument-taken-better-overload-uninstantiated", "llvm::is_contained", "llvm::V"),
     ("argument-taken-function", "llvm::is_contained", "llvm::V"),
@@ -196,44 +177,11 @@ const ENDS: &[(&str, Then)] = &[
     // The rest is published.
     (
         "directive-beside-a-name",
-        Then {
-            stop: "refusal_free",
-            stays: &[
-                "refuted_name: llvm::top",
-                "finding: Added: all of m.cpp: llvm::yaml::pick(long)",
-            ],
-            value: 0,
-        },
-    ),
-    (
-        "directive-taken-global-namespace-in-a-kept-block",
-        Then {
-            stop: "refusal_free",
-            stays: &["finding: Added: all of m.cpp: llvm::R; llvm::run(); llvm::yaml::pick(long)"],
-            value: 0,
-        },
+        Then { stop: "refusal_free", stays: &["refuted_name: llvm::top"], value: 0 },
     ),
     (
         "limits-one-bad-unit-of-two",
         Then { stop: "refusal_free", stays: &["refuted_name: llvm::pick"], value: 1 },
-    ),
-    (
-        "directive-taken-global-namespace-in-a-kept-function",
-        Then {
-            stop: "refusal_free",
-            stays: &["finding: Added: all of m.cpp: llvm::yaml::pick(long)"],
-            value: 0,
-        },
-    ),
-    (
-        "directive-taken-nothing-to-find",
-        Then {
-            stop: "refusal_free",
-            stays: &[
-                "diagnostic: expected namespace name: all of m.cpp: llvm::R; llvm::run(); llvm::yaml::pick(long)",
-            ],
-            value: 0,
-        },
     ),
     (
         "argument-taken-variable",
@@ -528,17 +476,6 @@ const ENDS: &[(&str, Then)] = &[
                 "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(int)",
             ],
             value: 25,
-        },
-    ),
-    (
-        "limits-kept-constant",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all of m.cpp: llvm::spare",
-                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all that m.cpp reads: llvm::Intrinsic::ID",
-            ],
-            value: 0,
         },
     ),
     (

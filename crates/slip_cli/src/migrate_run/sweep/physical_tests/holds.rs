@@ -28,7 +28,7 @@ fn wp506_same_side_pin_replaces_only_its_hold_and_skips_a_withdrawn_key() {
     let sibling = Digest([4; 32]);
     let movers = BTreeSet::from([MOVING, OTHER, HELD, sibling]);
     p.survey.openings.insert(opening());
-    p.ladders.sites.get_mut(&opening()).unwrap().subjects.insert(sibling);
+    Arc::make_mut(&mut p.ladders.sites.get_mut(&opening()).unwrap().subjects).insert(sibling);
     p.pins.insert(MOVING);
     p.hold_ties(&table, &movers, 1);
     assert_eq!(shared_writes(&p.held).collect::<Vec<_>>(), [OTHER, sibling]);
@@ -65,12 +65,9 @@ fn wp465_later_pin_replaces_a_shared_hold_even_at_base_verified() {
     assert!(p.step(&fail(60), 2, false, &movers, cx));
     assert!(p.ladders.sites.values().all(|l| l.number() == 0));
     let winner = Winner {
-        carried: None,
         set_id: Digest([4; 32]),
         set: EditSet::original_image(Digest([5; 32]), Digest([6; 32])),
         final_image: None,
-        sites: BTreeSet::new(),
-        rejected: None,
     };
     let held = std::mem::take(&mut p.held);
     let result = p.finish(
@@ -125,7 +122,7 @@ fn wp465_held_slot_does_not_withdraw_an_independent_write() {
     // The reset holds OTHER. Its slot must not start a fresh withdrawal
     // through the identity tie to a different, still selected write.
     let independent = site(FILE, 120, 126);
-    p.ladders.sites.get_mut(&independent).unwrap().subjects = BTreeSet::from([HELD]);
+    p.ladders.sites.get_mut(&independent).unwrap().subjects = BTreeSet::from([HELD]).into();
     table.tie(OTHER, HELD);
     p.pins.insert(MOVING);
     p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
@@ -179,7 +176,7 @@ fn wp465_slot_withdrawal_tied_to_pending_wrap_never_supplies_a_pin() {
     let (mut p, mut table) = wrapped();
     let movers = BTreeSet::from([MOVING, OTHER, HELD]);
     table.tie(HELD, MOVING);
-    p.ladders.sites.get_mut(&opening()).unwrap().subjects.insert(HELD);
+    Arc::make_mut(&mut p.ladders.sites.get_mut(&opening()).unwrap().subjects).insert(HELD);
     let verdict = publication::Verdict { verify_round: 2, ..Default::default() };
     assert!(p.withdraw(&[], &verdict, &table, &movers, 1, refuted(HELD)));
     assert!(p.held.is_empty());
@@ -192,7 +189,7 @@ fn wp465_slot_withdrawal_tied_to_pending_wrap_never_supplies_a_pin() {
 fn wp465_preserved_wrap_subject_cannot_lend_its_pin_to_a_reset() {
     let (mut p, table) = wrapped();
     let movers = BTreeSet::from([MOVING, OTHER, HELD]);
-    p.ladders.sites.get_mut(&opening()).unwrap().subjects.insert(HELD);
+    Arc::make_mut(&mut p.ladders.sites.get_mut(&opening()).unwrap().subjects).insert(HELD);
     p.pins.insert(OTHER);
     // MOVING sorts first, but its wrapped declaration survived this
     // opening. Only OTHER can explain why the opening returned to base.

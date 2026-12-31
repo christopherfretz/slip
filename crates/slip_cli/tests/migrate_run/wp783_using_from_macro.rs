@@ -6,12 +6,9 @@ use super::back_out;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
-/// The three ways to run, the engine first.
-const MODES: [(&str, &str, &[&str]); 3] = [
-    ("engine", "40", &["--closed-world", "--judged-control"]),
-    ("ladders", "20", &["--closed-world", "--site-ladders"]),
-    ("ordinary", "", &["--closed-world"]),
-];
+/// The two ways to run, the engine first.
+const MODES: [(&str, &str, &[&str]); 2] =
+    [("engine", "40", &["--judged-control"]), ("ladders", "20", &["--site-ladders"])];
 
 /// `|` and `&` for each enumeration that asks for them.
 const BITS: &str = "#pragma once
@@ -203,7 +200,8 @@ namespace legacy { inline int old() { return 4; } }\nnamespace acme { struct Z {
 }
 
 /// LIMIT, older than this package: the dependency opens `legacy` with nothing in it.
-/// That keeps the file with `using namespace legacy;` from moving.
+/// That keeps the file with `using namespace legacy;` from moving in the older loops. The
+/// judged engine writes the call in full (WP-1045).
 #[test]
 fn wp783_limit_an_empty_opening_of_the_dependency_stops_a_directive() {
     let _back_out = back_out::back_out();
@@ -213,6 +211,16 @@ fn wp783_limit_an_empty_opening_of_the_dependency_stops_a_directive() {
         for mode in 0..MODES.len() {
             let files = [("dep/d.h", dep), ("l.h", KEPT_HEADER)];
             let run = migrate("opened", mode, standard, &main, &files);
+            if mode == 0 {
+                assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
+                assert!(
+                    run.patch.contains("+int main() { return acme::mv(); }\n"),
+                    "{standard}: {}",
+                    run.patch
+                );
+                same_value(standard, &run.root, &run.summary, 1);
+                continue;
+            }
             assert_eq!(run.stop(), "base_verified", "{mode} {standard}: {:?}", run.summary);
             assert_eq!(run.side("movers").len(), 0, "{mode} {standard}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{mode} {standard}: {}", run.patch);

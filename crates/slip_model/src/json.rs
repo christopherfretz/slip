@@ -494,6 +494,18 @@ pub fn write_pretty(value: &Value) -> Result<String, WriteError> {
     Ok(out)
 }
 
+/// Adds `value` to `out` as [`write_pretty`] writes an element of an array whose
+/// elements stand `level` deep: on a line of its own, without the comma before it. A
+/// long array can so be written element by element, and never be there as a whole.
+pub fn write_pretty_element(
+    out: &mut String,
+    value: &Value,
+    level: usize,
+) -> Result<(), WriteError> {
+    newline(out, Some(level));
+    write_value(out, value, Some(level), level)
+}
+
 /// `indent` is `None` for the compact form, otherwise the current
 /// indentation level of the pretty form. `depth` counts enclosing
 /// containers.

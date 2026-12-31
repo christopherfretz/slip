@@ -23,6 +23,7 @@ residue: dependent 0, not_compiled 0, not_planned 3; mentions 0
 result <id>
 state verified_with_residue
 written 1 file(s)
-residue not_planned: lonely.h:1:19
-residue not_planned: other.cpp:1:19
-residue not_planned: other.cpp:2:21
+renamed 2 places; 0 written unjudged; 3 left
+place lonely.h:1:19: not_planned, left
+place other.cpp:1:19: not_planned, left
+place other.cpp:2:21: not_planned, left

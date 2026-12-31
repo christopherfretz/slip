@@ -61,7 +61,7 @@ fn run_in(mode: &str, tag: &str, files: &Files, policy: &str, standard: &str) ->
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "app", "--to", "lib", "-j", "1"]);
-    command.args(["--closed-world", mode, "--judge-rounds", "40"]);
+    command.args([mode, "--judge-rounds", "40"]);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -75,7 +75,7 @@ fn run_in(mode: &str, tag: &str, files: &Files, policy: &str, standard: &str) ->
         command.arg(flag).arg(path);
     }
     back_out::add_to(&mut command);
-    command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS");
+    command.env("SLIP_HARNESS", "1");
     let out = command.output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{said}\n{}", String::from_utf8_lossy(&out.stderr));

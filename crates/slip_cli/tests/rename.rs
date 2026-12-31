@@ -65,6 +65,19 @@ impl Tree {
         std::fs::write(p, text).unwrap();
     }
 
+    /// Adds a command to `cdb.json` that Slip does not read, so that a plan of it leaves
+    /// a compile out.
+    fn leave_out(&self) {
+        let dir = self.root.display();
+        let row = format!(
+            ",\n{{\"directory\": \"{dir}\", \"file\": \"left.cpp\", \
+             \"arguments\": [\"cl\", \"/c\", \"left.cpp\"]}}"
+        );
+        let mut db = self.read("cdb.json");
+        db.insert_str(db.rfind(']').unwrap(), &row);
+        self.write("cdb.json", &db);
+    }
+
     fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.path(rel)).unwrap()
     }
@@ -136,10 +149,12 @@ impl Tree {
         run_within(bound, cmd)
     }
 
-    /// A plan of `cdb.json` in `store`; its id.
+    /// A plan of `cdb.json` in `store`; its id. The status is 1 beside
+    /// [`Tree::leave_out`].
     fn plan(&self, store: &str) -> String {
         let out = self.slip(&["plan", "--db", "cdb.json", "--store", store]);
-        assert_eq!(out.code(), Some(0), "{out:?}");
+        let left_out = self.read("cdb.json").contains("\"cl\"");
+        assert_eq!(out.code(), Some(i32::from(left_out)), "{out:?}");
         out.value("plan").unwrap().to_owned()
     }
 
@@ -272,6 +287,7 @@ fn summary(written: &str) -> Vec<String> {
     if !written.is_empty() {
         v.push(written.to_owned());
     }
+    v.push("renamed 3 places; 0 written unjudged; 0 left".to_owned());
     v
 }
 
@@ -416,6 +432,7 @@ fn s8_5_an_observer_that_does_not_parse() {
 fn s8_4_residue_in_a_file_no_observer_compiles() {
     let t = Tree::three_files("residue");
     t.write("src/unused.cpp", "int f(int);\nint z = f(1);\n");
+    t.leave_out();
     let plan = t.plan("store");
     let out = rename(&t, &plan, &["--write"]);
     assert_eq!(out.code(), Some(1), "{out:?}");
@@ -445,6 +462,7 @@ fn s8_4_residue_in_a_file_no_observer_compiles() {
 fn wp288_residue_keeps_its_exit_with_a_candidate_patch() {
     let t = Tree::three_files("residue-candidate");
     t.write("src/unused.cpp", "int f(int);\nint z = f(1);\n");
+    t.leave_out();
     let plan = t.plan("store");
     for extra in [&[][..], &["--allow-residue"][..]] {
         let mut args = vec!["--candidate-patch", "c.patch"];
@@ -890,6 +908,7 @@ fn s1_determinism_of_the_threads() {
     t.write("src/unused.h", "int f(int);\n");
     t.db(&["src/a.cpp", "src/b.cpp", "src/c.cpp"]);
     let mut outs = Vec::new();
+    t.leave_out();
     for (store, j) in [("store-1", "1"), ("store-4", "4")] {
         let plan = t.plan(store);
         let out = t.slip(&[
@@ -1128,6 +1147,7 @@ fn s8_4_residue_does_not_depend_on_the_threads() {
     for i in 0..24 {
         t.write(&format!("src/extra/e{i:02}.h"), "int f(int); // f\nint g(int f);\n");
     }
+    t.leave_out();
     let plan = t.plan("store");
     let out = rename(&t, &plan, &[]);
     assert_eq!(out.code(), Some(1), "{out:?}");
@@ -1897,7 +1917,7 @@ fn s8_4_a_file_is_scanned_once_by_identity() {
         out.has_line("residue: dependent 0, not_compiled 0, not_planned 0; mentions 0"),
         "{out:?}"
     );
-    assert_eq!(out.stdout.lines().last(), Some("state verified"), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
 }
 
 // ----- what the scan reads (§8.4; WP-076 fix round, should-fix 2) ----------
@@ -1924,6 +1944,7 @@ fn s8_4_unparsed_mains_are_scanned_with_allow_unparsed() {
         unit("lib/d.cpp", ""),
     ];
     t.write("cdb.json", &format!("[\n{}\n]\n", db.join(",\n")));
+    t.leave_out();
     let plan = t.plan("store");
     let out = rename(&t, &plan, &[]);
     assert_eq!(out.value("map:"), Some("selected 4, ok 2, not ok 2, failed runs 0"), "{out:?}");
@@ -1952,7 +1973,7 @@ fn s8_4_a_file_read_but_not_owned_is_not_scanned() {
         Some("dependent 0, not_compiled 0, not_planned 0; mentions 0"),
         "{out:?}"
     );
-    assert_eq!(out.stdout.lines().last(), Some("state verified"), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
 }
 
 // §8.4: the walk follows no symbolic link (`src/link` leads to `lib`,
@@ -1972,7 +1993,7 @@ fn s8_4_the_walk_follows_no_link_and_skips_readonly() {
         Some("dependent 0, not_compiled 0, not_planned 0; mentions 0"),
         "{out:?}"
     );
-    assert_eq!(out.stdout.lines().last(), Some("state verified"), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
     // Without `--readonly`, `r.h` is an owned file: the scan finds it.
     let out = rename(&t, &plan, &[]);
     assert_eq!(
@@ -2267,6 +2288,7 @@ fn s10_1_rename_dependent_offer_edits_an_instance() {
 #[test]
 fn s10_1_rename_dependent_default_offers_and_leave_reports_residue() {
     let t = dependent_tree("dependent-default-and-leave");
+    t.leave_out();
     let default_out = rename_dependent(&t, &[]);
     let offer_out = rename_dependent(&t, &["--dependent", "offer"]);
     assert_eq!(default_out.id("transform"), offer_out.id("transform"), "{default_out:?}");
@@ -2313,6 +2335,7 @@ fn s2_1_rename_relative_to_in_another_case() {
     }
     assert!(t.path("SRC/main.cpp").exists(), "the tree does not fold");
     t.db(&["src/main.cpp"]);
+    t.leave_out();
     let plan = t.plan("store");
     let out = t.slip(&[
         "rename",
@@ -2341,6 +2364,7 @@ fn s2_1_rename_relative_to_in_another_case() {
 fn s2_1_rename_relative_to_through_symlink() {
     let t = dependent_tree("rename-rel-symlink");
     std::os::unix::fs::symlink(t.path("src"), t.path("link")).unwrap();
+    t.leave_out();
     let plan = t.plan("store");
     let out = t.slip(&[
         "rename",
@@ -2442,6 +2466,7 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
     const CAUSE: &str = "ownership/skipped-group-reads-owned-macro, \
                          unsupported ownership/skipped-include-of-owned-file";
     let t = wp180_rename_f_tree("wp180-sf-e3-pending", "", true);
+    t.leave_out();
     let plan = t.plan("store");
     let before = t.snapshot();
     let out = rename(&t, &plan, &["--readonly", "src/dep"]);
@@ -2524,6 +2549,7 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
             })
             .collect();
         t.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
+        t.leave_out();
         let plan = t.plan("store");
         let out = t.slip(&[
             "rename",
@@ -2563,24 +2589,23 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
         let limit = wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
         assert_eq!(wp290_limit_line(&app.stdout, SKIPPED_INCLUDE, "src/b.cpp"), limit);
         assert!(out.stdout.contains("skipped include \"../owned/api.h\" at "), "{}", out.stdout);
-        // It bars nothing, so no way out is offered.
-        assert!(!out.stdout.contains("--closed-world"), "{}", out.stdout);
     }
 }
 
-/// WP-242: `slip rename` checks its image under the closed world the plan
-/// declares, where the skipped include of an owned header is only listed.
-/// Under a plan without it the same include is a limit of the run.
+/// WP-242: `slip rename` checks its image for the builds that the plan gives,
+/// where the skipped include of an owned header is only listed. Where the plan
+/// leaves a compile out, the same include is a limit of the run.
 #[test]
-fn wp242_a_rename_hands_the_plans_closed_world_to_its_check() {
-    for (name, closed, answer) in [
-        ("wp242-rename-closed", true, "closed world declared"),
-        ("wp242-rename-open", false, "limit open_configuration"),
+fn wp242_a_rename_tells_its_check_whether_the_plan_is_whole() {
+    for (name, whole, answer) in [
+        ("wp242-rename-whole", true, "no build of the run reads it"),
+        ("wp242-rename-left-out", false, "limit open_configuration"),
     ] {
         let t = wp180_rename_f_tree(name, "-DDEP_NO_F", false);
-        let mut args = vec!["plan", "--db", "cdb.json", "--store", "store"];
-        args.extend(closed.then_some("--closed-world"));
-        let plan = t.slip(&args);
+        if !whole {
+            t.leave_out();
+        }
+        let plan = t.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
         let out = rename(&t, plan.value("plan").unwrap(), &["--readonly", "src/dep"]);
         assert_eq!(last_state(&out), Some("verified"), "{out:?}");
         let said = out.stdout.lines().find(|l| l.starts_with("skipped include "));
@@ -2599,6 +2624,7 @@ fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
     const CAUSE: &str = "ownership/skipped-group-reads-owned-macro, \
                          unsupported ownership/skipped-include-of-owned-file";
     let t = wp180_rename_f_tree("wp290-apply-cause", "", true);
+    t.leave_out();
     let plan = t.plan("store");
     let ren = rename(&t, &plan, &["--readonly", "src/dep"]);
     assert_eq!(last_state(&ren), Some("verified"), "{ren:?}");
@@ -2636,6 +2662,7 @@ fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
 #[test]
 fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     let t = wp180_rename_f_tree("wp180-wa-e1-cmdline", "-DDEP_NO_F=1", false);
+    t.leave_out();
     let plan = t.plan("store");
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
@@ -2721,6 +2748,7 @@ fn rename_and_check_name_the_skipped_include_of_an_owned_file() {
         );
         assert!(out.lines().any(|l| l == want), "{want}\n{out}");
     };
+    t.leave_out();
     let plan = t.plan("store");
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
@@ -2954,6 +2982,7 @@ fn s9_4_class_template_ctor_unqualified_dependent_call() {
         "#include \"set.h\"\nunsigned use_b() { ns::Holder<unsigned short> h(8); return h.get(); }\n",
     );
     t.db(&["src/a.cpp", "src/b.cpp"]);
+    t.leave_out();
     let plan = t.plan("store");
 
     let run = |extra: &[&str]| {
@@ -3023,6 +3052,7 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
         "#include \"set.h\"\nunsigned use_direct() { return ns::compute_ceil(3u); }\n",
     );
     u.db(&["src/direct.cpp"]);
+    u.leave_out();
     let uplan = u.plan("store");
     let run = |extra: &[&str]| {
         let mut args = vec![
@@ -3621,6 +3651,7 @@ fn wp284_a_rename_accepted_by_outcome_is_written() {
 #[test]
 fn wp284_by_outcome_with_not_compiled_residue_needs_allow_residue() {
     let t = by_outcome_tree("wp284-by-outcome-residue", true);
+    t.leave_out();
     let plan = t.plan("store");
     let before = t.snapshot();
     let out = rename_make(&t, &plan, &["--write"]);

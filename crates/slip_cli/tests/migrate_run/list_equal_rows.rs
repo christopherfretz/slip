@@ -1,4 +1,4 @@
-//! WP-974, `spec/landed/migrate/WP-974.md`: in a closed world the list counts the rows
+//! WP-974, `spec/landed/migrate/WP-974.md`: the list counts the rows
 //! that are equal in both images and only not certified, and has no item for them.
 use super::conflict_list::{id, items, strings, what};
 use super::emitted_images::{clang, compiled_by};
@@ -8,7 +8,6 @@ use super::wp463_ladders::rows;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
-const CLOSED: &str = "--closed-world";
 const RECORDS: &str = "--records-only";
 const EQUAL: &str = "DerivedIndeterminate";
 
@@ -89,37 +88,21 @@ fn uncertified(item: &Value) -> Option<u64> {
     get_u64(item, "equal_uncertified_rows")
 }
 
-/// The item without the number of rows that a closed world counts for its witness.
-fn as_before(item: &Value) -> Value {
-    let Value::Object(mut fields) = item.clone() else { panic!("{item:?}") };
-    fields.retain(|(key, _)| key != "equal_uncertified_rows");
-    Value::Object(fields)
-}
-
-/// §1: the items that are left are those of an open world, whose list has the others too.
+/// §1: the items that are left are those that say more than that a row is not certified.
 #[test]
 fn wp974_rows_that_are_only_not_certified_are_counted_and_not_listed() {
     for standard in STANDARDS {
         let root = test_root(&format!("wp974-beside-{standard}"));
-        let open = run(&root, &refusing("h"), &[], standard, &[]);
-        let closed = run(&root, &refusing("h"), &[], standard, &[CLOSED]);
-        assert_eq!((open.code, closed.code), (1, 1), "{}", closed.out);
-        assert_eq!([&open.stop[..], &closed.stop], ["conflicts"; 2], "{}", closed.out);
-        assert_eq!(open.kinds(), [EQUAL, EQUAL, EQUAL, EQUAL, "Indeterminate"]);
-        let waivable: Vec<_> = items(&open.list).iter().map(offers_waive).collect();
-        assert_eq!(waivable, [true, true, true, false, false]);
-        assert!(get_field(&open.list, "equal_uncertified").is_none());
-        open.says(0);
-
-        let left: Vec<_> = items(&closed.list).iter().map(as_before).collect();
-        assert_eq!(left, items(&open.list)[3..]);
-        let numbers: Vec<_> = items(&closed.list).iter().map(uncertified).collect();
+        let ended = run(&root, &refusing("h"), &[], standard, &[]);
+        assert_eq!((ended.code, &ended.stop[..]), (1, "conflicts"), "{}", ended.out);
+        assert_eq!(ended.kinds(), [EQUAL, "Indeterminate"]);
+        assert!(!items(&ended.list).iter().any(offers_waive), "{}", ended.text);
+        let numbers: Vec<_> = items(&ended.list).iter().map(uncertified).collect();
         assert_eq!(numbers, [Some(5), Some(5)]);
-        assert_eq!(closed.counted(), [5, 1]);
-        closed.says(5);
-        assert_eq!(get_u64(&closed.list, "gap"), Some(2));
-        assert_eq!(closed.proposed, "stay legacy::h()\n");
-        assert_eq!(closed.proposed, open.proposed);
+        assert_eq!(ended.counted(), [5, 1]);
+        ended.says(5);
+        assert_eq!(get_u64(&ended.list, "gap"), Some(2));
+        assert_eq!(ended.proposed, "stay legacy::h()\n");
     }
 }
 
@@ -131,13 +114,11 @@ fn wp974_no_step_is_proposed_for_a_row_that_is_not_listed() {
         refusing("h")
     );
     let root = test_root("wp974-stay");
-    let open = run(&root, &more, &[], "c++17", &[]);
-    assert_eq!(open.proposed, "stay legacy::h()\nstay legacy::v()\n");
-    let closed = run(&root, &more, &[], "c++17", &[CLOSED]);
-    assert_eq!(closed.proposed, "stay legacy::h()\n");
-    assert_eq!((closed.kinds(), closed.counted()), (vec![EQUAL, "Indeterminate"], [7, 1]));
-    assert_eq!([&open.stop[..], &closed.stop], ["conflicts"; 2], "{}", closed.out);
-    closed.says(7);
+    let ended = run(&root, &more, &[], "c++17", &[]);
+    assert_eq!(ended.proposed, "stay legacy::h()\n");
+    assert_eq!((ended.kinds(), ended.counted()), (vec![EQUAL, "Indeterminate"], [7, 1]));
+    assert_eq!(ended.stop, "conflicts", "{}", ended.out);
+    ended.says(7);
 }
 
 /// §1: the header counts the readers that have such rows, and an item says it of its
@@ -147,7 +128,7 @@ fn wp974_a_reader_without_such_rows_is_not_counted() {
     let other = format!("#include \"dep/bound.h\"\n{}", refusing("k"));
     for standard in STANDARDS {
         let root = test_root(&format!("wp974-two-{standard}"));
-        let ended = run(&root, &refusing("h"), &[("o.cpp", &other)], standard, &[CLOSED]);
+        let ended = run(&root, &refusing("h"), &[("o.cpp", &other)], standard, &[]);
         assert_eq!((ended.code, ended.counted()), (1, [5, 1]), "{}", ended.out);
         assert_eq!(ended.stop, "conflicts");
         let of = |file: &str| -> Vec<_> {
@@ -169,14 +150,12 @@ fn wp974_a_reader_without_such_rows_is_not_counted() {
 fn wp974_a_reader_with_no_other_cause_keeps_its_rows() {
     for standard in STANDARDS {
         let root = test_root(&format!("wp974-alone-{standard}"));
-        let open = run(&root, "", &[], standard, &[RECORDS]);
-        let closed = run(&root, "", &[], standard, &[RECORDS, CLOSED]);
-        assert_eq!(closed.kinds(), [EQUAL; 3], "{}", closed.out);
-        assert_eq!(items(&closed.list), items(&open.list));
-        assert!(items(&closed.list).iter().all(offers_waive));
-        assert_eq!((closed.code, closed.counted()), (1, [0, 0]));
-        assert_eq!([&open.stop[..], &closed.stop], ["conflicts"; 2], "{}", closed.out);
-        closed.says(0);
+        let ended = run(&root, "", &[], standard, &[RECORDS]);
+        assert_eq!(ended.kinds(), [EQUAL; 3], "{}", ended.out);
+        assert!(items(&ended.list).iter().all(offers_waive));
+        assert_eq!((ended.code, ended.counted()), (1, [0, 0]));
+        assert_eq!(ended.stop, "conflicts", "{}", ended.out);
+        ended.says(0);
     }
 }
 
@@ -187,7 +166,7 @@ fn wp974_what_the_comparison_finds_different_is_the_item() {
     let more = "namespace legacy { const char *said() { return __PRETTY_FUNCTION__; } }\n";
     for standard in STANDARDS {
         let root = test_root(&format!("wp974-compiled-{standard}"));
-        let ended = run(&root, more, &[], standard, &[CLOSED]);
+        let ended = run(&root, more, &[], standard, &[]);
         assert_eq!((ended.code, ended.kinds()), (1, vec!["compiled"]), "{}", ended.out);
         let [item] = items(&ended.list) else { panic!("{}", ended.text) };
         assert_eq!((id(item).len(), uncertified(item)), (16, None));

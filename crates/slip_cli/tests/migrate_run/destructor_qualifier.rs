@@ -6,15 +6,15 @@
 use std::collections::BTreeSet;
 
 use super::emitted_images::{Compiler, Ran, clang, gccs};
-use super::equal_undecided::{Case, ENGINE, NOT_CLOSED, decided_in, left_open, moved, value};
+use super::equal_undecided::{Case, ENGINE, decided_in, moved, value};
 use super::wp463_ladders::rows;
 use super::wp567_member_qualifier::verify_whole_image;
 use super::wp630_flipped_value::{findings_of, image_report};
 use super::*;
 
 const LOST: &str = "unaccounted spelling/pseudo-destructor-qualifier";
-/// The closed world, with the declared set that [`verify_whole_image`] reads.
-const CLOSED: [&str; 4] = [ENGINE, "--closed-world", "--declared", "ROOT/declared.decl"];
+/// The engine, with the declared set that [`verify_whole_image`] reads.
+const DECLARED: [&str; 3] = [ENGINE, "--declared", "ROOT/declared.decl"];
 
 fn compilers() -> Vec<Compiler> {
     let mut all = gccs("destructor calls with a qualifier");
@@ -37,7 +37,7 @@ fn causes(ran: &Ran) -> (String, BTreeSet<String>) {
 /// The image is published and right, and the records alone decide it: the comparison of the
 /// emitted code had no undecided row, and `slip verify` has no finding.
 fn decided_by_records(case: &Case, compiler: &Compiler, standard: &str, code: i32) {
-    let ran = case.run(compiler, standard, &CLOSED);
+    let ran = case.run(compiler, standard, &DECLARED);
     moved(&ran, compiler, standard, [code, code]);
     let readers = rows(&ran.summary, "emitted");
     assert!(!readers.is_empty(), "{}", ran.at);
@@ -49,19 +49,14 @@ fn decided_by_records(case: &Case, compiler: &Compiler, standard: &str, code: i3
 }
 
 /// The front end keeps no qualifier. The row stays undecided: the comparison of the emitted
-/// code decides the reader in the closed world, and without it nothing is published.
-fn undecided(case: &Case, compiler: &Compiler, code: i32, moves: &str) {
+/// code decides the reader.
+fn undecided(case: &Case, compiler: &Compiler, code: i32) {
     let standard = "c++17";
-    let ran = case.run(compiler, standard, &CLOSED);
+    let ran = case.run(compiler, standard, &DECLARED);
     moved(&ran, compiler, standard, [code, code]);
     decided_in(&ran, "/m.cpp");
     let expected = ("not_verified".to_owned(), BTreeSet::from([LOST.to_owned()]));
     assert_eq!(causes(&ran), expected, "{}", ran.at);
-
-    let ran = case.run(compiler, standard, &[ENGINE]);
-    left_open(&ran, NOT_CLOSED);
-    let stay = format!("{LOST}; {NOT_CLOSED}: all that m.cpp reads: {moves}");
-    assert_eq!(wp636_stays::causes(&ran.root, &ran.summary), [stay], "{}", ran.at);
 }
 
 /// `this->Rep<T, D>::~Rep()`, as a reference count of a library destroys itself.
@@ -211,7 +206,7 @@ fn a_qualifier_without_a_record_stays_undecided() {
         "int i = 0; vend::H<int>::go(i); ++vend::n;",
     );
     for compiler in &compilers() {
-        undecided(&int, compiler, 2, "legacy::W; legacy::use(legacy::W)");
+        undecided(&int, compiler, 2);
     }
     let dep = "#pragma once
 inline int n = 0;
@@ -225,7 +220,7 @@ int main() { return legacy::use(legacy::W{1}); }
 ";
     let named = Case::new("dtor-limit-prefixed", &[("dep/lib.h", dep), ("m.cpp", main)]);
     for compiler in &gccs("a namespace before the qualifier") {
-        undecided(&named, compiler, 2, "legacy::W; legacy::use(legacy::W)");
+        undecided(&named, compiler, 2);
     }
 }
 

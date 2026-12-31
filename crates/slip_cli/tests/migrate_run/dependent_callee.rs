@@ -1,11 +1,11 @@
 //! WP-973 (`spec/landed/migrate/WP-973.md`): the callee `name<...>` of a dependent call in a
 //! template that moves is written with the path of what its definition found, and the judge
-//! decides.
+//! decides. The same for a plain `name` (`spec/landed/migrate/WP-1038.md`).
 //!
 //! The programs are reduced from real code. Each compiler reads them in turn, and builds the
 //! sources and the image.
 use super::conflict_list::{at, items, strings, what};
-use super::could_find_rows::judged;
+use super::could_find_rows::{judged, last_judged};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, moved, value};
 use super::one_pass::{ONE_PASS, by_compiler};
@@ -14,10 +14,10 @@ use super::*;
 use slip_model::verdict::FindingKind;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-/// The judged pass in an open world, which a compiler judges.
-const OPEN: &[&str] = &["--judged-control"];
+/// The judged pass, which a compiler judges.
+const COMPILED: &[&str] = &["--judged-control"];
 /// The pass in which the digest is asked first, and the compiler where it does not know.
-const FIRST: &[&str] = &["--judged-control", "--closed-world", "--outcome-digest", "first"];
+const FIRST: &[&str] = &["--judged-control", "--outcome-digest", "first"];
 const CONVERTS: &str = "constexpr operator long() const { return 1000; }";
 const LIB: &str = "namespace legacy {\nstruct Nano {}; struct Micro {};\n\
                    template <class A, class B> constexpr long conv(long v) { return v / 1000; }\n}\n";
@@ -76,7 +76,17 @@ fn run<'a>(
 ) -> Ended<'a> {
     let lib = format!("#pragma once\n{lib}");
     let main = format!("#include \"dep/lib.h\"\n{body}");
-    let case = Case::new(&format!("wp973-{tag}"), &[("dep/lib.h", &lib), ("m.cpp", &main)]);
+    run_files(&format!("wp973-{tag}"), &[("dep/lib.h", &lib), ("m.cpp", &main)], by, options)
+}
+
+/// The same with these files. Each `.cpp` is a reader, and `m.cpp` is one of them.
+fn run_files<'a>(
+    tag: &str,
+    files: &[(&'static str, &str)],
+    by: (&'a Compiler, &'a str),
+    options: &[&str],
+) -> Ended<'a> {
+    let case = Case::new(tag, files);
     let options = [options, &["--rounds-dir", "ROOT/rounds"]].concat();
     let (code, _, ran) = case.run_beside(by.0, by.1, &options, "\"-c\"", &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
@@ -93,10 +103,21 @@ impl Ended<'_> {
         moved(&self.ran, self.by.0, self.by.1, [value; 2])
     }
 
+    /// The image is published, no line with a call of `swab` is changed in it, and it returns 0
+    /// like the sources.
+    #[track_caller]
+    fn keeps_swab(&self) {
+        let patch = &self.ran.patch;
+        assert_eq!(self.code, 0, "{}: {}", self.ran.at, self.out);
+        let changed = |l: &str| l.starts_with(['+', '-']) && l.contains("swab(");
+        assert!(!patch.lines().any(changed), "{}: {patch}", self.ran.at);
+        moved(&self.ran, self.by.0, self.by.1, [0; 2]);
+    }
+
     /// Only the template differs, and verify marks its row and does not accept it.
     #[track_caller]
     fn marked(&self) {
-        let (counters, findings) = judged(&self.ran, "/m.cpp");
+        let (counters, findings) = last_judged(&self.ran, "/m.cpp");
         assert_eq!(counters.get("sets_only"), Some(&1), "{}: {counters:?}", self.ran.at);
         assert!(
             matches!(&findings[..], [(FindingKind::Changed, _)]),
@@ -133,6 +154,21 @@ impl Ended<'_> {
         assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
         let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
         assert_eq!(tried, ["::legacy::conv", "conv"], "{}", self.ran.at);
+    }
+
+    /// Each item is an error of the last image in the line of the call, at the name or at the
+    /// argument. It has both forms, each with what refused it.
+    #[track_caller]
+    fn lists_swab(&self, value_before: i32) {
+        let list = self.refused(value_before);
+        assert!(!items(&list).is_empty(), "{}: {list:?}", self.ran.at);
+        for item in items(&list) {
+            assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{}: {item:?}", self.ran.at);
+            let tried = rows(item, "tried");
+            assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
+            let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
+            assert_eq!(tried, ["swab", "::legacy::swab"], "{}", self.ran.at);
+        }
     }
 
     /// The bare name is published, but before C++20 GCC takes no image with it: a bare name that
@@ -329,7 +365,7 @@ fn wp973_a_callee_that_only_a_known_argument_finds_keeps_its_name() {
                 inline long use() { return pick<int>(Box<Nano>{}); }\n} }\n\
                 int main() { return (int)legacy::proj::use(); }\n";
     let compiler = clang();
-    for options in [ONE_PASS, OPEN] {
+    for options in [ONE_PASS, COMPILED] {
         let ended = run("known-argument", lib, body, (&compiler, "gnu++23"), options);
         ended.writes("{ return pick<int>(Box<::legacy::Nano>{}); }", 3);
     }
@@ -470,11 +506,9 @@ fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
 /// Where they do not hold the path is refused, and the bare name is tried next.
 #[test]
 fn wp973_without_the_conditions_of_the_comparison_the_path_is_refused() {
-    let held: &[&str] = &["--judged-control", "--closed-world", "--hold-unseen-rows"];
+    let held: &[&str] = &["--judged-control", "--hold-unseen-rows"];
     everywhere(|by| {
-        for (tag, options) in [("open", OPEN), ("held", held)] {
-            run(tag, LIB, &instantiated(), by, options).lists_both(5);
-        }
+        run("held", LIB, &instantiated(), by, held).lists_both(5);
     });
 }
 
@@ -484,7 +518,7 @@ fn wp973_the_digest_of_the_outcome_decides_the_row() {
     for compiler in [clang(), compilers().remove(0)] {
         let by = (&compiler, "c++17");
         for mode in ["first", "only"] {
-            let digest = ["--judged-control", "--closed-world", "--outcome-digest", mode];
+            let digest = ["--judged-control", "--outcome-digest", mode];
             for (tag, body, value) in
                 [("digest", instantiated(), 5), ("digest-none", uninstantiated(), 0)]
             {
@@ -493,8 +527,8 @@ fn wp973_the_digest_of_the_outcome_decides_the_row() {
                 ended.writes(PATH, value);
                 assert_eq!(get_u64(&ended.ran.summary, "decided_by_digest"), Some(1));
             }
-            let open = ["--judged-control", "--outcome-digest", mode];
-            run("digest-open", LIB, &instantiated(), by, &open).lists_both(5);
+            let held = ["--judged-control", "--outcome-digest", mode, "--hold-unseen-rows"];
+            run("digest-held", LIB, &instantiated(), by, &held).lists_both(5);
         }
     }
 }
@@ -615,7 +649,7 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
     };
     for (tag, text) in cases {
         let text = format!("{}\nlong use() {{ return 3; }}", text.replace('E', E));
-        for options in [ONE_PASS, OPEN] {
+        for options in [ONE_PASS, COMPILED] {
             check(tag, &whole(&text), "gnu++23", options);
         }
         if tag == "result" || tag == "trailing" {
@@ -694,4 +728,342 @@ fn limit_wp973_a_callee_that_needs_its_path_in_text_that_stays_is_listed() {
     let [item] = items(&list) else { panic!("{}: {list:?}", ran.at) };
     assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{}: {item:?}", ran.at);
     assert_eq!(what(item)[1], "sema_undeclared_var_use", "{}: {item:?}", ran.at);
+}
+
+/// One plain function, overloads, and a template: what the definition of `rank` can find.
+const SWABS: [(&str, &str); 3] = [
+    ("one", "namespace legacy {\ninline int swab(int v) { return v; }\n}\n"),
+    (
+        "overloads",
+        "namespace legacy {\ninline int swab(int v) { return v; }\n\
+         inline long swab(long v) { return v; }\n}\n",
+    ),
+    ("template", "namespace legacy {\ntemplate <class U> U swab(U v) { return v; }\n}\n"),
+];
+const OWN: &str = "struct Own { int n; };";
+const OWN_SWAB: &str = "inline Own swab(Own o) { return Own{o.n + 1}; }";
+const RANK: &str = "template <class T> T rank(T v) { return swab(v); }";
+const OF_OWN: &str = "rank(legacy::proj::Own{1}).n";
+
+/// `m.cpp` after its include: `text` in the namespace that moves, from line 3 on.
+fn ranks(text: &str, value: &str) -> String {
+    format!(
+        "namespace legacy {{ namespace proj {{\n{text}\n}} }}\nint main() {{ return {value}; }}\n"
+    )
+}
+
+/// WP-1038: the plain callee of a dependent call gets the path of what its definition found
+/// where an instantiation selected it. The argument can be a member.
+#[test]
+fn wp1038_a_plain_callee_gets_its_path() {
+    let member = "template <class T> struct W { T spun = 5; T f(); };\n\
+                  template <class T> T W<T>::f() { return swab(spun); }";
+    let cases = [
+        ("used", ranks(RANK, "legacy::proj::rank(1) - 1"), "return ::legacy::swab(v);"),
+        ("member", ranks(member, "legacy::proj::W<int>().f() - 5"), "return ::legacy::swab(spun);"),
+    ];
+    everywhere(|by| {
+        for (set, lib) in SWABS {
+            for (tag, body, path) in &cases {
+                let ended = run(&format!("plain-{tag}-{set}"), lib, body, by, ONE_PASS);
+                ended.marked();
+                ended.writes(path, 0);
+            }
+        }
+    });
+}
+
+/// WP-1038: every instantiation selected a function that only its argument found, so the first
+/// form is the bare name, and it is published. The template can stand before that function.
+#[test]
+fn wp1038_a_plain_callee_that_only_the_argument_finds_keeps_its_name() {
+    let value = format!("legacy::proj::{OF_OWN} - 2");
+    let last = ranks(&format!("{OWN}\n{RANK}\n{OWN_SWAB}"), &value);
+    let first =
+        ranks(&format!("{OWN}\n{OWN_SWAB}\nnamespace in {{\n{RANK}\n}} using in::rank;"), &value);
+    everywhere(|by| {
+        for (set, lib) in SWABS {
+            for (tag, body) in [("last", &last), ("first", &first)] {
+                let ended = run(&format!("plain-own-{tag}-{set}"), lib, body, by, ONE_PASS);
+                assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
+                // The digest asked for no other form of the call.
+                assert!(judged(&ended.ran, "/m.cpp").1.is_empty(), "{}", ended.ran.at);
+                assert!(!ended.ran.patch.contains("::swab"), "{}", ended.ran.patch);
+                moved(&ended.ran, by.0, by.1, [0; 2]);
+            }
+        }
+    });
+}
+
+/// A class of `legacy`, so that the arguments of each call find what the definition finds. The
+/// function is one or has an overload, and is no template.
+const TAGS: [(&str, &str); 2] = [
+    (
+        "one",
+        "namespace legacy {\nstruct Tag { int n; };\ninline int swab(Tag t) { return t.n; }\n}\n",
+    ),
+    (
+        "overloads",
+        "namespace legacy {\nstruct Tag { int n; };\ninline int swab(Tag t) { return t.n; }\n\
+         inline int swab(int v) { return v; }\n}\n",
+    ),
+];
+
+const TYPED: &str = "template <class T> int rank(T v) { int a = swab(v); \
+                     using R = decltype(swab(v)); R r = swab(v); return a + r; }";
+const REQUIRED: &str = "template <class T> int rank(T v) { int a = swab(v); \
+                        if constexpr (requires { swab(v); }) a += swab(v); return a; }";
+const SUM: &str = "template <class T> int rank(T v) { return swab(v) + swab(v); }";
+const OF_TAG: &str = "legacy::proj::rank(legacy::Tag{3})";
+
+/// WP-1038: both lookups found what each instantiation selected, so the bare name keeps it, and
+/// it is the first form and the published one. The calls in a type and in a requirement are in
+/// one unit with the others, and an image with two forms of them would not compare equal.
+#[test]
+fn wp1038_a_plain_callee_that_the_arguments_find_too_keeps_its_name() {
+    let value = format!("{OF_TAG} - 6");
+    for compiler in compilers() {
+        for (set, lib) in TAGS {
+            for (tag, text) in [("typed", TYPED), ("required", REQUIRED)] {
+                for options in [ONE_PASS, COMPILED] {
+                    let by = (&compiler, "gnu++23");
+                    let tag = format!("plain-both-{tag}-{set}-{}", options.len());
+                    let ended = run(&tag, lib, &ranks(text, &value), by, options);
+                    ended.keeps_swab();
+                }
+            }
+        }
+    }
+}
+
+/// WP-1038: the callee stands in an assertion of a class template, whose key and whose place in
+/// the class change with the form.
+#[test]
+fn wp1038_a_plain_callee_in_an_assertion_of_a_class_gets_its_path() {
+    let text = "template <class T> struct W { static_assert(swab(T{}) == 0); int n = 0; };";
+    for compiler in compilers() {
+        for (set, lib) in SWABS {
+            let lib = lib.replace("inline", "constexpr").replace("> U", "> constexpr U");
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-assertion-{set}");
+            let ended = run(&tag, &lib, &ranks(text, "legacy::proj::W<int>{}.n"), by, ONE_PASS);
+            ended.writes("static_assert(::legacy::swab(T{}) == 0);", 0);
+        }
+    }
+}
+
+/// WP-1038: both lookups find the function, but the new namespace has a function that the bare
+/// name would find too. The judged image refuses the name, and its path is the next form.
+#[test]
+fn wp1038_a_name_that_the_image_refuses_gets_its_path() {
+    let value = "legacy::proj::rank(legacy::Tag{3}) - 3";
+    let text = "template <class T> int rank(T v) { return swab(v); }";
+    for compiler in compilers() {
+        for (set, lib) in TAGS {
+            let lib = format!(
+                "{lib}namespace acme {{ inline int swab(legacy::Tag t) {{ return t.n + 1; }} }}\n"
+            );
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-rival-{set}");
+            let ended = run(&tag, &lib, &ranks(text, value), by, ONE_PASS);
+            ended.writes("return ::legacy::swab(v);", 0);
+        }
+    }
+}
+
+/// WP-1038: one instantiation selected what the definition found and the other what its argument
+/// found. No form is right for both, and the item at the call has both. The path of one plain
+/// function is refused at the argument, or by what the other instantiation then calls.
+#[test]
+fn wp1038_a_plain_callee_that_needs_two_forms_is_listed_with_both() {
+    let value = format!("legacy::proj::rank(1) + legacy::proj::{OF_OWN} - 3");
+    let late = ranks(&format!("{OWN}\n{RANK}\n{OWN_SWAB}"), &value);
+    let converts = ranks(
+        "struct Own { int n; operator int() const { return 100; } };\n\
+         template <class T> int rank(T v) { return swab(v); }\n\
+         inline int swab(Own o) { return o.n + 1; }",
+        "legacy::proj::rank(1) + legacy::proj::rank(legacy::proj::Own{1}) - 3",
+    );
+    everywhere(|by| {
+        for (set, lib) in SWABS {
+            for (tag, body) in [("late", &late), ("converts", &converts)] {
+                let ended = run(&format!("plain-two-{tag}-{set}"), lib, body, by, ONE_PASS);
+                ended.lists_swab(0);
+            }
+        }
+    });
+}
+
+/// WP-1038: a name in the argument or in the body of a macro is not plain text of the file, so
+/// it has no path. The item has no form, as before.
+#[test]
+fn wp1038_a_plain_callee_in_a_macro_has_no_path() {
+    let compiler = clang();
+    for (tag, name, call) in [
+        ("argument", "#define SAME(x) x", "SAME(swab(v))"),
+        ("body", "#define SWAB(x) swab(x)", "SWAB(v)"),
+    ] {
+        let rank = RANK.replace("swab(v)", call);
+        let body = ranks(&format!("{name}\n{rank}"), "legacy::proj::rank(1) - 1");
+        let by = (&compiler, "gnu++23");
+        let ended = run(&format!("plain-macro-{tag}"), SWABS[0].1, &body, by, ONE_PASS);
+        let list = ended.refused(0);
+        let [item] = items(&list) else { panic!("{}: {list:?}", ended.ran.at) };
+        assert!(rows(item, "tried").is_empty(), "{}: {item:?}", ended.ran.at);
+    }
+}
+
+/// WP-1038: an error at the argument of a nested call is put on the inner callee. The outer
+/// one is right with its path, and so is a call beside them.
+#[test]
+fn wp1038_an_error_at_an_argument_leads_to_the_inner_callee() {
+    let lib = "namespace legacy {\ninline int swab(int v) { return v; }\n\
+               template <class U> int outer(U) { return 1; }\n}\n";
+    let body = ranks(
+        &format!(
+            "{OWN}\ntemplate <class T> int rank(T v) {{ return outer(swab(v)); }}\n{OWN_SWAB}"
+        ),
+        "legacy::proj::rank(1) + legacy::proj::rank(legacy::proj::Own{1}) - 2",
+    );
+    let compiler = clang();
+    let ended = run("plain-nested", lib, &body, (&compiler, "gnu++23"), ONE_PASS);
+    ended.lists_swab(0);
+}
+
+/// `text` in the namespace that moves, in the header `r.h`. Each of `readers` is a file with what
+/// stands behind the include of it.
+fn run_header<'a>(
+    tag: &str,
+    lib: &str,
+    text: &str,
+    readers: &[(&'static str, &str)],
+    by: (&'a Compiler, &'a str),
+) -> Ended<'a> {
+    let lib = format!("#pragma once\n{lib}");
+    let header = format!(
+        "#pragma once\n#include \"dep/lib.h\"\nnamespace legacy {{ namespace proj {{\n{text}\n}} }}\n"
+    );
+    let readers = readers.iter().map(|(file, text)| (*file, format!("#include \"r.h\"\n{text}\n")));
+    let readers: Vec<_> = readers.collect();
+    let mut files = vec![("dep/lib.h", lib.as_str()), ("r.h", &header)];
+    files.extend(readers.iter().map(|(file, text)| (*file, text.as_str())));
+    run_files(&format!("wp1038-{tag}"), &files, by, ONE_PASS)
+}
+
+const NO_INSTANCE: &str = "int other() { return 0; }";
+
+/// WP-1038 §1: a reader that includes the template and instantiates nothing says nothing about
+/// the first form. The instances of the other reader keep the name, so all calls keep it.
+#[test]
+fn wp1038_a_reader_without_an_instance_does_not_ask_for_the_path() {
+    let friend = "struct Own { int n; operator int() const { return n; }\n\
+                  friend long long swab(Own o) { return o.n; } };\n\
+                  template <class T> int rank(T v) { return (int)sizeof(swab(v)) + swab(v); }";
+    let of_own = "legacy::proj::rank(legacy::proj::Own{1}) - 9";
+    let of_tag = format!("{OF_TAG} - 6");
+    for compiler in compilers() {
+        for (tag, lib, text, value) in [
+            ("typed", TAGS[0].1, TYPED, &*of_tag),
+            ("required", TAGS[0].1, REQUIRED, &of_tag),
+            ("sum", TAGS[0].1, SUM, &of_tag),
+            ("friend", SWABS[0].1, friend, of_own),
+        ] {
+            let main = format!("int main() {{ return {value}; }}");
+            let readers = [("a.cpp", NO_INSTANCE), ("m.cpp", &main)];
+            let tag = format!("silent-{tag}");
+            run_header(&tag, lib, text, &readers, (&compiler, "gnu++23")).keeps_swab();
+        }
+    }
+}
+
+/// WP-1038 §1: of three readers one needs the path, one can keep the name, and one has no
+/// instance. The path is right for all, and each call of the template has it.
+#[test]
+fn wp1038_one_reader_that_needs_the_path_gets_it_for_all() {
+    let user = format!("int other() {{ return {OF_TAG} - 6; }}");
+    let main = "int other();\nint main() { return other() + legacy::proj::rank(2) - 4; }";
+    let readers = [("a.cpp", &*user), ("c.cpp", "int third() { return 0; }"), ("m.cpp", main)];
+    for compiler in compilers() {
+        let by = (&compiler, "gnu++23");
+        let ended = run_header("three-readers", TAGS[1].1, SUM, &readers, by);
+        ended.writes("return ::legacy::swab(v) + ::legacy::swab(v);", 0);
+    }
+}
+
+/// WP-1038 §1: the definition alone found the function, and the name finds it after the move as
+/// well, by a directive or a declaration that is no part of the moved code. So the name stays,
+/// also where the declarations of a member are in two files and one of them has no instance.
+#[test]
+fn wp1038_a_name_that_is_found_after_the_move_too_stays() {
+    let of_int = "int main() { return legacy::proj::rank(3) - 6; }";
+    let member = "template <class T> struct S { int f(T v) noexcept(noexcept(swab(v))); };";
+    let behind = "namespace legacy::proj {\ntemplate <class T> int S<T>::f(T v) \
+                  noexcept(noexcept(swab(v))) { return swab(v); }\n}";
+    let asks = "int main() { return noexcept(legacy::proj::S<int>{}.f(3)) ? 1 : 0; }";
+    for compiler in compilers() {
+        for (tag, more) in [
+            ("directive", "using namespace legacy;"),
+            ("declaration", "using legacy::swab;"),
+            ("in-acme", "namespace acme { using legacy::swab; }"),
+        ] {
+            let lib = format!("{}\n{more}\n", SWABS[0].1);
+            for (what, text, readers) in [
+                ("sum", SUM, &[("a.cpp", NO_INSTANCE), ("m.cpp", of_int)][..]),
+                ("split", member, &[("a.cpp", behind), ("m.cpp", asks)]),
+            ] {
+                let tag = format!("found-{tag}-{what}");
+                run_header(&tag, &lib, text, readers, (&compiler, "gnu++23")).keeps_swab();
+            }
+        }
+    }
+}
+
+/// A member with the callee in its exception specification, in the class and again behind it.
+const NOEXCEPT: &str = "template <class T> struct S { int f(T v) noexcept(noexcept(swab(v))); };\n\
+                        template <class T> int S<T>::f(T v) noexcept(noexcept(swab(v))) \
+                        { return swab(v) + swab(v); }";
+
+/// WP-1038 §1: the front end records an instance at one declaration of a member. The other one
+/// has the same form, since the two have to match.
+#[test]
+fn wp1038_the_declarations_of_a_member_have_one_form() {
+    let unused = "template <class T> struct S { int used(T v) { return swab(v); }\n\
+                  auto unused(T v) -> decltype(swab(v)); };\n\
+                  template <class T> auto S<T>::unused(T v) -> decltype(swab(v)) \
+                  { return swab(v); }";
+    let object = "legacy::proj::S<legacy::Tag>{}";
+    for compiler in compilers() {
+        for (tag, text, value) in [
+            ("noexcept", NOEXCEPT, format!("{object}.f(legacy::Tag{{3}}) - 6")),
+            ("result", unused, format!("{object}.used(legacy::Tag{{3}}) - 3")),
+        ] {
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-declarations-{tag}");
+            run(&tag, TAGS[0].1, &ranks(text, &value), by, ONE_PASS).keeps_swab();
+        }
+    }
+}
+
+/// WP-1038 §1: no reader has an instance, so nothing asks for the path, and every call keeps the
+/// name. So does an unused member of a class template that is used.
+#[test]
+fn wp1038_a_plain_callee_without_an_instance_keeps_its_name() {
+    let class = "template <class T> struct S { static constexpr bool q = noexcept(swab(T{}));\n\
+                 int f(T v) noexcept(noexcept(swab(v))); };\n\
+                 template <class T> int S<T>::f(T v) noexcept(noexcept(swab(v))) \
+                 { return swab(v); }";
+    let member = "template <class T> struct S { int used(T) { return 0; }\n\
+                  int unused(T v) { return swab(v); } };";
+    for compiler in compilers() {
+        for (tag, text, value) in [
+            ("plain", RANK, "0"),
+            ("typed", TYPED, "0"),
+            ("class", class, "0"),
+            ("member", member, "legacy::proj::S<int>{}.used(1)"),
+        ] {
+            let by = (&compiler, "gnu++23");
+            let tag = format!("plain-no-instance-{tag}");
+            run(&tag, TAGS[1].1, &ranks(text, value), by, ONE_PASS).keeps_swab();
+        }
+    }
 }

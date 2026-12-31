@@ -6,7 +6,7 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
-use slip_model::verdict::{Finding, FindingKind};
+use slip_model::verdict::{Finding, FindingKind, Where};
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
 pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
@@ -47,6 +47,8 @@ pub(super) struct Measured {
     pub but_for: Option<BTreeSet<Digest>>,
     /// The readers that verify refuses for findings alone.
     pub by_rows: BTreeSet<Digest>,
+    /// Those of them that hold nothing back in the search ([`protocol::Reader::overruled`]).
+    pub overruled: protocol::Readers,
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     pub unverified: Vec<(Digest, String, bool)>,
@@ -123,6 +125,11 @@ impl Rows {
         about.or_else(|| self.all.get(&key).map(|(reason, _)| *reason))
     }
 
+    /// The [`Rows::kind`] of every row, by reader.
+    pub fn kinds(&self) -> impl Iterator<Item = (protocol::Digest, &str)> {
+        self.all.keys().filter_map(|&(reader, row)| Some((reader, self.kind(reader, row)?)))
+    }
+
     /// The issue of a split has no reader, but its rows here have one.
     fn name_splits(&mut self, splits: &BTreeMap<Digest, BTreeSet<Digest>>) {
         for (&id, units) in splits {
@@ -196,6 +203,14 @@ pub(super) fn unverifiable(findings: &[Finding]) -> Option<Unverifiable> {
     Some(Unverifiable { why: why.clone(), differs })
 }
 
+/// Whether a finding says that a using-directive is gone or new: its key holds the name of
+/// its namespace.
+fn of_directive(f: &Finding) -> bool {
+    let node = |at: &Where| [&at.pre, &at.post].iter().any(|site| site.node == "using_directive");
+    matches!(f.kind, FindingKind::Added | FindingKind::Removed)
+        && f.location.as_ref().is_some_and(node)
+}
+
 impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
@@ -237,6 +252,7 @@ impl Measured {
             publishes: false,
             but_for: None,
             by_rows: BTreeSet::new(),
+            overruled: protocol::Readers::new(),
             unverified: Vec::new(),
             unchanged: slip_verify::run::IdenticalFold::default(),
             image: image_of(Digest([0; 32]), Vec::new()),
@@ -376,7 +392,7 @@ impl Engine<'_, '_> {
             (&mut *self.driver, round),
             (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay)), &image.movers),
             (&image.declared, Digest(image.id.declared)),
-            (&image.sites, |id| self.p.survey.pending(id)),
+            (image.judged_sites()?, |id| self.p.survey.pending(id)),
             Some(&mut evidence),
             self.err,
         )?;
@@ -388,7 +404,7 @@ impl Engine<'_, '_> {
             checked: &checked,
             evidence: &evidence,
             slots: &slots,
-            sites: &image.sites,
+            sites: image.judged_sites()?,
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
@@ -398,6 +414,8 @@ impl Engine<'_, '_> {
         let (refused, unverifiable) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
+        let by_rows = report.migration_refused_by_rows();
+        self.overrule_directives(round, &judged.verdict, &by_rows, &mut readers, &rows)?;
         for key in judged.blame.units.keys() {
             let signals = judged.blame.declarations.get(key);
             let readers = signals.into_iter().flat_map(|signals| &signals.readers);
@@ -410,14 +428,7 @@ impl Engine<'_, '_> {
         let asked = |id: &Digest| selected.iter().any(|o| o.id == *id);
         let outside = readers.iter().filter(|(id, r)| !r.accepted && !asked(&Digest(**id)));
         self.outside.extend(outside.map(|(id, _)| Digest(*id)));
-        for o in selected {
-            // A reader without an answer may read anything.
-            let id = o.id;
-            readers.entry(id.0).or_insert_with(|| protocol::Reader {
-                inputs: self.reads(id, None),
-                ..Default::default()
-            });
-        }
+        self.unanswered(selected.iter().map(|o| o.id), &mut readers);
         if only.is_none() {
             record(&mut self.counts, &checked, round, cpu, overlay_id, &judged.blame);
             self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
@@ -433,7 +444,8 @@ impl Engine<'_, '_> {
             .collect();
         let evidence = Measured {
             but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
-            by_rows: report.migration_refused_by_rows(),
+            by_rows,
+            overruled: readers.iter().filter(|(_, r)| r.overruled).map(|(&id, _)| id).collect(),
             frame: Frame::like(self.p, &image.frame),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
@@ -446,7 +458,7 @@ impl Engine<'_, '_> {
             requests,
             rows,
             refutations: judged.blame.refutations,
-            found: found(&report, &image.overlay),
+            found: self.of_names(found(&report, &image.overlay), &slots),
             verdict: judged.verdict,
             // The diagnostics are rows by now.
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
@@ -458,6 +470,23 @@ impl Engine<'_, '_> {
             front_end,
         };
         Ok(protocol::Judgment { evidence, readers })
+    }
+
+    /// A selected reader without an answer may read anything.
+    fn unanswered(&mut self, selected: impl Iterator<Item = Digest>, readers: &mut Answers) {
+        for id in selected {
+            readers.entry(id.0).or_insert_with(|| protocol::Reader {
+                inputs: self.reads(id, None),
+                ..Default::default()
+            });
+        }
+    }
+
+    /// What the names of the image find, without those of a directive (WP-1045).
+    pub(super) fn of_names(&self, mut names: Vec<Found>, slots: &[Site]) -> Vec<Found> {
+        let directives: Vec<_> = slots.iter().filter(|at| self.is_directive(at)).collect();
+        names.retain(|name| !directives.iter().any(|at| name.is_at(at)));
+        names
     }
 
     fn misnamed(
@@ -483,6 +512,10 @@ impl Engine<'_, '_> {
             }
         }
         out
+    }
+
+    fn is_directive(&self, at: &Site) -> bool {
+        directive(self.context.table, at)
     }
 
     /// The files the reader opened. When that is not known, every file it
@@ -597,6 +630,16 @@ impl Engine<'_, '_> {
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
                     let at = blame.finding_sites.get(&(id, i)).into_iter().flatten();
                     let is = RowId::finding(id, "finding", f, overlay);
+                    // A finding of a directive is at its start, where a site of its own can
+                    // be. What can be written is its name (WP-1045).
+                    let name = match &is.place {
+                        Some(Place::At(path, lo)) if of_directive(f) => {
+                            proposals::name_of_directive(self.context.table, path, *lo)
+                        }
+                        _ => None,
+                    };
+                    let name = name.filter(|at| self.p.ladders.sites.contains_key(at));
+                    let at = at.filter(|_| name.is_none()).chain(&name);
                     let is = (is, Some(About::finding(i, f, overlay)));
                     add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });
                 }
@@ -688,6 +731,32 @@ impl Engine<'_, '_> {
             self.stopped.insert(id, (why, listed));
         }
         Ok((refused, past_cure))
+    }
+
+    /// WP-1045. A record names a using-directive by its namespace, and so differs in
+    /// each reader for which another part of that namespace stays. Nothing else is
+    /// against such a reader here, and its outcome digest is equal: the end of the search
+    /// accepts it over these rows (`conflicts/overrule.rs`), so no trial is worse for it.
+    fn overrule_directives(
+        &self,
+        round: u64,
+        verdict: &publication::Verdict,
+        by_rows: &BTreeSet<Digest>,
+        answers: &mut Answers,
+        rows: &Rows,
+    ) -> Result<()> {
+        for (&id, over) in &verdict.over {
+            let Some(reader) = answers.get_mut(&id.0).filter(|r| !r.accepted) else { continue };
+            if !by_rows.contains(&id)
+                || !matches!(over.speaks(), Some(Ok(_)))
+                || rows.of(id).any(|(_, reason, ..)| reason != "finding")
+            {
+                continue;
+            }
+            let found = self.basis.findings(round, id)?;
+            reader.overruled = !found.is_empty() && found.iter().all(of_directive);
+        }
+        Ok(())
     }
 
     /// The sites that still have a choice to offer a split entity.

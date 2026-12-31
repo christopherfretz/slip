@@ -6,8 +6,7 @@
 //! usage error unless it may repeat (`--db`, `--only`, `--root`, `--post`,
 //! `--match`, `--name`). `--` ends the options. Paths and `--only` values are
 //! byte strings. `--post-image`, `--key-fields`, `--fields`, `--strict-names`,
-//! `--strict-strings`, `--strict-patterns`, `--closed-world` and
-//! `--members-only` are the options without a value.
+//! `--strict-strings` and `--members-only` are the options without a value.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -19,7 +18,7 @@ use super::emitted::Compilers;
 /// The usage text (§8), printed by `--help` and after a usage error. `__worker` and
 /// `__panic` are not listed.
 pub const USAGE: &str = "\
-usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
+usage: slip plan --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
        slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   [--owned <path>]... [--readonly <path>]...
                   [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
@@ -28,7 +27,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip verify --plan <id or file> [--round <n>] [--declared <file>]
                   [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--findings <n>] [--locate <n>] [--report <file>]
-                  [--strict-names] [--strict-strings] [--strict-patterns] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
+                  [--strict-names] [--strict-strings] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
@@ -108,9 +107,6 @@ pub const DEFAULT_FINDINGS: u64 = 64;
 /// (`spec/verify.md` §5, §6.1).
 pub const DEFAULT_LOCATE: u64 = 16;
 
-/// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
-pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
-pub const DEFAULT_MIGRATE_JUDGE_ROUNDS: u64 = 4;
 /// `--look-past` (WP-950).
 const DEFAULT_LOOK_PAST: u64 = 2;
 
@@ -174,7 +170,6 @@ pub struct Db {
 /// `slip plan`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanArgs {
-    pub closed_world: bool,
     /// At least one; several are all named, with distinct names.
     pub dbs: Vec<Db>,
     pub store: PathBuf,
@@ -270,8 +265,6 @@ pub struct VerifyArgs {
     /// `--strict-strings`: stringised-argument notes are findings of kind
     /// `strings_changed` (`spec/verify.md` §7.1, WP-188).
     pub strict_strings: bool,
-    /// Use the open-world pattern comparison and outcome rules.
-    pub strict_patterns: bool,
     /// Harness-only file containing one selected observer id per line.
     pub harness_selection: Option<PathBuf>,
     pub run: RunArgs,
@@ -557,7 +550,6 @@ pub enum DigestUse {
 #[allow(clippy::struct_excessive_bools, reason = "independent harness switches")]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
-    pub closed_world: bool,
     pub placement_assumptions: bool,
     /// `--assert-flatten-i4`: assert Invariant I4 (`spec/edits.md` §8, M4) on
     /// the run's accepted edit set against its built overlay.
@@ -569,16 +561,9 @@ pub struct MigrateRunArgs {
     pub unobserved: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
-    pub max_rounds: u64,
-    /// `--max-pins`: stop with `max_pins` before the pins in force pass it (design
-    /// 09 §11.3; WP-295). Absent, the harness measures past the budget.
-    pub max_pins: Option<u64>,
-    /// An explicit budget, including zero, bounds residue before any reader withdrawal.
-    pub residue_budget: Option<u64>,
-    /// Total post-image judge pass limit. Zero uses C-plan only.
     pub passes: u64,
+    /// Total post-image judge pass limit.
     pub judge_rounds: u64,
-    pub site_ladders: bool,
     pub judged_control: bool,
     /// `--back-out`: after a rejected search units stay and the run plans again.
     /// Without it one plan is searched and a rejection ends the run (WP-942).
@@ -623,10 +608,12 @@ pub struct MigrateRunArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct WorkerArgs {
-    pub closed_world: bool,
-    /// `--closed-world-declared`: the plan declares its closed world,
+    /// `--every-compile-run`: this verify run compares every observer of a plan
+    /// that lacks no compile of its databases (`spec/verify.md` §1.1).
+    pub every_compile_run: bool,
+    /// `--every-compile-planned`: the plan lacks no compile of its databases,
     /// whichever observers the verify phase selected (WP-242).
-    pub closed_world_declared: bool,
+    pub every_compile_planned: bool,
     /// `--rename-request`: `Params::rename_request` of every verify job.
     pub rename_request: bool,
     pub worker_jobs: u64,
@@ -651,9 +638,6 @@ pub struct WorkerArgs {
     pub migrate_physical: bool,
     /// `--migrate-judged`: the plan is for the judged search.
     pub migrate_judged: bool,
-    /// `--migrate-census`: the worker also writes its refusal chains
-    /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
-    pub migrate_census: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
     /// Collect written error sites and instantiation frames, including on stopped readers.
@@ -762,9 +746,8 @@ const FLAGS: &[&str] = &[
     "--fields",
     "--strict-names",
     "--strict-strings",
-    "--strict-patterns",
-    "--closed-world",
-    "--closed-world-declared",
+    "--every-compile-run",
+    "--every-compile-planned",
     "--rename-request",
     "--placement-assumptions",
     "--no-old-spelling-aliases",
@@ -1087,17 +1070,12 @@ fn split_db(value: &OsStr) -> Db {
 // ----- the commands -----------------------------------------------------------
 
 fn parse_plan(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let values = options_only(args, &["--db", "--store", "-j", "--closed-world"], &["--db"])?;
+    let values = options_only(args, &["--db", "--store", "-j"], &["--db"])?;
     let dbs = values.dbs()?;
     if dbs.is_empty() {
         return usage("`plan` needs `--db`");
     }
-    Ok(Invocation::Plan(PlanArgs {
-        dbs,
-        store: values.store(),
-        jobs: values.jobs()?,
-        closed_world: values.flag("--closed-world"),
-    }))
+    Ok(Invocation::Plan(PlanArgs { dbs, store: values.store(), jobs: values.jobs()? }))
 }
 
 /// The options of [`RunArgs`].
@@ -1169,7 +1147,6 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--strict-names",
         "--harness-selection",
         "--strict-strings",
-        "--strict-patterns",
     ];
     let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
     let image = values.image()?;
@@ -1196,7 +1173,6 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         report: values.one("--report").map(PathBuf::from),
         strict_names: values.one("--strict-names").is_some(),
         strict_strings: values.flag("--strict-strings"),
-        strict_patterns: values.flag("--strict-patterns"),
         harness_selection,
         run,
     }))
@@ -1717,7 +1693,7 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
 
 fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     // The bare opt-in selects two passes. Preserve the existing argument
-    // checks for duplicates, zero, malformed counts and non-ladder runs.
+    // checks for duplicates, zero, malformed counts and a run that names no search.
     let mut expanded = Vec::new();
     for (i, arg) in args.iter().enumerate() {
         expanded.push(arg.clone());
@@ -1737,7 +1713,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
     let own = [
         "--plan",
-        "--closed-world",
         "--placement-assumptions",
         "--assert-flatten-i4",
         "--db",
@@ -1749,9 +1724,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--unlisted-readonly",
         "--policy",
         "--steps",
-        "--max-rounds",
-        "--max-pins",
-        "--residue-budget",
         "--passes",
         "--judge-rounds",
         "--look-past",
@@ -1794,10 +1766,6 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         ],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
-    let closed_world = values.flag("--closed-world");
-    if closed_world && matches!(source, PlanSource::Plan(_)) {
-        return usage("`--closed-world` requires `--db`; `--plan` carries its own premise");
-    }
     let from = values
         .one("--from")
         .ok_or_else(|| UsageError("`migrate run` needs `--from`".to_owned()))?
@@ -1814,11 +1782,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = steps_file(&values)?;
-    let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
-    let max_pins = values.number("--max-pins", 0)?;
-    let residue_budget = values.number("--residue-budget", 0)?;
     let judged_control = values.flag("--judged-control");
-    let site_ladders = judged_control || values.flag("--site-ladders");
+    if !judged_control && !values.flag("--site-ladders") {
+        return usage("`migrate run` needs `--judged-control` or `--site-ladders`");
+    }
     let back_out = values.flag("--back-out");
     if back_out && !judged_control {
         return usage("`--back-out` requires `--judged-control`");
@@ -1832,24 +1799,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     let look_past = look_past.unwrap_or(DEFAULT_LOOK_PAST);
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
-    if no_old_spelling_aliases && !site_ladders {
-        return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
-    }
     let compilers = parse_compilers(&values)?;
     let unconfirmed: Vec<_> =
         values.all("--publish-unconfirmed").map(|v| v.as_encoded_bytes().to_vec()).collect();
-    if !unconfirmed.is_empty() && !site_ladders {
-        return usage("`--publish-unconfirmed` requires `--site-ladders`");
-    }
-    if compilers != Compilers::default() && !site_ladders {
-        return usage(
-            "`--compiler`, `--allow-not-compiled` and `--allow-not-asked` require `--site-ladders`",
-        );
-    }
     let records_only = values.flag("--records-only");
-    if records_only && !site_ladders {
-        return usage("`--records-only` requires `--judged-control` or `--site-ladders`");
-    }
     if records_only && (compilers != Compilers::default() || !unconfirmed.is_empty()) {
         return usage(
             "`--records-only` compares nothing: it excludes `--compiler`, \
@@ -1857,27 +1810,15 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         );
     }
     let hold_unseen_rows = values.flag("--hold-unseen-rows");
-    if hold_unseen_rows && (!site_ladders || records_only) {
-        return usage(
-            "`--hold-unseen-rows` requires `--judged-control` or `--site-ladders`, \
-             and excludes `--records-only`",
-        );
+    if hold_unseen_rows && records_only {
+        return usage("`--hold-unseen-rows` excludes `--records-only`");
     }
     let (outcome_digest, cross_check_compiled) =
         parse_digest_use(&values, judged_control && !records_only)?;
     let spelling_query = parse_spelling_query(&values, judged_control)?;
     let passes = values.number("--passes", 1)?;
-    if passes.is_some() && !site_ladders {
-        return usage("`--passes` requires `--site-ladders`");
-    }
-    let judge_rounds = values.number("--judge-rounds", u64::from(site_ladders))?.unwrap_or(match (
-        judged_control,
-        site_ladders,
-    ) {
-        (true, _) => 40,
-        (_, true) => 3,
-        _ => DEFAULT_MIGRATE_JUDGE_ROUNDS,
-    });
+    let judge_rounds =
+        values.number("--judge-rounds", 1)?.unwrap_or(if judged_control { 40 } else { 3 });
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1891,15 +1832,11 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let mut run = values.run()?;
     // The second judge pairs symbols by the front end's names of them. With
     // `--records-only` there is none, and nothing says whose names they are.
-    if site_ladders
-        && !records_only
-        && let (Some(from), Some(to)) = (from.to_str(), to.to_str())
-    {
+    if !records_only && let (Some(from), Some(to)) = (from.to_str(), to.to_str()) {
         run.symbols = Some((from.to_owned(), to.to_owned()));
     }
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
-        closed_world,
         placement_assumptions: values.flag("--placement-assumptions"),
         assert_flatten_i4: values.flag("--assert-flatten-i4"),
         from,
@@ -1909,12 +1846,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         unobserved,
         unlisted_readonly,
         policy,
-        max_rounds,
-        max_pins,
-        residue_budget,
         passes: passes.unwrap_or(1),
         judge_rounds,
-        site_ladders,
         judged_control,
         back_out,
         look_past,
@@ -2028,15 +1961,14 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-judge-sites",
             "--migrate-physical",
             "--migrate-judged",
-            "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
             "--verify-spelling-ranges",
             "--migrate-pre",
-            "--closed-world",
-            "--closed-world-declared",
+            "--every-compile-run",
+            "--every-compile-planned",
             "--rename-request",
             "--start-up-census",
             "--migrate-reread",
@@ -2046,11 +1978,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         ],
         &[
             "--survey-cover-records",
-            "--closed-world",
-            "--closed-world-declared",
+            "--every-compile-run",
+            "--every-compile-planned",
             "--rename-request",
             "--migrate-judge-sites",
-            "--migrate-census",
             "--verify-ladders",
             "--verify-outcome-digest",
             "--verify-spelling-query",
@@ -2104,10 +2035,6 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "`--migrate-judged` requires `--migrate-judge-sites` and `--migrate-physical`",
         );
     }
-    let migrate_census = values.flag("--migrate-census");
-    if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
-        return usage("`--migrate-census` requires the migration plan and sites directory");
-    }
     let migrate_reread = values.one("--migrate-reread").map(PathBuf::from);
     if migrate_reread.is_some() && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--migrate-reread` requires the rule and no migration plan");
@@ -2117,8 +2044,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`--survey-cover-records` requires a round-0 survey");
     }
     Ok(Invocation::Worker(WorkerArgs {
-        closed_world: values.flag("--closed-world"),
-        closed_world_declared: values.flag("--closed-world-declared"),
+        every_compile_run: values.flag("--every-compile-run"),
+        every_compile_planned: values.flag("--every-compile-planned"),
         rename_request: values.flag("--rename-request"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
@@ -2133,7 +2060,6 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judge_sites,
         migrate_physical,
         migrate_judged,
-        migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
         symbols,
         symbols_compilers,

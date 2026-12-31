@@ -6,6 +6,10 @@ use super::wp463_ladders::rows;
 use super::*;
 use std::cell::Cell;
 
+#[path = "../common/progress_lines.rs"]
+mod progress_lines;
+use progress_lines::by_the_clock;
+
 const H: &str = "#pragma once\nnamespace legacy {\ninline int one() { return 1; }\n\
     inline int two() { return one() + 1; }\n}\n";
 /// Four sources. Nothing speaks against it.
@@ -69,7 +73,7 @@ struct Ran {
 
 fn run(root: &Path, main: &str, steps: &str, files: &[(&str, &str)], more: &[&str]) -> Ran {
     let rounds = root.join("rounds").display().to_string();
-    let engine = ["--judged-control", "--closed-world", "--rounds-dir", &rounds, "-j", "2"];
+    let engine = ["--judged-control", "--rounds-dir", &rounds, "-j", "2"];
     let options = [&engine[..], more].concat();
     SPEAKS.set(true);
     let (code, said) = run_text(root, "40", main, steps, files, (&options, "c++20"), |_| {});
@@ -99,9 +103,10 @@ impl Ran {
         ["end", "last_step"].map(|key| get_str(&self.times, key).unwrap())
     }
 
-    /// The lines of standard error that are of the run's steps.
+    /// The lines of standard error that are of the run's steps, but for those of the clock.
     fn said(&self) -> Vec<&str> {
-        self.err.lines().filter(|line| line.starts_with("slip: [")).collect()
+        let of_steps = self.err.lines().filter(|line| line.starts_with("slip: ["));
+        of_steps.filter(|line| !by_the_clock(line)).collect()
     }
 }
 
@@ -145,7 +150,7 @@ fn wp1009_every_step_says_its_start_and_its_end() {
 
     let mut log = ran.log.lines();
     let first = log.next().unwrap();
-    let options = ", -j 2, closed world, 4 database entries, started ";
+    let options = ", -j 2, 4 database entries, started ";
     assert!(first[9..].starts_with("slip ") && first.contains(options), "{first}");
     for line in ran.log.lines() {
         let time = line.as_bytes();
@@ -242,8 +247,8 @@ fn wp1009_quiet_says_nothing_and_changes_nothing() {
         let (all, of_all) = run(&["-v"]);
         assert_eq!(of_all, result);
         assert!(all.said().iter().any(|line| line.contains("h.cpp") || line.contains("m.cpp: ")));
-        let of_log = all.log.lines().filter(|line| line[9..].starts_with("slip: [")).count();
-        assert_eq!(all.said().len(), of_log);
+        let of_log = all.log.lines().filter(|line| line[9..].starts_with("slip: ["));
+        assert_eq!(all.said().len(), of_log.filter(|line| !by_the_clock(line)).count());
         assert_eq!(said.code, i32::from(name == "listed"), "{}", said.err);
     }
 }

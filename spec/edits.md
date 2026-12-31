@@ -159,6 +159,10 @@ real path (`canonicalize`) is walked:
   files, `cdb.md` §5: the entry is excluded, `missing_file`); on a
   trusted case-sensitive device it is probed, not listed. A listing that
   failed is not kept: the next question lists again.
+- What the walk learnt of a directory (its listing, or that it does not
+  fold) holds for the directory of that path, as spelled on disk, and that
+  identity (device and inode), both: a file system may give a new directory
+  the inode number of one removed (`spec/landed/edits/WP-1059.md`).
 - **The tree does not change during a run** (a stated limit). The walk
   keeps what it learnt for its life (once per process; once per call in
   apply): on a volume that folds, a file or directory renamed in case
@@ -2593,10 +2597,10 @@ and the report shows it as `residue dependent: <file>:<line>:<column>
 (§8.5 row 5) and is otherwise a **label**, as a mention is: it does not
 need `--allow-residue`, and alone it leaves the exit status 0.
 
-**Places no build compiles, in a closed world** (WP-947). When the plan
-is declared a closed world (`--closed-world`, `verify.md` §9.3), all of it
-is selected, and `--strict-residue` is not given, the readers of the run
-are every build there is. A place that none of them received, and that
+**Places no build compiles** (WP-947). The tool answers for the builds the compilation database gives, and for nothing else. When the
+plan left out no compile of its database, all of it is selected (a whole
+run, `migrate.md` §1.1), and `--strict-residue` is not given, the readers of
+the run are every build there is. A place that none of them received, and that
 every reader of its file classed (below), is compiled in no build: it does
 not stop `rename`'s `--write` or `--patch`; it is left as written, and
 listed. `rename` edits and judges what the given commands compile: a
@@ -2902,7 +2906,7 @@ row 3, no verdict, no state counted, every obligation `unseen`
 `not_instantiated` alone, a label: §8.4) and refusals, `--allow-errors` permits
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
 Neither is implied by the other, and `--allow-residue` only by a
-closed world, for text no build compiles (§8.4, WP-947): by default a run
+whole run, for text no build compiles (§8.4, WP-947): by default a run
 with a failed run or an `error` report writes nothing, however good its
 verification. They act on `verified_by_outcome` (WP-284) as on
 `verified_with_residue`, with or without a reason. They
@@ -3025,15 +3029,14 @@ Merging edits unions every provenance field without loss or duplication
 (`m4_edts_flat_section_5_round_trip_and_uncapped_provenance`,
 `m4_cond4_provenance_unions_origins_insertions_macros_and_uncapped_notes`).
 Every reader that inspects `insertions.edits` on a one-pass set reads the same
-facts from a flat set's provenance (guard G1, guarded-pair fallback attribution,
-wrap-directive accounting, and edit-count reporting). For insertion
+facts from a flat set's provenance (guard G1, wrap-directive accounting, and
+edit-count reporting). For insertion
 counts the identity is the pass, file, rung, offset, side, rank and bound
 token. Count that identity once across live destinations, even when the
 same insertion is written at its original position and in multiple copies.
 Inline placement is local to the destination
 (`m4_insertion_count_carried_insertion`,
-`m4_cond4_flat_insertions_readers_guard_and_counts`,
-`m4_cond4_flat_set_pair_attribution_reads_provenance`).
+`m4_cond4_flat_insertions_readers_guard_and_counts`).
 
 #### 8.7.2 Settling, zero-width ordering, and `flatten(F, ES)`
 
@@ -4126,12 +4129,12 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      twice kept once. `map` and `rename` accept it; with `--transform`, or
      with a value that is no qualified name, it is a usage error.
    - `--strict-residue` (`rename`; not with `--allow-residue`, a usage
-     error): in a closed world too, residue needs `--allow-residue`
+     error): in a whole run too, residue needs `--allow-residue`
      (§8.4, WP-947).
    - `--write-unjudged` (`rename`; not with `--strict-residue`, a usage
-     error): in a closed world, a macro argument that every reader dropped
+     error): in a whole run, a macro argument that every reader dropped
      is edited too, unjudged (§8.4, WP-962). Without it such a place is
-     left and listed. In an open world it changes nothing.
+     left and listed. Where a compile is left out it changes nothing.
    - `--owned` and `--readonly` are made real paths. A path given in both,
      once resolved, is an `Input` error (`<path>: given as --owned and as
      --readonly`).
@@ -4294,7 +4297,7 @@ omitted. Then the details, each list in the order of its record, paths
 relative to `--relative-to` when given:
 
 ```
-renamed <n> places; <m> written unjudged; <k> left    these two only for a `rename` in a closed world without `--strict-residue` whose tree was scanned (§8.4, WP-947)
+renamed <n> places; <m> written unjudged; <k> left    these two only for a `rename` in a whole run without `--strict-residue` whose tree was scanned (§8.4, WP-947)
 place <path>:<line>:<column>: <class>, <not judged, compiled in no build | left>
 refusal <cause>[ <reason>][ (the front end records no declaration holding the name)]: <path>:<line>:<column>: <display of the subject>[ in macro <name>] (<n> observer(s), first <main file>)
 refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
@@ -4379,7 +4382,7 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4) and, for `rename` in a closed world, places no build compiles (§8.4, WP-947), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4) and, for `rename` in a whole run, places no build compiles (§8.4, WP-947), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
 | 1 | `not_verified`, `verified_with_residue` or `verified_by_outcome` with a reason other than a label, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |

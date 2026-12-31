@@ -43,6 +43,8 @@ struct Fake {
     lstats: RefCell<Vec<Vec<u8>>>,
     /// Entries not there yet.
     hidden: RefCell<BTreeSet<Vec<u8>>>,
+    /// The identity of an entry removed and made again at its path.
+    remade: RefCell<BTreeMap<Vec<u8>, Id>>,
     next: u64,
 }
 
@@ -220,7 +222,8 @@ impl Fake {
 impl Lookup for Fake {
     fn lstat(&self, p: &[u8]) -> io::Result<Option<Id>> {
         self.lstats.borrow_mut().push(p.to_vec());
-        Ok(self.find(p).map(|s| self.entries[&s]))
+        let id = |s: Vec<u8>| self.remade.borrow().get(&s).copied().unwrap_or(self.entries[&s]);
+        Ok(self.find(p).map(id))
     }
 
     fn names(&self, dir: &[u8]) -> io::Result<Option<Vec<Vec<u8>>>> {
@@ -595,9 +598,44 @@ fn a_hard_link_in_a_nearer_tier_wins() {
     assert_eq!(ok(&s, "/r/\u{37e}"), "/r/\u{e9}");
 }
 
-/// Two directories with one identity (a file system that reuses or fakes
-/// inode numbers): the listing of one serves the other, and a name of the
-/// first asked in the second still needs a lookup that finds it: missing.
+/// A walk over `/a/h.h` and `/b/H.h` where `/b` has the identity of `/a`:
+/// what a file system does that gives a new directory the inode number of
+/// one removed (ext4 at once), or that fakes the numbers. `/b` folds.
+fn one_identity(a_folds: bool) -> Spelling<Fake> {
+    let mut f = Fake::new().consistent(1).folds("/b");
+    if a_folds {
+        f = f.folds("/a");
+    }
+    f.add(b"/a/h.h", 1);
+    f.add(b"/b/H.h", 1);
+    let ida = f.entries[b"/a".as_slice()];
+    f.entries.insert(b"/b".to_vec(), ida);
+    Spelling::new(f)
+}
+
+/// `spec/edits.md` §2.1 (WP-1059): the listing of one directory never
+/// serves another that has its identity: `h.h`, listed in `/a`, is not the
+/// spelling on disk of a file of `/b`.
+#[test]
+fn s2_1_a_listing_does_not_serve_another_directory_of_its_identity() {
+    let s = one_identity(true);
+    assert_eq!(ok(&s, "/a/h.h"), "/a/h.h");
+    assert_eq!(ok(&s, "/b/h.h"), "/b/H.h", "the listing of /a served /b");
+    assert_eq!(ok(&s, "/a/H.h"), "/a/h.h");
+    assert_eq!((s.lookup().listings_of("/a"), s.lookup().listings_of("/b")), (1, 1));
+}
+
+/// `spec/edits.md` §2.1 (WP-1059): nor does "seen not to fold": `/a` does
+/// not fold, and `/b`, which has its identity, does.
+#[test]
+fn s2_1_not_folding_does_not_serve_another_directory_of_its_identity() {
+    let s = one_identity(false);
+    assert_eq!(ok(&s, "/a/h.h"), "/a/h.h");
+    assert_eq!(s.lookup().listings(), 0, "/a was not probed");
+    assert_eq!(ok(&s, "/b/h.h"), "/b/H.h", "the state of /a served /b");
+}
+
+/// Nor does a name of the first directory asked in the second pass: missing.
 #[test]
 fn two_directories_with_one_identity() {
     let mut f = Fake::new().folds("/a").folds("/b");
@@ -643,6 +681,19 @@ fn a_listed_name_the_lookup_misses_is_missing() {
     s.lookup().hidden.borrow_mut().insert(b"/r/b".to_vec());
     let got = on_disk(&s, "/r/b");
     assert!(matches!(&got, Err(SpellingError::Missing { at, .. }) if at == b"/r/b"), "{got:?}");
+}
+
+/// `spec/edits.md` §2.1 (WP-1059): `/r/d` is removed and made again, then reached by another
+/// spelling. The names of the new directory decide, not the old listing. On a volume:
+/// `s2_1_a_directory_remade_at_one_path_is_listed_again` in `disk.rs`.
+#[test]
+fn a_directory_remade_at_one_path_is_listed_again() {
+    let tree = Fake::new().file("/r/d/g.g", 1).file("/r/d/h.h", 1).file("/r/d/H.h", 1);
+    let s = Spelling::new(tree.folds("/r").folds("/r/d").hide("/r/d/H.h"));
+    assert_eq!(ok(&s, "/r/d/g.g"), "/r/d/g.g");
+    *s.lookup().hidden.borrow_mut() = [&b"/r/d/g.g"[..], b"/r/d/h.h"].map(<[u8]>::to_vec).into();
+    s.lookup().remade.borrow_mut().insert(b"/r/d".to_vec(), Id { dev: 1, ino: 99 });
+    assert_eq!(ok(&s, "/r/D/h.h"), "/r/d/H.h");
 }
 
 /// Review S5 (S11): the last tier. A stored ASCII name reached by a

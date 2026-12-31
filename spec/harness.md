@@ -1391,7 +1391,8 @@ A `post/` file equal to its `pre/` file (bytes and mode), or with no
 is `verified` or `verified_by_outcome`, or `verified_with_residue` with
 `allow: residue` or `allow: errors` (a result of these states permits
 writing only so, and one by outcome that has a reason needs the `allow` line
-too, `spec/edits.md` §8.5). A test that may write has a `post/` holding at least one file, or
+too, `spec/edits.md` §8.5; a `rename` in a whole run writes with residue
+without the option, so the test of its refusal runs with `--strict-residue`). A test that may write has a `post/` holding at least one file, or
 says `post: none` (its run writes nothing, and the expected post-image is
 `pre/`); either is required, and both are an error. `post: none` is
 checked again against the run's record (§6.3 step 4): it is for a result
@@ -1967,7 +1968,7 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 ```
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]…
-        [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
+        [--only <substring>]… [-j <n>]
         [--slip <path>] [--verify-timeout <seconds>] [--iteration]
         [--reuse-store <dir>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
@@ -1981,24 +1982,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 - **Hidden harness command (`spec/migrate.md` §9 N-D2).** `corpus migrate`
   invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
   absent from `--help`, rejects `--write`, and refuses to run without
-  `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
-  rounds `1..=--max-rounds` (default `4`; the harness passes its own
-  `--max-rounds`, default `8`, so that a run reaches its fixed point): fold, the product `plan_unit` claim builder with
-  `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
-  the next round (R-loop, WP-295; design 09 §11.3):
-  - a round with new pins or newly failed maps joins both sets and runs again
-    within the round and pin limits;
-  - at a fixed point the run tries the named subject and then the
-    reporting readers under `migrate.md` §8.3 (WP-474). An explicit residue
-    budget retains the stop unless it admits every remaining site, in
-    which case the stop is `residue`. A global refusal with no narrower
-    reader bound covers the selection. Explicit limits still apply.
-    A repaired run with no surviving write can verify its unchanged image
+  `SLIP_HARNESS=1` with an error naming N-D2. It needs `--judged-control`
+  (the one pass) or `--site-ladders`; without either it ends at once with a
+  usage error (WP-1032). It runs the round 0 survey and then makes one plan:
+  fold, the product `plan_unit` claim builder with `requalify::survey`
+  attached, `verify_basis`, `reduce`, and the judging of the image
+  ([WP-942](landed/migrate/WP-942.md), [WP-477](landed/migrate/WP-477.md)):
+  - a unit whose name the plan could not write stays, and the plan is made
+    again without it. The plans of `--passes` start from the image before them;
+  - the one pass publishes its image or ends with the stop `conflicts` and
+    the list of what stands against the move;
+  - a repaired run with no surviving write can verify its unchanged image
     and stop with `base_verified`;
-  - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
-    would take the pins in force past `n`, and with `max_rounds` in round
-    `--max-rounds`;
-  - the last round with a newly failed map stops `map_incomplete`;
   - a set with a blocking refusal is never applied.
   - **progress** (`spec/landed/migrate/WP-1009.md`): the run says on standard
     error when each of its steps starts and ends, every 30 s how far a step is,
@@ -2007,17 +2002,6 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `<rounds-dir>/run-times.json` how long each step took, without a path or a
     name of the source. None of it changes a result. `corpus migrate` leaves
     these lines out of the messages it makes of standard error.
-
-  The target registry can supply an inherited integer `residue_budget`,
-  including explicit zero. An absent budget leaves the flag omitted and
-  allows bounded rollback. Explicit zero preserves strict refusal.
-  With admitted residue, verify considers every
-  selected observer, including those whose main file was not edited.
-  The result reports the site list and its count beside moved percentages
-  and judge counts. Observers that see residue have outcome
-  `unverified` and cause `residue`. They are outside both verified tiers
-  and the judged denominators. Clang diagnostics and independent verify
-  evidence remain available.
 
   It writes each round's JSON record plus the final round's unified patch,
   clang VFS overlay JSON (in §6.5's shape), `DECL` container, and summary
@@ -2028,23 +2012,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   keeps, with the final-round publication rule below) and
   `stay_seeds_by_rule` (the stay set's entries, each counted once under its
   lowest rule: `S1` … `S7`, `S1g`). The summary records `pins_added` over
-  every round, `pin_budget` (design 09 §11.3's default `--max-pins`: 2% of
-  round 1's attempted movers, rounded up) and `pins_over_budget` (`pins_added` above
-  it). The harness passes no `--max-pins`: the budget is recorded and the
-  run keeps measuring past it (WP-295, D-C). The summary also records the
-  last round's `policy` report and `sides` (§6.6.2, WP-397). Each round also records
+  every plan, and the last round's `policy` report and `sides` (§6.6.2, WP-397). Each round also records
   (WP-295, conv-plan-2 §2) `sites_by_reason`, its blocking refused sites by
-  class (a site refusal's reason, any other refusal's cause), `pin_none_by_reason`,
-  those of them with `pin none`, `pin_none_files`, the number of files they are
-  in, and the pin split of the round's new pins (those not already in force):
-  `pins_per_use`, the keys some class other than rule H-F's
-  (`stay_not_honoured`) pins, `pins_hf_only`, the keys only H-F pins, and
-  `hf_roots`, H-F's refused sites. A round that joins its pins adds
-  `pins_per_use + pins_hf_only` of them. From WP-300 each round also records
-  `wraps`, the wrap halves its edit set accepts, and `wrap_causes`, its wrap
-  refusals by cause note (`spec/migrate.md` §9.2: each `note` report whose
-  message starts `stay_not_honoured: `, counted under the rest of the
-  message, an object from note to count).
+  class (a site refusal's reason, any other refusal's cause). It is empty in
+  a plan that the ladders judge, whose refused sites the ladder report has.
   **Published counts (WP-496).** Earlier rounds describe the fold at that
   round. The final round and the summary describe the published image.
   Before writing a changed image, check every mover key
@@ -2137,7 +2108,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   An absent, stale or incomplete table gives no positive evidence of
   movement. The round reports `placement_missing` and unexplained stays
   remain visible. This evidence cannot change selection, verification
-  or publication. Ordinary runs do not collect or emit it.
+  or publication.
 
   Separately, audit the applied spans against each opening or leading
   cut and each qualified declarator outside the openings. A kept
@@ -2206,81 +2177,14 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   members, the S7 neighbour, the S4 row's staying units) and where it was
   recorded (`decl=<file>` with no offset for S2 rows, naming the declaring
   file; `at=<file>@<offset>` for other rules). Beside it, the pin explanation
-  `pins-explain.<round>`: a line `class TAB <class> TAB sites=… TAB
-  pin_none=… TAB pins=… TAB only=…` per class of blocking refusal (a site
-  refusal's reason, any other refusal's cause; `only` counts the keys no
-  other class pins), then a line `site TAB <cause> TAB <reason> TAB <file>
-  TAB <lo> TAB <hi> TAB <name> TAB pins=<n> TAB obs=<n> TAB
-  macro=true|false TAB none=<causes>` per blocking refused site, in the edit
-  set's order (an insertion site's `lo` and `hi` both its offset; `name` the
-  subject's display name or empty; `none` empty unless `pins=0`, then the
-  causes the site's `pin none` was noted with, comma-separated:
-  `no_unit_holder` or `units_stay`, WP-378), then a line `pin TAB <key> TAB
-  sites=… TAB classes=<a>,<b>` per pinned key, by key (WP-295), then a line
-  `macro TAB <name> TAB sites=<n> TAB pin_none=<n> TAB reasons=<a>,<b>` per
-  macro whose name a refused site's `macro` carries, by name: one line for a
-  macro's many sites (WP-373). Last, a line `adopted TAB <key> TAB <class> TAB
-  source=<source> TAB subject=<key> TAB name=<name> TAB at=<file>@<lo>-<hi>
-  TAB sites=<n>` per pin the round adopts, by key, so every pin in force
-  names where it came from by key, not by display name. A pin of refused
-  sites (`source=site`) has a line per class of those sites (a
-  `spell_rejected` site's class naming its codes, `spell_rejected:<codes>`,
-  and a `directive_visibility_unknown` site's the rules that refused it, from
-  the note it carries, `directive_visibility_unknown:<arms>`: `u1_basis` the
-  fold's U1 `refuse_visibility`, `old_leg_unproved` a pair whose old leg
-  Kiln's projected lookup does not answer, `old_leg_unrenamed` one whose old
-  leg is absent at the directive with no whole rename of its nominee that
-  Kiln certifies, `old_leg_absent` one whose old leg is absent under a whole rename
-  with no certified new-only nomination, `fallback_unseen` a
-  pair withheld for the fallback set whose nominee has no stayers' opening in
-  the unit's image, `moved_target` a directive carried into the new root
-  whose target neither the plan writes nor Kiln proves; `unnoted` without a
-  note),
-  naming the first such site in the edit set's order (its subject's key and
-  display name, which need not be the pinned key: a site pins the units the
-  refusal needs held) and counting the class's sites that pin the key. A pin
-  of any other source is its own subject, with `name`, `at` empty and
-  `sites=0`: `source=stringized` (class `stringized_argument_mismatch`, the
-  judge's stringized split), `source=judge_pair` (class
-  `directive_visibility_unknown`, a judge directive pair) and
-  `source=verify_gate` (class `verify_rejected`, an edit under a reader the
-  publication gate rejected, or a unit refuted by the ownership fold or a
-  spelling obligation). For these unit pins the run's `refutations` list
-  records the specific cause, evidence and adopted key
-  ([WP-477](landed/migrate/WP-477.md)). A pin recovered from a refusal's subject
-  or a write shared with a held reader uses `source=rollback` with that
-  refusal's class or `shared_with_held_reader`. A pin none of these names is `unattributed`
-  with `source=none`. The lines are diagnostic and change no decision.
-  With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
-  caller set it) each round also writes the refusal-chain census
-  `requal-chains.<round>`: the requalification steps stop at a site's first
-  refusal, and in the census a refused site keeps evaluating each later step
-  as if the earlier refusal had admitted. Each step answers from Kiln's records
-  (or the basis's) only, and a step that needs the output of an earlier step
-  that refused records `blocked_by:<step>` instead of an answer. A line `chain
-  TAB <file> TAB <lo> TAB <hi> TAB <name> TAB obs=<n> TAB pins=<keys> TAB
-  blocking=true|false TAB signature=<signature>` per distinct chain, by site
-  then links, then a column `step=<step>;outcome=<outcome>;record=<record>;
-  subject=<name>` per link in the order the planner takes the steps. `obs`
-  counts the observers that recorded the chain; `pins` are the keys the round's
-  edit set pins at the site, comma-separated (the keys of `adopted` and
-  `stay-explain.<round>`'s S6 `pin` entries); `blocking` says whether the edit
-  set holds a blocking refusal there. A step is one of `block` (the basis's
-  block-level refusal of a root opening), `wrap` (its wrap plan), `root_cut`
-  (the retained proof of a wrapped root's first cut), `located` (where the
-  name's bytes are), `landing` (a written name's tier-1 or tier-2 landing),
-  `p0` (P0's proposal), `split_session` (the split session a spelling asks
-  for), `spell` (the spelling ladder), `declarator` and `certificate` (a
-  declarator's placement proof, a using-declarator's or macro-split
-  reference's certificate), `linkage` (the S2 linkage-identity guard) and
-  `dvu` (a using-directive's U1 rules); `record` names what the step read.
-  An outcome is `admitted`, `refused:<reason>` (the claim reason's name, with
-  the cause or Kiln's refusal after `:`, unit ids left out) or
-  `blocked_by:<step>`; the signature is the links that did not admit, `
-  > `-joined. The census only observes: the round's claims, pins, notes,
-  counters and consulted basis reads are the same with it on or off.
-  `scripts/requal_chains.py` summarizes a store's chains by signature,
-  weighted by the stayers each pin roots (`scripts/pin_attribution.py`).
+  `pins-explain.<round>`: a line `adopted TAB <key> TAB judge TAB
+  <verify round> TAB <reason> TAB <site or unit>` per unit that a judgment
+  made stay, with the site as `<file>+<lo>..<hi>`, and `adopted TAB <key> TAB
+  opening TAB 0 TAB <reason> TAB unit` for one that stays because its opening
+  cannot be written. A line that a later step took back ends in the name of
+  that step. The run's `refutations` list records the specific cause, evidence
+  and adopted key ([WP-477](landed/migrate/WP-477.md)). The lines are
+  diagnostic and change no decision.
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, and `--unobserved` resolve under `<corpus>`
   (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match
@@ -2395,8 +2299,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `broken`: an unmapped TU has an image that `clang` rejects (cause
     `clang:<detail>`) or that `verify` rejects (cause `verify:<cause>`).
     Printed second on every run. A nonzero count fails the command with
-    exit 1 when `plan_state` is `complete`, `declared_partial`, `partial`
-    or `residue`.
+    exit 1 when `plan_state` is `complete`, `declared_partial` or
+    `partial`.
   - `frozen`: a TU in the final frozen set reads no changed file and
     needs no judges, or both judges accept. Its cause is its map failure.
   - `verified`: both judges accept and the final map completed without
@@ -2413,7 +2317,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `nominations_clear` and `findings - indeterminate` in `not_verified`.
     For every waived mismatch, `keys` must equal `findings`. A count
     alone supplies no waiver. The separate pattern-only waiver still
-    needs the matching residue and effective closed-world premise. Counted
+    needs the matching residue and a whole run (`migrate.md` §1.1). Counted
     apart from `verified` in the transcript, the result's `totals` and
     the history point, never summed with it.
     Where the tier cannot apply (a frozen or unparsed unit) the unit is
@@ -2436,9 +2340,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     cause. Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 
   `clang_failed` counts every TU `clang` rejected, across all outcomes. A
-  `complete`, `partial` or `residue` plan must never classify a clang
-  rejection as `refused`. A Clang rejection of a residue observer remains
-  visible as independent evidence on its `unverified: residue` outcome.
+  `complete` or `partial` plan must never classify a clang rejection as
+  `refused`.
 
 - **Failed planning.** A missing or failed map freezes its observer from the
   next fold (S8). Each following round maps the frozen observer again and
@@ -2450,20 +2353,16 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   reducer's `no_edit` sentinel still reports `partial`. The raw
   `edit_set_state` preserves the reducer's verdict for that empty set.
   A `base_verified` stop also preserves the raw reduction verdict. The
-  ordinary rollback reports `partial` with frozen readers or `complete`
-  with none. The ladder sweep reports its checked base as `complete`.
-  The plan is `incomplete` for a stop other than `refusal_free`,
-  `base_verified` or `residue`, a failed round-zero survey, or a failed final map of an
+  ladder sweep reports its checked base as `complete`.
+  The plan is `incomplete` for a stop other than `refusal_free` or
+  `base_verified`, a failed round-zero survey, or a failed final map of an
   unfrozen observer. An incomplete plan's overlay and patch are diagnostic.
   With `--judged-control` and without `--back-out` two more states exist
   ([WP-942](landed/migrate/WP-942.md)): `conflicts`, which publishes nothing
   and ends with exit status 1, and `declared_partial`, which is judged like
   `partial`.
   A `refusal_free` run without those failures is `partial` with frozen
-  observers and `complete` with an empty frozen set. A `residue` stop
-  without those failures has `plan_state: residue` and lists its admitted
-  sites. The corpus harness checks the other observers as in a complete
-  or partial plan. An observer's `frozen_round` gives
+  observers and `complete` with an empty frozen set. An observer's `frozen_round` gives
   the first fold affected by its failure, or null. The `frozen_observers`
   report records the first failed round and cause, the unvouched files and
   incomplete blobs, and the units each observer pins. Only `complete` and
@@ -2513,8 +2412,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
     top causes, wall time, and both RSS peaks over the phases; from WP-295 a
     completed run's point also carries `movers`, `stayers` and
-    `stay_seeds_by_rule` of the last round and the summary's `pins_added`,
-    `pin_budget` and `pins_over_budget`, and a summary missing any of them is
+    `stay_seeds_by_rule` of the last round and the summary's
+    `pins_added`, and a summary missing any of them is
     a failed run. From WP-295 (conv-plan-2 §2) a completed point also carries
     `judged` (the units whose final image both judges decided: clang
     returned a verdict and verify accepted or rejected it; a unit verify
@@ -2524,13 +2423,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `wrong_by_outcome`,
     `movers_round1`, `movers_final` (the last round's `movers`) and `loss`
     (their difference), `stay_seeds_round1` and `sites_round1` (round 1's
-    `stay_seeds_by_rule` and `sites_by_reason`), the floor: `floor`,
-    `floor_sites` and `floor_files` (the last round's `pin_none_by_reason`, its
-    sum and `pin_none_files`), and `pins_per_use`, `pins_hf_only` and
-    `hf_roots`, each an array with one count per round; a round missing any of
-    its fields is a failed run. A run that stops with `max_rounds` did not
-    reach its fixed point: its point records `status: "unfinished"` (a
-    measurement, not a result) and the command does not fail on it. `peak_rss`
+    `stay_seeds_by_rule` and `sites_by_reason`); a round missing any of
+    its fields is a failed run. An older point with `status: "unfinished"`
+    is of a run that its round limit stopped, and is not plotted. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. History also records
     `plan_state`, `clang_failed`, and `s8_units` from the final fold. The plot
@@ -2567,15 +2462,17 @@ image against sequential application and the published overlay bytes
 `bench/targets.toml` names the migrations the harness measures, one table
 per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
 
-A whole LLVM target slice declares the closed-world premise on a plan
-over its slice's database. Path targets filter by the observers' real
-main-file paths. Test targets use their link closure's filtered database.
-An explicit target exclusion or a closure unit without a database entry
-withholds the premise. The run summary names each explicit exclusion
-and its reason alongside the premise flag.
-For a closed-world plan the verify judge reads that same plan and
-compares every observer in the slice. Clang judges the same affected
-units as on an open-world run.
+The tool answers for the builds the compilation database gives, and for nothing else (`migrate.md` §1.1).
+Path targets filter by the observers' real main-file paths. Test targets use
+their link closure's filtered database. The result's `closed_world` says
+whether that database is the whole target: an explicit target exclusion or a
+closure unit without a database entry makes it false. It is a fact about the
+target: no option of `slip` says it. The run summary names each
+explicit exclusion and its reason beside it.
+For a whole target the verify judge reads the plan of the migration and
+compares every observer in the slice. Otherwise it compares the affected
+units, and every observer where a site needs it. Clang judges the affected
+units.
 The outcome tally counts an accepted unwitnessed-pattern residue only
 in `verified_by_outcome`.
 
@@ -2596,7 +2493,7 @@ in `verified_by_outcome`.
   flags, with its defaults when empty; `unobserved` lists owned paths outside
   the configurations the compile database observes — compile-database units
   cannot be waived as unobserved — left untouched and reported in the summary
-  and on the curve line); `max_rounds` (default 8), `jobs`; `policy`
+  and on the curve line); `jobs`; `policy`
   (a policy file relative to the repository, `spec/migrate.md` §7); the
   witnesses `moved` and `stayed`; `budget_minutes`, `budget_rss_gb`. Strings,
   arrays of strings and non-negative integers only; a line that is neither
@@ -2704,8 +2601,8 @@ in `verified_by_outcome`.
     `verify_rejected`, `refused`, `frozen`, `broken`, `unjudged` (when
     present), `wrong`, `status`, `stop_reason`, `rounds`, `movers` (round 1
     `->` final), `moved` (`movers_final / movers_round1`, a percentage with
-    one decimal; `-` when round 1 moved none), `pins` (`pins_added`), `wraps`
-    (the last round's), `policy` (entries asked `/` honoured), `witnesses`
+    one decimal; `-` when round 1 moved none), `pins` (`pins_added`),
+    `policy` (entries asked `/` honoured), `witnesses`
     (ok `/` failed) and `kept` (held `/` via `/` held 0) of §6.6.2, the wall
     time of each phase (`survey`, `plan`,
     `apply`, `coord`, `clang`, `verify`), judge fields when the judge ran

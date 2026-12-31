@@ -7,7 +7,7 @@
 //! The programs whose answer is the point run at C++17, C++20 and C++23
 //! ([`Program::full`]), the others, which vary only what the walk of one
 //! reader records, at C++20 alone; each on the judged engine, then with site
-//! ladders, then in the ordinary mode. Each is built with the library's own
+//! ladders. Each is built with the library's own
 //! source, and its exit code is taken before and after the published change,
 //! with clang and, where one is installed, g++.
 use super::wp636_stays::{control, stays};
@@ -16,7 +16,7 @@ use super::*;
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
 const LADDERS: [&str; 3] = ["--site-ladders", "--judge-rounds", "10"];
-const MODES: [&[&str]; 3] = [&ENGINE, &LADDERS, &[]];
+const MODES: [&[&str]; 2] = [&ENGINE, &LADDERS];
 
 const OWN_H: &str = "#pragma once\nnamespace legacy { int size(int v); }\n";
 const OWN_CPP: &str = "#include \"own/own.h\"\nint legacy::size(int v) { return v + 3; }\n";
@@ -303,7 +303,7 @@ impl Program<'_> {
                 let what = format!("{name} {std} {mode:?} {options:?}");
                 // A run that compares needs every compiler, or the word that
                 // it goes on without one (WP-713).
-                let without = self.unread_command && !mode.is_empty();
+                let without = self.unread_command;
                 let without: &[&str] = if without { &["--allow-not-compiled=cl"] } else { &[] };
                 check(&what, &self.migrate(name, std, &[mode, options, without].concat()));
             }
@@ -319,11 +319,17 @@ impl Program<'_> {
         });
     }
 
-    /// Not published, because the include `written` in `file` at `line`
-    /// names `target` (empty: a macro); the run says so and names the way
-    /// out.
-    fn refused(&self, name: &str, (file, line): (&str, u64), written: &str, target: &str) {
-        self.every(name, &[], |what, did| {
+    /// The same with a command that Slip does not read in the database, so the run
+    /// does not see every build.
+    fn left_out(self) -> Self {
+        Self { unread_command: true, ..self }
+    }
+
+    /// Not published where a command is left out ([`Self::left_out`]), because the
+    /// include `written` in `file` at `line` names `target` (empty: a macro); the run
+    /// says so and names the command.
+    fn refused(self, name: &str, (file, line): (&str, u64), written: &str, target: &str) {
+        self.left_out().every(name, &[], |what, did| {
             did.publishes_nothing(what);
             let row = did.only(what, (file, line), written, target);
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
@@ -343,12 +349,7 @@ impl Program<'_> {
             let said = format!("skipped {directive} {written} at ");
             assert!(did.text.contains(&said), "{}", did.text);
             assert!(did.text.contains(&place) && did.text.contains(target), "{}", did.text);
-            assert!(
-                did.text.contains("`--closed-world` says that no other build exists"),
-                "{}",
-                did.text
-            );
-            assert!(did.text.contains("put it there first"), "{}", did.text);
+            assert!(did.text.contains(LEFT_OUT), "{}", did.text);
             // The stop itself names the include too.
             let stops = did.summary.get("refutations").and_then(Value::as_array).unwrap();
             let named = stops.iter().any(|stop| {
@@ -360,6 +361,10 @@ impl Program<'_> {
         });
     }
 }
+
+/// What the run says of the command that it leaves out.
+const LEFT_OUT: &str = "the run does not see every build: it leaves out the compile of \
+                        code/left.cpp (unsupported_compiler";
 
 /// Whether the run `what` publishes only what the judge accepted.
 fn judged(what: &str) -> bool {
@@ -477,7 +482,6 @@ fn a_skipped_include_of_a_system_header_stops_nothing() {
     let flags: [&[&str]; 2] = [&["-DDEP_EXTRA=0"]; 2];
     let flagged = || Program { flags, ..header_only(TYPEINFO) };
     flagged().full().published("system-flag", &[], (8, 8));
-    flagged().published("system-flag", &["--closed-world"], (8, 8));
 }
 
 /// The groups that a unit test of a real project skips when the test
@@ -554,12 +558,13 @@ fn framework(name: &str) {
 
 /// `program` includes `<string>`: published at C++17 with the reader
 /// accepted. Since C++20 the front end does not say what some substitutions
-/// in the standard library's concepts depend on, so the reader is not
-/// accepted, whatever the library skips. No row is a skipped include's. In the
-/// engine all that the reader has stays then, and nothing is left to publish.
+/// in the standard library's concepts depend on, so by the records the reader is
+/// not accepted, whatever the library skips. No row is a skipped include's. In the
+/// engine all that the reader has stays then, and nothing is left to publish. The
+/// comparison of the compiled code accepts the reader.
 fn reads_string(program: &Program<'_>, name: &str) {
     const UNACCOUNTED: &str = "unaccounted substitution/";
-    program.every(name, &[], |what, did| {
+    let by_records = |what: &str, did: &Did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
         if what.contains(STANDARDS[0]) {
             did.is_published(what, (8, 8));
@@ -569,7 +574,22 @@ fn reads_string(program: &Program<'_>, name: &str) {
             did.has_value(what, (8, 8));
             assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
         }
+    };
+    program.every(name, &[], |what, did| {
+        if !what.contains(ENGINE[0]) && !what.contains(LADDERS[0]) {
+            return by_records(what, did);
+        }
+        assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
+        did.has_value(what, (8, 8));
     });
+    let standards = if program.full { &STANDARDS[..] } else { &["c++20"][..] };
+    for std in standards {
+        for mode in [&ENGINE, &LADDERS] {
+            let options = [&mode[..], &["--records-only"]].concat();
+            let did = program.migrate(&format!("{name}-records"), std, &options);
+            by_records(&format!("{name} {std} {options:?}"), &did);
+        }
+    }
 }
 
 // None of these groups leaves a row on a reader: the change is published and
@@ -625,7 +645,7 @@ fn a_skipped_include_that_refuses_two_readers_counts_both() {
     let own = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                int legacy::size(int v) { return v + 3; }\n";
     let program = library(NAMES_OWNED).with("code/own/own.cpp", own);
-    program.every("two-readers", &[], |what, did| {
+    program.left_out().every("two-readers", &[], |what, did| {
         assert!(did.after.is_none(), "{what}: {}", did.patch);
         let row = did.only(what, ("dep/dep.h", 3), "\"own/own.h\"", "/code/own/own.h");
         assert_eq!(get_u64(row, "observers"), Some(2), "{what}: {}", did.text);
@@ -662,7 +682,7 @@ fn harmless_macro(flags: &'static [&'static str], listed: bool) -> Program<'stat
 // Known cost: the same include of a header that has nothing to do with the
 // owned code stops a right change, since the record does not say which file
 // the macro names. The library's build in the run does not settle it either:
-// another build may set the macro. The way out is the closed world.
+// a command that is left out may set the macro. The way out is a whole plan.
 #[test]
 fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
     let _back_out = back_out::back_out();
@@ -671,13 +691,13 @@ fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
     }
     harmless_macro(&[], true).refused("macro-listed", ("dep/dep.h", 4), "DEP_STD", "");
     for listed in [false, true] {
-        harmless_macro(&[], listed).every("macro-closed", &["--closed-world"], |what, did| {
+        harmless_macro(&[], listed).every("macro-whole", &[], |what, did| {
             did.has_value(what, (8, 8));
             let row = did.only(what, ("dep/dep.h", 4), "DEP_STD", "");
-            assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
-            // The library's build takes the include, and is verified: under a
-            // closed world an operand that only the library defines is judged
-            // as a written one (`spec/verify.md` §2.1 (g), WP-901).
+            assert_eq!(get_str(row, "answer"), Some("no build of the run reads it"), "{what}");
+            // The library's build takes the include, and is verified: an
+            // operand that only the library defines is judged as a written one
+            //  (`spec/verify.md` §2.1 (g), WP-901).
             assert_eq!(did.unverified(), Some(0), "{what}: {}", did.text);
         });
     }
@@ -690,7 +710,6 @@ fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
 fn known_cost_an_owned_limits_h_stops_a_reader_of_glibcs() {
     let main = "#include <limits.h>\n#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                 int main() { return dep::twice(legacy::size(1)); }\n";
-    let program = header_library("").with("code/m.cpp", main).with("code/own/limits.h", "").full();
     let refused_observers =
         |did: &Did| get_u64(did.summary.get("skipped_includes")?, "refused_observers");
     let row = |did: &Did, what: &str| {
@@ -699,23 +718,25 @@ fn known_cost_an_owned_limits_h_stops_a_reader_of_glibcs() {
         assert_eq!(get_str(row, "file"), Some("/usr/include/limits.h"), "{what}");
         assert!(get_str(row, "target").unwrap().ends_with("/code/own/limits.h"), "{what}");
     };
-    program.every("limits", &[], |what, did| {
+    let program =
+        || header_library("").with("code/m.cpp", main).with("code/own/limits.h", "").full();
+    program().left_out().every("limits", &[], |what, did| {
         assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
         row(did, what);
-        // The text names the include, its place, the owned file and the way
-        // out, and one line has the number of readers lost for it.
+        // The text names the include, its place, the owned file and the
+        // command that is left out, and one line has the number of readers lost for it.
         for said in [
             "skipped include <limits.h> at /usr/include/limits.h:",
             "/code/own/limits.h in 1 observer(s)",
             "skipped include: 1 observer(s) refused for one \
              (verify.ownership.skipped_include_refused_observers)",
-            "`--closed-world` says that no other build exists",
+            LEFT_OUT,
         ] {
             assert!(did.text.contains(said), "{what}: {}", did.text);
         }
         assert_eq!(refused_observers(did), Some(1), "{what}");
     });
-    program.every("limits-closed", &["--closed-world"], |what, did| {
+    program().every("limits-whole", &[], |what, did| {
         did.is_published(what, (8, 8));
         row(did, what);
         assert_eq!(refused_observers(did), Some(0), "{what}");
@@ -723,40 +744,23 @@ fn known_cost_an_owned_limits_h_stops_a_reader_of_glibcs() {
 }
 
 // The value that changes, 7 to 44, belongs to a configuration that the run
-// does not contain and that the user declared absent. The summary lists the
-// include by file and line, with the macro's name for a macro operand, so that
-// the user can see what the declaration covered.
+// does not contain, and the tool answers for the builds of the database alone.
+// The summary lists the include by file and line, with the macro's name for a
+// macro operand.
 #[test]
-fn a_change_in_a_configuration_declared_absent_is_published_and_its_include_listed() {
+fn a_change_in_a_configuration_outside_the_run_is_published_and_its_include_listed() {
     for (skipped, line, written, target) in
         [(NAMES_OWNED, 3, "\"own/own.h\"", "/code/own/own.h"), (MACRO_OPERAND, 4, "DEP_OWN", "")]
     {
-        library(skipped).full().every("closed", &["--closed-world"], |what, did| {
+        library(skipped).full().every("closed", &[], |what, did| {
             did.is_published(what, (7, 44));
             let row = did.only(what, ("dep/dep.h", line), written, target);
-            assert_eq!(get_str(row, "answer"), Some("closed world declared"));
+            assert_eq!(get_str(row, "answer"), Some("no build of the run reads it"));
             assert_eq!(get_u64(row, "observers"), Some(1));
-            assert!(did.text.contains("closed world declared"), "{}", did.text);
-            assert!(!did.text.contains("put it there first"), "{}", did.text);
+            assert!(did.text.contains("no build of the run reads it"), "{}", did.text);
+            assert!(!did.text.contains(LEFT_OUT), "{}", did.text);
         });
     }
-}
-
-// The declaration does not hold where the run leaves a compile of its database
-// out: the include is judged, and the advice names that compile in place of
-// the option that was given.
-#[test]
-fn a_closed_world_with_a_compile_left_out_does_not_hold() {
-    let program = Program { unread_command: true, ..library(NAMES_OWNED) };
-    program.full().every("left-out-compile", &["--closed-world"], |what, did| {
-        assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
-        let row = did.only(what, ("dep/dep.h", 3), "\"own/own.h\"", "/code/own/own.h");
-        assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
-        let said = "does not hold: the run leaves out the compile of code/left.cpp \
-                    (unsupported_compiler";
-        assert!(did.text.contains(said), "{what}: {}", did.text);
-        assert!(!did.text.contains("put it there first"), "{what}: {}", did.text);
-    });
 }
 
 /// A program of two configurations: `code/m.cpp` as it is, and with
@@ -769,12 +773,12 @@ fn two_configurations(skipped: &str, dep_h: &str, main: &str) -> Program<'static
 }
 
 // A configuration that the run holds, here a second command that sets the
-// macro, is judged as any other reader. The declared closed world lifts the
-// row of the reader that skips the include, not the judgement of the one
+// macro, is judged as any other reader. That no command is missing lifts
+// the row of the reader that skips the include, not the judgement of the one
 // that enters it. Left out of the run, the first program is published with
 // that configuration changed from 4 to 41.
 #[test]
-fn a_configuration_in_the_run_is_judged_closed_world_or_not() {
+fn a_configuration_in_the_run_is_judged() {
     let is = |all: &[i32], value: i32| !all.is_empty() && all.iter().all(|&v| v == value);
     // The call takes the library's overload once the owned one has moved.
     let calls = "namespace legacy { inline int size(long v) { return v + 40; } }\n\
@@ -798,11 +802,10 @@ fn a_configuration_in_the_run_is_judged_closed_world_or_not() {
                     assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
                 });
             };
-            held("held-open", &[], false);
-            held("held-closed", &["--closed-world"], dep_h.is_empty());
+            held("held", &[], dep_h.is_empty());
         }
         let left_out = two_configurations(skipped, calls, calling);
-        left_out.every("left-out", &["--closed-world"], |what, did| {
+        left_out.every("left-out", &[], |what, did| {
             did.is_published(what, (41, 41));
             assert!(is(&did.other_before, 4), "{what}: {:?}", did.other_before);
             assert!(is(did.other_after.as_ref().unwrap(), 41), "{what}: {:?}", did.other_after);
@@ -835,7 +838,7 @@ fn both_listed(skipped: &str) -> Program<'static> {
 }
 
 // The right twin: both configurations keep their values and both commands
-// are in the run. Under a closed world the reader that takes the include of a
+// are in the run. The reader that takes the include of a
 // macro is verified when only the library defines the operand (WP-901). When
 // the reader defines it, an older rule leaves it not verified
 // (`spec/verify.md` §2.1 (g)); it is compared all the same. The judged modes
@@ -844,15 +847,8 @@ fn both_listed(skipped: &str) -> Program<'static> {
 fn a_right_change_is_published_for_both_configurations_in_the_run() {
     let _back_out = back_out::back_out();
     let more = "#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n";
-    let closed: &[&str] = &["--closed-world"];
-    let runs: [(&str, &[&str], u64); 4] = [
-        (more, &[], 0),
-        (more, closed, 0),
-        (MORE_OF_MACRO, closed, 0),
-        (MORE_OF_OWNED_MACRO, closed, 1),
-    ];
-    for (skipped, options, unverified) in runs {
-        both_listed(skipped).every("held-right", options, |what, did| {
+    for (skipped, unverified) in [(more, 0), (MORE_OF_MACRO, 0), (MORE_OF_OWNED_MACRO, 1)] {
+        both_listed(skipped).every("held-right", &[], |what, did| {
             if unverified > 0 && judged(what) {
                 did.is_withheld(what, "base_verified", None);
                 assert!(did.before.iter().all(|&v| v == 3), "{what}: {:?}", did.before);
@@ -880,7 +876,7 @@ fn a_right_change_is_published_for_both_configurations_in_the_run() {
 // change is right and withheld, and the summary names the reader.
 #[test]
 fn known_cost_with_ladders_a_moved_reader_that_takes_the_include_of_a_macro_withholds() {
-    let ladders = ["--closed-world", "--site-ladders", "--judge-rounds", "20"];
+    let ladders = ["--site-ladders", "--judge-rounds", "20"];
     let runs = [
         ("not-listed", harmless_macro(&[], false), Some((8, 8))),
         ("library", harmless_macro(&[], true), Some((8, 8))),
@@ -911,16 +907,14 @@ fn known_cost_with_ladders_a_moved_reader_that_takes_the_include_of_a_macro_with
 }
 
 // The library's build in the run reads the group itself and stops the
-// change, closed world or not.
+// change.
 #[test]
 fn the_librarys_own_build_in_the_run_judges_the_group() {
-    for options in [&[][..], &["--closed-world"]] {
-        let program = Program { listed: true, ..library(NAMES_OWNED) };
-        program.every("listed", options, |what, did| {
-            assert!(did.after.is_none(), "{what}: {}", did.patch);
-            assert_eq!(did.patch, "", "{what}");
-        });
-    }
+    let program = Program { listed: true, ..library(NAMES_OWNED) };
+    program.every("listed", &[], |what, did| {
+        assert!(did.after.is_none(), "{what}: {}", did.patch);
+        assert_eq!(did.patch, "", "{what}");
+    });
 }
 
 // Whatever skips the group, and however the owned header is written: each
@@ -972,7 +966,7 @@ fn an_owned_header_is_named_through_every_form_of_group_and_operand() {
         (28, "<own/own.h>", false),
         (31, "\"own.h\"", false),
     ];
-    header_library(skipped).every("forms", &[], |what, did| {
+    header_library(skipped).left_out().every("forms", &[], |what, did| {
         assert!(did.after.is_none(), "{what}: {}", did.patch);
         let rows = named(&did.summary);
         let said = |row: &Value| {
@@ -1017,7 +1011,7 @@ fn a_made_header_that_is_owned_counts() {
         .with("gen/api.h", "#include \"own/own.h\"\n");
     made.refused("made", ("dep/dep.h", 3), "\"gen/api.h\"", "/gen/api.h");
     // Both, in one group: each is named.
-    Program { made: &["gen/api.h"], ..library(skipped) }.with("gen/api.h", "").every(
+    Program { made: &["gen/api.h"], ..library(skipped) }.with("gen/api.h", "").left_out().every(
         "made-both",
         &[],
         |what, did| {
@@ -1053,7 +1047,7 @@ const EMBED_FORMS: [(&str, &str, &str, &[&str]); 3] = [
 
 // The bytes of an owned file are what the change rewrites, so an `#embed` in
 // a skipped group is judged as an `#include`: found, by its name, and with a
-// macro operand. Under the closed world it is published and listed as one.
+// macro operand. In a whole plan it is published and listed as one.
 #[test]
 fn a_skipped_embed_of_an_owned_file_is_judged_as_an_include() {
     let _back_out = back_out::back_out();
@@ -1066,11 +1060,11 @@ fn a_skipped_embed_of_an_owned_file_is_judged_as_an_include() {
         if full {
             program(&["-DDEP_USES_OWN=0"]).refused(&called, at, operand, target);
         }
-        program(&[]).every(&called, &["--closed-world"], |what, did| {
+        program(&[]).every(&called, &[], |what, did| {
             did.is_published(what, (54, 52));
             let row = did.only(what, at, operand, target);
             assert_eq!(get_str(row, "directive"), Some("embed"), "{what}");
-            assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
+            assert_eq!(get_str(row, "answer"), Some("no build of the run reads it"), "{what}");
         });
     }
     // The library's own data is no owned file; it is listed as not read.
@@ -1108,10 +1102,10 @@ fn a_projects_config_hook_that_a_library_includes_is_judged() {
     let off: [&[&str]; 2] = [&["-DHOOK_MORE=0"]; 2];
     Program { flags: off, ..hooked("hook.h") }.refused("hook-off", at, "\"own/own.h\"", own);
     hooked("outer.h").refused("hook-nested", at, "\"own/own.h\"", own);
-    hooked("hook.h").full().every("hook-closed", &["--closed-world"], |what, did| {
+    hooked("hook.h").full().every("hook-whole", &[], |what, did| {
         did.is_published(what, (7, 44));
         let row = did.only(what, at, "\"own/own.h\"", own);
-        assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
+        assert_eq!(get_str(row, "answer"), Some("no build of the run reads it"), "{what}");
     });
     for (name, header, first) in [
         ("hook-first", "hook.h", "hook.h"),
@@ -1139,7 +1133,8 @@ fn a_made_hook_and_a_skipped_hook_are_judged() {
         .with("gen/hook.h", HOOK);
     made.refused("hook-made", ("gen/hook.h", 3), "\"own/own.h\"", "/code/own/own.h");
     let twice = "#include \"own/hook.h\"\n#if 0\n#include \"own/hook.h\"\n#endif\n";
-    header_library(twice).with("code/own/hook.h", HOOK).every("hook-twice", &[], |what, did| {
+    let twice = header_library(twice).with("code/own/hook.h", HOOK).left_out();
+    twice.every("hook-twice", &[], |what, did| {
         assert!(did.after.is_none(), "{what}: {}", did.patch);
         let said = |row| (get_str(row, "written").unwrap(), get_u64(row, "line").unwrap());
         let rows: Vec<_> = named(&did.summary).iter().map(said).collect();
@@ -1176,7 +1171,7 @@ fn a_header_installed_in_a_system_directory_is_judged_by_the_name_it_asks_for() 
         let name = header.replace('/', "-");
         let program = || installed(header, NAMES_BY_NAME);
         program().full().refused(&name, (header, 3), "\"own.h\"", "/code/own/own.h");
-        program().every(&name, &["--closed-world"], |what, did| {
+        program().every(&name, &[], |what, did| {
             did.is_published(what, (7, 44));
             assert_eq!(
                 did.only(what, (header, 3), "\"own.h\"", "own.h").get("found"),
@@ -1339,14 +1334,15 @@ fn a_dependency_that_keeps_the_root_and_skips_a_system_header_stops_nothing() {
 // Two causes in one reader. The skipped include is gone, and the other stays:
 // the attempt that finds the dependency's operator before the move and not
 // after it is not accounted for, and two of its substitutions are gone. The
-// changed rows refuse the reader in every mode (WP-609), though the change is
-// right: every mode leaves `Info` where it is and moves the rest, which the
-// reader does not read. In the engine that is a stay (WP-636).
+// changed rows refuse the reader by its records in every mode (WP-609), though
+// the change is right: `Info` is left where it is and the rest moves, which the
+// reader does not read. In the engine with `--records-only` that is a stay
+// (WP-636). Where a judged run compares, `Info` moves too.
 #[test]
 fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
     let _back_out = back_out::back_out();
     let program = Program { old_gcc: true, ..under_flag(&TRIES_THE_ROOT, &["-DM=0"]) };
-    program.every("two-causes", &[], |what, did| {
+    let by_records = |what: &str, did: &Did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
         if !what.contains(ENGINE[0]) {
             did.is_published(what, (40, 40));
@@ -1397,7 +1393,22 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
             ("DerivedIndeterminate", "kit.h", "unaccounted substitution/unaccounted"),
         ];
         assert_eq!(rows, left, "{what}");
+    };
+    program.every("two-causes", &[], |what, did| {
+        if !what.contains(ENGINE[0]) && !what.contains(LADDERS[0]) {
+            return by_records(what, did);
+        }
+        // The comparison accepts the whole move: the emitted code is the same.
+        did.is_published(what, (40, 40));
+        assert!(did.patch.contains("code/a.h"), "{what}: {}", did.patch);
     });
+    for std in STANDARDS {
+        for mode in [&ENGINE, &LADDERS] {
+            let options = [&mode[..], &["--records-only"]].concat();
+            let did = program.migrate("two-causes-records", std, &options);
+            by_records(&format!("two-causes {std} {options:?}"), &did);
+        }
+    }
 }
 
 // What a skipped include of owned code withholds is published in no mode, also
@@ -1423,7 +1434,7 @@ fn a_change_that_a_skipped_include_withholds_is_published_in_no_mode() {
         ("macro", library(MACRO_OPERAND).full(), 7),
         ("one-reader", optional_part(own), 15),
     ] {
-        program.every(&format!("withheld-{name}"), &[], |what, did| {
+        program.left_out().every(&format!("withheld-{name}"), &[], |what, did| {
             did.publishes_nothing(what);
             assert!(did.before.iter().all(|&v| v == value), "{what}: {:?}", did.before);
             assert_eq!(named(&did.summary).len(), 1, "{what}: {}", did.text);
@@ -1494,7 +1505,7 @@ fn a_header_that_is_not_found_counts_by_the_owned_files_of_its_name() {
         .with("code/own/myconfig.h", "")
         .with("code/own/config.hpp", "")
         .published("missing-other", &[], (8, 8));
-    header_library(skipped).with("code/own/config.h", "").every(
+    header_library(skipped).with("code/own/config.h", "").left_out().every(
         "missing-owned",
         &[],
         |what, did| {
@@ -1521,7 +1532,7 @@ fn a_header_of_the_cxx_library_does_not_ask_for_an_owned_file() {
 }
 
 // A command that takes the group reads the owned header itself: no row. A
-// second reader that skips it is refused.
+// second reader that skips it is refused where a command is left out.
 #[test]
 fn a_reader_that_takes_the_include_has_no_row() {
     let on: &[&str] = &["-DDEP_USES_OWN=1"];
@@ -1531,7 +1542,7 @@ fn a_reader_that_takes_the_include_has_no_row() {
     program().published("taken", &[], (8, 8));
     let own = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                int legacy::size(int v) { return v + 3; }\n";
-    program().with("code/own/own.cpp", own).every("disagree", &[], |what, did| {
+    program().with("code/own/own.cpp", own).left_out().every("disagree", &[], |what, did| {
         assert!(did.after.is_none(), "{what}: {}", did.patch);
         let row = did.only(what, ("dep/dep.h", 3), "\"own/hook.h\"", "/code/own/hook.h");
         assert_eq!(get_u64(row, "observers"), Some(1), "{what}");
@@ -1557,7 +1568,7 @@ fn a_malformed_operand_stops_nothing() {
 // Known limit (`spec/landed/verify/WP-242.md` §6): with no `>` on the line, a
 // build that enters the group expands `GT` and reads the owned header. The front
 // end records the operand as malformed. Published, wrong, and not listed in the
-// summary, under a closed world neither.
+// summary.
 #[test]
 fn known_wrong_a_header_name_that_a_macro_closes_is_not_judged() {
     let skipped = "#define GT own/own.h>\n#if DEP_USES_OWN\n#include <GT\n#endif\n";
@@ -1569,7 +1580,6 @@ fn known_wrong_a_header_name_that_a_macro_closes_is_not_judged() {
         let program = Program { flags: [flags; 2], ..library(skipped) };
         program.full().every("macro-closes", &[], not_said);
     }
-    library(skipped).every("macro-closes-closed", &["--closed-world"], not_said);
 }
 
 // The same header, where another reader of the run enters it: what it holds is
@@ -1644,7 +1654,7 @@ fn optional_part(t: &str) -> Program<'static> {
 
 // The reader of the library holds no name that moves, only one of its own,
 // or one of a shared header too. In each the skipped include of the owned
-// header stops the change; the declared closed world publishes it, lists the
+// header stops the change where a command is left out; a whole plan publishes it, lists the
 // include, and leaves the other configuration with the other value.
 #[test]
 fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
@@ -1659,7 +1669,7 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
     let at = ("dep/dep.h", 4);
     for (name, t) in [("none", none), ("own", own), ("shared", shared)] {
         let name = format!("optional-{name}");
-        optional_part(t).every(&name, &[], |what, did| {
+        optional_part(t).left_out().every(&name, &[], |what, did| {
             did.publishes_nothing(what);
             let row = did.only(what, at, "\"../code/b.h\"", "/code/b.h");
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
@@ -1690,13 +1700,13 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
                 assert_eq!(get_u64(control, "unchanged"), Some(1), "{what}: {control:?}");
             }
         });
-        optional_part(t).every(&name, &["--closed-world"], |what, did| {
+        optional_part(t).every(&name, &[], |what, did| {
             did.is_published(what, (15, 15));
             assert!(did.other_before.iter().all(|&v| v == 15), "{what}: {:?}", did.other_before);
             let other = did.other_after.as_ref().unwrap();
             assert!(other.iter().all(|&v| v == 48), "{what}: {other:?}");
             let row = did.only(what, at, "\"../code/b.h\"", "/code/b.h");
-            assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
+            assert_eq!(get_str(row, "answer"), Some("no build of the run reads it"), "{what}");
         });
     }
 }
@@ -1716,12 +1726,7 @@ impl Staged {
 
     /// `slip check` of round 1 of `legacy::size` to `length`. With `lacks`,
     /// the database has an entry for that file, which is not there.
-    fn check(
-        name: &str,
-        program: &Program<'_>,
-        lacks: Option<&str>,
-        options: &[&str],
-    ) -> (Staged, String) {
+    fn check(name: &str, program: &Program<'_>, lacks: Option<&str>) -> (Staged, String) {
         let root = test_root(name);
         let src = root.join("src");
         let own = [("code/own/own.h", OWN_H.to_owned()), ("code/own/own.cpp", OWN_CPP.to_owned())];
@@ -1747,7 +1752,7 @@ impl Staged {
         let store = root.join("store").to_str().unwrap().to_owned();
         let mut run = Staged { _root: root, store, plan: String::new() };
         let plan = ["plan", "--db", db.to_str().unwrap()];
-        run.plan = word(&run.slip(&[&plan, options].concat()), "plan");
+        run.plan = word(&run.slip(&plan), "plan");
         let (code, dep) = (format!("{at}/code"), format!("{at}/dep"));
         let mapped = run.slip(&[
             "map",
@@ -1780,27 +1785,24 @@ fn word(said: &(i32, String, String), key: &str) -> String {
     line.split_whitespace().next().unwrap().to_owned()
 }
 
-// `slip check` answers as `slip migrate run` does
-// (`a_closed_world_with_a_compile_left_out_does_not_hold`): it does not ask for
-// the declaration that the user has made.
+// `slip check` answers as `slip migrate run` does ([`Program::refused`]): it names
+// the compile that the run leaves out, and says nothing of that where there is none.
 #[test]
-fn check_names_the_compile_that_keeps_a_closed_world_from_holding() {
-    let ask = "declare the closed world";
+fn check_names_the_compile_that_the_run_leaves_out() {
     let lacks = Some("code/none.cpp");
     let program = library(NAMES_OWNED);
-    let (_, said) = Staged::check("check-left-out", &program, lacks, &["--closed-world"]);
+    let (_, said) = Staged::check("check-left-out", &program, lacks);
     assert!(said.contains("skipped include \"own/own.h\" at "), "{said}");
-    let why = "does not hold: the run leaves out the compile of ";
+    let why = "the run does not see every build: it leaves out the compile of ";
     let line = said.lines().find(|l| l.contains(why)).unwrap_or_else(|| panic!("{said}"));
     assert!(line.contains("/code/none.cpp ("), "{line}");
-    assert!(!said.contains(ask), "{said}");
-    // Without the declaration it is asked for.
-    let (_, said) = Staged::check("check-open", &program, lacks, &[]);
-    assert!(said.contains(ask) && !said.contains(why), "{said}");
+    let (_, said) = Staged::check("check-whole", &program, None);
+    assert!(said.contains(": no build of the run reads it\n"), "{said}");
+    assert!(!said.contains(why), "{said}");
 }
 
 // The replay of a reader's walk has the skipped includes that the stored walk
-// had: refused, under a declared closed world, and none for a name that the
+// had: refused beside a compile left out, listed in a whole plan, and none for a name that the
 // library's own file answers though an owned one has it too. Else its digest
 // differs and the command fails.
 #[test]
@@ -1809,12 +1811,12 @@ fn units_diff_replays_a_reader_that_a_skipped_include_refuses() {
     let answered = library("#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n")
         .with("dep/more.h", "")
         .with("code/own/more.h", "");
-    for (program, options, answer) in [
-        (owned(), &[][..], Some(": refused")),
-        (owned(), &["--closed-world"], Some(": closed world declared")),
-        (answered, &[], None),
+    for (program, lacks, answer) in [
+        (owned(), Some("code/none.cpp"), Some(": refused")),
+        (owned(), None, Some(": no build of the run reads it")),
+        (answered, None, None),
     ] {
-        let (run, said) = Staged::check("units-diff", &program, None, options);
+        let (run, said) = Staged::check("units-diff", &program, lacks);
         let row = said.lines().find(|l| l.contains("skipped include \"") && l.contains(" at "));
         assert_eq!(row.is_some(), answer.is_some(), "{said}");
         assert!(row.zip(answer).is_none_or(|(row, answer)| row.ends_with(answer)), "{said}");

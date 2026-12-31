@@ -5,8 +5,8 @@
 //! out of the text of a class that stayed, and no file that read that text was
 //! edited.
 //!
-//! Each program runs in the engine, with the site ladders and in ordinary
-//! mode, at C++17, C++20 and C++23. The three modes write the same patch. The
+//! Each program runs in the engine and with the site ladders, at C++17,
+//! C++20 and C++23. The two modes write the same patch. The
 //! program returns 7 before and after it with clang++, g++ 13 and g++.
 
 use std::collections::BTreeSet;
@@ -15,11 +15,8 @@ use super::wp438_judge::run_with_standard;
 use super::wp631_friend::exit;
 use super::*;
 
-const MODES: [(&str, &[&str]); 3] = [
-    ("engine", &["--closed-world", "--judged-control", "--judge-rounds", "10"]),
-    ("ladders", &["--closed-world", "--site-ladders"]),
-    ("ordinary", &["--closed-world"]),
-];
+const MODES: [(&str, &[&str]); 2] =
+    [("engine", &["--judged-control", "--judge-rounds", "10"]), ("ladders", &["--site-ladders"])];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 struct Program {
@@ -342,31 +339,6 @@ fn friend_first_the_name_goes_with_the_class_that_writes_it() {
                 }
             }
             assert_eq!(published.len(), 1, "{} {std}: {published:?}", program.name);
-        }
-    }
-}
-
-/// The run does not know every reader of the tree. A line is a tie all the
-/// same: whatever a reader that is not here declares, the text of the class
-/// that stays declares the name too.
-#[test]
-fn friend_first_an_open_world_plans_the_same() {
-    let program = &programs()[0];
-    for std in STANDARDS {
-        for (mode, options) in MODES {
-            let root = test_root(&format!("friend-first-closed-{mode}-{}", &std[3..]));
-            let (closed, patch) = migrate(&root, program, options, std);
-            let root = test_root(&format!("friend-first-open-{mode}-{}", &std[3..]));
-            let (open, open_patch) = migrate(&root, program, &options[1..], std);
-            for (summary, value) in [(&closed, true), (&open, false)] {
-                let said = get_field(summary, "closed_world");
-                assert_eq!(said, Some(&Value::Bool(value)), "{mode} {std}");
-            }
-            assert_eq!(stayers(&root), program.stays, "{mode} {std}");
-            assert!(
-                !patch.is_empty() && patch == open_patch,
-                "{mode} {std}\n{patch}\n{open_patch}"
-            );
         }
     }
 }

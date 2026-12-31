@@ -11,7 +11,6 @@ use super::*;
 
 const ENGINE: &str = "--judged-control";
 const LADDERS: &str = "--site-ladders";
-const CLOSED: &str = "--closed-world";
 const OTHER: &str = "the compiler emits something else";
 /// The end of another refusal: the wrong image calls another function.
 const ANOTHER: &str = "the symbol is in one text only";
@@ -99,7 +98,7 @@ fn wp937_a_dropped_substitution_behind_a_binding_edge_is_decided_by_the_code() {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
                 let run = |tag, names| {
-                    asking(tag, names, uses, "use()").run(&compiler, standard, &[mode, CLOSED])
+                    asking(tag, names, uses, "use()").run(&compiler, standard, &[mode])
                 };
                 let right = run("dropped", DROPPED);
                 edges_only(&right, "/m.cpp");
@@ -143,7 +142,7 @@ fn wp937_an_edges_only_binding_row_in_any_code_is_decided_by_the_code() {
         let all = compilers();
         let compiler = &all[i % all.len()];
         let standard = ["c++23", "c++20", "c++17"][i % 3];
-        let ran = asking(tag, DROPPED, &uses, value).run(compiler, standard, &[ENGINE, CLOSED]);
+        let ran = asking(tag, DROPPED, &uses, value).run(compiler, standard, &[ENGINE]);
         edges_only(&ran, "/m.cpp");
         moved(&ran, compiler, standard, [11, 11]);
         assert_eq!(place(&ran), (class.into(), "m.cpp:2".into(), true), "{}", ran.at);
@@ -199,7 +198,7 @@ int later() { return can<legacy::K>::v; }";
                     asking_with(&format!("{tag}-{end}"), own, names, uses, value).run(
                         &compiler,
                         standard,
-                        &[ENGINE, CLOSED],
+                        &[ENGINE],
                     )
                 };
                 found_another(&run("wrong", AMBIGUOUS), "/m.cpp", OTHER);
@@ -240,7 +239,7 @@ template <class T> int print(const T &) { return prints<T>::v; }
         for standard in ["c++17", "c++23"] {
             let run = |tag, names| {
                 let case = asking_with(tag, own, names, "", "print(legacy::K())");
-                case.run(&compiler, standard, &[ENGINE, CLOSED])
+                case.run(&compiler, standard, &[ENGINE])
             };
             found_another(&run("printer-wrong", takes), "/m.cpp", OTHER);
             let right = run("printer", drops);
@@ -266,7 +265,7 @@ fn wp937_an_edges_only_binding_row_beside_a_structured_binding_is_decided_by_the
                 let uses = format!("{pair}\n{asks}");
                 let value = format!("use() - {sum}");
                 let case = asking_with(tag, &own, DROPPED, &uses, &value);
-                case.run(&compiler, standard, &[ENGINE, CLOSED])
+                case.run(&compiler, standard, &[ENGINE])
             };
             let stays = run("binding-stays", outside, "x - y");
             let moves = run("binding-moves", inside, "legacy::x - legacy::y");
@@ -291,7 +290,7 @@ fn wp937_an_edges_only_binding_row_that_another_reader_compiles_is_decided_by_th
         let files = [("dep/w.h", OTHERS), ("dep/t.h", &*dep), ("own.h", &*own), ("a.cpp", a)];
         let case = Case::new(&format!("two-{value}"), &[&files[..], &[("m.cpp", main)]].concat());
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
+            let ran = case.run(&compiler, "c++23", &[ENGINE]);
             for (file, why) in [("/a.cpp", PLACE), ("/m.cpp", OTHER)] {
                 if value == 0 {
                     found_another(&ran, file, why);
@@ -308,7 +307,7 @@ fn wp937_an_edges_only_binding_row_that_another_reader_compiles_is_decided_by_th
             }
             // No option lets the file through that compiles the function.
             let named = "--publish-unconfirmed=MAIN";
-            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED, named]);
+            let ran = case.run(&compiler, "c++23", &[ENGINE, named]);
             assert_eq!(ran.patch, "", "{}", ran.at);
         }
     }
@@ -333,7 +332,7 @@ fn wp937_an_edges_only_binding_row_that_another_reader_uses_is_decided_by_the_co
         ];
         let case = Case::new(&format!("used-{}", names.len()), &files);
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
+            let ran = case.run(&compiler, "c++23", &[ENGINE]);
             for (file, why) in [("/a.cpp", PLACE), ("/m.cpp", OTHER)] {
                 if names == AMBIGUOUS {
                     found_another(&ran, file, why);
@@ -380,10 +379,10 @@ fn named_and_not_emitted((tag, own): (&str, &str), standards: &[&str], uses: &st
     for compiler in compilers() {
         for standard in standards {
             let silent = asking_with(tag, own, AMBIGUOUS, uses, "3");
-            found_another(&silent.run(&compiler, standard, &[ENGINE, CLOSED]), "/m.cpp", FOUND);
+            found_another(&silent.run(&compiler, standard, &[ENGINE]), "/m.cpp", FOUND);
             let uses = format!("{uses}\n{calls}");
             let emitted = asking_with(&format!("{tag}-emitted"), own, AMBIGUOUS, &uses, "call()");
-            let ran = emitted.run(&compiler, standard, &[ENGINE, CLOSED]);
+            let ran = emitted.run(&compiler, standard, &[ENGINE]);
             found_another(&ran, "/m.cpp", "the compiler emits");
         }
     }
@@ -438,7 +437,7 @@ fn another_callee_in_code_that_is_not_emitted_refuses() {
     for (tag, uses) in forms {
         let case = asking_with(&format!("callee-{tag}"), CONSTRAINED, AMBIGUOUS, uses, "3");
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++20", &[ENGINE, CLOSED]);
+            let ran = case.run(&compiler, "c++20", &[ENGINE]);
             assert_eq!(ran.patch, "", "{}", ran.at);
             assert!(ran.said.contains("\"Changed\""), "{}: {}", ran.at, ran.said);
         }
@@ -457,7 +456,7 @@ fn wp937_an_edges_only_binding_row_of_an_emitted_body_is_decided_by_the_code() {
         let uses = format!("int never({parameter})\n{{\n  return can<legacy::K>::v;\n}}");
         let case = asking(tag, DROPPED, &uses, "11");
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++20", &[ENGINE, CLOSED]);
+            let ran = case.run(&compiler, "c++20", &[ENGINE]);
             edges_only(&ran, "/m.cpp");
             moved(&ran, &compiler, "c++20", [11, 11]);
             assert_eq!(place(&ran), (found.0.into(), found.1.into(), true), "{}", ran.at);
@@ -477,7 +476,7 @@ fn wp937_an_edges_only_binding_row_without_a_known_place_is_refused() {
     ] {
         let case = asking(tag, DROPPED, uses, value);
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
+            let ran = case.run(&compiler, "c++23", &[ENGINE]);
             edges_only(&ran, "/m.cpp");
             left_open(&ran, "have no known place");
             left_open(&ran, "place/variable");
@@ -485,7 +484,7 @@ fn wp937_an_edges_only_binding_row_without_a_known_place_is_refused() {
     }
 }
 
-/// No comparison, or none that speaks for every build: nothing is released.
+/// Without a comparison nothing is released.
 #[test]
 fn wp937_an_edges_only_binding_row_without_the_comparison_is_refused() {
     let _back_out = back_out::back_out();
@@ -494,10 +493,9 @@ fn wp937_an_edges_only_binding_row_without_the_comparison_is_refused() {
     let missing = format!("--allow-not-compiled={}", absent.path.display());
     let root = test_root("wp799-options");
     let fails = format!("{}={}", absent.path.display(), failing(&root).display());
-    let runs: [(&Compiler, &[&str], &str); 3] = [
-        (&clang(), &[], "not of a closed world"),
-        (&absent, &[CLOSED, &missing], "is not on this machine"),
-        (&absent, &[CLOSED, "--compiler", &fails], "out of luck"),
+    let runs: [(&Compiler, &[&str], &str); 2] = [
+        (&absent, &[&missing], "is not on this machine"),
+        (&absent, &["--compiler", &fails], "out of luck"),
     ];
     for (compiler, options, why) in runs {
         let ran = case.run(compiler, "c++23", &[&[ENGINE], options].concat());
@@ -505,7 +503,7 @@ fn wp937_an_edges_only_binding_row_without_the_comparison_is_refused() {
         left_open(&ran, why);
     }
     for mode in [ENGINE, LADDERS] {
-        let ran = case.run(&clang(), "c++23", &[mode, CLOSED, "--records-only"]);
+        let ran = case.run(&clang(), "c++23", &[mode, "--records-only"]);
         assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
     }
 }
@@ -526,7 +524,7 @@ fn wp937_an_edges_only_binding_row_needs_the_compiler_of_the_command() {
         let another = format!("{written}={}", other.display());
         let allowed = format!("--allow-not-compiled={written}");
         for mode in [ENGINE, LADDERS] {
-            let options = [mode, CLOSED, "--compiler", &another, &allowed];
+            let options = [mode, "--compiler", &another, &allowed];
             let ran = asking("instead", DROPPED, uses, "use()").run(&gcc, "c++23", &options);
             edges_only(&ran, "/m.cpp");
             assert_eq!(ran.patch, "", "{}", ran.at);
@@ -549,7 +547,7 @@ int more() { legacy::S s; legacy::B *b = &s; return b->b(); }";
         let case = asking(tag, DROPPED, &format!("{uses}\n{extra}"), value);
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                let ran = case.run(&compiler, "c++23", &[mode, CLOSED]);
+                let ran = case.run(&compiler, "c++23", &[mode]);
                 edges_only(&ran, "/m.cpp");
                 moved(&ran, &compiler, "c++23", [11, 11]);
                 decided_in(&ran, "/m.cpp");
@@ -579,7 +577,7 @@ fn wp937_an_edges_only_binding_row_beside_a_command_not_asked_is_decided_by_the_
     for compiler in compilers() {
         for mode in [ENGINE, LADDERS] {
             let run = |options: &[&str]| {
-                let options = [&[mode, CLOSED], options].concat();
+                let options = [&[mode], options].concat();
                 case.run_beside(&compiler, "c++23", &options, "\"-c\"", &more)
             };
             let (_, said, ran) = run(&[]);
@@ -626,7 +624,7 @@ inline int rem(other::W, int) { return 11; }
         let case = Case::new(&format!("direct-{tag}"), &files);
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                let ran = case.run(&compiler, "c++23", &[mode, CLOSED]);
+                let ran = case.run(&compiler, "c++23", &[mode]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 assert_eq!(rows(&ran.summary, "unconfirmed").len(), 0, "{}: {}", ran.at, ran.said);
                 assert!(ran.said.contains("\"Changed\""), "{}: {}", ran.at, ran.said);
@@ -685,7 +683,7 @@ template <class T> int combine(const T &v) {{ {using}{body} }}
                 let all = compilers();
                 let compiler = &all[i % all.len()];
                 for standard in ["c++17", "c++23"] {
-                    let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
+                    let ran = case.run(compiler, standard, &[ENGINE]);
                     moved(&ran, compiler, standard, [112, 112]);
                     if end == "wrong" {
                         found_another(&ran, "/m.cpp", ANOTHER);
@@ -780,7 +778,7 @@ fn wp908_another_match_that_misses_a_place_is_refused() {
         let case = Case::new(&format!("place-{tag}"), &files);
         for (n, standard) in ["c++17", "c++23"].into_iter().enumerate() {
             let compiler = &all[(i + n) % all.len()];
-            let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
+            let ran = case.run(compiler, standard, &[ENGINE]);
             match end {
                 End::Other => found_another(&ran, "/m.cpp", OTHER),
                 End::Lost => left_open(&ran, "have no known place"),

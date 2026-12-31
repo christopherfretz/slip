@@ -90,6 +90,8 @@ pub fn run<D: Driver>(
         // A reader outside the set that rejects the first image has to
         // accept a later one like any other.
         search.readers.extend(judgment.readers.keys());
+        let mut first = first;
+        search.driver.settled(&mut first);
         let mut control = Control { image: first, id, judgment, accepted: BTreeSet::new() };
         search.forward(&mut control)?;
         // A failed retry invalidates the trial, never the earlier whole
@@ -281,7 +283,7 @@ impl<D: Driver> Search<'_, D> {
             trial.declined = Some(reason);
             Ok(true)
         };
-        let Some(image) = self.driver.project(control, batch)? else {
+        let Some(mut image) = self.driver.project(control, batch)? else {
             return decline("projection_unavailable");
         };
         let id = self.driver.identity(&image);
@@ -328,6 +330,7 @@ impl<D: Driver> Search<'_, D> {
             generation.untargeted += self.observe(&judgment);
             let accepted = control.accepted.clone();
             self.out.ledger.commit(control, batch, &judgment, self.driver.files(&image));
+            self.driver.settled(&mut image);
             let prior = replace(control, image, id, judgment);
             if self.before.is_none() && batch.iter().any(|unit| unit.whole) {
                 self.before = Some((Control { accepted, ..prior }, self.advertised));
@@ -383,7 +386,7 @@ fn regressions<'a, E>(
 ) -> impl Iterator<Item = (Digest, &'a Reader)> {
     new.readers
         .iter()
-        .filter(|(id, after)| !after.accepted && old.readers.get(*id).is_none_or(|r| r.accepted))
+        .filter(|(id, after)| !after.holds() && old.readers.get(*id).is_none_or(Reader::holds))
         .map(|(&id, after)| (id, after))
 }
 
@@ -398,11 +401,11 @@ fn compare<E>(old: &Judgment<E>, new: &Judgment<E>, withdrawal: bool, trial: &mu
     trial.regressed.extend(regressions(old, new).map(|(id, _)| id));
     for (&id, before) in &old.readers {
         let after = &new.readers[&id];
-        if !before.accepted && after.accepted {
+        if !before.holds() && after.holds() {
             trial.improved.insert(id);
-        } else if withdrawal && !before.accepted && !after.rows.is_subset(&before.rows) {
+        } else if withdrawal && !before.holds() && !after.rows.is_subset(&before.rows) {
             trial.regressed.insert(id);
-        } else if !before.accepted && before.rows != after.rows {
+        } else if !before.holds() && before.rows != after.rows {
             trial.changed.insert(id);
         }
     }
@@ -417,7 +420,7 @@ pub(super) fn replace<I, E>(
 ) -> Control<I, E> {
     #[cfg(any(test, debug_assertions))]
     assert!(
-        control.judgment.readers.iter().all(|(id, r)| !r.accepted || judgment.readers[id].accepted),
+        control.judgment.readers.iter().all(|(id, r)| !r.holds() || judgment.readers[id].holds()),
         "control regressed"
     );
     let next = Control { image, id, judgment, accepted: control.accepted.clone() };
@@ -461,20 +464,7 @@ impl<D: Driver> Search<'_, D> {
         // see *exactly* their input bytes on its own projection? Do not
         // retain the projected images, or judge them here.
         let mut matching = BTreeMap::<UnitId, Readers>::new();
-        for unit in batch {
-            let projected = if batch.len() == 1 {
-                None
-            } else {
-                self.driver.project(control, std::slice::from_ref(unit))?
-            };
-            let solo = if batch.len() == 1 {
-                Some(full)
-            } else {
-                projected
-                    .as_ref()
-                    .filter(|i| self.driver.identity(i).plan == control.id.plan)
-                    .map(|i| self.driver.files(i))
-            };
+        let mut prove = |unit: &Unit, solo: Option<&Files>| {
             let proof = matching.entry(unit.deltas.clone()).or_default();
             for &reader in trial.regressed.union(&trial.improved) {
                 let inputs = &answer.readers[&reader].inputs;
@@ -490,6 +480,15 @@ impl<D: Driver> Search<'_, D> {
                     trial.suspects.entry(reader).or_default().insert(unit.deltas.clone());
                 }
             }
+        };
+        if let [unit] = batch {
+            prove(unit, Some(full));
+        } else {
+            self.driver.project_each(control, batch, &mut |driver, n, image| {
+                let image = image.as_ref();
+                let image = image.filter(|i| driver.identity(i).plan == control.id.plan);
+                prove(&batch[n], image.map(|i| driver.files(i)));
+            })?;
         }
         let mut charged = BTreeMap::<UnitId, Readers>::new();
         for &reader in &trial.regressed {

@@ -5,8 +5,8 @@ use std::path::Path;
 use slip_model::Shard;
 
 use super::{
-    Access, BasisRoot, Digest, ORDINARY, Phase, Store, Value, fs, get_field, get_str, json,
-    one_pass, oracle, os, run_slip_env, test_root,
+    Access, BasisRoot, Digest, Phase, Store, Value, fs, get_field, get_str, json, one_pass, oracle,
+    os, run_slip_env, test_root,
 };
 
 /// The one pass with the images judged by the commands' compiler: the outcome digest
@@ -56,14 +56,13 @@ fn placement_a5_requires_neutrality_in_every_command() {
     write_macro_headers(&src);
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
-    for (label, closed, requested, only, definition, expected) in [
-        ("allowed", true, true, false, "-DUINT64_MAX=99", true),
-        ("excluded-test", true, true, false, "-DUINT64_MAX=99", false),
-        ("foreign-definition", true, true, false, "-DUINT64_MAX=namespace", false),
-        ("active-include", true, true, false, "-DUINT64_MAX=99", false),
-        ("open", false, true, false, "-DUINT64_MAX=99", false),
-        ("partial", true, true, true, "-DUINT64_MAX=99", false),
-        ("default-off", true, false, false, "-DUINT64_MAX=99", false),
+    for (label, requested, only, definition, expected) in [
+        ("allowed", true, false, "-DUINT64_MAX=99", true),
+        ("excluded-test", true, false, "-DUINT64_MAX=99", false),
+        ("foreign-definition", true, false, "-DUINT64_MAX=namespace", false),
+        ("active-include", true, false, "-DUINT64_MAX=99", false),
+        ("partial", true, true, "-DUINT64_MAX=99", false),
+        ("default-off", false, false, "-DUINT64_MAX=99", false),
     ] {
         let commands =
             [(source.as_path(), None), (other.as_path(), Some(definition))].into_iter().chain(
@@ -89,9 +88,6 @@ fn placement_a5_requires_neutrality_in_every_command() {
         ] {
             args.extend([flag.into(), path.as_os_str().to_owned()]);
         }
-        if closed {
-            args.push("--closed-world".into());
-        }
         if requested {
             args.push("--placement-assumptions".into());
         }
@@ -108,7 +104,7 @@ fn placement_a5_requires_neutrality_in_every_command() {
         }
         let assumptions = get_field(&report, "assumptions").unwrap();
         let a5 = get_field(assumptions, "a5").unwrap();
-        assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(closed && requested && !only)));
+        assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(requested && !only)));
         let Some(Value::Array(allowed)) = get_field(a5, "allowed") else {
             panic!("{label}: {a5:?}");
         };
@@ -124,7 +120,7 @@ fn placement_a5_requires_neutrality_in_every_command() {
         // `edit.cpp` is the only command that reads its cuts, so Kiln's
         // observed-unit scope (A8) closes them on that command alone, A5
         // refusal or not: the non-neutral definitions are other commands'.
-        let observed = closed && requested && !only;
+        let observed = requested && !only;
         let patch = fs::read_to_string(patch).unwrap_or_default();
         assert_eq!(patch.contains("acme::move()"), expected || observed, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
@@ -179,13 +175,20 @@ fn placement_a6_closes_an_arm_read_by_no_command() {
     assert_a6_arm_closure(false, false, false, "");
 }
 
+/// LIMIT: unlike an ordinary member cut, the envelope around a conditional is
+/// itself a survey fact, and the closed A6 waiver exposes it to the fold. The
+/// cut needs a plan after the one that asked for it. A run has one plan, so the
+/// movers stay (`stay_not_honoured`) and the image is the source.
 #[test]
-fn placement_a6_rechecks_the_qualified_member_facts() {
-    // Unlike an ordinary member cut, the envelope around a conditional is itself
-    // a survey fact. The closed A6 waiver exposes that envelope to the fold.
+fn limit_placement_a6_qualified_member_facts_keep_the_movers() {
     let conditional = "#if 1\ninline int together() { return 4; }\n\
         inline int guarded() { return 5; }\n#endif\ninline int later_hold() { return 6; }\n";
-    assert_a6_arm_closure(false, true, true, conditional);
+    let report = assert_a6_arm_closure(false, true, false, conditional);
+    assert_eq!(get_str(&report, "stop_reason"), Some("base_verified"), "{report:?}");
+    let census = get_field(&report, "stayer_census").unwrap();
+    let rules = get_field(census, "by_rule").unwrap();
+    assert_eq!(get_field(rules, "-:stay_not_honoured"), Some(&Value::Int(3)), "{census:?}");
+    assert_eq!(get_field(rules, "S3:policy"), Some(&Value::Int(3)), "{census:?}");
 }
 
 /// Both commands read the same header and cut. The active command executes the
@@ -195,7 +198,7 @@ fn assert_a6_arm_closure(
     opt_in: bool,
     expected_move: bool,
     conditional: &str,
-) {
+) -> Value {
     let root = test_root("placement-a6");
     let header = root.join("placement.h");
     let first = root.join("first.cpp");
@@ -235,8 +238,7 @@ fn assert_a6_arm_closure(
     let configurations = [(&first, "-UA6_SCOPE"), (&second, second_flag)];
     write_commands(&root, &db, configurations.map(|(file, flag)| (file.as_path(), Some(flag))));
 
-    let mut args =
-        os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world"]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     for (flag, path) in [
         ("--db", db.as_path()),
         ("--owned", root.as_ref()),
@@ -251,9 +253,7 @@ fn assert_a6_arm_closure(
     if opt_in {
         args.push("--placement-assumptions".into());
     }
-    // The wrap whose member facts are rechecked closes in a second round only.
-    let pass = if conditional.is_empty() { COMPILED[0] } else { ORDINARY };
-    args.extend(one_pass(&[pass]));
+    args.extend(one_pass(&COMPILED));
     let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(status, 0, "{stdout}\n{stderr}");
     let report = json::parse(&fs::read(summary).unwrap()).unwrap();
@@ -300,6 +300,7 @@ fn assert_a6_arm_closure(
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    report
 }
 
 fn write_commands<'a>(
@@ -420,7 +421,6 @@ fn check_rediscovered_arm(active: bool) {
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     for (name, path) in [
@@ -565,7 +565,6 @@ fn placement_a5_reaches_all_requal_session_constructors() {
             "acme",
             "-j",
             "1",
-            "--closed-world",
             "--placement-assumptions",
         ]);
         for (flag, path) in [
@@ -660,7 +659,6 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
         "acme",
         "-j",
         "1",
-        "--closed-world",
         "--placement-assumptions",
     ]);
     for (name, path) in [
@@ -720,8 +718,8 @@ fn refused_opening(round: &Value, file: &str) -> bool {
 
 /// WP-481: placement assumptions are never dropped silently.
 /// Two-unit fixture with a macro-defined namespace guarded by `#ifdef A6_SCOPE`
-/// whose placement is refused without A6 and edited with it, under closed world
-/// and `--placement-assumptions`:
+/// whose placement is refused without A6 and edited with it, under
+/// `--placement-assumptions`:
 /// (a) alone -> enabled, edited, both units accepted, `assumptions=on`, no stderr notice;
 /// (b) plus one incomplete `.S` entry -> disabled, stderr & `summary.json` name the `.S` entry
 ///     and `unsupported_language: .S`, `assumptions=off(1 excluded, 0 unselected, 0 failed)`,
@@ -813,27 +811,18 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         );
     };
 
-    let run_case = |label: &str,
-                    requested: bool,
-                    only: Option<&str>,
-                    expect_code: i32,
-                    entries: Vec<(&Path, Vec<&str>)>| {
+    let run_by = |search: &[&str],
+                  label: &str,
+                  requested: bool,
+                  only: Option<&str>,
+                  expect_code: i32,
+                  entries: Vec<(&Path, Vec<&str>)>| {
         write_db(entries);
         let store = root.join(format!("{label}-store"));
         let summary = root.join(format!("{label}-summary.json"));
         let patch = root.join(format!("{label}.patch"));
         let vfs = root.join(format!("{label}-vfs.json"));
-        let mut args = os(&[
-            "migrate",
-            "run",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "-j",
-            "1",
-            "--closed-world",
-        ]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
         if only.is_none() {
             args.extend(["--owned".into(), src.as_os_str().to_owned()]);
         } else {
@@ -857,12 +846,15 @@ fn wp481_placement_assumptions_never_dropped_silently() {
         if let Some(sub) = only {
             args.extend(os(&["--only", sub]));
         }
-        args.extend(one_pass(&COMPILED));
+        args.extend(one_pass(search));
         let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(code, expect_code, "{label}: {stdout}\n{stderr}");
         let doc = json::parse(&fs::read(&summary).unwrap()).unwrap();
         let patch_text = fs::read_to_string(&patch).unwrap_or_default();
         (stdout, stderr, doc, patch_text, vfs)
+    };
+    let run_case = |label: &str, requested, only, code, entries| {
+        run_by(&COMPILED, label, requested, only, code, entries)
     };
 
     let base_entries = || {
@@ -921,7 +913,8 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     // (c) Plus an unparsable `.cpp` entry: disabled, named as round0_failed.
     let mut entries_c = base_entries();
     entries_c.push((broken_cpp.as_path(), vec!["-std=c++20"]));
-    let (out_c, err_c, doc_c, _, _) = run_case("c-broken", true, None, 1, entries_c);
+    let (out_c, err_c, doc_c, _, _) =
+        run_by(&["--site-ladders"], "c-broken", true, None, 1, entries_c.clone());
     assert!(out_c.contains("assumptions=off(0 excluded, 0 unselected, 1 failed)"), "{out_c}");
     assert!(
         err_c.contains("placement assumptions requested but disabled")
@@ -936,6 +929,14 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     assert_eq!(disabled_c.len(), 1, "{disabled_c:?}");
     assert_eq!(get_str(&disabled_c[0], "kind"), Some("round0_failed"));
     assert!(get_str(&disabled_c[0], "path").unwrap().ends_with("broken.cpp"));
+
+    // A judged run lists that entry and plans without it (WP-1028): the assumptions are
+    // those of the others, and nothing is published.
+    let (out_l, err_l, doc_l, patch_l, _) = run_case("c-listed", true, None, 1, entries_c);
+    assert!(out_l.contains("assumptions=on"), "{out_l}");
+    assert!(!err_l.contains("placement assumptions requested but disabled"), "{err_l}");
+    assert_eq!(get_field(&doc_l, "units_not_parsed"), Some(&Value::Int(1)));
+    assert_eq!(patch_l, "");
 
     // (d) `--only` leaving an observer unselected: disabled, named as unselected, and
     // nothing is published (no whole verification).
@@ -1044,7 +1045,6 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
             "acme",
             "-j",
             "1",
-            "--closed-world",
             "--placement-assumptions",
         ]);
         for (flag, path) in [
@@ -1148,7 +1148,6 @@ fn wp482_discovery_and_publication_keep_both_friends() {
                 "--to".into(),
                 "acme".into(),
                 "--placement-assumptions".into(),
-                "--closed-world".into(),
                 COMPILED[0].into(),
                 "--owned".into(),
                 src.into_os_string(),
@@ -1174,326 +1173,4 @@ fn wp482_discovery_and_publication_keep_both_friends() {
         assert!(patch.contains(&format!("+namespace acme {{ struct H {{ {friend} }}; }}")));
         assert!(patch.contains("+acme::H h;"));
     }
-}
-
-fn wp482_normalize_json(value: &Value, root_s: &str) -> Value {
-    const VOLATILE_KEYS: &[&str] = &[
-        "wall_ns",
-        "cpu_ns",
-        "peak_rss",
-        "peak_rss_max",
-        "peak_rss_sum",
-        "wall_seconds",
-        "rss_bytes",
-        "max_rss_bytes",
-        "sum_rss_bytes",
-        "record_bytes",
-        "plan",
-        "observer",
-        "basis_id",
-        "edit_set_id",
-        "overlay",
-        "tool_kiln",
-    ];
-    match value {
-        Value::Object(entries) => {
-            let mut sorted: Vec<(&str, &Value)> =
-                entries.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            sorted.sort_by_key(|(k, _)| *k);
-            let mut out = Vec::with_capacity(sorted.len());
-            for (k, v) in sorted {
-                if VOLATILE_KEYS.contains(&k) {
-                    out.push((k.to_owned(), Value::Str("<normalized>".to_owned())));
-                } else if k == "sides"
-                    && let Value::Object(side_entries) = v
-                {
-                    let len_of = |field: &str| -> u64 {
-                        side_entries
-                            .iter()
-                            .find(|(sk, _)| sk == field)
-                            .and_then(|(_, sv)| sv.as_array())
-                            .map_or(0, |a| a.len() as u64)
-                    };
-                    out.push((
-                        k.to_owned(),
-                        Value::Object(vec![
-                            ("movers_len".to_owned(), Value::Int(i128::from(len_of("movers")))),
-                            ("stayers_len".to_owned(), Value::Int(i128::from(len_of("stayers")))),
-                        ]),
-                    ));
-                } else {
-                    out.push((k.to_owned(), wp482_normalize_json(v, root_s)));
-                }
-            }
-            Value::Object(out)
-        }
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|v| wp482_normalize_json(v, root_s)).collect())
-        }
-        Value::Str(s) => Value::Str(s.replace(root_s, "<root>")),
-        other => other.clone(),
-    }
-}
-
-fn wp482_normalize_hazards(store_dir: &Path, root_s: &str) -> String {
-    let mut files: Vec<String> = fs::read_dir(store_dir)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with("placement-hazards.").then_some(name)
-        })
-        .collect();
-    files.sort();
-    let mut out = String::new();
-    for fname in files {
-        let raw = fs::read_to_string(store_dir.join(&fname)).unwrap().replace(root_s, "<root>");
-        let mut normalized = String::new();
-        for line in raw.split_inclusive('\n') {
-            if let Some(rest) = line.strip_prefix("command=")
-                && let Some((hex, tail)) = rest.split_once(' ')
-                && hex.len() == 64
-                && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                normalized.push_str("command=<observer> ");
-                normalized.push_str(tail);
-            } else {
-                normalized.push_str(line);
-            }
-        }
-        out.push_str("=== ");
-        out.push_str(&fname);
-        out.push_str(" ===\n");
-        out.push_str(&normalized);
-    }
-    out
-}
-
-fn wp482_check_main_golden(
-    name: &str,
-    header: &str,
-    source: &str,
-    want_patch: &str,
-    want_summary_json: &str,
-    want_hazards: &str,
-    check_hash_counts: bool,
-) {
-    let root = test_root(&format!("wp482-golden-{name}"));
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    let header_path = src.join("tied.h");
-    let source_path = src.join("first.cpp");
-    let db = root.join("compile_commands.json");
-    fs::write(&header_path, header).unwrap();
-    fs::write(&source_path, source).unwrap();
-
-    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
-    let file_s = source_path.to_string_lossy().into_owned();
-    let args_val = Value::Array(
-        [compiler, "-std=c++20".to_owned(), "-c".to_owned(), file_s.clone()]
-            .into_iter()
-            .map(Value::Str)
-            .collect(),
-    );
-    let cdb = Value::Array(vec![Value::Object(vec![
-        ("directory".into(), Value::Str(src.to_string_lossy().into_owned())),
-        ("file".into(), Value::Str(file_s)),
-        ("arguments".into(), args_val),
-    ])]);
-    fs::write(&db, json::write_pretty(&cdb).unwrap()).unwrap();
-
-    let store_dir = root.join("store");
-    let summary_path = root.join("summary.json");
-    let patch_path = root.join("out.patch");
-    let hash_log_dir = root.join("hash-log");
-    if check_hash_counts {
-        fs::create_dir_all(&hash_log_dir).unwrap();
-    }
-
-    let mut cmd = super::proc::program(super::slip_bin());
-    cmd.env("SLIP_HARNESS", "1");
-    if check_hash_counts {
-        cmd.env("SLIP_IMAGE_HASH_LOG", &hash_log_dir);
-    }
-    cmd.args([
-        "migrate",
-        "run",
-        "--from",
-        "legacy",
-        "--to",
-        "acme",
-        "-j",
-        "1",
-        "--closed-world",
-        "--placement-assumptions",
-        "--db",
-        db.to_str().unwrap(),
-        "--owned",
-        src.to_str().unwrap(),
-        "--store",
-        store_dir.to_str().unwrap(),
-        "--summary",
-        summary_path.to_str().unwrap(),
-        "--patch",
-        patch_path.to_str().unwrap(),
-    ]);
-    // The summary goldens are of the runs of several rounds.
-    cmd.args(one_pass(&[ORDINARY]));
-    let output = cmd.output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{name} failed:\n{stderr}");
-    assert!(!stderr.contains("unit_unknown"), "{name} hit unit_unknown:\n{stderr}");
-
-    let root_s = root.to_string_lossy().into_owned();
-    let got_patch = fs::read_to_string(&patch_path).unwrap().replace(&root_s, "<root>");
-    assert_eq!(got_patch, want_patch, "{name}: patch differs from main golden");
-
-    let got_summary_val =
-        wp482_normalize_json(&json::parse(&fs::read(&summary_path).unwrap()).unwrap(), &root_s);
-    let want_summary_val = json::parse(want_summary_json.as_bytes()).unwrap();
-    assert_eq!(
-        got_summary_val, want_summary_val,
-        "{name}: normalized summary differs from main golden"
-    );
-
-    let got_hazards = wp482_normalize_hazards(&store_dir, &root_s);
-    assert_eq!(got_hazards, want_hazards, "{name}: placement-hazards differ from main golden");
-
-    #[cfg(target_os = "linux")]
-    if check_hash_counts {
-        let mut coord_counts = Vec::new();
-        let mut worker_counts = Vec::new();
-        for entry in fs::read_dir(&hash_log_dir).unwrap() {
-            let entry = entry.unwrap();
-            let fname = entry.file_name().to_string_lossy().into_owned();
-            let count: usize = fs::read_to_string(entry.path()).unwrap().trim().parse().unwrap();
-            if fname.starts_with("coordinator.") {
-                coord_counts.push(count);
-            } else if fname.starts_with("worker.") {
-                worker_counts.push(count);
-            }
-        }
-        assert_eq!(coord_counts, vec![1], "{name}: coordinator must hash its image once");
-        assert!(
-            worker_counts.len() >= 4,
-            "{name}: expected >= 4 workers across survey/placement/plan/verify, got {worker_counts:?}"
-        );
-        assert!(
-            worker_counts.iter().all(|&c| c == 0),
-            "{name}: every migrate run worker must accept coordinator hint (0 local hashes), got {worker_counts:?}"
-        );
-    }
-}
-
-/// WP-482 (F1, F2, F4): active macro-defined namespace with a hidden friend
-/// operator and a friend class under `--from`, compared byte-for-byte against
-/// goldens captured from unmodified main (`600cfd414`) for patch, summary
-/// (including A8 records/hazards), and `placement-hazards.*`, while asserting
-/// coordinator hashes once and every worker hashes 0 times.
-#[test]
-fn wp482_golden_active_macro_hidden_friend() {
-    wp482_check_main_golden(
-        "active_macro_hidden_friend",
-        "#define WRAP namespace hidden {\n\
-         WRAP\n\
-         #undef WRAP\n\
-         #define WRAP }\n\
-         WRAP\n\
-         #define LEGACY_FN(n, v) inline int n() { return v; }\n\
-         namespace legacy {\n\
-         struct hc { int v; friend struct partner; friend bool operator==(hc a, hc b) { return a.v == b.v; } };\n\
-         #if 1\n\
-         inline int together() { return 4; }\n\
-         LEGACY_FN(guarded, 5)\n\
-         #endif\n\
-         inline int move() { return 1; }\n\
-         namespace {\n\
-         int stay() { return 2; }\n\
-         }\n\
-         }\n",
-        "#include \"tied.h\"\n\
-         int main() { legacy::hc a{1}, b{1}; return (a == b) ? legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 12 : 1; }\n",
-        include_str!("../golden/wp482/active_macro_hidden_friend.patch"),
-        include_str!("../golden/wp482/active_macro_hidden_friend.summary.json"),
-        include_str!("../golden/wp482/active_macro_hidden_friend.hazards.txt"),
-        true,
-    );
-}
-
-/// WP-482 (F1, F2, F8): active macro-defined namespace with a block-scope
-/// `--from` entity (`extern int bx;`) declared ONLY at block scope in `tied.h`
-/// (no namespace-scope `bx` definition in `first.cpp`), compared byte-for-byte
-/// against main (`600cfd414`) goldens. Dropping `block_scope_ties` from
-/// `discover_members` (mutant M1b) fails this test with `unit_unknown`.
-#[test]
-fn wp482_golden_active_macro_block_scope() {
-    wp482_check_main_golden(
-        "active_macro_block_scope",
-        "#define WRAP namespace hidden {\n\
-         WRAP\n\
-         #undef WRAP\n\
-         #define WRAP }\n\
-         WRAP\n\
-         #define LEGACY_FN(n, v) inline int n() { return v; }\n\
-         namespace legacy {\n\
-         inline int caller_fn() { extern int bx; return bx; }\n\
-         #if 1\n\
-         inline int together() { return 4; }\n\
-         LEGACY_FN(guarded, 5)\n\
-         #endif\n\
-         inline int move() { return 1; }\n\
-         namespace {\n\
-         int stay() { return 2; }\n\
-         }\n\
-         }\n",
-        "#include \"tied.h\"\n\
-         int main() { return legacy::caller_fn() + legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 19; }\n",
-        include_str!("../golden/wp482/active_macro_block_scope.patch"),
-        include_str!("../golden/wp482/active_macro_block_scope.summary.json"),
-        include_str!("../golden/wp482/active_macro_block_scope.hazards.txt"),
-        false,
-    );
-}
-
-/// WP-482 (F1, F2, F8): active macro-defined namespace with a keyless partial
-/// specialisation and keyless deduction guide (WJ1), compared byte-for-byte
-/// against main (`600cfd414`) goldens.
-///
-/// Note: for keyless specialisations and deduction guides, dropping
-/// `keyless::specialisation_ties` during discovery changes only the dropped
-/// discovery census and cannot change `migrate run`'s emitted patch, summary,
-/// or hazards; that mutant (M1c) is killed directly by the census-parity unit
-/// tests `relocate::discovery_tests::wp482_discover_places_keyless_partial_specialisation`
-/// and `relocate::discovery_tests::wp482_discover_places_keyless_deduction_guide`
-/// in `crates/slip_refactor/src/relocate/discovery_tests.rs`.
-#[test]
-fn wp482_golden_active_macro_keyless_spec() {
-    wp482_check_main_golden(
-        "active_macro_keyless_spec",
-        "#define WRAP namespace hidden {\n\
-         WRAP\n\
-         #undef WRAP\n\
-         #define WRAP }\n\
-         WRAP\n\
-         #define LEGACY_FN(n, v) inline int n() { return v; }\n\
-         namespace legacy {\n\
-         template <class T> struct Box { T v; };\n\
-         template <class T> requires ([] { return true; }()) struct Box<T *> { int m() { return 3; } };\n\
-         template <class T> requires ([] { return true; }()) Box(T) -> Box<T>;\n\
-         #if 1\n\
-         inline int together() { return 4; }\n\
-         LEGACY_FN(guarded, 5)\n\
-         #endif\n\
-         inline int move() { return 1; }\n\
-         namespace {\n\
-         int stay() { return 2; }\n\
-         }\n\
-         }\n",
-        "#include \"tied.h\"\n\
-         int main() { auto b = legacy::Box(1); return b.v + legacy::Box<int *>{}.m() + legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 16; }\n",
-        include_str!("../golden/wp482/active_macro_keyless_spec.patch"),
-        include_str!("../golden/wp482/active_macro_keyless_spec.summary.json"),
-        include_str!("../golden/wp482/active_macro_keyless_spec.hazards.txt"),
-        false,
-    );
 }

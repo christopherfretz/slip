@@ -210,18 +210,23 @@ pub(super) struct Replacement {
 impl Replacement {
     /// The exact bytes sent to the splice check and to the D-1 site join.
     pub(super) fn bytes(&self) -> Option<Vec<u8>> {
-        let mut text = Vec::new();
-        for piece in &self.pieces {
-            match piece {
-                Piece::Literal(bytes) => text.extend_from_slice(bytes),
-                Piece::Spelled { text: t, .. }
-                | Piece::Identifier { text: t, .. }
-                | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
-                Piece::Copy(_) => return None,
-            }
-        }
-        Some(text)
+        text_of(&self.pieces)
     }
+}
+
+/// The bytes of `pieces`. None if one is a copy of source text.
+pub(super) fn text_of(pieces: &[Piece]) -> Option<Vec<u8>> {
+    let mut text = Vec::new();
+    for piece in pieces {
+        match piece {
+            Piece::Literal(bytes) => text.extend_from_slice(bytes),
+            Piece::Spelled { text: t, .. }
+            | Piece::Identifier { text: t, .. }
+            | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
+            Piece::Copy(_) => return None,
+        }
+    }
+    Some(text)
 }
 
 /// One namespace of a view's path, outermost first.
@@ -348,25 +353,12 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
-    /// Set when a spelling is refused because the split session it needs was
-    /// refused (`retained` is `Some(Err)`, or the exact-site query waits on
-    /// refused openings): the refusal-chain census reads it as blocked by
-    /// that session (`spec/harness.md` §6.6). Read by nothing that decides.
-    pub(super) missing_session: std::cell::Cell<bool>,
 }
 
 impl<'a> Ask<'a> {
-    /// `retained` as a session, noting [`Ask::missing_session`] when it was
-    /// asked for and refused.
+    /// `retained` as a session.
     fn retained_session(&self) -> Option<&'a RequalSession<'a, 'static>> {
-        match self.retained {
-            Some(Ok(session)) => Some(session),
-            Some(Err(_)) => {
-                self.missing_session.set(true);
-                None
-            }
-            None => None,
-        }
+        self.retained.and_then(Result::ok)
     }
 }
 
@@ -701,11 +693,11 @@ pub(super) fn body_rooted(
     if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
         return None;
     }
-    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = if ask.head {
         let (qualifiers, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
         let qualifiers = &qualifiers[..qualifiers.len() - 1];
-        head_replacement(path, gap_space(ask, qualifiers, global, None).ok()?)
+        head_replacement(true, path, gap_space(ask, qualifiers, global, None).ok()?)
     } else {
         spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3)
     };
@@ -729,7 +721,8 @@ pub(super) fn argument_offer(
     let form = Form::from(rung);
     let image = image_path(ask, Side::M, view).ok()?;
     let (lead, path) =
-        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?;
+        image_spelling(ask, form, !global && components.len() > 1, (view, &image.components))
+            .ok()?;
     let spelling = JudgeSpelling {
         spelling: Spelled::Replace(spelled(lead, path, anchor, if lead { 3 } else { 1 })),
         check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
@@ -781,9 +774,11 @@ pub(super) fn refused_spellings(
         // The rooted form of a tag's head is its full form ([`unrooted_head`]).
         let rooted = (!defines_tag(ask.unit.ast(), ask.terminal)).then_some(Form::FullRooted);
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
-            if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
+            if let Ok((lead, mut path)) =
+                image_spelling(ask, form, false, (view, &image.components))
+            {
                 let mut anchor = anchor.clone();
-                if names_nominee(ask, &image.components)
+                if names_nominee(ask, view, &image.components)
                     && take_nominee(&mut path, &mut anchor).is_err()
                 {
                     continue;
@@ -857,7 +852,8 @@ pub(super) fn dependent_callee(
     let bare = text.clone();
     let image = image_path(ask, side, view).ok()?;
     image.lookup.ok()?;
-    let (lead, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let (lead, path) =
+        image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = spelled(lead, path, anchor, 3);
     argument_writable(ask, &replacement).ok()?;
     Some((replacement, bare))
@@ -1119,14 +1115,7 @@ fn pieces_of(
         return Err(R::QualifierCountMismatch.into());
     }
     if ask.head {
-        // A head's replacement is always led by `::`, and Kiln has no
-        // exact-site declarator proof for a head site.
-        if !global && function_or_variable_declarator(ast, ask.terminal) {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
-        }
-        let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
-        return head_pieces(ask, &components[..components.len() - 1], global, form, side, view)
-            .map(|spelling| BuiltSpelling::certified(spelling, rung));
+        return head_spelling(ask, &components[..components.len() - 1], global, form, (side, view));
     }
     let definition =
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
@@ -1187,8 +1176,8 @@ fn pieces_of(
                 (Ok(()), _) => None,
             };
             let (lead, mut path) =
-                image_spelling(ask, form, !unqualified && !global, &image.components)?;
-            if names_nominee(ask, &image.components) {
+                image_spelling(ask, form, !unqualified && !global, (view, &image.components))?;
+            if names_nominee(ask, view, &image.components) {
                 take_nominee(&mut path, &mut anchor)?;
             }
             (lead, path, post)
@@ -1237,7 +1226,6 @@ fn new_root_spelling(
         );
     }
     if ask.refuse_wrapped_retained {
-        ask.missing_session.set(true);
         return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
     }
     if ask.retained.is_some() {
@@ -1260,15 +1248,24 @@ fn new_root_spelling(
     })
 }
 
-/// Whether the ask's view, whose path is `components`, is the namespace its anchor names, not
+/// Whether `view`, whose path is `components`, is the namespace the ask's anchor names, not
 /// the one that holds it: the target of a namespace alias, whose nominee can be the root
 /// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
-/// No alias names the global namespace: with that view the target is itself an alias, `L` in
-/// `namespace M = L;`, and the view holds it.
-fn names_nominee(ask: &Ask<'_>, components: &[ImageComponent]) -> bool {
+/// Where the target is itself an alias, `L` in `namespace M = L;`, and the view is not what `L`
+/// names, the view holds `L`, which keeps its name (WP-1036). So does the target of a
+/// using-directive, where the view is the namespace that it names (WP-1045).
+fn names_nominee(ask: &Ask<'_>, view: DeclId, components: &[ImageComponent]) -> bool {
+    let ast = ask.unit.ast();
+    let anchor = ast.written_refs.get(ask.anchor);
+    let named = anchor.found.or(anchor.entity).and_then(|d| component_namespace(ast, d));
+    let is_view = |ns| ns == ast.primary_context(view);
     !components.is_empty()
         && ask.anchor == ask.terminal
-        && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
+        && match anchor.role {
+            RefRole::NamespaceAlias => named.is_none_or(|(ns, alias)| !alias || is_view(ns)),
+            RefRole::UsingDirective => named.is_some_and(|(ns, _)| is_view(ns)),
+            _ => false,
+        }
 }
 
 /// Splits the image `path` of a namespace that a target names ([`names_nominee`]): the last
@@ -1288,7 +1285,7 @@ fn image_spelling(
     ask: &Ask<'_>,
     form: Form,
     has_relative_leader: bool,
-    components: &[ImageComponent],
+    (view, components): (DeclId, &[ImageComponent]),
 ) -> Result<(bool, Vec<Vec<u8>>), Why> {
     let names: Vec<_> = components.iter().map(|c| c.text.clone()).collect();
     let (lead, dropped) = match form {
@@ -1303,7 +1300,7 @@ fn image_spelling(
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     // The anchor writes the last component of a nominee's own path.
-    let prefix = components.len() - usize::from(names_nominee(ask, components));
+    let prefix = components.len() - usize::from(names_nominee(ask, view, components));
     if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
@@ -1889,8 +1886,9 @@ fn anchor_token(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         // this reader saw, and the set can differ by reader. Its anchor is
         // written unkeyed; the digest comparison of the using-declaration and
         // of every use through it carries what the set denotes
-        // (spec/migrate.md §11.5). A macro body's anchor keeps its key: its
-        // landings combine by key into one edit of the body.
+        // (spec/migrate.md §11.5). A macro body's anchor keeps its key: where
+        // its landings have different ones, they combine into one edit without a key
+        // (WP-1055).
         let overload_set = ask.tier != Tier::MacroBody && names_overload_set(ast, r);
         let key = key.filter(|_| !overload_set);
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
@@ -2147,7 +2145,7 @@ fn head_pieces(
         // The written head is rooted by its spelling (its leader names the
         // root or a namespace above it): its root respelled, led by `::`.
         let (_, path) = reroot(ask, true)?;
-        return Ok(Spelled::Replace(head_replacement(path, space)));
+        return Ok(Spelled::Replace(head_replacement(true, path, space)));
     }
     let image = image_path(ask, side, view)?;
     image.lookup.map_err(ImageLookupError::reason)?;
@@ -2157,16 +2155,67 @@ fn head_pieces(
     if image.iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
-    Ok(Spelled::Replace(head_replacement(image.into_iter().map(|c| c.text).collect(), space)))
+    let path = image.into_iter().map(|c| c.text).collect();
+    Ok(Spelled::Replace(head_replacement(true, path, space)))
 }
 
-/// A head's pieces: `::` before each component of `path`, each an
-/// identifier without a key, with the white space of the written head; rung 3.
-fn head_replacement(path: Vec<Vec<u8>>, space: Vec<Space>) -> Replacement {
+/// The spelling of a head site, whose qualifier is `qualifiers`.
+fn head_spelling(
+    ask: &Ask<'_>,
+    qualifiers: &[WrittenRefId],
+    global: bool,
+    form: Form,
+    (side, view): (Side, DeclId),
+) -> Result<BuiltSpelling, Why> {
+    if ask.tier == Tier::File {
+        return file_head_pieces(ask, qualifiers, global, form, (side, view));
+    }
+    // This head's replacement is always led by `::`, and Kiln has no
+    // exact-site declarator proof for a head site.
+    if !global && function_or_variable_declarator(ask.unit.ast(), ask.terminal) {
+        return Err(Reason::DeclaratorPlacementUnknown.into());
+    }
+    let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
+    head_pieces(ask, qualifiers, global, form, side, view)
+        .map(|spelling| BuiltSpelling::certified(spelling, rung))
+}
+
+/// WP-1034: the pieces of a head in file text, the path that the whole name
+/// would get if its anchor were file text too, without the anchor.
+fn file_head_pieces(
+    ask: &Ask<'_>,
+    qualifiers: &[WrittenRefId],
+    global: bool,
+    form: Form,
+    (side, view): (Side, DeclId),
+) -> Result<BuiltSpelling, Why> {
+    let space = gap_space(ask, qualifiers, global, None)?;
+    let (lead, path) = if form == Form::Reroot {
+        reroot(ask, global)?
+    } else {
+        let image = image_path(ask, side, view)?;
+        image.lookup.map_err(ImageLookupError::reason)?;
+        image_spelling(ask, form, !global, (view, &image.components))?
+    };
+    let rung = if form == Form::Written && lead { JudgeRung::Rooted } else { form.rung() };
+    let mut replacement = head_replacement(lead, path, space);
+    if form == Form::Reroot || form == Form::Written && (global || !lead) {
+        replacement.rung = 1;
+    }
+    Ok(BuiltSpelling::certified(Spelled::Replace(replacement), rung))
+}
+
+/// A head's pieces: the components of `path`, each an identifier without a
+/// key, with `::` between them and, with `lead`, before the first, and the
+/// white space of the written head; rung 3.
+fn head_replacement(lead: bool, path: Vec<Vec<u8>>, space: Vec<Space>) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2);
-    let (colons, left) = separators(path.len(), true, space);
-    for (colons, text) in colons.into_iter().zip(path) {
-        pieces.push(Piece::Literal(colons));
+    let (colons, left) = separators(path.len() - usize::from(!lead), lead, space);
+    let mut colons = colons.into_iter();
+    for (i, text) in path.into_iter().enumerate() {
+        if lead || i > 0 {
+            pieces.extend(colons.next().map(Piece::Literal));
+        }
         pieces.push(Piece::Identifier { text, key: None });
     }
     push_literal(&mut pieces, left);
@@ -2719,7 +2768,6 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
-                    missing_session: std::cell::Cell::new(false),
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -3442,13 +3490,15 @@ legacy::E<int> legacy::f() { return {1}; } }
     /// has no exact-site proof for a head, so the head of a function or
     /// variable declarator refuses `declarator_placement_unknown`. (A head
     /// site in a replacement list is also refused by the tier-2 declarative
-    /// guard before it is spelled; this is the spelling's own rule.)
+    /// guard before it is spelled; this is the spelling's own rule.) A head in
+    /// file text is no such site: it is proposed, and the judge decides (WP-1034).
     #[test]
     fn wp252_declarator_head_is_never_rooted() {
         with_name(GLUED, "legacy::f", "legacy", "acme", |ask, keys, view| {
             let (file, lo, _) = ask.site;
             ask.site = (file, lo, lo + 6);
             ask.head = true;
+            ask.tier = Tier::MacroBody;
             for side in [Side::M, Side::S] {
                 for rung in [Rung::Full, Rung::Written, Rung::Reroot] {
                     let head = spell(ask, keys, rung, side, view);
@@ -3636,7 +3686,6 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
-            missing_session: std::cell::Cell::new(false),
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -4082,7 +4131,6 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -4268,7 +4316,6 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece {

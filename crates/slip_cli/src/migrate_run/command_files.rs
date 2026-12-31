@@ -95,7 +95,6 @@ mod tests {
         let plan = Plan {
             tool_slip: String::new(),
             tool_kiln: String::new(),
-            closed_world: true,
             configurations: vec![Configuration { name: "c".into(), database: database.clone() }],
             observers: (0..3).map(observer).collect(),
             excluded: vec![],

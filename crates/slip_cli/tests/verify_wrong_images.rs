@@ -31,7 +31,7 @@
 //!   refuses the rule with an error of that kind (`refused`, `duplicate`,
 //!   …, `spec/verify.md` §2.3) at that line, which no `no unit` retry
 //!   drops; nothing is verified;
-//! - `states <state>…`: the report's observer states, other than `plan`
+//! - `states <state>…`: the report's observer states, other than `plan`, `strict_verified`
 //!   and `selected`;
 //! - `finding <kind> <name>`: a finding group of the report;
 //! - `no finding <kind> <name>` (WP-261): no finding group of the report is
@@ -101,6 +101,8 @@ mod block_scope_names;
 mod reflections;
 #[path = "verify_wrong_images/trait_builtin_constrained.rs"]
 mod trait_builtin_constrained;
+#[path = "verify_wrong_images/wp1027.rs"]
+mod wp1027;
 #[path = "verify_wrong_images/wp284.rs"]
 mod wp284;
 #[path = "verify_wrong_images/wp285.rs"]
@@ -231,7 +233,7 @@ struct Run {
     declare_error: Option<String>,
     verdict: String,
     verify_code: Option<i32>,
-    /// The report's observer states with a count, other than `plan` and `selected`.
+    /// The report's observer states with a count, other than `plan`, `selected` and `strict_verified`.
     states: Vec<String>,
     /// The report's finding groups, `(kind, name)`.
     findings: Vec<(String, String)>,
@@ -459,7 +461,10 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         .and_then(Value::as_object)
         .expect("observers")
         .iter()
-        .filter(|(k, v)| k != "plan" && k != "selected" && v.as_u64().is_some_and(|n| n > 0))
+        .filter(|(k, v)| {
+            !["plan", "selected", "strict_verified"].contains(&&**k)
+                && v.as_u64().is_some_and(|n| n > 0)
+        })
         .map(|(k, _)| k.clone())
         .collect();
     states.sort();

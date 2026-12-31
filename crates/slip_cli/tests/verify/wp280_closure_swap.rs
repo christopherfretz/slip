@@ -464,6 +464,8 @@ fn migrated_image(f: &Fixture, policy: Option<&str>) -> String {
     let mut args = vec![
         "migrate",
         "run",
+        "--judged-control",
+        "--records-only",
         "--db",
         "cdb.json",
         "--from",
@@ -489,7 +491,6 @@ fn migrated_image(f: &Fixture, policy: Option<&str>) -> String {
     }
     let mut cmd = proc::program(super::SLIP);
     cmd.args(&args).current_dir(f.path("")).env("SLIP_HARNESS", "1");
-    cmd.env_remove("SLIP_REQUAL_CENSUS");
     let out = run_bounded(cmd);
     assert_eq!(out.code(), Some(0), "{out:?}");
     let summary = read_json(&f.path("summary.json"));
@@ -555,7 +556,7 @@ fn keyless_image(f: &Fixture, edit: &Edit, site: &str) -> String {
                 "--write",
             ]);
             assert_eq!(out.code(), Some(0), "{out:?}");
-            assert_eq!(out.last_line(), "written 1 file(s)", "{out:?}");
+            assert!(out.stdout.lines().any(|l| l == "written 1 file(s)"), "{out:?}");
             assert!(out.stdout.lines().any(|l| l == "state verified"), "{out:?}");
             std::fs::read_to_string(f.path("r/a.cpp")).unwrap()
         }

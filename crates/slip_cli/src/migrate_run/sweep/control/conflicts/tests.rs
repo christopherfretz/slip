@@ -1,6 +1,8 @@
 //! `spec/landed/migrate/WP-945.md`, "An item is a cause", on rows alone.
 use super::super::compare::tests::rows_of as judged_rows;
-use super::super::tests::{READER, measured, projection};
+use super::super::tests::{
+    READER, at, measured, one_directive, projection, second_name, with_table,
+};
 use super::*;
 use crate::migrate_run::issues::tests::fold_with_movers;
 use crate::migrate_run::judge::tests::with_basis;
@@ -10,7 +12,9 @@ use crate::migrate_run::second::Over;
 use slip_model::Phase;
 use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
-use slip_model::outcome_digest::{Components, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
+use slip_model::outcome_digest::{
+    Components, OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict,
+};
 use slip_model::verdict::{Site as Mark, Where};
 use slip_reduce::fold::PinNames;
 use slip_verify::run::migration::Undecided as OpenRows;
@@ -86,6 +90,31 @@ fn wp945_neither_the_order_of_the_rows_nor_a_reader_decides_an_item() {
         let mut turned = rows.clone();
         turned.rotate_left(turn);
         assert_eq!(listed(turned), list, "{turn}");
+    }
+}
+
+/// A clash is before every error of its reader, whatever the order of the rows, and no
+/// error of its own: a reader that parses stays one that parses (WP-1055).
+#[test]
+fn wp1055_a_clash_is_the_root_of_what_its_reader_says() {
+    let clash = |id| {
+        let mut row = Row::new(Some(reader(id)), Class::Spelling, READ_TWO_WAYS);
+        row.at = Some(At::Offset(b"/src/m.h".to_vec(), 3));
+        row.clash = Some(Site::Range(Range { path: b"/src/m.h".to_vec(), lo: 3, hi: 11 }));
+        row
+    };
+    let changed = Row { class: Class::Proof, error: None, ..error(2, 0, 9) };
+    let rows = vec![error(1, 0, 7), clash(1), changed, clash(2), error(3, 0, 7)];
+    for turn in 0..rows.len() {
+        let mut turned = rows.clone();
+        turned.rotate_left(turn);
+        let items = group(turned, &name);
+        let [first, second, last] = &items[..] else { panic!("{items:?}") };
+        assert_eq!((first.row.kind.as_str(), first.readers.len()), (READ_TWO_WAYS, 2));
+        assert!(first.after.is_none() && first.not_parsed);
+        // The error is the first one of another reader, which has no clash.
+        assert_eq!((second.after.as_ref(), second.readers.len()), (None, 2));
+        assert_eq!((last.after.as_ref(), last.not_parsed), (Some(&first.id), false));
     }
 }
 
@@ -530,6 +559,24 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
     assert_eq!(row.said.as_deref(), Some("library mismatch"));
 }
 
+/// The fields of the one item of `rows` in the list.
+fn fields(judged: &Judged<'_>, rows: Vec<Row>) -> Value {
+    let told = all_told(&rows);
+    let items = group(rows, &name);
+    let [item] = &items[..] else { panic!("{items:?}") };
+    let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+    let names = Names::default();
+    let rules = Rules {
+        args: judged.basis.args,
+        kept: BTreeMap::new(),
+        names: &names,
+        root: "old",
+        cxx20: false,
+    };
+    let of = (item, false, &LeftOut::default(), false);
+    judged.item(of, &name, &told, &mut texts, &rules).0
+}
+
 /// The item of a reader that the comparison refuses for these symbols, and its fields.
 fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
     let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
@@ -615,6 +662,97 @@ fn wp968_only_what_is_known_to_differ_is_counted() {
     assert_eq!(&item.row.kind[..], "digest_unknown");
     assert!(!get(&fields, "message").contains("symbols differ"), "{fields:?}");
     assert_eq!(fields.get("symbols_differing"), None);
+}
+
+/// A declaration of `/src/t.h` that a refused move names.
+fn named(name: &str, offset: u64) -> OutcomeRow {
+    OutcomeRow {
+        kind: RowKind::Declared,
+        verdict: RowVerdict::Unknown,
+        components: Components::default(),
+        reason: String::new(),
+        name: name.into(),
+        file: b"/src/t.h".to_vec(),
+        offset,
+        key: None,
+    }
+}
+
+/// What a digest says of a move that the front end refuses for `error`, which names `rows`.
+fn said(error: &str, rows: Vec<OutcomeRow>) -> Digested {
+    let why = format!("source: the front end refuses the move of the plan: {error}");
+    Digested::of(&OutcomeDigest::refused(&why, rows), false).beside().unwrap()
+}
+
+/// A refused move that names no two declarations which collide is a gap. The item is of
+/// what it names, and the plan here has no key of it.
+#[test]
+fn wp1047_a_refused_move_that_is_no_collision_is_a_gap() {
+    let two = vec![named("old::v1", 7), named("new::v1", 9)];
+    let rows = of(&nothing(), &Physical::default(), |judged| {
+        let row = |said: &Digested| {
+            let mut row = Row::new(Some(reader(1)), Class::Proof, "compiled");
+            judged.by_digest(&mut row, said);
+            row
+        };
+        [
+            row(&said("DestinationAmbiguous: `old::v1` and `new::v1`", two.clone())),
+            // Nothing moves here, so the incoming one does not.
+            row(&said("DestinationCollision Clash: `old::v1` and `new::v1`", two)),
+            row(&said("Unkeyable: `old::v1`", vec![named("old::v1", 7)])),
+            row(&said("InvalidNamespacePath", vec![])),
+        ]
+    });
+    let place = |lo| Some(At::Offset(b"/src/t.h".to_vec(), lo));
+    for (row, named) in rows.iter().zip([2, 2, 1, 0]) {
+        assert_eq!((row.class.label(), &*row.kind), ("gap", "digest_unknown"), "{row:?}");
+        assert_eq!((row.subjects.len(), row.digest.len()), (named.min(1), named));
+        assert_eq!(row.at, place(7).filter(|_| named > 0));
+        assert_eq!(row.declared, place(9).filter(|_| named > 1));
+        assert!(row.rivals.is_empty(), "{row:?}");
+        let told = row.told.iter().map(|(_, told)| (&*told.name, told.keyless));
+        let met = row.met.values().map(|met| (&*met.name, met.keyless));
+        let known: Vec<_> = told.chain(met).collect();
+        assert_eq!(known, [("old::v1", true), ("new::v1", true)][..named]);
+    }
+    // Another declaration is another item, and so is another refusal of the same one.
+    let ids: BTreeSet<_> = rows.iter().map(Row::id).collect();
+    assert_eq!(ids.len(), 4);
+}
+
+/// `spec/landed/migrate/WP-1047.md` §2: the key of a declaration that moves is found by its
+/// place. Two overloads of one name move here, and a name that two have leads to no key.
+#[test]
+fn wp1057_a_refused_overload_that_moves_has_its_own_key() {
+    let table = Physical::default();
+    assert_eq!(table.named("old::f", b"/src/t.h"), None);
+    let units = [(&b"/src/t.h"[..], MOVER), (b"/src/u.h", OTHER)];
+    let survey = blame::Survey::with_members(&units);
+    let p = Projection { survey, ..Projection::default() };
+    for (file, key) in units {
+        let item = with(&nothing(), &table, &p, |judged| {
+            let mut row = Row::new(Some(reader(1)), Class::Proof, "compiled");
+            let of = OutcomeRow { file: file.to_vec(), ..named("old::f", 0) };
+            judged.by_digest(&mut row, &said("Unkeyable: `old::f`", vec![of]));
+            fields(judged, vec![row])
+        });
+        let entities = item.get("entities").and_then(Value::as_array).unwrap();
+        let [entity] = entities else { panic!("{item:?}") };
+        assert_eq!(get(entity, "name"), "old::f");
+        assert_eq!(get(entity, "key"), key.to_string());
+    }
+}
+
+/// §2: a refusal that names no declaration gives the item no place. What the comparison of
+/// the compiled code named first is not its cause.
+#[test]
+fn wp1057_a_refusal_that_names_nothing_leaves_no_place() {
+    let digest = said("InvalidNamespacePath", vec![]);
+    let (item, _) = of_symbols(symbols(1, true), None);
+    assert_eq!(item.row.at, Some(At::Symbol("_Z1fv".into())));
+    let (item, _) = of_symbols(symbols(1, true), Some(digest));
+    assert_eq!((item.row.class.label(), &*item.row.kind), ("gap", "digest_unknown"));
+    assert_eq!(item.row.at, None, "{item:?}");
 }
 
 /// The symbols are in neither the id nor the evidence of an item.
@@ -828,7 +966,7 @@ fn wp974_an_item_has_the_equal_rows_of_its_witness() {
 fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
     const K: u8 = 2;
     // The kinds in the list, and whether the waivers are decided on the reason too.
-    let run = |closed_world, with_equal: bool, source: &dyn Fn(Digest) -> Source, key: u8| {
+    let run = |with_equal: bool, source: &dyn Fn(Digest) -> Source, key: u8| {
         let mut one_image = open_finding(FindingKind::Indeterminate, 9, 5);
         one_image.post = Some(Digest([5; 32]));
         let mut findings = vec![one_image];
@@ -856,9 +994,6 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
         with_basis("wp974-image-reason", |basis| {
             let bytes = shard.to_bytes();
             basis.store.publish_shard(&basis.plan_id, Phase::Verify, 1, &READER, &bytes).unwrap();
-            let mut plan = basis.plan.clone();
-            plan.closed_world = closed_world;
-            let basis = Basis { plan: &plan, ..*basis };
             let judged = Judged {
                 m: &m,
                 refused: BTreeSet::from([READER]),
@@ -870,7 +1005,7 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
                 equal_by: &|_| None,
                 table: &Physical::default(),
                 p: &p,
-                basis: &basis,
+                basis,
                 root: Root::default(),
                 tried: &Tried::new(),
                 front_end: None,
@@ -890,16 +1025,15 @@ fn wp974_an_item_that_is_left_out_hides_no_reason_against_the_image() {
     let made = |key: Digest| Source::Made { file: b"/src/t.h".to_vec(), key };
     let sources: [&dyn Fn(Digest) -> Source; 3] = [&missing, &Source::Unit, &made];
     for source in sources {
-        let run = |closed_world, with_equal, key| run(closed_world, with_equal, source, key);
+        let run = |with_equal, key| run(with_equal, source, key);
         let says = |kinds: &str, decided| (kinds.to_owned(), decided);
         // Nothing else names the entity.
-        assert_eq!(run(true, false, K), says("Indeterminate ownership", true));
-        assert_eq!(run(true, true, 77), says("Indeterminate ownership", true));
+        assert_eq!(run(false, K), says("Indeterminate ownership", true));
+        assert_eq!(run(true, 77), says("Indeterminate ownership", true));
         // An item that is listed names it.
-        assert_eq!(run(true, true, 9), says("Indeterminate", false));
-        assert_eq!(run(false, true, K), says("Indeterminate Indeterminate", false));
+        assert_eq!(run(true, 9), says("Indeterminate", false));
         // Only the item that is left out names it.
-        assert_eq!(run(true, true, K), says("Indeterminate ownership", false));
+        assert_eq!(run(true, K), says("Indeterminate ownership", false));
     }
 }
 
@@ -1256,7 +1390,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         ("an image that is wrong", &|of| of.but_for = None),
         ("another answer", &|of| of.stop = protocol::Stop::ReaderRetryDisagreed),
         ("a regression", &|of| of.stop = protocol::Stop::RegressionWithoutDifference),
-        // The compiled comparison, an open world and `--hold-unseen-rows` leave no rows.
+        // The compiled comparison and `--hold-unseen-rows` leave no rows.
         ("no rows", &|of| of.over.as_mut().unwrap().texts = Arc::default()),
     ];
     for (what, change) in refused {
@@ -1539,4 +1673,49 @@ fn wp997_an_entity_that_does_not_move_is_no_mover_beside_a_namespace() {
     let moves = beside(vec![opening.clone(), other(OTHER)]);
     assert_eq!(moves, Some((BTreeSet::from([OTHER]), vec!["acme::format".into()])));
     assert_eq!(beside(vec![opening, other(FOUND)]), None);
+}
+
+/// WP-1045: an entity that is found in another way comes after the directive only for the
+/// readers that the directive concerns. One more reader has another cause.
+#[test]
+fn wp1045_an_item_comes_after_a_directive_only_with_no_reader_of_its_own() {
+    let row = |n, kind: &str, lo| {
+        let mut row = Row::new(Some(reader(n)), Class::Proof, kind);
+        row.at = Some(At::Offset(b"/s/a".to_vec(), lo));
+        row
+    };
+    let after = |users: &[u8]| {
+        let directive = [1, 2].map(|n| {
+            let nominees = BTreeSet::from(["neu".to_owned()]);
+            Row { nominees, ..row(n, DIRECTIVE, 7) }
+        });
+        let user = |n: &u8| Row { subjects: BTreeSet::from([MOVER]), ..row(*n, "function", 20) };
+        let mut items = group(directive.into_iter().chain(users.iter().map(user)).collect(), &name);
+        assert_eq!(items.len(), 2);
+        // The entity is `neu::f`.
+        let m = Measured { found: vec![found(MOVER)], ..nothing() };
+        of(&m, &Physical::default(), |judged| judged.after_directives(&mut items));
+        let of = |kind| items.iter().find(|item| item.row.kind == kind).unwrap();
+        assert_eq!(of(DIRECTIVE).after, None);
+        of("function").after.as_ref().map(|id| *id == of(DIRECTIVE).id)
+    };
+    assert_eq!(after(&[1]), Some(true));
+    assert_eq!(after(&[1, 2]), Some(true));
+    assert_eq!(after(&[1, 3]), None);
+    assert_eq!(after(&[3]), None);
+}
+
+/// WP-1045: what a name of a directive finds is no other entity: neither of the two names of
+/// a pair says so. Any other name does.
+#[test]
+fn wp1045_what_a_directive_finds_is_no_other_entity() {
+    let names = [16, 23, 40].map(|at| {
+        let path = b"/src/n.cpp".to_vec();
+        Found { path, at, image: at, ..found(FOUND) }
+    });
+    let places = with_table(&one_directive(), projection(), |engine| {
+        let names = engine.of_names(names.into(), &[at(16), second_name(), at(40)]);
+        names.iter().map(|name| name.at).collect::<Vec<_>>()
+    });
+    assert_eq!(places, [40]);
 }

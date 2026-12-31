@@ -245,21 +245,22 @@ ownership+=(--owned "$ROOT/tests" --unobserved "$ROOT/tests")
 
 * Set `SLIP_HARNESS=1` to enable the migration command.
 * `SLIP_TRIAL_REACH_HOLDS` is no longer read (since v0.15): leave it unset. Slip does not look for stays by itself; what stays is declared in the steps file of `up-front.md`.
-* Leave `SLIP_REQUAL_CENSUS` unset. Setting it to `1` records extra spelling-refusal statistics without changing decisions.
+* `SLIP_REQUAL_CENSUS` is no longer read: leave it unset.
 * Leave `SLIP_MUT_ADL` unset. This revision does not read the old `none` setting for argument-dependent lookup.
 
 ```bash
 export SLIP_HARNESS=1
 unset SLIP_REQUAL_CENSUS SLIP_MUT_ADL SLIP_TRIAL_REACH_HOLDS
 "$S" migrate run --db db-b.json --from "$OLD" --to "$NEW" \
-  --closed-world --placement-assumptions --judged-control --judge-rounds 2 --max-rounds 12 \
+  --placement-assumptions --judged-control --judge-rounds 2 \
   "${compilers[@]}" --relative-to "$ROOT" "${ownership[@]}" --unlisted-readonly \
   --store "$OUT/store" --patch "$OUT/final.patch" --vfs "$OUT/vfs.json" --declared "$OUT/declared" \
   --rounds-dir "$OUT/rounds" --summary "$OUT/summary.json" -j "$JOBS" --memory 9G > "$OUT/migrate.log" 2>&1
 echo "exit $?"
 ```
 
-`--closed-world` assumes the database covers every build in scope.
+The tool assumes that the database covers every build in scope (the
+option `--closed-world` that said so is gone since v0.16: do not pass it).
 Run this procedure only if that is appropriate. A database reduced
 after Part A covers only the retained commands. A two-judgment run can
 end with exit status 1, `conflicts` and no patch. In the summary,

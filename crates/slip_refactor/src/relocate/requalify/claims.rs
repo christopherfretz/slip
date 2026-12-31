@@ -70,12 +70,13 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
-use slip_kiln::kiln::requal::{RequalSession, SplitSegmentRefusal};
+use slip_kiln::kiln::requal::RequalSession;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -98,9 +99,8 @@ use super::spell::{self, Ask, PostReason};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{
-    MigrateClaimBuilder, invocation_macro_site, invocation_range, tied_movers,
+    MigrateClaimBuilder, PlaceReading, Wanted, invocation_macro_site, invocation_range, tied_movers,
 };
-use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::holder;
@@ -143,6 +143,13 @@ struct Landing {
     family: Option<Pins>,
     /// The rooted spelling to try after its own `replace` is refuted.
     next_rung: Option<Vec<u8>>,
+    /// The rooted spelling at a place in a body that `want` does not say: no landing
+    /// here edits the place, or the edit is refused. It decides nothing in this reader:
+    /// another one, or another expansion, can need other text there (WP-1055).
+    unasked: Option<Vec<Piece>>,
+    /// It keeps its text. `want` is a refusal then where the text that another landing
+    /// needs cannot be told from its own (WP-1055).
+    keeps: bool,
 }
 
 /// A tier-2 site's body sites (one, or several definitions read from the same
@@ -231,123 +238,9 @@ enum Stance {
     },
 }
 
-/// A refused written name's chain for the census (`spec/harness.md` §6.6),
-/// kept until the walk whose claims are written is known.
-struct RowChain {
-    at: (FileId, u64, u64),
-    name: String,
-    links: Vec<Link>,
-}
-
-/// The name a chain is listed under: the declaration the written name binds,
-/// else its found one.
-fn chain_name(ast: &Ast, r: &slip_kiln::kiln::ast::written_refs::WrittenRef) -> String {
+/// The declaration the written name binds, else its found one, as shown.
+fn bound_name(ast: &Ast, r: &slip_kiln::kiln::ast::written_refs::WrittenRef) -> String {
     r.entity.or(r.found).map_or_else(|| "?".to_owned(), |d| slip_digest::display_name(ast, d))
-}
-
-/// A refusal's reason as a chain writes it: the reason's name, and a
-/// `spell_rejected` refusal's code after it.
-fn why_text(why: Why) -> String {
-    match why.spell() {
-        Some(code) => format!("{}:{}", why.reason().name(), code.name()),
-        None => why.reason().name().to_owned(),
-    }
-}
-
-/// The step a written name's spelling refusal is at: Kiln's declarator
-/// placement, a using or macro-split certificate, or the spelling.
-fn spelling_step(why: Why, checked_using: bool) -> Step {
-    match why {
-        Why::Other(Reason::DeclaratorPlacementUnknown) => Step::Declarator,
-        Why::Spell(
-            SpellRejected::MacroSplitNoSession
-            | SpellRejected::MacroSplitTooDeep
-            | SpellRejected::MacroSplitKilnRefused
-            | SpellRejected::InPlaceNoSession
-            | SpellRejected::InPlaceKilnRefused,
-        ) => Step::Certificate,
-        _ if checked_using => Step::Certificate,
-        _ => Step::Spell,
-    }
-}
-
-/// The split session a spelling asked for, as a chain link: admitted, or
-/// Kiln's refusal with the declaration it names.
-fn session_link(
-    ast: &Ast,
-    retained: Option<Result<&RequalSession<'_, 'static>, &SplitSegmentRefusal>>,
-) -> Option<Link> {
-    match retained? {
-        Ok(_) => Some(Link::new(Step::SplitSession, Outcome::Admitted)),
-        Err(refusal) => {
-            let mut link = Link::refused(
-                Step::SplitSession,
-                chains::kiln_reason(&format!("{:?}", refusal.reason)),
-            );
-            link.subject =
-                refusal.decl.map(|d| slip_digest::display_name(ast, d)).unwrap_or_default();
-            Some(link)
-        }
-    }
-}
-
-/// A written name's links after the landing: P0's decision, the split session
-/// the spelling asked for, and the step its claim stands at. A spelling refused
-/// for want of a refused session is blocked by it: nothing spells it without
-/// one.
-fn written_links(
-    decision: Decision,
-    declined: bool,
-    stance: &Stance,
-    session: Option<Link>,
-    (missing_session, checked_using): (bool, bool),
-) -> Vec<Link> {
-    if let Decision::Refuse(reason) = decision {
-        return vec![
-            Link::refused(Step::P0, reason.name()),
-            Link::new(Step::Spell, Outcome::BlockedBy(Step::P0)),
-        ];
-    }
-    let mut links = vec![Link::new(Step::P0, Outcome::Admitted)];
-    let session = match session {
-        Some(link) => Some(link),
-        None if missing_session => Some(Link::refused(Step::SplitSession, "no_session")),
-        None => None,
-    };
-    links.extend(session);
-    links.push(match stance {
-        Stance::Refuse { reason, .. } if declined => Link::refused(Step::Spell, why_text(*reason)),
-        Stance::Refuse { reason, .. } if missing_session => {
-            Link::new(spelling_step(*reason, checked_using), Outcome::BlockedBy(Step::SplitSession))
-        }
-        Stance::Refuse { reason, .. } => {
-            Link::refused(spelling_step(*reason, checked_using), why_text(*reason))
-        }
-        _ => Link::new(Step::Spell, Outcome::Admitted),
-    });
-    links
-}
-
-/// A directive's refused U1 rule as a chain link.
-fn dvu_link(arm: udir::VisibilityArm) -> Link {
-    Link::refused(
-        Step::Dvu,
-        format!("{}:{}", Reason::DirectiveVisibilityUnknown.name(), arm.name()),
-    )
-}
-
-/// The subjects a directive's refusal pins, as the name its chain is listed
-/// under.
-fn subject_names(subjects: &[(Digest, String)]) -> String {
-    subjects.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(",")
-}
-
-/// A tag-declaring name P0 would edit: refused at P0; no spelling without it.
-fn tag_links() -> Vec<Link> {
-    vec![
-        Link::refused(Step::P0, Reason::TagDeclares.name()),
-        Link::new(Step::Spell, Outcome::BlockedBy(Step::P0)),
-    ]
 }
 
 /// A name's claim: the anchor row's id and the stance at `at`.
@@ -519,10 +412,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let mut allow_covered_nominations = true;
     // WP-264: the holders whose names are walked with every bringer held.
     let holders = super::bringer_holders(unit, keys, basis, &mut file_cache)?;
-    // The refusal-chain census (`spec/harness.md` §6.6): each refused written
-    // name's chain, of the walk whose claims are written.
-    let census = builder.census();
-    let mut row_chains: Vec<RowChain> = Vec::new();
     let (
         classifier,
         rows,
@@ -535,8 +424,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         rooted_via,
         fallen_unseen,
         mut judge_offers,
+        readings,
     ) = loop {
-        row_chains.clear();
         let (
             classifier,
             RowsOut { rows, dtor_conflicts, kept_rooted, foreign_targets, fallen_unseen, .. },
@@ -573,6 +462,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // §11.8 (design macro-sites §1.3): the landings of each tier-1 site in
         // this observer, combined after every row is read.
         let mut landings_at: BTreeMap<Site, Vec<Landing>> = BTreeMap::new();
+        let mut readings: BTreeSet<PlaceReading> = BTreeSet::new();
         let mut t1_counters: BTreeMap<String, u64> = BTreeMap::new();
         let mut landing_count: HashMap<Site, usize> = HashMap::new();
         // Tier 2 (design macro-sites §1.4): each site's body sites and the
@@ -620,6 +510,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 landing_count.get(&site).copied().unwrap_or(0) > 1
             }
         };
+        // A name in a body that every landing here keeps can be one that another reader
+        // edits. What it wants there is told to the run, and decides nothing here (WP-1055).
+        let only_told =
+            |row: &Row, site: Site| builder.judged && row.body.is_some() && !asks_rooted(row, site);
         // §11.8 (C) and (P) (WP-374): what Kiln's fates show of each tier-1
         // site's written tokens, over every landing of it in this observer.
         let mut site_anchors: BTreeMap<Site, Vec<WrittenRefId>> = BTreeMap::new();
@@ -645,7 +539,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut found_views: HashMap<WrittenRefId, (Side, DeclId)> = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing.or_else(|| t0_readings.get(&row.id).copied())
-                && asks_rooted(row, site)
+                && (asks_rooted(row, site) || only_told(row, site))
                 && let Some(v) = classifier.found_view(row.id, &mut world)
             {
                 found_views.insert(row.id, v);
@@ -806,9 +700,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         guard = (row.class == RowClass::D && !checked_using)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
                     }
-                    // A landing the guard refuses is walked on in the census
-                    // as if admitted, and nothing of that walk is kept.
-                    let mut census_landing = None;
                     if argument || body.is_some() {
                         // A landing P0 would edit writes through itself: it is
                         // refused here, never spelled.
@@ -831,49 +722,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 guard,
                                 family: None,
                                 next_rung: None,
+                                unasked: None,
+                                keeps: false,
                             });
-                            if !census {
-                                continue;
-                            }
-                            census_landing = Some(Link::refused(
-                                Step::Landing,
-                                format!("{}:{}", g.reason.name(), g.cause),
-                            ));
+                            continue;
                         }
-                    }
-                    let census_only = census_landing.is_some();
-                    let (notes_len, unpair_len) = (notes.len(), unpair.len());
-                    let chain_at = (at.file, at.lo, at.hi);
-                    let mut census_session = None;
-                    let mut census_blocked = false;
-                    // `?`, except that a census-only walk's error ends its
-                    // chain, blocked by the landing it walks past.
-                    macro_rules! row_try {
-                        ($e:expr) => {
-                            match $e {
-                                Ok(v) => v,
-                                Err(e) => {
-                                    let Some(landing) = census_landing.take() else {
-                                        return Err(e);
-                                    };
-                                    notes.truncate(notes_len);
-                                    unpair.truncate(unpair_len);
-                                    row_chains.push(RowChain {
-                                        at: chain_at,
-                                        name: chain_name(ast, r),
-                                        links: vec![
-                                            landing,
-                                            Link::new(Step::P0, Outcome::Admitted),
-                                            Link::new(
-                                                Step::Spell,
-                                                Outcome::BlockedBy(Step::Landing),
-                                            ),
-                                        ],
-                                    });
-                                    continue;
-                                }
-                            }
-                        };
                     }
                     let decision = propose::decide(row, propose::qualified(r.qualifier.link()));
                     let declined =
@@ -920,7 +773,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: false,
-                                    missing_session: std::cell::Cell::new(false),
                                 };
                                 offer = spell::keep_binding(&ask, keys).map(|expected| {
                                     let alternatives = target.and_then(|target| {
@@ -943,8 +795,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Keep
                         }
                         Decision::Edit(rung) => {
-                            // H2: a head site's edit is always rooted (a
-                            // reroot's written head led by `::`).
+                            // H2: the edit of a head in a replacement list is
+                            // always rooted (a reroot's written head led by `::`).
                             let rung = head_rung(row, rung);
                             let (view_side, view) = match row.proposal {
                                 Proposal::Spell { side, view } => (side, view),
@@ -974,7 +826,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     && (world.in_place_openings(view).is_none()
                                         || !after_image.is_empty()))
                             {
-                                row_try!(retained_session(checked_using))
+                                retained_session(checked_using)?
                             } else {
                                 None
                             };
@@ -1000,11 +852,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 tier,
                                 qualifiers,
                                 head: row.head.is_some(),
-                                missing_session: std::cell::Cell::new(false),
                             };
-                            let mut planned = row_try!(spell_reference(
-                                &ask, keys, rung, view_side, view, &mut notes
-                            ));
+                            let mut planned =
+                                spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
                             if moving_declarator
                                 && ask.retained.is_none()
                                 && !has_refused_openings
@@ -1012,12 +862,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     planned,
                                     Err(Why::Other(Reason::DeclaratorPlacementUnknown))
                                 )
-                                && let Some(session) = row_try!(retained_session(false))
+                                && let Some(session) = retained_session(false)?
                             {
                                 ask.retained = Some(session);
-                                planned = row_try!(spell_reference(
-                                    &ask, keys, rung, view_side, view, &mut notes
-                                ));
+                                planned =
+                                    spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
                             }
                             // WP-252: a retained declarator with no projection for
                             // its spelling asks the plan's projection with its
@@ -1029,16 +878,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     planned,
                                     Err(Why::Other(Reason::DeclaratorPlacementUnknown))
                                 )
-                                && let Some(session) = row_try!(retained_keep_session())
+                                && let Some(session) = retained_keep_session()?
                             {
                                 ask.keep_verdict = Some(session);
-                                planned = row_try!(spell_reference(
-                                    &ask, keys, rung, view_side, view, &mut notes
-                                ));
-                            }
-                            if census {
-                                census_session = session_link(ast, ask.retained.or(retained));
-                                census_blocked = ask.missing_session.get();
+                                planned =
+                                    spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
                             }
                             let lookup_deferred = matches!(
                                 planned,
@@ -1288,7 +1132,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: false,
-                                    missing_session: std::cell::Cell::new(false),
                                 };
                                 let why = PostReason::DefinitionOnlyRoutes;
                                 offer = spell::refused_spellings(&ask, keys, target, why);
@@ -1296,22 +1139,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Refuse { reason: reason.into(), pins: refusal_pins(row, keys) }
                         }
                     };
-                    if census && (census_only || matches!(stance, Stance::Refuse { .. })) {
-                        let mut links: Vec<Link> = census_landing.take().into_iter().collect();
-                        links.extend(written_links(
-                            decision,
-                            declined,
-                            &stance,
-                            census_session,
-                            (census_blocked, checked_using),
-                        ));
-                        row_chains.push(RowChain { at: chain_at, name: chain_name(ast, r), links });
-                    }
-                    if census_only {
-                        notes.truncate(notes_len);
-                        unpair.truncate(unpair_len);
-                        continue;
-                    }
                     let stance = rooted_target_pins(ast, row, after_image, stance);
                     let stance = kept_rooted_pins(ast, row, &kept_rooted, stance);
                     if let Some(off) = kept_rooted_site(ast, row, &kept_rooted, &image.sites)
@@ -1333,7 +1160,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // more than one landing (tier 1), or some landing edits
                     // (tier 2, always rung 3).
                     let mut cause = None;
-                    let rooted = if asks_rooted(row, site)
+                    let told = only_told(row, site);
+                    let notes_len = notes.len();
+                    let rooted = if (told || asks_rooted(row, site))
                         && !matches!(stance, Stance::Refuse { .. })
                     {
                         let target = match row.proposal {
@@ -1361,7 +1190,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: row.head.is_some(),
-                                    missing_session: std::cell::Cell::new(false),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
                                 let planned = spell_reference(
@@ -1371,7 +1199,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     target_side,
                                     view,
                                     &mut notes,
-                                )?;
+                                );
+                                let planned = match planned {
+                                    Err(_) if told => Err(Reason::MacroBody.into()),
+                                    planned => planned?,
+                                };
                                 // An argument's lookup can fail here only where its
                                 // landing renames the root, which asks for none. All
                                 // such landings agree, and this spelling is not read.
@@ -1420,6 +1252,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     } else {
                         None
                     };
+                    let (rooted, mut unasked) = if told {
+                        notes.truncate(notes_len);
+                        cause = None;
+                        (None, rooted.and_then(Result::ok))
+                    } else {
+                        (rooted, None)
+                    };
                     // A tier-2 landing whose rooted spelling cannot be written
                     // refuses with the spelling's reason (it would be written
                     // through); at tier 1 rule 4 reads it as no rooted spelling.
@@ -1447,6 +1286,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         Some(cause) => Some(Guard { reason: Reason::MacroBody, cause }),
                         None => guard,
                     };
+                    let keeps = matches!(stance, Stance::Keep);
+                    // The text of an edit that is refused here for its rooted spelling:
+                    // where a set of overloads is split, no name finds all of it.
+                    if let (Some(Err(_)), Some(_), Stance::Replace { pieces, .. }) =
+                        (&rooted, body, &stance)
+                    {
+                        unasked = Some(pieces.clone());
+                    }
                     let (stance, rooted) = match rooted {
                         Some(Err(reason)) if body.is_some() => (
                             Stance::Refuse {
@@ -1486,6 +1333,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         guard,
                         family,
                         next_rung,
+                        unasked,
+                        keeps,
                     });
                 }
                 RowClass::X => {
@@ -1507,16 +1356,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // or an argument also pasted is `pasted`.
                     let head = head_cause(unit, ast, row.id);
                     let reason = if head == Some("pasted") { Reason::Pasted } else { reason };
-                    if census {
-                        row_chains.push(RowChain {
-                            at: (at.file, at.lo, at.hi),
-                            name: chain_name(ast, r),
-                            links: vec![
-                                Link::new(Step::P0, Outcome::Admitted),
-                                Link::refused(Step::Located, reason.name()),
-                            ],
-                        });
-                    }
                     let mut claim = Claim::one(
                         row.id,
                         at,
@@ -1532,13 +1371,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let edit = propose::proposes_edit(row.proposal);
                     if let Some((site, at)) = reading(unit, row, r, &t0_readings) {
                         let pins = holder_and_found(&classifier, ast, keys, row.id, false);
-                        if edit && census {
-                            row_chains.push(RowChain {
-                                at: (at.file, at.lo, at.hi),
-                                name: chain_name(ast, r),
-                                links: tag_links(),
-                            });
-                        }
                         let want = if edit {
                             Want::Claim(Stance::Refuse {
                                 reason: Reason::TagDeclares.into(),
@@ -1556,6 +1388,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             guard: None,
                             family: None,
                             next_rung: None,
+                            unasked: None,
+                            keeps: false,
                         });
                         continue;
                     }
@@ -1568,13 +1402,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         continue;
                     };
                     let pins = holder_and_found(&classifier, ast, keys, row.id, false);
-                    if census {
-                        row_chains.push(RowChain {
-                            at: (at.file, at.lo, at.hi),
-                            name: chain_name(ast, r),
-                            links: tag_links(),
-                        });
-                    }
                     claims.push(Claim::one(
                         row.id,
                         at,
@@ -1610,10 +1437,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             tier: Tier::File,
                             qualifiers: Vec::new(),
                             head: false,
-                            missing_session: std::cell::Cell::new(false),
                         };
-                        if let Some((path, bare)) = spell::dependent_callee(&ask, keys, side, view)
-                        {
+                        // WP-1038: where the arguments find it, the name is not edited, and
+                        // the path is for a judgment that refuses the name.
+                        let forms = spell::dependent_callee(&ask, keys, side, view);
+                        if row.name_first {
+                            if let Some(path) = forms.and_then(|(path, _)| path.bytes()) {
+                                let at = plain_at(site);
+                                let mut claim = Claim::one(row.id, at, Stance::Keep, false);
+                                claim.next_rung = Some(path);
+                                claims.push(claim);
+                                continue;
+                            }
+                        } else if let Some((path, bare)) = forms {
                             let stance = Stance::Replace {
                                 pieces: path.pieces,
                                 rung: path.rung,
@@ -1636,6 +1472,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             guard: None,
                             family: None,
                             next_rung: None,
+                            unasked: None,
+                            keeps: false,
                         });
                     }
                 }
@@ -1650,6 +1488,23 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 Stage::T1
             };
             let reads = site_reads.get(site);
+            if builder.judged && (stage != Stage::T1 || disagree(landings, reads, stage)) {
+                // The text of a refused edit can be one that is not rooted. Another
+                // reader's can differ from it in that alone, so it is told only where
+                // this reader has a clash itself.
+                let kept = landings.iter().any(|l| l.keeps);
+                let told = |l: &&Landing| {
+                    let text = l.unasked.as_deref().and_then(spell::text_of);
+                    let refuses = matches!(l.want, Want::Claim(Stance::Refuse { .. }));
+                    kept || !refuses || text.is_some_and(|text| text.starts_with(b"::"))
+                };
+                let wants = landings.iter().filter(told).filter_map(|l| reading_of(unit, keys, l));
+                let (file, lo, hi) = *site;
+                readings.extend(wants.map(|(unit, name, text, edits)| {
+                    let (lo, hi) = (lo.into(), hi.into());
+                    PlaceReading { path: subject_path(file), lo, hi, unit, name, text, edits }
+                }));
+            }
             if let Some(mut c) =
                 combine_landings(landings, reads, stage, builder.judged, &mut t1_counters)?
             {
@@ -1720,7 +1575,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         tier: Tier::File,
                         qualifiers: qualifier_sets(&classifier, ast, id),
                         head: row.head.is_some(),
-                        missing_session: std::cell::Cell::new(false),
                     };
                     let image = (after_image, kept_rooted.as_slice());
                     let Some(spell::Spelled::Replace(s)) =
@@ -1771,13 +1625,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             kept_rooted.into_iter().flat_map(|(_, via)| via).collect::<HashSet<DeclId>>(),
             fallen_unseen.into_iter().collect::<HashMap<DeclId, Vec<Vec<u8>>>>(),
             judge_offers,
+            readings,
         );
     };
+    builder.readings = readings;
     for (file, lo, hi, note) in notes {
         builder.push_note(file, lo, hi, note);
-    }
-    for chain in row_chains {
-        builder.record_chain(chain.at, chain.name, chain.links, files);
     }
     builder.unpaired = unpaired;
     let mut counters: BTreeMap<String, u64> = t1_counters;
@@ -1922,6 +1775,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
+    let mut calls = None;
     for c in by_site.into_values() {
         let At { file, lo, hi, tier, macro_site } = c.at;
         let (votes, claim_notes) = (c.votes, c.notes);
@@ -1957,8 +1811,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 )
         });
         // A view through an unnamed namespace is refused, and its path is an offer.
+        let late = matches!(c.stance, Stance::Keep);
         let next_rung = c.next_rung.filter(|_| match &c.stance {
             Stance::Replace { .. } => true,
+            Stance::Keep => !taken,
             Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
             _ => false,
         });
@@ -2108,7 +1964,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             && let (Some(file), Ok(lo), Ok(hi)) =
                 (files(file), u32::try_from(lo), u32::try_from(hi))
         {
-            builder.next_rungs.push(NextRung { file, lo, hi, text });
+            let calls = calls.get_or_insert_with(|| dependent_calls(unit));
+            let call_end = calls.get(&(c.at.file, lo)).copied();
+            builder.next_rungs.push(NextRung { file, lo, hi, text, late, call_end });
         }
         if let (Some(offer), Some(sites)) = (offer, &mut builder.judge_sites)
             && let (Some(file), Ok(lo), Ok(hi)) =
@@ -2140,17 +1998,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         builder,
         files,
     )?;
-    super::s2_linkage::check(
-        unit,
-        rule,
-        &mut world,
-        basis,
-        keys,
-        &mut file_cache,
-        files,
-        builder,
-        &mut counters,
-    )?;
+    // It only adds refusals, and asks for no placement.
+    if builder.wanted == Wanted::Claims {
+        super::s2_linkage::check(
+            unit,
+            rule,
+            &mut world,
+            basis,
+            keys,
+            &mut file_cache,
+            files,
+            builder,
+            &mut counters,
+        )?;
+    }
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }
@@ -2256,14 +2117,6 @@ fn write_directive_edits(
                 )?;
                 // Which rule refused it, for the pin explanation (diagnostic only).
                 builder.push_note(*file, *lo, *hi, arm.note());
-                if builder.census() {
-                    builder.record_chain(
-                        (*file, *lo, *hi),
-                        subject_names(subjects),
-                        vec![dvu_link(*arm)],
-                        files,
-                    );
-                }
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
             udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
@@ -2369,14 +2222,6 @@ fn write_kept_pairs(
                 files,
             )?;
             builder.push_note(*file, *semi_lo, *at, udir::VisibilityArm::FallbackUnseen.note());
-            if builder.census() {
-                builder.record_chain(
-                    (*file, *semi_lo, *at),
-                    subject_names(subjects),
-                    vec![dvu_link(udir::VisibilityArm::FallbackUnseen)],
-                    files,
-                );
-            }
             *counters.entry("m4.rq.udir.fallback_refused".to_owned()).or_default() += 1;
             *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
         }
@@ -2427,8 +2272,7 @@ fn keep_old_leg(
 /// the claim's file to the plan's directive fallback set: a kept directive's
 /// target written from the global namespace (at the target's site), a pair such a
 /// target was found through, and a pair demoted by the walks (both at the
-/// directive's `;`). The run reads it from the
-/// edit set ([`crate::relocate::harness::directive_contests`]).
+/// directive's `;`).
 pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
     format!("{FALLBACK_NOTE}{offset}").into_bytes()
 }
@@ -2440,7 +2284,7 @@ pub(in crate::relocate) const GUARDED_PAIR_NOTE: &str = "guarded_directive_pair:
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
 
 /// The prefix of the note a `pin none` refusal carries at its site, followed by
-/// its cause (WP-378; [`pin_none_cause`]): `pins-explain` shows it.
+/// its cause (WP-378; [`pin_none_cause`]).
 pub(in crate::relocate) const PIN_NONE_NOTE: &str = "pin_none: ";
 
 /// The cause of a refusal left with no pin (WP-378), from what [`movers`] left
@@ -2513,14 +2357,17 @@ fn settle(
     mut group: Vec<Claim>,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
-    let texts: Vec<&Vec<Piece>> = group
-        .iter()
-        .filter_map(|c| match &c.stance {
-            Stance::Replace { pieces, .. } => Some(pieces),
-            _ => None,
-        })
-        .collect();
-    if texts.windows(2).any(|w| w[0] != w[1]) {
+    let texts = group.iter().filter_map(|c| match &c.stance {
+        Stance::Replace { pieces, .. } => Some(pieces),
+        _ => None,
+    });
+    if let Some(one) = landings::joined(texts.clone()) {
+        for c in &mut group {
+            if let Stance::Replace { pieces, .. } = &mut c.stance {
+                pieces.clone_from(&one);
+            }
+        }
+    } else if texts.count() > 1 {
         let at = group.iter().position(|c| matches!(c.stance, Stance::Replace { .. }));
         let mut refusal: Option<Claim> = None;
         let mut rest = Vec::with_capacity(group.len());
@@ -2721,7 +2568,7 @@ fn spelled_name(ast: &Ast, anchor: WrittenRefId) -> Vec<u8> {
             None => anchor_name(ast, cur),
         };
         parts.push(written.map_or_else(
-            || chain_name(ast, wr.get(cur)),
+            || bound_name(ast, wr.get(cur)),
             |name| ast.symbols().as_str(name).to_owned(),
         ));
         match wr.get(cur).qualifier.link() {
@@ -3264,6 +3111,27 @@ fn plain_at((file, lo, hi): Site) -> At {
     At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T0, macro_site: None }
 }
 
+/// The closing parenthesis of each dependent call in one file, by the place of the name
+/// that is its callee (WP-1038).
+fn dependent_calls(unit: &Unit<'_>) -> HashMap<(FileId, u32), u32> {
+    let (ast, sm) = (unit.ast(), unit.sm());
+    let nodes = (1..=ast.exprs.len()).filter_map(|i| u32::try_from(i).ok()).map(ExprId::new);
+    let calls = nodes.filter_map(|e| {
+        let call = ast.exprs.get(e);
+        if call.kind() != ExprKind::CallExpr || !call.deps().contains(ExprDeps::INSTANTIATION) {
+            return None;
+        }
+        let callee = ast.exprs.get(ExprId::try_new(call.a())?);
+        if callee.kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        let (file, name) = sm.offset_of(callee.loc())?;
+        let (last, end) = sm.offset_of(ast.end_loc(e))?;
+        (file == last && name < end).then_some(((file, name), end))
+    });
+    calls.collect()
+}
+
 /// The site a row is a landing of, and its claim there: its tier-1 or tier-2
 /// site ([`Row::landing`], [`landing_at`]), or the tier-1 site its plain text
 /// is also read as in this observer ([`tier0_readings`], tier 0).
@@ -3683,8 +3551,9 @@ fn body_fates(unit: &Unit<'_>, body: &BodySite) -> SiteFates {
 /// macro-viability §3.1, H1; §3.5): `pasted` when a head component is made
 /// by a paste, or is an argument token a paste also reads (R1, proof p6b;
 /// Kiln's `spelled_in` and fates); else where Kiln writes the head:
-/// `mixed_head` when not in one place, `arg_head` / `file_head` when in one
-/// argument or as file text (not head sites in this package). `None` for a
+/// `mixed_head` when not in one place, `arg_head` when in one argument,
+/// `file_head` when file text that is no site ([`rows::Classifier::file_head`]:
+/// a read-only file, or no `::` of the file after it). `None` for a
 /// name with no head, or a head written in one replacement list (the name
 /// is X for another reason).
 fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'static str> {
@@ -3715,6 +3584,21 @@ fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'stat
     }
 }
 
+/// The entity that a piece names is no part of the edit. A write that two readings
+/// expect to be two entities names none, and the judge compares what each reader finds
+/// there in the image (`spec/landed/migrate/WP-1055.md` §1).
+impl landings::Edit for Vec<Piece> {
+    fn join(&self, other: &Self) -> Option<Self> {
+        let text = spell::text_of(self)?;
+        if Some(&text) != spell::text_of(other).as_ref() {
+            return None;
+        }
+        let (path, name) = slip_model::edits::split_name(text);
+        let name = (!name.is_empty()).then_some(Piece::Identifier { text: name, key: None });
+        Some((!path.is_empty()).then_some(Piece::Literal(path)).into_iter().chain(name).collect())
+    }
+}
+
 /// One landing's vote for [`landings::combine`]: its claim's stance (a
 /// spelled keep is a keep), its rooted spelling and whether a guard holds it.
 fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
@@ -3736,9 +3620,9 @@ fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
 
 /// H2: the rung a head site's spelling takes: a reroot's written head led
 /// by `::` (`Rung::Reroot` in head mode), else the full path; a whole name's
-/// is `rung`.
+/// is `rung`, and so is that of a head in file text (WP-1034).
 fn head_rung(row: &Row, rung: spell::Rung) -> spell::Rung {
-    match (row.head, row.proposal) {
+    match (row.head.and(row.body), row.proposal) {
         (None, _) => rung,
         (Some(_), Proposal::Reroot) => spell::Rung::Reroot,
         (Some(_), _) => spell::Rung::Full,
@@ -3807,6 +3691,46 @@ pub(super) fn head_member(
     let text = ast.symbols().as_str(ast.decls.get(named).name().as_ident()?).as_bytes().to_vec();
     let key = keys.key_id(slip_kiln::written::origin(unit, r.entity?)).ok()?;
     Some((text, key))
+}
+
+/// Whether the landings of a site need different text ([`Combined::Disagree`]).
+fn disagree(landings: &[Landing], site: Option<&SiteFates>, stage: Stage) -> bool {
+    let guarding = site.filter(|s| offered(s, stage).is_none());
+    let site_guarded = guarding.is_some_and(|s| s.guard.is_some());
+    let votes: Vec<_> = landings.iter().map(vote).collect();
+    let shape = landings::Shape { body: stage != Stage::T1, site_guarded };
+    matches!(landings::combine(&votes, shape), Combined::Disagree)
+}
+
+/// What a landing wants at its place ([`PlaceReading`]): the unit of its entity, the
+/// entity's name, the text and whether that is an edit. None if one of these is not
+/// known.
+fn reading_of(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    landing: &Landing,
+) -> Option<(Digest, String, Option<Vec<u8>>, bool)> {
+    let ast = unit.ast();
+    let r = ast.written_refs.get(landing.anchor);
+    let entity = slip_kiln::written::origin(unit, r.entity.or(r.found)?);
+    let owner = namespace_scope_unit(ast, keys, entity);
+    let key = keys.unit_id(owner).ok().or_else(|| keys.key_id(entity).ok())?;
+    let rooted = landing.rooted.as_ref().or(landing.unasked.as_ref());
+    let in_body = landing.at.tier & tiers::T2 != 0;
+    let (pieces, edits) = match &landing.want {
+        Want::Never => (None, false),
+        Want::Claim(Stance::Replace { pieces, .. }) => (Some(rooted.unwrap_or(pieces)), true),
+        Want::Claim(Stance::Keep) if in_body => (Some(rooted?), false),
+        Want::Claim(Stance::Keep) => (rooted, false),
+        Want::Claim(Stance::Refuse { .. }) if landing.keeps => (None, false),
+        Want::Claim(Stance::Refuse { .. }) => (Some(landing.unasked.as_ref()?), true),
+        Want::Claim(Stance::KeepSpelling(_)) => return None,
+    };
+    let text = match pieces {
+        Some(pieces) => Some(spell::text_of(pieces)?),
+        None => None,
+    };
+    Some((key, slip_digest::display_name(ast, entity), text, edits))
 }
 
 fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
@@ -3949,6 +3873,7 @@ fn combine_landings(
             else {
                 return Ok(None);
             };
+            let unkeyed = unkeyed || is_unkeyed_piece(pieces.last());
             Stance::Replace { pieces, rung, unkeyed, pins: all }
         }
         Combined::Replace { pieces, rooted: true } => {
@@ -4172,71 +4097,6 @@ fn a_applied(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `spec/harness.md` §6.6: a written name's census links after its landing.
-    /// A spelling refused for want of the split session it asked for is blocked
-    /// by that session, and a name P0 refuses has no spelling to ask: neither is
-    /// given an answer of its own.
-    #[test]
-    fn requal_chains_written_links_block_on_the_refused_step() {
-        let declarator = || Stance::Refuse {
-            reason: Reason::DeclaratorPlacementUnknown.into(),
-            pins: Pins::default(),
-        };
-        let session = Link::refused(Step::SplitSession, "Landing/Stringized");
-        assert_eq!(
-            written_links(
-                Decision::Keep,
-                false,
-                &declarator(),
-                Some(session.clone()),
-                (true, false)
-            ),
-            [
-                Link::new(Step::P0, Outcome::Admitted),
-                session,
-                Link::new(Step::Declarator, Outcome::BlockedBy(Step::SplitSession)),
-            ]
-        );
-        // No session to name (the exact-site query waits on refused openings).
-        assert_eq!(
-            written_links(Decision::Keep, false, &declarator(), None, (true, false)),
-            [
-                Link::new(Step::P0, Outcome::Admitted),
-                Link::refused(Step::SplitSession, "no_session"),
-                Link::new(Step::Declarator, Outcome::BlockedBy(Step::SplitSession)),
-            ]
-        );
-        // With its session, the declarator's own refusal is the answer.
-        let admitted = Link::new(Step::SplitSession, Outcome::Admitted);
-        assert_eq!(
-            written_links(
-                Decision::Keep,
-                false,
-                &declarator(),
-                Some(admitted.clone()),
-                (false, false)
-            ),
-            [
-                Link::new(Step::P0, Outcome::Admitted),
-                admitted,
-                Link::refused(Step::Declarator, Reason::DeclaratorPlacementUnknown.name()),
-            ]
-        );
-        assert_eq!(
-            written_links(
-                Decision::Refuse(Reason::TagDeclares),
-                false,
-                &declarator(),
-                None,
-                (true, false)
-            ),
-            [
-                Link::refused(Step::P0, Reason::TagDeclares.name()),
-                Link::new(Step::Spell, Outcome::BlockedBy(Step::P0)),
-            ]
-        );
-    }
 
     #[test]
     fn wp218_split_retry_preserves_non_lookup_refusals_without_querying_kiln() {
@@ -4508,6 +4368,7 @@ using namespace legacy::fs;
                 past_bringer: false,
                 definition_only: None,
                 template_id: None,
+                name_first: false,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));
@@ -4701,6 +4562,8 @@ using namespace legacy::fs;
                 guard: None,
                 family: None,
                 next_rung: None,
+                unasked: None,
+                keeps: false,
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
@@ -4732,6 +4595,8 @@ using namespace legacy::fs;
                 guard: None,
                 family: None,
                 next_rung: None,
+                unasked: None,
+                keeps: false,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
@@ -4784,6 +4649,8 @@ using namespace legacy::fs;
                 guard: None,
                 family: None,
                 next_rung: None,
+                unasked: None,
+                keeps: false,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),

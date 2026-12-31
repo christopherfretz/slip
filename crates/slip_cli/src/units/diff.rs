@@ -30,7 +30,7 @@ pub(super) fn run(a: &UnitsArgs, diff: UnitDiff, out: &mut dyn Write) -> Result<
     // Only the id form of load_plan_for_kiln is read-only.
     let id = a.plan.to_str().and_then(Digest::from_hex).ok_or_else(|| input("need a plan id"))?;
     let (plan, _) = commands::load_plan_for_kiln(&store, &id.to_string().into())?;
-    let declared_world = crate::skipped_includes::declares_closed_world(&plan);
+    let declared_world = crate::skipped_includes::plans_every_compile(&plan);
     let selected = match diff.observer {
         None => commands::select(&plan.observers, &a.only, a.limit),
         Some(o) => plan.observers.into_iter().filter(|x| x.id == o).collect(),

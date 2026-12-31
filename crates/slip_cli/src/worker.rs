@@ -81,11 +81,9 @@ pub struct MigratePlanWorker {
     pub judge_sites: bool,
     pub physical: bool,
     pub judged: bool,
-    /// The plan declares a closed world that holds.
+    /// The plan left out no compile of its databases.
     closed_world: bool,
     pre: bool,
-    /// The refusal-chain census (`spec/harness.md` §6.6).
-    pub census: bool,
     placement: Option<placement::Pass>,
     fact_placement: Option<placement::Pass>,
 }
@@ -118,7 +116,7 @@ pub struct MapTask {
     /// the front end's symbols, and whose symbols these are (`crate::symbols`).
     symbols: Option<(RuleTable, Arc<Compilers>)>,
     survey_cover_records: bool,
-    /// The plan declares a closed world that holds.
+    /// The plan left out no compile of its databases.
     closed_world: bool,
     survey_placement: Option<(std::path::PathBuf, placement::Pass)>,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
@@ -1581,7 +1579,7 @@ fn map_shard_migrate_plan(
                 if mp.physical && mp.judge_sites {
                     pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
                 }
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_as_worker(
                     unit,
                     rule,
                     ownership,
@@ -1590,7 +1588,6 @@ fn map_shard_migrate_plan(
                     &part_loader,
                     &classify_path,
                     mp.judge_sites,
-                    mp.census,
                     (mp.physical, mp.judged, mp.closed_world),
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
@@ -1716,6 +1713,9 @@ fn map_shard_migrate_plan(
                 }
                 ("refused", rows.into_bytes())
             });
+            let readings = mp
+                .judged
+                .then(|| ("readings", crate::migrate_run::readings::encode(&plan.readings)));
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
             let judge = mp.judge_sites.then(|| {
                 let mut raw =
@@ -1723,13 +1723,11 @@ fn map_shard_migrate_plan(
                 raw.extend(pasted);
                 ("judge", raw)
             });
-            let census =
-                mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
             for (kind, encoded) in std::iter::once(regular)
                 .chain(judge)
-                .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
                 .chain(refused)
+                .chain(readings)
             {
                 // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
@@ -2074,9 +2072,8 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 judge_sites: args.migrate_judge_sites,
                 physical: args.migrate_physical,
                 judged: args.migrate_judged,
-                closed_world: args.closed_world_declared,
+                closed_world: args.every_compile_planned,
                 pre: args.migrate_pre,
-                census: args.migrate_census,
                 placement,
                 fact_placement,
             }),
@@ -2086,7 +2083,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     };
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
-    task.map.closed_world = args.closed_world_declared;
+    task.map.closed_world = args.every_compile_planned;
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.map.start_up_census.clone_from(&args.start_up_census);
@@ -2094,8 +2091,8 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         task.map.reread =
             Some(crate::migrate_run::reread::Rereader::new(dir.clone(), rule.clone()));
     }
-    task.verify.closed_world = args.closed_world;
-    task.verify.declared_world = args.closed_world_declared;
+    task.verify.closed_world = args.every_compile_run;
+    task.verify.declared_world = args.every_compile_planned;
     if let Err(e) = task.verify.configure_diagnostics(args) {
         let _ = writeln!(std::io::stderr(), "slip __worker: symbols: {e}");
         return ExitCode::FAILURE;

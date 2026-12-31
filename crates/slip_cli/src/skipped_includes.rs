@@ -1,6 +1,6 @@
 //! What a verify job tells the walk of the skipped `#include`s of read-only
-//! files (`spec/verify.md` §2.1 limit (iii); WP-242): whether the run
-//! declares its closed world, and which owned files on disk a header name
+//! files (`spec/verify.md` §2.1 limit (iii); WP-242): whether the plan
+//! holds every compile of its databases, and which owned files on disk a header name
 //! the front end found no file for could mean.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,14 +19,14 @@ use crate::image::Image;
 /// `Declared` and image, shared by the jobs a worker runs for them.
 #[derive(Clone, Debug, Default)]
 pub struct SkippedIncludes {
-    /// The plan declares its closed world and lacks no compile of its
-    /// databases, whichever observers this run selected.
+    /// The plan lacks no compile of its databases, whichever observers this
+    /// run selected.
     pub closed_world: bool,
     names: Arc<OnceLock<OwnedNames>>,
 }
 
 impl SkippedIncludes {
-    /// Under the plan's own `closed_world` or not.
+    /// Of a plan that lacks no compile, or of one that does.
     pub fn new(closed_world: bool) -> SkippedIncludes {
         SkippedIncludes { closed_world, names: Arc::default() }
     }
@@ -54,16 +54,16 @@ impl SkippedIncludes {
     }
 }
 
-/// Whether `plan` declares a closed world that holds for the verify walks:
-/// no compile of its databases was left out of it.
-pub(crate) fn declares_closed_world(plan: &slip_model::Plan) -> bool {
-    plan.closed_world && left_out(plan).is_none()
+/// Whether `plan` holds every compile of its databases, which are all the builds
+/// there are (`spec/migrate.md` §1.1).
+pub(crate) fn plans_every_compile(plan: &slip_model::Plan) -> bool {
+    left_out(plan).is_none()
 }
 
-/// Whether the closed world that `plan` declares holds for a run over `selected`
-/// of its observers: none of its compiles is missing.
-pub(crate) fn closed_world_holds(plan: &slip_model::Plan, selected: usize) -> bool {
-    declares_closed_world(plan) && selected == plan.observers.len()
+/// Whether a run over `selected` observers of `plan` sees every compile of its
+/// databases. A run over none sees nothing.
+pub(crate) fn runs_every_compile(plan: &slip_model::Plan, selected: usize) -> bool {
+    plans_every_compile(plan) && selected != 0 && selected == plan.observers.len()
 }
 
 /// The first compile of its databases that `plan` left out.
@@ -71,10 +71,9 @@ fn left_out(plan: &slip_model::Plan) -> Option<&slip_model::Excluded> {
     plan.excluded.iter().find(|x| x.reason != slip_model::Reason::NotACompile)
 }
 
-/// Names in `report` the compile that keeps the plan's closed world from
-/// holding.
+/// Names in `report` the compile that the plan lacks.
 pub(crate) fn tell_left_out(report: &mut slip_verify::run::Report, plan: &slip_model::Plan) {
-    if let Some(x) = left_out(plan).filter(|_| plan.closed_world) {
+    if let Some(x) = left_out(plan) {
         let colon = if x.detail.is_empty() { "" } else { ": " };
         let why = format!("{}{colon}{}", x.reason.name(), x.detail);
         report.closed_world_lacks(x.file.clone(), why);

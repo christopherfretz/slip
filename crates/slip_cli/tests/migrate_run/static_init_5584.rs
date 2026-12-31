@@ -68,7 +68,7 @@ fn wp903_known_loss_a_split_block_before_a_later_constexpr_definition_is_held() 
                 for mode in MODES {
                     let at = format!("wp903-split-{name}-{}-{standard}{mode}", database.name);
                     let root = test_root(&at);
-                    let options = ["--closed-world", mode];
+                    let options = [mode];
                     let (code, said, summary) = run_switched(
                         &root,
                         "40",
@@ -186,8 +186,7 @@ fn wp903_a_static_value_that_gcc_computes_at_start_up_keeps_the_mark() {
         for database in &databases(WHAT) {
             for mode in MODES {
                 let at = format!("wp903-start-{name}-{}{mode}", database.name);
-                let options = ["--closed-world", mode];
-                assert_eq!(moved(&at, database, &options, CALLER, &dep), (Some(0), None), "{at}");
+                assert_eq!(moved(&at, database, &[mode], CALLER, &dep), (Some(0), None), "{at}");
             }
         }
         let others: Vec<_> = gcc_13(WHAT).into_iter().chain(gcc(WHAT)).collect();
@@ -204,14 +203,7 @@ fn wp903_a_static_value_that_gcc_computes_at_start_up_keeps_the_mark() {
     }
 }
 
-/// The same variable in its other forms. Each is held back with every database but the
-/// static local, which starts at the first call: nothing calls it.
-#[test]
-fn wp903_the_other_variables_that_gcc_computes_at_start_up_are_held() {
-    other_forms("old-loop", &["--closed-world"], |name, _| (name == "static-local").then_some(0));
-}
-
-/// The same forms in one pass that the outcome digest decides. A stated limit
+/// The same variable in its other forms, in one pass that the outcome digest decides. A stated limit
 /// (`spec/landed/migrate/WP-1018.md` §3): the front end has the value of each, the digest
 /// is equal, and the image is published. g++ computes four of them at start-up, and there
 /// the program returns 1 for 0.
@@ -323,8 +315,7 @@ fn wp903_known_wrong_a_const_member_initialized_in_its_class_is_published_with_g
     for database in &gccs(WHAT) {
         for mode in MODES {
             let at = format!("wp903-in-class-{}{mode}", database.name);
-            let options = ["--closed-world", mode];
-            assert_eq!(moved(&at, database, &options, CALLER, &dep), (Some(0), None), "{at}");
+            assert_eq!(moved(&at, database, &[mode], CALLER, &dep), (Some(0), None), "{at}");
         }
         let at = format!("wp903-in-class-{}", database.name);
         assert_eq!(moved(&at, database, &ONE_PASS, CALLER, &dep), (Some(0), Some(1)), "{at}");

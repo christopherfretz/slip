@@ -285,7 +285,10 @@ fn rejection(report: &Value) -> String {
         .and_then(Value::as_object)
         .unwrap_or(&[])
         .iter()
-        .filter(|(k, v)| k != "plan" && k != "selected" && v.as_u64().is_some_and(|n| n > 0))
+        .filter(|(k, v)| {
+            !["plan", "selected", "strict_verified"].contains(&&**k)
+                && v.as_u64().is_some_and(|n| n > 0)
+        })
         .map(|(k, v)| format!("{k}={}", v.as_u64().unwrap_or(0)))
         .collect();
     let findings: Vec<String> = report

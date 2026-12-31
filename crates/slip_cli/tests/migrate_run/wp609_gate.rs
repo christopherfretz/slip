@@ -23,6 +23,11 @@ const JUDGED: (&str, &[&str]) = ("judged", &["--judged-control"]);
 /// For [`migrate_at`], which sets the number of rounds itself.
 const ALL_MODES: [(&str, &[&str]); 2] = [("ladders", LADDERS), JUDGED];
 
+/// [`BY_LADDERS`] without the comparison of the compiled code.
+fn by_records() -> Vec<&'static str> {
+    [BY_LADDERS, &["--records-only"]].concat()
+}
+
 struct End {
     /// The exit value before the move and after; `None` when nothing moves.
     exits: (i32, Option<i32>),
@@ -265,12 +270,16 @@ fn a_changed_row_beside_the_pair_rejects() {
 
 /// The gate lets a reader pass that is not accepted, and whose only rows that
 /// say something changed are the pair: Kiln clears the pair
-/// (`verify.findings.nominations_clear`, WP-255). Verify stops the run.
+/// (`verify.findings.nominations_clear`, WP-255). On the records alone verify
+/// stops the run; the comparison accepts the reader, and it is not for the gate.
 #[test]
 fn a_reader_not_accepted_whose_pair_is_cleared_is_held() {
     for standard in STANDARDS {
         let main = format!("{SPLIT}{ARRAY}");
         let end = migrate("cleared", standard, BY_LADDERS, STAYS, &main);
+        assert_eq!(get_u64(&end.gate, "nomination_only"), Some(0), "{:?}", end.gate);
+        assert_eq!(end.exits, (7, Some(7)), "{standard}: {}", end.out);
+        let end = migrate("cleared-records", standard, &by_records(), STAYS, &main);
         assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
         assert_eq!(end.exits, (7, None), "{standard}");
         end.is_held(&format!("{standard}: {}", end.out));
@@ -278,8 +287,8 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_held() {
 }
 
 /// The summary and the last lines name a reader as published only when its image
-/// is, and site ladders publish none that verify does not accept. With a policy
-/// that keeps everything they check an image without an edit.
+/// is, and site ladders publish none that verify does not accept on the records
+/// alone. With a policy that keeps everything they check an image without an edit.
 #[test]
 fn a_reader_whose_image_is_not_published_is_not_named() {
     let main = "namespace legacy { inline int s() { return 7; } }\n\
@@ -287,7 +296,7 @@ fn a_reader_whose_image_is_not_published_is_not_named() {
         int main() { return legacy::s() + k(1); }\n";
     for standard in STANDARDS {
         for (tag, policy) in [("named-moves", ""), ("named-stays", "stay legacy::s\n")] {
-            let end = migrate_by_policy(tag, standard, BY_LADDERS, policy, "", main);
+            let end = migrate_by_policy(tag, standard, &by_records(), policy, "", main);
             let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
             assert_eq!(end.exits, (7, None), "{at}");
             let rows = end.gate.get("published_not_verified").unwrap().as_array().unwrap();
@@ -335,7 +344,8 @@ fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str
 
 /// One part of a function that is recorded in neither image does not hide the
 /// rest of it.
-/// Without the changed call the gate lets the same function pass, and it is held.
+/// Without the changed call the gate lets the same function pass: the site ladders
+/// publish it when the compiled code is equal, and hold it on the records alone.
 /// The image with the changed call returns 50 for 7.
 #[test]
 fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
@@ -356,10 +366,17 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
                 let tag = format!("beside-{name}-{value}");
                 let end = migrate(&tag, standard, BY_LADDERS, &dep, &main);
                 let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
-                assert_eq!(end.exits, (7, None), "{at}");
                 if value == 7 {
+                    // The compiler finds the code equal; the records alone hold it.
+                    assert_eq!(end.exits, (7, Some(7)), "{at}");
+                    assert!(end.patch.contains("namespace acme"), "{at}");
+                    let tag = format!("{tag}-records");
+                    let end = migrate(&tag, standard, &by_records(), &dep, &main);
+                    let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                    assert_eq!(end.exits, (7, None), "{at}");
                     end.is_held(&at);
                 } else {
+                    assert_eq!(end.exits, (7, None), "{at}");
                     // The judge refutes what `Dep` names, and `h` stays.
                     assert_eq!(end.pinned, counts(&[("judge", 1)]), "{at}");
                 }
@@ -582,21 +599,6 @@ fn chosen(entity: &str, user: &str, body: &str) -> [String; 2] {
     [dep, format!("{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); {body} }}\n")]
 }
 
-/// The old loop refuses the image too, for `row` alone among the rows that say
-/// that something changed.
-fn one_image_in_the_old_loop(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
-    let [dep, main] = chosen(entity, user, body);
-    for standard in STANDARDS {
-        let end = migrate(&format!("{tag}-ordinary"), standard, &[ORDINARY], &dep, &main);
-        assert_eq!(end.exits, (7, None), "{tag} {standard}: {}", end.patch);
-        assert_eq!(end.frozen, ["verify_rejected"], "{tag} {standard}");
-        let [rows] = &end.rejected[..] else { panic!("{tag}: {:?}", end.rejected) };
-        let mut definite = rows.clone();
-        definite.retain(|(kind, _)| !kind.ends_with("indeterminate"));
-        assert_eq!(definite, counts(&[(row, 1)]), "{tag} {standard}: {rows:?}");
-    }
-}
-
 /// One pass over a closed world publishes the image, which returns the second
 /// of `exits` for the first. It prints the row of the records that an equal
 /// digest overrules, or, where `overruled` is `None`, that a row stayed
@@ -619,15 +621,12 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str) {
 }
 
 /// Published before WP-609, 50 for 7. The one pass publishes the images of the
-/// two labels, which the old loop refuses (WP-1018).
+/// two labels (WP-1018).
 #[test]
 fn a_definition_of_one_image_that_the_program_finds_is_refused() {
     for (name, entity, user, body) in ENTITIES {
         let tag = format!("found-{name}");
         one_image(&tag, entity, user, body);
-        if name.starts_with("label-") {
-            one_image_in_the_old_loop(&tag, entity, user, body, "derived_only_post");
-        }
     }
 }
 
@@ -683,17 +682,13 @@ const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 6] = [
 const VLA: &str = "int n = 3; int a[n]; a[0] = 0;";
 
 /// The definition of one image is not recorded completely, which is no reason to
-/// publish it, 50 for 7. The one pass publishes the image of the label, which
-/// the old loop refuses (WP-1018).
+/// publish it, 50 for 7. The one pass publishes the image of the label (WP-1018).
 #[test]
 fn a_definition_of_one_image_that_is_not_recorded_is_refused() {
     for (name, entity, user, body) in NOT_RECORDED_ENTITIES {
         let [entity, user] = [entity, user].map(|text| text.replace("@VLA@", VLA));
         let tag = format!("unrecorded-{name}");
         one_image(&tag, &entity, &user, body);
-        if name == "label" {
-            one_image_in_the_old_loop(&tag, &entity, &user, body, "recorded_part_differs");
-        }
     }
 }
 
@@ -716,7 +711,7 @@ fn going(name: &str) -> [String; 2] {
 
 /// The definition that only the image before the move has, 7 for 50: the
 /// template stays, and the call that moves finds it no more. The one pass
-/// publishes the images of the two labels, which the old loop refuses (WP-1018).
+/// publishes the images of the two labels (WP-1018).
 #[test]
 fn a_definition_that_goes_and_is_not_recorded_is_refused() {
     for name in ["constructor", "label", "local-label"] {
@@ -724,11 +719,6 @@ fn a_definition_that_goes_and_is_not_recorded_is_refused() {
         for standard in STANDARDS {
             let end = migrate(&format!("goes-{name}"), standard, BY_LADDERS, &dep, &main);
             assert_eq!(end.exits, (50, None), "{name} {standard}: {}", end.patch);
-            if name != "constructor" {
-                let tag = format!("goes-{name}-ordinary");
-                let end = migrate(&tag, standard, &[ORDINARY], &dep, &main);
-                assert_eq!(end.exits, (50, None), "{tag} {standard}: {}", end.patch);
-            }
         }
     }
 }
@@ -803,13 +793,12 @@ const LOCAL_LABELS: [(&str, &str); 4] = [
 
 /// Published by the first form of WP-609, 50 for 7: the member has no unit of
 /// its own, so the unit of the function around it has the mark. The one pass
-/// publishes these four images, which the old loop refuses (WP-1018).
+/// publishes these four images (WP-1018).
 #[test]
 fn a_local_member_with_a_label_marks_the_function_around_it() {
     for (name, user) in LOCAL_LABELS {
         let tag = format!("local-{name}");
         one_image(&tag, LOCAL_LABEL, user, HOOK);
-        one_image_in_the_old_loop(&tag, LOCAL_LABEL, user, HOOK, "derived_only_post");
     }
     // Without the label nothing can name it, and the program moves.
     let user = LOCAL_LABELS[0].1.replace("__asm__(\"hook\") ", "");
@@ -825,16 +814,13 @@ fn a_local_member_with_a_label_marks_the_function_around_it() {
 
 /// A member function that is not static has the object as an argument, so the
 /// label is not that of `int hook()` to the front end, and the image does not
-/// compile: refused all the same. The one pass publishes this image, which the
-/// old loop refuses (WP-1018).
+/// compile: refused all the same. The one pass publishes this image (WP-1018).
 #[test]
 fn a_local_member_that_is_not_static_marks_too() {
     let [dep, main] = chosen(LOCAL_LABEL, &LOCAL_LABELS[0].1.replace("static ", ""), HOOK);
     for standard in STANDARDS {
-        for (mode, options) in [("ladders", BY_LADDERS), ("ordinary", &[ORDINARY])] {
-            let end = migrate(&format!("local-object-{mode}"), standard, options, &dep, &main);
-            assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
-        }
+        let end = migrate("local-object-ladders", standard, BY_LADDERS, &dep, &main);
+        assert_eq!(end.exits, (7, None), "{standard}: {}", end.patch);
     }
 }
 
