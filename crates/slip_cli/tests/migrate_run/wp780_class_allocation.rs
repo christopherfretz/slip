@@ -7,6 +7,7 @@
 //! Each run migrates several programs, each with its own header and unit. A
 //! program that needs a definition which nobody has does not link, so a link
 //! says whether the objects need it.
+use super::one_pass::ONE_PASS;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::wp584_operators::write_image;
@@ -15,7 +16,7 @@ use super::wp636_stays::stays;
 use super::*;
 use std::process::Command;
 
-const MODES: [&[&str]; 2] = [&["--judged-control"], &["--site-ladders"]];
+const MODES: [&[&str]; 2] = [ONE_PASS, &["--site-ladders"]];
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 /// The two functions that place, and the two that no unit of the run defines.
@@ -456,9 +457,9 @@ fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
         let body = "new (*this) Ent(1); if (legacy::f() != 3) return 1;";
         vec![Program { unit, ..program("again", CTOR, "private", "", body) }]
     }
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for standard in STANDARDS {
-        let ran = migrate("again", standard, programs(), &["--judged-control"], |_| ());
+        let ran = migrate("again", standard, programs(), ONE_PASS, |_| ());
         let stayed = stays(&ran.summary);
         let [(units, ..)] = &stayed[..] else { panic!("{standard}: {stayed:?}") };
         assert_eq!(*units, ["legacy::f()"], "{standard}");
@@ -531,7 +532,7 @@ fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
 fn a_whole_run_and_a_partial_one_on_the_same_store_give_their_own_answers() {
     const WHOLE: &[&str] = &[];
     const PART: &[&str] = &["--only", "/src/"];
-    let _back_out = back_out::back_out();
+    let _back_out = one_pass::back_out_by_compiler();
     for mode in MODES {
         for order in [[WHOLE, PART, WHOLE], [PART, WHOLE, PART]] {
             let tag = if order[0].is_empty() { "whole-first" } else { "part-first" };

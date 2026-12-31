@@ -11,12 +11,11 @@
 use super::built::{gcc, with_linker};
 use super::emitted_ends::{ORDER, refused};
 use super::emitted_images::{compiled_by, gccs};
-use super::guide_constraint_rows::refusals_at;
+use super::one_pass_lists::{List, list_of, one_pass_in};
 use super::wp438_judge::{run_configured, run_fixture, run_text, run_with_standard};
 use super::wp571_split::migrate_at;
 use super::wp584_compilers::{code_at, published};
 use super::wp584_engine::verified_at;
-use super::wp636_stays::causes;
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -315,10 +314,11 @@ fn a_staying_call_that_finds_another_function_is_refused() {
 
 /// The class moves to the namespace in which a read-only header has a better
 /// match for the call in the template. The image would build, and the program
-/// would return 1. The engine keeps the value, today by publishing nothing.
+/// would return 1. The one pass lists the call and proposes that `add` stays, and
+/// then that `hook` does. The call finds the other function all the same while its
+/// argument moves. With `T` declared, which `--back-out` kept too, `f` alone moves.
 #[test]
 fn a_better_match_beside_the_moved_argument_type_does_not_change_the_value() {
-    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { namespace detail { inline constexpr int inner = 4; } }
 namespace acme { template <class X> int hook(X, int) { return 1; } }
@@ -337,11 +337,28 @@ template <class X> int hook(X, long) { return 4; }
 int g() { return legacy::add(legacy::T{0}); }
 ";
     let extra = [("dep/dep.h", dep), ("b.cpp", other)];
+    let at_first: &[_] = &["Changed b.cpp:4", "DerivedChanged b.cpp:4"];
+    let then: &[_] = &["DerivedChanged b.cpp:4", "digest_different b.cpp:5"];
+    let steps = ["", "stay legacy::add\n", "stay legacy::add\nstay legacy::hook\n"];
     for standard in ["c++20", "c++23"] {
         let tag = format!("better-match-{standard}");
+        for (n, (causes, proposed)) in
+            [(at_first, steps[1]), (then, "stay legacy::hook\n"), (then, "")]
+                .into_iter()
+                .enumerate()
+        {
+            let at = format!("{tag}-list-{n}");
+            let list = one_pass_list(&at, standard, main, &extra, steps[n], None);
+            assert_eq!(list.causes, causes, "{at}");
+            list.proposes(proposed, &at);
+        }
         // Builds the sources and what is published. Both return the same.
-        let run = migrate_at(standard, &tag, main, &extra, "", &["--judged-control"], None);
+        let stays = format!("{}stay legacy::T\n", steps[2]);
+        let run = migrate_at(standard, &tag, main, &extra, &stays, &ONE_PASS, None);
         assert_eq!(run.code, 4, "{standard}: {}", run.patch);
+        let moved = "-namespace legacy { int f() { return 0; } }\n\
+                     +namespace acme { int f() { return 0; } }\n";
+        assert!(run.patch.contains(moved), "{standard}: {}", run.patch);
     }
 }
 
@@ -351,24 +368,58 @@ const LADDERS: [&[&str]; 2] = [&["--site-ladders"], &["--judged-control"]];
 /// GCC. The class moves, and an overload in its new namespace makes the compiler
 /// instantiate one of two templates earlier than before. What they do when the
 /// program starts or ends then runs in the other order. No name in the sources
-/// selects anything else, and verify says `verified`. Both modes compile the
-/// image and refuse it (WP-713).
-fn start_up_order(tag: &str, dep: &str, main: &str) {
+/// selects anything else, and verify says `verified`. The ladders compile the
+/// image and refuse it (WP-713). The one pass refuses it by the digest: its item
+/// has no place, and says `order` of the start and the end.
+fn start_up_order(tag: &str, dep: &str, main: &str, order: &str) {
     let tag = format!("start-up-{tag}");
     for standard in ["c++20", "c++23"] {
-        refused_after_a_compile(&tag, dep, main, standard, None, ORDER);
+        refused_after_a_compile(&LADDERS[..1], &tag, dep, main, standard, None, ORDER);
+        let at = format!("{tag}-one-pass-{standard}");
+        let list = one_pass_list(&at, standard, main, &[("dep/dep.h", dep)], "", None);
+        assert_eq!(list.causes, ["digest_unknown"], "{at}");
+        assert_eq!(list.said, [format!("{UNKNOWN_ORDER}; init_order: {order}")], "{at}");
     }
 }
 
-/// Both modes publish an image whose program returns 7 as the sources do, but
+const UNKNOWN_ORDER: &str =
+    "the outcome digest is unknown: image: NotCovered(order of declarations changed)";
+/// The variables of the unit.
+const VARIABLES: &str = "the unit starts its variables in another order, or other ones";
+/// The functions with an attribute.
+const FUNCTIONS: &str = "source: NotCovered(constructor or destructor function not emitted at \
+                         its definition)";
+
+/// The list with which the one pass ends, with `steps`. The database names Clang, or
+/// `compiler`.
+fn one_pass_list(
+    at: &str,
+    standard: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    steps: &str,
+    compiler: Option<&oracle::Subject>,
+) -> List {
+    let root = test_root(at);
+    let options = one_pass_in(&root, &[]);
+    let options: Vec<_> = options.iter().map(String::as_str).collect();
+    let ended = run_text(&root, "40", main, steps, files, (&options, standard), |db| {
+        if let Some(compiler) = compiler {
+            compiled_by(db, compiler.path().to_str().unwrap());
+        }
+    });
+    list_of(&root, &ended)
+}
+
+/// The `modes` publish an image whose program returns 7 as the sources do, but
 /// 50 with GCC. `strict`: `slip verify` says `verified` of the image too, and
 /// not only that what is undecided refuses nothing.
-fn wrong_value_with_gcc(tag: &str, dep: &str, main: &str, strict: bool) {
+fn wrong_value_with_gcc(modes: &[&[&str]], tag: &str, dep: &str, main: &str, strict: bool) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
     let gcc = gcc(&format!("a known wrong image ({tag})"));
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
-        for mode in LADDERS {
+        for &mode in modes {
             let at = format!("{tag}-{standard}{}", mode.concat());
             let root = test_root(&at);
             let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
@@ -472,9 +523,10 @@ pub(super) fn one_pass_refuses(
     causes_of(&root, &ended)
 }
 
-/// Both modes compile the image and publish nothing. The database names
+/// The `modes` compile the image and publish nothing. The database names
 /// Clang, or `compiler`.
 fn refused_after_a_compile(
+    modes: &[&[&str]],
     tag: &str,
     dep: &str,
     main: &str,
@@ -482,7 +534,7 @@ fn refused_after_a_compile(
     compiler: Option<&oracle::Subject>,
     names: &[&str],
 ) {
-    for mode in LADDERS {
+    for &mode in modes {
         let by = compiler.map_or("", |_| "-by-gcc");
         let at = format!("{tag}{by}-{standard}{}", mode.concat());
         let root = test_root(&at);
@@ -519,12 +571,11 @@ int *second = &{long};
 int main() {{ return n; }}
 "
     );
-    start_up_order(tag, &dep, &main);
+    start_up_order(tag, &dep, &main, VARIABLES);
 }
 
 #[test]
 fn a_static_member_that_is_instantiated_earlier_is_refused() {
-    let _back_out = back_out::back_out();
     let variables = "template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 : 2]; };
@@ -534,7 +585,6 @@ template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 
 
 #[test]
 fn a_variable_template_that_is_instantiated_earlier_is_refused() {
-    let _back_out = back_out::back_out();
     let variables = "template <class T> int v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> auto touch() { return &v<T>; }
 template <class T> struct K { char c[sizeof(touch<T>())]; };
@@ -547,7 +597,6 @@ template <class T> struct K { char c[sizeof(touch<T>())]; };
 /// itself selects the same function as before.
 #[test]
 fn a_rejected_candidate_that_instantiates_a_class_is_refused() {
-    let _back_out = back_out::back_out();
     let dep = "#pragma once
 inline int n = 7;
 template <class T> struct St { static int v; };
@@ -564,17 +613,16 @@ int *a = &St<int>::v;
 int z = sizeof(K<int>);
 int main() { return n; }
 ";
-    start_up_order("rejected-candidate", dep, main);
+    start_up_order("rejected-candidate", dep, main, VARIABLES);
 }
 
 /// `touch` as in the test above, but `K<int>` defines the friend `flag`. The
 /// image could evaluate `flag` where `pf` asks for that, and return 50. No code
 /// runs at the start. Every mode published that image until the record of the
-/// friends that an instantiation defines (WP-631). Now none publishes anything,
-/// and with the engine the class stays. The first cause is the value of `pf`.
+/// friends that an instantiation defines (WP-631). Now none publishes anything. The
+/// one pass lists the friend and the value of `pf`.
 #[test]
 fn a_rejected_candidate_that_defines_a_friend_does_not_change_the_value() {
-    let _back_out = back_out::back_out();
     let dep = "#pragma once
 struct Tag {};
 constexpr int flag(Tag);
@@ -592,21 +640,24 @@ int z = sizeof(K<int>);
 int main() { return pf(); }
 ";
     for standard in ["c++20", "c++23"] {
-        // The engine is first, so that its own row fails if it publishes.
-        for mode in [&["--judged-control"][..], &["--site-ladders"]] {
-            let at = format!("rejected-candidate-friend-{standard}{}", mode.concat());
-            let root = test_root(&at);
-            let extra = [("dep/dep.h", dep)];
-            let summary = run_with_standard(&root, "40", main, "", &extra, mode, standard);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            assert!(patch.is_empty(), "{at}: {patch}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
-            assert!(format!("{summary:?}").contains("effects/injected-friend"), "{at}");
-            if mode == ["--judged-control"] {
-                let stay = "finding: DerivedChanged: all of m.cpp: legacy::E";
-                assert_eq!(causes(&root, &summary), [stay], "{at}");
-            }
-        }
+        let extra = [("dep/dep.h", dep)];
+        // The one pass is first, so that its own row fails if it publishes.
+        let at = format!("rejected-candidate-friend-one-pass-{standard}");
+        let list = one_pass_list(&at, standard, main, &extra, "", None);
+        assert_eq!(list.causes, ["DerivedChanged m.cpp:4", "SideEffectUnplaced dep/dep.h:4"]);
+        let mut said = list.said;
+        said.sort_unstable();
+        let friend = "SideEffectUnplaced: flag(Tag)::<injected_friend>";
+        assert_eq!(said, ["DerivedChanged: pf::<value>", friend], "{at}");
+
+        let at = format!("rejected-candidate-friend-{standard}--site-ladders");
+        let root = test_root(&at);
+        let mode = ["--site-ladders"];
+        let summary = run_with_standard(&root, "40", main, "", &extra, &mode, standard);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.is_empty(), "{at}: {patch}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
+        assert!(format!("{summary:?}").contains("effects/injected-friend"), "{at}");
     }
 }
 
@@ -633,7 +684,6 @@ int x = hit(legacy::E{{}}) * 0;
 
 #[test]
 fn a_constructor_function_that_is_instantiated_earlier_is_refused() {
-    let _back_out = back_out::back_out();
     let template = "inline int n = 7;
 template <class T> __attribute__((constructor)) void run() { n = sizeof(T) == 4 ? 50 : 7; }
 template <class T> auto touch() { return &run<T>; }
@@ -645,12 +695,11 @@ int size = sizeof(K<int>);
 int main() { return n; }
 ";
     let (dep, main) = attribute_order(["long", template, main]);
-    start_up_order("constructor", &dep, &main);
+    start_up_order("constructor", &dep, &main, FUNCTIONS);
 }
 
 #[test]
 fn a_destructor_function_that_is_instantiated_earlier_is_refused() {
-    let _back_out = back_out::back_out();
     let template = "extern \"C\" void _exit(int);
 template <class T> __attribute__((destructor)) void run() { _exit(sizeof(T) == 4 ? 7 : 50); }
 template <class T> auto touch() { return &run<T>; }
@@ -662,16 +711,16 @@ int size = sizeof(K<int>);
 int main() { return 0; }
 ";
     let (dep, main) = attribute_order(["int", template, main]);
-    start_up_order("destructor", &dep, &main);
+    start_up_order("destructor", &dep, &main, FUNCTIONS);
 }
 
-/// KNOWN WRONG with GCC where the database names Clang, in every mode. Clang 19
+/// KNOWN WRONG with GCC where the database names Clang, with the site ladders. Clang 19
 /// leaves the objects of the section where they were. GCC 14 does not: 7 before
 /// and 50 after, and the other way round with `-O2`. The comparison asks the
-/// compiler of the database. If that is GCC 14 it refuses the image.
+/// compiler of the database. If that is GCC 14 it refuses the image. The one pass
+/// asks no compiler, and its digest refuses the image with each database.
 #[test]
 fn known_wrong_an_object_in_a_named_section_changes_its_place_with_gcc() {
-    let _back_out = back_out::back_out();
     let template = "template <class T> struct St {
   __attribute__((section(\"regset\"), used)) static int v;
 };
@@ -685,12 +734,24 @@ int size = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 ";
     let (dep, main) = attribute_order(["long", template, main]);
-    wrong_value_with_gcc("start-up-section", &dep, &main, true);
+    let ladders = &LADDERS[..1];
+    wrong_value_with_gcc(ladders, "start-up-section", &dep, &main, true);
+    let one_pass_refuses = |by: &str, compiler| {
+        for standard in ["c++20", "c++23"] {
+            let at = format!("section{by}-one-pass-{standard}");
+            let list = one_pass_list(&at, standard, &main, &[("dep/dep.h", &dep)], "", compiler);
+            assert_eq!(list.causes, ["digest_unknown"], "{at}");
+            assert_eq!(list.said, [UNKNOWN_ORDER], "{at}");
+        }
+    };
+    one_pass_refuses("", None);
     if let Some(gcc) = gcc("the section's order in a database of GCC") {
         let names = &["regset", "_ZN2StIiE1vE", "_ZN2StIlE1vE"];
         for standard in ["c++20", "c++23"] {
-            refused_after_a_compile("section", &dep, &main, standard, Some(&gcc), names);
+            let gcc = Some(&gcc);
+            refused_after_a_compile(ladders, "section", &dep, &main, standard, gcc, names);
         }
+        one_pass_refuses("-by-gcc", Some(&gcc));
     }
 }
 
@@ -700,15 +761,19 @@ int main() { return __start_regset[0]; }
 /// looked at, and that alone refuses nothing. Only a comparison of the code g++
 /// makes tells the two apart. g++ 13, 14 and 16 return 50. If the database names
 /// GCC 14, both modes refuse the image (WP-713).
+///
+/// one pass publishes: see WP-1070. With the database of GCC 14 it does, as the next
+/// test states.
 #[test]
 fn known_wrong_a_requirement_that_only_gcc_accepts_hides_a_later_one() {
     let _back_out = back_out::back_out();
     let (dep, main) = (ONLY_BY_GCC, USES_ONLY_BY_GCC);
-    wrong_value_with_gcc("alignof-function", dep, main, false);
+    wrong_value_with_gcc(&LADDERS, "alignof-function", dep, main, false);
     if let Some(gcc) = gcc("a requirement in a database of GCC") {
         for standard in ["c++20", "c++23"] {
             let names = &["__static_init"];
-            refused_after_a_compile("alignof-function", dep, main, standard, Some(&gcc), names);
+            let (tag, gcc) = ("alignof-function", Some(&gcc));
+            refused_after_a_compile(&LADDERS, tag, dep, main, standard, gcc, names);
         }
     }
 }
@@ -767,10 +832,10 @@ int main() { return n; }
 /// `foo` is no member, and g++ goes on into the arguments of the call: it
 /// completes `K<int>` there, which instantiates `St<int>::v` first. Clang 19 and
 /// the front end stop at `foo`, so no row says that something changed. Of the
-/// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The judged
-/// engine and the site ladders ask the compiler of the database, Clang here: they
-/// publish the last, for which Clang's code is the same, and none of the others.
-/// So does the one pass, which the next test has.
+/// image g++ 13, 14 and 16.1 return 50, Clang 19 and 22 return 7. The site ladders
+/// ask the compiler of the database, Clang here: they publish the last, for which
+/// Clang's code is the same, and none of the others. So does the one pass, which the
+/// next test has.
 #[test]
 fn a_failed_member_call_that_gcc_goes_into_is_not_published() {
     let gcc = gcc("the arguments of a failed member call");
@@ -804,45 +869,30 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
         ("pointer-to-member", TO_MEMBER.to_owned(), USES_TO_MEMBER),
     ] {
         for standard in ["c++20", "c++23"] {
-            let back_out = back_out::back_out();
-            for (mode, stop) in [
-                (&["--judged-control"][..], "base_verified"),
-                (&["--site-ladders"], "reader_not_accepted"),
-            ] {
-                // The comparison asks the compiler of the database, and it is Clang here.
-                let equal = name == "pointer-to-member";
-                let stop = if equal { "refusal_free" } else { stop };
-                let at = format!("member-call-{name}-{standard}{}", mode.concat());
-                let root = test_root(&at);
-                let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
-                let options = [mode, &["--declared", &declared]].concat();
-                let extra = [("dep/dep.h", dep.as_str())];
-                let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
-                if equal {
-                    published_value_changes_with_gcc(&at, standard, &root, gcc.as_ref());
-                } else {
-                    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                    assert!(patch.is_empty(), "{at}: published\n{patch}");
-                }
-                if stop == "base_verified" {
-                    // The engine keeps `E` for rows that nothing decides.
-                    let rows = refusals_at("post", &summary);
-                    let undecided = |(kind, cause): &(String, String)| {
-                        kind == "DerivedIndeterminate"
-                            && cause.starts_with("unaccounted substitution/")
-                    };
-                    assert!(rows.iter().all(undecided), "{at}: {rows:?}");
-                    let unresolved =
-                        |(_, cause): &(String, String)| cause.contains("row-unresolved");
-                    assert!(rows.iter().any(unresolved), "{at}: {rows:?}");
-                }
+            // The comparison asks the compiler of the database, and it is Clang here.
+            let equal = name == "pointer-to-member";
+            let stop = if equal { "refusal_free" } else { "reader_not_accepted" };
+            let at = format!("member-call-{name}-{standard}--site-ladders");
+            let root = test_root(&at);
+            let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
+            let options = ["--site-ladders", "--declared", &declared];
+            let extra = [("dep/dep.h", dep.as_str())];
+            let summary = run_with_standard(&root, "40", main, "", &extra, &options, standard);
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}: {summary:?}");
+            if equal {
+                published_value_changes_with_gcc(&at, standard, &root, gcc.as_ref());
+            } else {
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                assert!(patch.is_empty(), "{at}: published\n{patch}");
             }
-            drop(back_out);
             if name != "pointer-to-member" {
                 let at = format!("member-call-{name}-one-pass-{standard}");
-                let causes = one_pass_refuses(&at, standard, main, ("dep/dep.h", &dep));
-                assert_eq!(causes, ["DerivedIndeterminate"; 2], "{at}");
+                let list = one_pass_list(&at, standard, main, &extra, "", None);
+                assert_eq!(list.causes, ["DerivedIndeterminate"], "{at}");
+                // The concept, and the match of the function that asks it.
+                let satisfied = "DerivedIndeterminate: bindings in the satisfaction of ";
+                assert_eq!(list.said.len(), 2, "{at}: {list:?}");
+                assert!(list.said.iter().all(|said| said.starts_with(satisfied)), "{at}: {list:?}");
             }
         }
     }
@@ -860,10 +910,10 @@ fn limit_other_compiler_a_failed_member_call_with_a_pointer_to_member_is_publish
 /// before, and the image would return 50. The assembler name of `wk` is the
 /// mangled name of `legacy::f`. The function moves, the string stays, and the
 /// linker leaves the weak symbol at zero instead of failing. Verify says
-/// `verified`; both modes compile the image and refuse it (WP-713).
+/// `verified`; the ladders compile the image and refuse it (WP-713). The one pass
+/// has no digest of a string that names a symbol.
 #[test]
 fn a_weak_assembler_name_of_a_moved_function_is_refused() {
-    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return 7; } }
 extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));
@@ -872,7 +922,12 @@ int main() { return wk ? wk() : 50; }
     let (tag, dep) = ("weak-assembler-name", "#pragma once\n");
     // In the source the symbol is `f` and `wk`, in the image `wk` alone.
     for standard in ["c++20", "c++23"] {
+        let at = format!("{tag}-one-pass-{standard}");
+        let list = one_pass_list(&at, standard, main, &[("dep/dep.h", dep)], "", None);
+        assert_eq!(list.causes, ["digest_unknown m.cpp:3"], "{at}");
+        assert!(list.said[0].ends_with("unknown: source: SymbolNameString"), "{at}: {list:?}");
         refused_after_a_compile(
+            &LADDERS[..1],
             tag,
             dep,
             main,
