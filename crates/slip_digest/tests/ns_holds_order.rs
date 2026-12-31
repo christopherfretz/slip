@@ -75,7 +75,6 @@ fn digest_with(dep: &str, body: &str, rule_use: bool) -> Output {
         let o = Ownership {
             owned: vec![ROOT.as_bytes().to_vec()],
             readonly: vec![format!("{ROOT}/dep.h").into_bytes()],
-            rebuilt: Vec::new(),
         };
         let subject = |f| {
             let p = (input.subject_path)(f);
@@ -563,7 +562,6 @@ fn digest_target(target: &'static str, rules: &RuleTable, dep: &str, main: &str)
         let o = Ownership {
             owned: vec![ROOT.as_bytes().to_vec()],
             readonly: vec![format!("{ROOT}/dep.h").into_bytes()],
-            rebuilt: Vec::new(),
         };
         let subject = |f| {
             let p = (input.subject_path)(f);
@@ -823,7 +821,7 @@ fn wp466_created_forwarder_keys_match_the_mapped_declaration_and_shadow() {
             subject_path: &|_| b"/case/main.cpp".to_vec(),
             inclusions: Some(p.inclusions()),
         };
-        let owned = Ownership { owned: vec![b"/case".to_vec()], readonly: vec![], rebuilt: vec![] };
+        let owned = Ownership { owned: vec![b"/case".to_vec()], readonly: vec![] };
         let ro = ReadOnlyFiles::new(Some(&owned), input.sm, input.subject_path);
         let records =
             slip_digest::records::records(&input, &table(), ReadOnly::files(&ro), &[], &[], &[])

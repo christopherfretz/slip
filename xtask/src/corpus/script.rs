@@ -568,7 +568,7 @@ fn stages(
     }
     fs::create_dir_all(&times).map_err(|e| format!("cannot create {}: {e}", times.display()))?;
     let mopts = targets::migrate_options(repo, t, &RunOptions::default());
-    let (owned, readonly, rebuilt) = migrate::resolve_ownership(&t.corpus, shared, &mopts)?;
+    let (owned, readonly) = migrate::resolve_ownership(&t.corpus, shared, &mopts)?;
     let os = |s: &str| OsString::from(s);
     let arg = |p: &Path| p.as_os_str().to_owned();
 
@@ -597,7 +597,7 @@ fn stages(
     for a in &o.transform_args {
         args.extend([os("--transform-arg"), os(a)]);
     }
-    for (flag, paths) in [("--owned", &owned), ("--readonly", &readonly), ("--rebuilt", &rebuilt)] {
+    for (flag, paths) in [("--owned", &owned), ("--readonly", &readonly)] {
         for p in paths {
             args.extend([os(flag), arg(p)]);
         }

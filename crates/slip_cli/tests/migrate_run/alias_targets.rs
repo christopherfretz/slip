@@ -558,7 +558,6 @@ int main() { return other::g() * 10 + g(); }
                 &[("a.cpp", source), ("body.inc", body)],
                 &["a.cpp"],
                 false,
-                None,
                 options,
                 &|src, vfs| {
                     assert_eq!(values(standard, src), vec![21; gcc.len() + 1], "{tag}: before");

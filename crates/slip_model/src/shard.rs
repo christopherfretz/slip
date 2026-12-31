@@ -3,7 +3,7 @@
 //! Plain data. The binary and JSON forms are implemented in `formats`
 //! (work package WP-006).
 
-use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
+use crate::agreement::{Binding, ExistingUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::{Edits, PinEntry};
 use crate::migrate::{Consulted, Facts};
@@ -112,11 +112,6 @@ pub struct Shard {
     /// WP-135); only for phase `Map` and with `inputs`. Absent: the parse
     /// that wrote the shard did not record them.
     pub found: Option<Found>,
-    /// Section 33: what the walk said of the run's `rebuilt` entries and
-    /// the files that cut an include chain (`spec/verify.md` §9.1, work
-    /// package WP-118); only for phase `Verify` and status `Ok`, and
-    /// absent when it would be empty.
-    pub rebuilt_use: Option<RebuiltUse>,
     /// Section 23: per namespace rule, how many owned whole-namespace
     /// references in this observer name a namespace with a surplus part
     /// (`spec/verify.md` §8, §9.1; WP-143); only for phase `Verify` and
@@ -202,7 +197,7 @@ pub struct Shard {
     /// non-empty. Informational (does not refuse).
     pub cmdline_skipped: Option<Vec<crate::ownership::CmdlineSkipped>>,
     /// Section 64 (ignorable): read-only files that cut an include chain to
-    /// owned or rebuilt code (entered directly through them, or WP-180
+    /// owned code (entered directly through them, or WP-180
     /// guard-skip tainted by them), regardless of `cmd.directory` or
     /// `--readonly` (`spec/verify.md` §9.3, §9.4); only for phase `Verify`,
     /// status `Ok`, and non-empty. Informational (does not affect the verdict).

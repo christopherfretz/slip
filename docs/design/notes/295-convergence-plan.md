@@ -286,7 +286,8 @@ Reproduction (confirmed with the release `slip`, files in `p1/`):
     #include "h.h"
     int g() { legacy::V<int> v; return v.get(); }
 
-`slip migrate survey --db … --owned src --from legacy --to acme` reports
+`slip migrate survey --db … --owned src --from legacy --to acme` (a command that
+WP-1022 removed) reports
 `S2 declared_only: 1` (`legacy::V`). Without the `to_address` line it reports
 0. `V` is entirely inline in an owned header; the stay is false.
 

@@ -765,7 +765,7 @@ pub(super) fn wp361_run_soft(
 ) -> SoftRun {
     let mut clang_fail: Vec<String> = Vec::new();
     let root = test_root(&format!("wp361-{tag}"));
-    let (code, said) = wp343_migrate(&root, "c++20", files, tus, None, extra);
+    let (code, said) = wp343_migrate(&root, "c++20", files, tus, extra);
     assert_eq!(code, 0, "{tag}: migrate run: {said}");
     let src = root.join("src");
     let dep = src.join("dep");

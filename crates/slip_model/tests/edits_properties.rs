@@ -40,7 +40,6 @@ fn map_shard(edits: Edits) -> Shard {
         names: None,
         negatives: None,
         found: None,
-        rebuilt_use: None,
         surplus: None,
         existing_use: None,
         ownership: None,
@@ -447,8 +446,8 @@ fn payloads(bytes: &[u8]) -> Vec<(u64, Vec<u8>)> {
 }
 
 fn build(kind: [u8; 4], sections: &[(u64, Vec<u8>)]) -> Vec<u8> {
-    // `TRFM` is at version 2 since WP-139; versions 3 and 4 are written
-    // for a request with `rebuilt` or `free_in`, which the bases have not.
+    // `TRFM` is at version 2 since WP-139; version 4 is written
+    // for a request with `free_in`, which the bases have not.
     let version = match &kind {
         b"SHRD" => Shard::VERSION,
         b"TRFM" => 2,
@@ -554,11 +553,7 @@ fn corrupted_edits_sections() {
 fn corrupted_transform_requests() {
     let t = Transform {
         kind: TransformKind::Rename,
-        ownership: Ownership {
-            owned: vec![b"/s".to_vec()],
-            readonly: vec![b"/s/gen".to_vec()],
-            rebuilt: Vec::new(),
-        },
+        ownership: Ownership { owned: vec![b"/s".to_vec()], readonly: vec![b"/s/gen".to_vec()] },
         indivisible: true,
         rename: Some(Rename {
             target: vec![b"n".to_vec(), b"f".to_vec()],

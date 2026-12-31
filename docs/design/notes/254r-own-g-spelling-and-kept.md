@@ -1,5 +1,9 @@
 # Design 254r: which file writes a declaration, and one derivation of `kept`
 
+> The class of rebuilt files was removed by WP-1021; what this design says of
+> rebuilt roots and of `S1g` is no longer in force. One derivation of `kept`
+> stays. A file is now owned or read-only (`spec/edits.md` §2.1).
+
 Fable revisit of WP-254 (OWN-G), trigger (a): a wrong answer in two review rounds
 running (WA1 stale store, WA-A rebuilt macro). Unit head read: `origin/wp/254-own-g`
 `a21995ba2`. Kiln read at `origin/main` `0873055eb`. C++ proofs:
@@ -332,7 +336,7 @@ assert exact kept lists written by hand and the verify verdict instead.
 ## 4. Durable cache key (SF-D)
 
 **Decision: the content digest of the running `slip` executable**, read once at the
-start of `slip migrate survey` (`std::env::current_exe()` → bytes →
+start of `slip migrate survey` (now of `slip migrate run`, WP-1022; `std::env::current_exe()` → bytes →
 `slip_model::hash::content_digest`), recorded in `SurveyMeta` as `tool_digest=<hex>`
 and compared in `can_reuse_round0` with the rest of the meta. A meta without the
 field, or a binary that cannot be read (replaced or deleted while running), means no

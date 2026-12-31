@@ -44,8 +44,8 @@ use slip_model::refused_unit;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
-    BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
-    FrozenMapFailure, PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
+    BasisCheckOutcome, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain, FrozenMapFailure,
+    PlanGap, PlanGapKind, Wraps, verify_basis_with_surveys,
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
@@ -430,7 +430,7 @@ fn run_steps(
         steps
     };
 
-    let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
+    let ownership = commands::ownership(&a.owned, &a.readonly)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
     let mut unobserved: Vec<Vec<u8>> = a
         .unobserved
@@ -682,8 +682,11 @@ fn run_steps(
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 write_store_file_streamed(&store, "placement-hazards.0", |out| {
-                    placement_report.write_plan_hazards(&sites, &selected, out)
+                    placement_report.write_plan_hazards(&sites, out)
                 })?;
+                if let Some(line) = placement_report.hazard_cost() {
+                    let _ = writeln!(err, "{line}");
+                }
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
@@ -830,8 +833,7 @@ fn run_steps(
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
         let options = |pins: &BTreeSet<Digest>, judged, driver: &judge::Driver| {
-            let mut fold_opts =
-                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+            let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
             fold_opts.unlisted_readonly = a.unlisted_readonly;
             fold_opts.closed_world = closed_world_holds(&plan, sel_indices.len());
             fold_opts.list_plan_gaps = lists_plan_gaps;
@@ -1033,7 +1035,7 @@ fn run_steps(
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
-                    placement_report.write_plan_hazards(&sites_dir, &selected, out)
+                    placement_report.write_plan_hazards(&sites_dir, out)
                 })?;
             }
             Ok(summary)
@@ -1045,6 +1047,9 @@ fn run_steps(
                 return Err(e);
             }
         };
+        if let Some(line) = placement_report.hazard_cost() {
+            let _ = writeln!(err, "{line}");
+        }
 
         let round_peaks = WorkerPeaks::from_run(&map_summary.run);
         plan_peaks.max = plan_peaks.max.max(round_peaks.max);
@@ -4102,7 +4107,7 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
         StayReason::S5Collision => "S5",
         StayReason::S6Pin => "S6",
         StayReason::S7Primary => "S7",
-        StayReason::S1gGenerated => "S1g",
+        StayReason::S1gUnwritable => "S1g",
         StayReason::PhysicalFriend => "PhysicalFriend",
         StayReason::S8Frozen => "S8",
     }

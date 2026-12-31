@@ -393,11 +393,7 @@ pub(super) fn rename_declared() -> Declared {
         to_parent: Parent::Root,
         to_name: Name::Identifier(b"g".to_vec()),
     };
-    let files = slip_model::transform::Ownership {
-        owned: vec![b"/s".to_vec()],
-        readonly: vec![],
-        rebuilt: vec![],
-    };
+    let files = slip_model::transform::Ownership { owned: vec![b"/s".to_vec()], readonly: vec![] };
     Declared::new(vec![rename], vec![], vec![], vec![]).unwrap().with_files(Some(files))
 }
 

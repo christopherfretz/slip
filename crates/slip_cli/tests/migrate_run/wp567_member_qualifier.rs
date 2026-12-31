@@ -55,7 +55,6 @@ fn judged_beside(
         &[("a.cpp", &source), ("dep/dep.h", dep)],
         &["a.cpp"],
         true,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
@@ -124,7 +123,7 @@ pub(super) fn refused_whole(
     let root = test_root(tag);
     let rounds = root.join("rounds");
     let options = [&["--rounds-dir", rounds.to_str().unwrap()], options].concat();
-    let ended = wp343_migrate(&root, standard, files, &tus, None, &options);
+    let ended = wp343_migrate(&root, standard, files, &tus, &options);
     if let Some(value) = value {
         let (main, program) = (root.join("src").join(tus[0]), root.join("program"));
         assert_eq!(clang_runs_standard(standard, &main, &program, None), value, "{tag}");
@@ -648,7 +647,6 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
         &[("a.cpp", source), ("dep/dep.h", dep)],
         &["a.cpp"],
         false,
-        None,
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));

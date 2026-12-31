@@ -1,0 +1,9 @@
+# gen.h and dep.h read-only: a difference.
+removed legacy::G
+removed legacy
+removed legacy::G::v
+removed user(legacy::G *)
+added acme::G::v
+added acme::G
+added acme
+added user(acme::G *)

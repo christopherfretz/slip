@@ -26,7 +26,7 @@ fn assert_unknown_receiver_not_accepted(tag: &str, prelude: &str) {
     );
     let files = [("m.cpp", source.as_str()), ("dep/lookup.h", LOOKUP)];
     let (patch, report, summary) =
-        wp343_run_image(tag, &files, &["m.cpp"], false, None, &[ORDINARY], &|_, _| ());
+        wp343_run_image(tag, &files, &["m.cpp"], false, &[ORDINARY], &|_, _| ());
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(
         !patch.lines().any(|line| line.starts_with('+') && line.contains("EXPECT(")),
