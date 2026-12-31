@@ -653,7 +653,9 @@ int main() { return pf(); }
         let mut said = list.said;
         said.sort_unstable();
         let friend = "SideEffectUnplaced: flag(Tag)::<injected_friend>";
-        assert_eq!(said, ["DerivedChanged: pf::<value>", friend], "{at}");
+        let digest = "the outcome digest is different: 1 live row(s) are not equal, first variable \
+                      `pf` different";
+        assert_eq!(said, ["DerivedChanged: pf::<value>", friend, digest], "{at}");
 
         let at = format!("rejected-candidate-friend-{standard}--site-ladders");
         let root = test_root(&at);

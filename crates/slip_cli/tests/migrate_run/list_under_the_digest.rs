@@ -173,6 +173,6 @@ fn wp1084_an_item_without_a_step_says_so_and_is_counted() {
     let counts = |of: &Value, all| [get_u64(of, "items_without_a_step"), get_u64(of, all)];
     assert_eq!(counts(&list, "items_total"), [Some(2), Some(3)]);
     let control = report(&ran.summary).get("judged_control").unwrap();
-    let of_run = get_field(control, "conflicts_list").unwrap();
+    let of_run = get_field(control, "conflicts").unwrap();
     assert_eq!(counts(of_run, "items"), [Some(2), Some(3)], "{:?}", ran.summary);
 }

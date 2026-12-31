@@ -342,7 +342,7 @@ int other() { return CALL(1L) - 2; }\n";
     let main = CALLS_INT.replace("pick(int)", "pick(char)");
     let run = Run { tag: "wp1055-units-otherwise", dep, main: &main, policy: "", more: &more };
     ends(&run, |ended, _, _| {
-        assert_eq!(items(ended), [["proof", "Changed"]], "{}", ended.out);
+        refused_beside(ended, &ONLY, &["Changed"]);
         assert_eq!(ended.table("refused", "different"), 1, "{}", ended.out);
     });
 }

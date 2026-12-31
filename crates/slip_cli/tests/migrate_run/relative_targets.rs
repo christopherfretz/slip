@@ -195,13 +195,15 @@ fn left_of(
     let [item] = first[..] else { panic!("{name}: {list:?}") };
     // Where the digest refuses the reader, the finding is in its item (WP-1084).
     let of_digest = what(item)[1] == "digest_different";
-    let of_records = records(item).iter().find(|r| get_str(r, "kind") == Some(kind));
+    let named = |r: &&Value| get_str(r, "entity").unwrap().contains(&format!("<{kind} "));
+    let of_records = records(item).iter().find(named);
     let found = if of_digest { of_records } else { Some(item) };
     let found = found.unwrap_or_else(|| panic!("{name}: {item:?}"));
-    assert_eq!((what(item)[0], get_str(found, "kind")), (class, Some(kind)), "{name}: {item:?}");
+    let found_kind = if of_digest { kind } else { what(item)[1] };
+    assert_eq!([what(item)[0], found_kind], [class, kind], "{name}: {item:?}");
     assert_eq!(at(found), ("u.h", 4, 17), "{name}: {item:?}");
     assert_eq!(short(readers(item)), [reader], "{name}: {item:?}");
-    let tried: Vec<_> = rows(item, "tried")
+    let mut tried: Vec<_> = rows(item, "tried")
         .iter()
         .map(|t| (get_str(t, "spelling").unwrap(), strings(t, "refuted_by"), short(readers(t))))
         .collect();
@@ -209,6 +211,11 @@ fn left_of(
         .iter()
         .map(|(text, by, of)| (*text, by.to_vec(), of.iter().map(ToString::to_string).collect()))
         .collect();
+    // An item of the digest also has those of the name that the directive brings, where another
+    // of its records is.
+    let others = tried.split_off(forms.len().min(tried.len()));
+    let of_name = |(form, ..): &(&str, _, _)| of_digest && form.ends_with("::real_id");
+    assert!(others.iter().all(of_name), "{name}: {others:?}");
     assert_eq!(tried, forms, "{name}");
     // What a person files with the owner of the tool names them too.
     let letter = get_str(item, "report");
