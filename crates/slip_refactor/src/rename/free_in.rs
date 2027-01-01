@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -94,17 +95,18 @@ fn introduces(ast: &Ast, d: DeclId, name: &[u8]) -> bool {
 
 /// The name of the enumeration as a `using enum` declaration writes it.
 fn using_enum_place(ctx: &Ctx<'_, '_, '_>, d: DeclId) -> Option<(FileId, u64, u64)> {
-    file_place(ctx, ctx.unit.ast().decl_extents.get(d)?.name)
+    file_place(ctx.unit, ctx.unit.ast().decl_extents.get(d)?.name)
 }
 
 /// The name in its `#define`; `None` for a definition no file holds (the
 /// command line's, a builtin one).
 fn macro_place(ctx: &Ctx<'_, '_, '_>, name: Span) -> Option<(FileId, u64, u64)> {
-    file_place(ctx, name)
+    file_place(ctx.unit, name)
 }
 
-fn file_place(ctx: &Ctx<'_, '_, '_>, name: Span) -> Option<(FileId, u64, u64)> {
-    let sm = ctx.unit.sm();
+/// The range of the token `name`; `None` when no file holds it.
+pub(super) fn file_place(unit: &Unit<'_>, name: Span) -> Option<(FileId, u64, u64)> {
+    let sm = unit.sm();
     let (file, lo) = sm.offset_of(name.lo)?;
     let (end, hi) = sm.offset_of(name.hi)?;
     (file == end && lo < hi).then_some((file, u64::from(lo), u64::from(hi)))

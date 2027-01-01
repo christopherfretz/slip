@@ -176,10 +176,14 @@ fn wp970_an_edited_argument_that_is_also_pasted_is_refused() {
     let end = undecided("call", &text, TO);
     end.unreleased();
     assert!(end.out.stderr.contains("reg_isDigitChar"), "{:?}", end.out);
+    let note = "the argument `isDigit` is also pasted by the macro `CALL`: the made token \
+                `reg_isDigit` becomes `reg_isDigitChar`";
+    assert!(end.out.stdout.contains(note), "{:?}", end.out);
     // With a function of that name the image parses, and the rule refuses.
     let text = text.replace("int main", "int reg_isDigitChar() { return 9; }\nint main");
     let end = undecided("call-other", &text, TO);
     end.unreleased();
+    assert!(end.out.stdout.contains(note), "{:?}", end.out);
     assert_eq!(end.condition("records"), ["fails", PASTED, "isDigitChar"], "{:?}", end.out);
 }
 

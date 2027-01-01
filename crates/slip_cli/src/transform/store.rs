@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use slip_exec::store::{Store, StoreError};
+use slip_model::editset::EditSet;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
@@ -236,6 +237,43 @@ impl slip_apply::Files for DiskFiles {
             }
             Err(e) => Err(e),
         }
+    }
+}
+
+/// The pre-image once the tree may be written: the files that [`PreImage::of`]
+/// kept, and the file system for the others.
+#[derive(Debug, Default)]
+pub struct PreImage(HashMap<Vec<u8>, Vec<u8>>);
+
+impl PreImage {
+    /// Keeps the files that `set` edits and that a report or an instance has a
+    /// place in: their lines are printed after the write.
+    pub fn of(set: &EditSet) -> PreImage {
+        let reports = set.reports.iter().filter_map(|r| r.report.place.map(|p| p.file));
+        let named: BTreeSet<u64> =
+            reports.chain(set.instances.iter().map(|i| i.instance.place.file)).collect();
+        let edited = named.into_iter().filter_map(|k| {
+            let k = usize::try_from(k).ok().filter(|_| !set.edits_of(k).is_empty())?;
+            Some(set.files.get(k)?.path.clone())
+        });
+        PreImage(
+            edited
+                .filter_map(|path| {
+                    let bytes = slip_apply::Files::read(&DiskFiles, &path).ok()?;
+                    Some((path, bytes))
+                })
+                .collect(),
+        )
+    }
+}
+
+impl slip_apply::Files for PreImage {
+    fn read(&self, path: &[u8]) -> io::Result<Vec<u8>> {
+        self.0.get(path).map_or_else(|| DiskFiles.read(path), |bytes| Ok(bytes.clone()))
+    }
+
+    fn identity(&self, path: &[u8]) -> io::Result<Option<(u64, u64)>> {
+        DiskFiles.identity(path)
     }
 }
 
