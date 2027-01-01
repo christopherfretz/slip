@@ -1,6 +1,6 @@
 src/clang/include/clang/AST/ExprCXX.h:3051	UnaryOperator
-src/clang/include/clang/AST/Type.h:8608	PointerType
-src/clang/include/clang/AST/Type.h:8597	ArrayType
+src/clang/include/clang/AST/Type.h:8607	PointerType
+src/clang/include/clang/AST/Type.h:8596	ArrayType
 src/clang/lib/AST/ASTContext.cpp:9830	ArrayType
 src/clang/lib/AST/Expr.cpp:340	ConstantExpr
 src/clang/lib/AST/ExprConstant.cpp:10890	VectorType

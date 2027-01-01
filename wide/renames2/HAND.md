@@ -185,8 +185,8 @@ Why `slip rename` did not make the edit:
 - `src/clang/lib/Serialization/ASTWriter.cpp:158`, `Type`, other: macro body, B: `` case Type::CLASS_ID: return TYPE_##CODE_ID; ``
 - `src/clang/tools/libclang/CXType.cpp:91`, `Type`, other: macro body, B: `` #define TKCASE(K) case Type::K: return CXType_##K ``
 - `src/clang/include/clang/AST/ExprCXX.h:3051`, `UnaryOperator`, other: code not parsed, N: `` assert(cast<UnaryOperator>(E)->getOpcode() == UO_AddrOf); ``
-- `src/clang/include/clang/AST/Type.h:8608`, `PointerType`, other: code not parsed, N: `` #endif ``
-- `src/clang/include/clang/AST/Type.h:8597`, `ArrayType`, other: code not parsed, N: `` if (const auto *arr = dyn_cast<ArrayType>(this)) return arr; ``
+- `src/clang/include/clang/AST/Type.h:8607`, `PointerType`, other: code not parsed, N: `` assert(isa<PointerType>(Adjusted)); ``
+- `src/clang/include/clang/AST/Type.h:8596`, `ArrayType`, other: code not parsed, N: `` assert(isa<ArrayType>(CanonicalType)); ``
 - `src/clang/lib/AST/ASTContext.cpp:9830`, `ArrayType`, other: code not parsed, N: `` while (const auto *AT = dyn_cast<ArrayType>(CT)) ``
 - `src/clang/lib/AST/Expr.cpp:340`, `ConstantExpr`, other: code not parsed, N: `` assert(!isa<ConstantExpr>(E)); ``
 - `src/clang/lib/AST/ExprConstant.cpp:10890`, `VectorType`, other: code not parsed, N: `` assert(LHS->getType()->castAs<VectorType>()->getNumElements() == ``
