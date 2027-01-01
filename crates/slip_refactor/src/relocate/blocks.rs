@@ -160,6 +160,20 @@ pub struct PlaceReading {
     pub text: Option<Vec<u8>>,
     /// The text that is there is wrong for this reading.
     pub edits: bool,
+    pub part: Part,
+}
+
+/// The part that a [`PlaceReading`] has in a clash of the readings of its place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Part {
+    /// Its text is compared with the text of each other such reading (WP-1055).
+    Compared,
+    /// In an argument: its reader can read no other text here, since it declares the
+    /// name, say, or pastes it. It clashes with each edit (WP-1089).
+    Holds,
+    /// An edit in an argument on which its reader agrees with itself. It clashes with
+    /// what holds the place, and with no other text (WP-1089).
+    Edits,
 }
 
 /// One name that was refused at `lo..hi` of `path`. Many can be at one place, such

@@ -9,6 +9,9 @@ use super::{proc, run_bounded};
 
 const WIDGET: (&str, &str) = ("legacy::Widget", "Widget_legacy");
 const CLASS: &str = "namespace acme {}\nnamespace legacy { class Widget {}; }\n";
+/// The length of the text of a name, read at compile time.
+const LEN: &str = "template<class T> constexpr unsigned long len() { \
+    const char* s = __PRETTY_FUNCTION__; unsigned long n = 0; while (s[n]) ++n; return n; }\n";
 
 /// §1: the finding that stops the reader is named and has its place when the run
 /// locates fewer findings than there are before it. The first finding is the
@@ -103,13 +106,33 @@ fn wp1081_a_value_that_changes_with_the_text_of_a_name_is_refused() {
     assert_eq!(end.t.read("src/a.cpp"), text);
 }
 
+/// §3, a known limit, of the same class (name-text): a value read at compile time
+/// from the text of a name is not compared. That is decided: a stated limit, with
+/// no cure here. The value of the test above is a `const` local here, which is no
+/// finding, so the rename is `verified`. The program returns 1 before and 0 after
+/// under Clang, which is run here.
+#[test]
+fn known_limit_wp1081_a_const_local_read_from_the_text_of_a_name() {
+    let text = format!(
+        "{CLASS}{LEN}int main() {{ const bool b = len<legacy::Widget>() < 44; return b; }}\n"
+    );
+    let files = [("src/a.cpp", text.as_str())];
+    let run = of_the_text("1081-text-local", &files);
+    let end = run.end();
+    assert!(end.out.has_line("state verified"), "{:?}", end.out);
+    end.written();
+    assert_eq!(end.t.read("src/a.cpp"), text.replace("Widget", "Widget_legacy"));
+
+    let after = value(&run, &end);
+    end.t.write("src/a.cpp", &text);
+    assert_eq!((value(&run, &end), after), (Some(1), Some(0)));
+}
+
 /// A program whose value says whether the text of a name is shorter than `bound`.
 fn length_below(bound: u32) -> String {
     format!(
-        "{CLASS}template<class T> constexpr unsigned long len() {{ \
-         const char* s = __PRETTY_FUNCTION__; unsigned long n = 0; \
-         while (s[n]) ++n; return n; }}\n\
-         constexpr bool b = len<legacy::Widget>() < {bound};\nint main() {{ return b; }}\n"
+        "{CLASS}{LEN}constexpr bool b = len<legacy::Widget>() < {bound};\n\
+         int main() {{ return b; }}\n"
     )
 }
 

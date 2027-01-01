@@ -5,6 +5,7 @@
 use super::conflicts;
 use super::*;
 use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
 
 /// What moves in each collision of declarations of a list, by the item's id.
 pub(super) type Collisions = BTreeMap<String, BTreeSet<Digest>>;
@@ -100,10 +101,9 @@ impl LookPast {
         }
     }
 
-    /// Write what is known now. A later plan can end without an image, and then
-    /// this is the list of the run.
-    fn write(&mut self, dir: &std::path::Path, basis: &Basis<'_>) -> Result<()> {
-        let Some(list) = &mut self.list else { return Ok(()) };
+    /// Fill in the header of the list with what is known now.
+    fn complete(&mut self) -> Option<&Value> {
+        let list = self.list.as_mut()?;
         let mut items = take_items(list);
         for item in &mut items {
             if self.past.contains(word(item, "id")) {
@@ -119,9 +119,38 @@ impl LookPast {
         header.extend(self.refused.clone().map(|why| ("refused", Value::Str(why))));
         set(list, "look_past", json_obj(header));
         set(list, "tool_gaps", self.steps.gaps());
+        Some(list)
+    }
+
+    /// Write what is known now. A later plan can end without an image, and then
+    /// this is the list of the run.
+    fn write(&mut self, dir: &Path, basis: &Basis<'_>) -> Result<()> {
+        self.complete();
+        let Some(list) = &self.list else { return Ok(()) };
         self.written = Some(conflicts::write(dir, list, &self.steps, basis)?);
         Ok(())
     }
+}
+
+/// WP-1091. Write the list of judgment `number` alone, and say where it is and how many items
+/// it has. It has the header of the list of a run, but for why the search stopped.
+pub(super) fn write_judgment(
+    dir: &Path,
+    number: u64,
+    (list, _, steps): conflicts::Listed,
+) -> Result<(PathBuf, usize)> {
+    let mut only = LookPast::default();
+    only.add(list, steps);
+    only.complete();
+    let mut list = only.list.unwrap_or(Value::Null);
+    if let Value::Object(fields) = &mut list {
+        let of = [
+            (conflicts::OF_JUDGMENT.to_owned(), json_u64(number)),
+            ("search".to_owned(), Value::Str("went_on".into())),
+        ];
+        fields.splice(1..1, of);
+    }
+    conflicts::write_list(dir, &conflicts::of_judgment(number), &list)
 }
 
 /// The step that makes the list is about its items.
