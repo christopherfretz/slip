@@ -3,6 +3,9 @@
 //! (`spec/landed/migrate/WP-908.md`). Where a match only tried and dropped one more
 //! candidate, the code decides (`spec/landed/verify/WP-937.md`).
 
+#[path = "differing_rows/unplaced.rs"]
+mod unplaced;
+
 use super::changed_callee::{FOUND, edges_only, found_another};
 use super::emitted_images::{Compiler, Ran, clang, failing, gccs};
 use super::equal_undecided::{Case, compilers, decided_in, left_open, moved, wrapper};

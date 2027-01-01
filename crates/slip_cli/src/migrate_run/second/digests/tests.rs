@@ -652,10 +652,11 @@ fn wp979_an_overruled_reader_is_a_part_of_its_own() {
     assert_eq!(over.lines(), lines);
 }
 
-/// A row that differs and has no known place bars an equal digest (WP-971), and so the
-/// line `waive-class name-text`, also without `--hold-unseen-rows`.
+/// WP-1104, which turns what WP-981 had: a row that differs and has no known place bars
+/// the line `waive-class name-text` as little as an equal digest. With
+/// `--hold-unseen-rows` it does, as does each row that the reader may not show.
 #[test]
-fn wp981_a_row_of_no_known_place_bars_the_line() {
+fn wp1104_a_row_of_no_known_place_does_not_bar_the_line() {
     use super::super::{Left, by_texts};
     let digest = Digested::of(&core(&[NAME]), true);
     for class in RowClass::ALL {
@@ -671,9 +672,12 @@ fn wp981_a_row_of_no_known_place_bars_the_line() {
             further: false,
         };
         let rows = OpenRows { equal: 0, differing: vec![row] };
-        let how = (DigestUse::Only, false);
-        let accepted = by_texts(&digest, how, Some(Left::Rows(&rows)), None);
-        assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
+        let accepted = |hold| {
+            let how = (DigestUse::Only, hold);
+            by_texts(&digest, how, Some(Left::Rows(&rows)), None).len()
+        };
+        assert_eq!(accepted(false), 1, "{class:?}");
+        assert_eq!(accepted(true), usize::from(class == RowClass::Compiled), "{class:?}");
     }
 }
 

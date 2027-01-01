@@ -4088,7 +4088,7 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
 | A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
 | T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
-| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (a declarator-id, qualified or not), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (a declarator-id, qualified or not), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration. A `base` names a class and declares nothing: in a macro body the judged search proposes it like class N ([WP-1105](landed/migrate/WP-1105.md)) | `RefRole`, `enclosing` |
 | N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
 
 A `designator` or `label` row that is not class L fits no class.
@@ -4608,6 +4608,7 @@ from the census entry points, a shard does not carry them yet):
 | `m4.rq.round.refused_tus` | 1 when the unit's plan holds a `refuse` claim, else 0; across observers (`ContestTally`), the observers whose plan does |
 | `m4.rq.round.refused_nested` | Nested openings (under `--from`, not roots) at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
 | `m4.rq.round.refused_roots` | Root openings at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
+| `m4.rq.movement.<state>` | With `--judged-control`, 1 for each reader, under exactly one state ([WP-1106](landed/migrate/WP-1106.md) §2): `whole_renamed`, `has_movement`, or why the reader has no movement: `side_out`, `two_sides`, `nothing_moves`, `no_namespace_path`, or the name of Kiln's `DeclIdentityMoveError` in lower case with `_`, such as `destination_collision` |
 | `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
 | `m4.rq.round.unplanned_waived` | Across observers (`ContestTally`): the sum of the observers' `m4.rq.unplanned_waived`; a round with any is not refusal-free (WP-253 F5) |
 | `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |
@@ -4663,7 +4664,9 @@ unchanged. With `--judged-control`,
 [WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
 spelling, and a directive its original text, and
 [WP-885](landed/migrate/WP-885.md) gives one to an argument that is no string and to the
-qualifier of a dependent name. Both modes also offer a spelling for some
+qualifier of a dependent name.
+[WP-1105](landed/migrate/WP-1105.md) gives the rooted one to a dependent call and to a
+base class in a macro body. Both modes also offer a spelling for some
 `refuse(route_unseen)` rows: a qualifier after `.` or `->` that an instantiation can
 look up again, by what the template's definition finds
 ([WP-567](landed/migrate/WP-567.md#the-proposal-from-the-definition-wp-630)).
@@ -4871,6 +4874,10 @@ is its class qualifier, not the `UsingDecl` row; an operator
 using-declarator (its piece is keyed, below); and an anchor in a macro body
 (tier 2), whose landings combine by key into one edit of the body.
 
+**A dependent call in a macro body** (WP-1105) has no entity to key. In the judged
+search its anchor is an `Identifier` with no key, copied from the body, and the
+qualifier before it is the written one with the root renamed, led by `::`.
+
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 `resolve_ns_path` (ledger rows 111 and 112):
@@ -4936,6 +4943,11 @@ that prevents establishing valid edit geometry is a structural refusal.
 A semantic refusal within an otherwise admissible placement may defer only
 for the binding that the verifier can check. Macro ownership and the
 restrictions on written components apply to both certificates.
+With `--judged-control`, a dependent qualified name in file text can have a
+candidate without a binding. Where the name would be edited and its reader
+cannot state what it has to find, as a reader without a movement, the renamed
+qualifier is proposed and the whole image decides
+([WP-1106](landed/migrate/WP-1106.md)).
 The moved-view lookup can model cutting and re-homing all openings of one
 namespace. When it refuses such a cut at a child opening, the exact judge
 can instead check the written reference in the planned image. Every actual
