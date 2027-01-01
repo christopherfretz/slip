@@ -304,3 +304,56 @@ fn wp1105_a_call_that_the_destination_takes_is_refused() {
         assert_eq!(run.labels(), ["digest_different"], "{}", run.list);
     }
 }
+
+/// A dependent call whose macro also makes a string of it, beside two entities that have
+/// nothing to do with it.
+const TEXT: &str = r#"#pragma once
+#include "dep/dep.h"
+int check(const char *text, int value);
+#define EXPECT(V) check(#V, V)
+namespace legacy { namespace detail { inline int Take(int) { return 3; } inline int Take(long) { return 4; } struct Box { int b = 2; }; } inline int other(int v) { return v + 1; } }
+#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))
+"#;
+const TEXT_MAIN: &str = r#"#include "h.h"
+int check(const char *text, int value) { return text[0] ? value : -1; }
+template <class T> int d(T v) { return EXPECT_TAKE(v); }
+int main() { return d(1) * 10 + legacy::other(1) + legacy::detail::Box().b; }
+"#;
+
+/// WP-1105 §1. The text of the string changes with the name, and the program does not depend
+/// on it.
+#[test]
+fn wp1105_a_call_that_its_macro_makes_a_string_of_is_written() {
+    for standard in STANDARDS {
+        let lines = published("string", standard, (TEXT, TEXT_MAIN), 34);
+        assert_eq!(lines, ["#define EXPECT_TAKE(E) EXPECT(::acme::detail::Take(E))"]);
+    }
+}
+
+/// WP-1105 §5. With `--back-out` a refused call names no site, so everything that its reader
+/// reads stays. Before WP-1105 `other` and `Box` were published, and `Take` stayed.
+#[test]
+fn limit_wp1105_a_refused_call_holds_all_that_its_reader_reads() {
+    // A better match for `short`, at the destination.
+    let better = "namespace acme { namespace detail { inline int Take(short) { return 9; } } }
+template <class T>";
+    let main = with(TEXT_MAIN, "template <class T>", better);
+    let main = with(&main, "d(1)", "d(short(1))");
+    let options = ["--judged-control", "--back-out"];
+    let files = [("dep/dep.h", DEP), ("h.h", TEXT)];
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp1105-step-back-{standard}"));
+        let (code, said, summary) =
+            run_to_end(&root, "8", &main, "", &files, (&options, standard), |_| {});
+        let stop = get_str(&summary, "stop_reason");
+        assert_eq!((code, stop), (0, Some("base_verified")), "{said}");
+        let patch = fs::read(root.join("final.patch")).unwrap_or_default();
+        assert!(patch.is_empty(), "{said}");
+        let census = rows(get_field(&summary, "stayer_census").unwrap(), "rows").iter();
+        let mut stay: Vec<_> = census.map(|row| get_str(row, "name").unwrap()).collect();
+        stay.sort_unstable();
+        let take = ["legacy::detail::Take(int)", "legacy::detail::Take(long)"];
+        assert_eq!(stay, ["legacy::detail::Box", take[0], take[1], "legacy::other(int)"]);
+        same_value(standard, &root, &summary, 34);
+    }
+}
