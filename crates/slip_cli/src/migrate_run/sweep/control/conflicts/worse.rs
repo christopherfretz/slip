@@ -115,7 +115,11 @@ pub(super) fn lines(list: &Value) -> Vec<String> {
         let steps = reader.get("steps").and_then(Value::as_array).unwrap_or_default();
         let said = steps.iter().take(IN_WORDS).map(|step| {
             let at = step.get("place").map(at_text).unwrap_or_default();
-            format!("{at} `{}`", word(step, "spelling"))
+            // A step can take back what an earlier one inserted.
+            match word(step, "spelling").as_str() {
+                "" => format!("{at} nothing"),
+                text => format!("{at} `{text}`"),
+            }
         });
         let mut said: Vec<_> = said.collect();
         let count = reader.get("count").and_then(Value::as_u64).unwrap_or_default();

@@ -445,7 +445,8 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_is_a_conflict() 
         causes_of(&root, &ended),
         ["sema_no_member uses.h:1", "sema_no_member uses.h:1", "sema_undeclared_var_use b.cpp:3"]
     );
-    // §2: the directive is written as a pair, and each of its two places is a step.
+    // §2: the round goes back from a pair to one directive. Each of the two places is a step,
+    // and the second one takes back what was inserted.
     let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
     let worse = get_field(&list, "got_worse").unwrap();
     assert_eq!(get_field(worse, "kept"), Some(&Value::Bool(false)), "{worse:?}");
@@ -458,7 +459,11 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_is_a_conflict() 
     assert_eq!(get_u64(reader, "count"), Some(2), "{reader:?}");
     let steps = get_field(reader, "steps").and_then(Value::as_array).unwrap();
     let steps: Vec<_> = steps.iter().map(|step| get_str(step, "spelling").unwrap()).collect();
-    assert_eq!(steps, ["sys", "using namespace ::acme::sys"], "{reader:?}");
+    assert_eq!(steps, ["sys", ""], "{reader:?}");
+    let words = fs::read_to_string(rounds.join("conflicts.txt")).unwrap();
+    let uses = root.join("src/uses.h");
+    let said = format!("{0}:1:17 `sys`, {0}:1:21 nothing\n", uses.display());
+    assert!(words.contains(&said), "{said}\n{words}");
 }
 
 /// Shape (c)'s boundary: an operator defined through a pair whose declarator
