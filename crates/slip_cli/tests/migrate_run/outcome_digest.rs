@@ -736,3 +736,6 @@ mod wp1080;
 
 #[path = "outcome_digest/wp1093.rs"]
 mod wp1093;
+
+#[path = "outcome_digest/wp1094.rs"]
+mod wp1094;

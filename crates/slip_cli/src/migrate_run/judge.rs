@@ -229,7 +229,8 @@ impl Driver {
         Ok(round)
     }
 
-    fn judge_passes(&self) -> u64 {
+    /// How many whole images the run has judged, in all of its plans and `--passes`.
+    pub(super) fn judge_passes(&self) -> u64 {
         self.next_round - FIRST_JUDGE_ROUND - self.gate_rounds
     }
 

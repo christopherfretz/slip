@@ -31,6 +31,7 @@ mod families;
 mod followers;
 mod free_in;
 mod less;
+mod pastes;
 mod refs;
 mod spec_members;
 mod subjects;
@@ -165,6 +166,7 @@ pub(crate) fn run(
     dependent::claim_all(&mut ctx);
     ctx.claims.prove_bodies(unit);
 
+    ctx.claims.note_pastes(unit);
     let free_in = free_in::answer(&ctx);
     let Ctx { subjects, claims, changed, .. } = ctx;
     let file_ref = files;

@@ -306,12 +306,19 @@ That is as designed ([04](../docs/design/04-macros-and-configurations.md)
 "Stringised arguments"; "Open questions" below, "A stringised
 argument"): the string is a value of the program and is in its unit by
 value, so verification reports the unit that holds it as changed
-(`mismatch changed`, `pitfalls.md` rows N17 and R15), and a pasted name
-is a removed or an added entity. Slip cannot tell at this pin which uses
-of an argument feed `#` or `##` (Kiln's expansion entries record only
-the substituted ones; a question for Kiln,
-[KF3](../docs/requests/KF3-location-utilities.md) §3), so it neither
-refuses nor reports such an edit itself.
+(`mismatch changed`, `pitfalls.md` rows N17 and R15). A pasted name may be
+a removed or an added entity, or a name that the image no longer finds;
+it may as well be a local variable, a parameter or a label, and then the
+image is verified. So the paste is no ground to refuse the edit: the image
+is judged.
+
+What the preprocessor made of each copy of an argument is in Kiln's record
+(`PpRecord::fates`), so the rename says which edited argument is also
+pasted (WP-1102): a `note` report at the argument with the macro and the
+made token before and after the edit, and one at the definition of that
+macro with the operands. The same pair of notes, without an "after", tells
+of a name that is refused because `##` made it (tier 3). The rules and the
+lines are in `spec/landed/edits/WP-1102.md`.
 
 Tier 0 and tier 1 are properties of an observer, not of the bytes: the
 same bytes are an argument in an observer where the name before `(` is a
@@ -1259,7 +1266,27 @@ one collapsed claim with `observers` 10000 and eight sample observers.
 observers that replace one range with the same text and mean different
 entities by it have made two different edits of one range (§5.4,
 `divergent`). So have one that writes a spelled piece and one that writes
-the same bytes as a literal.
+the same bytes as a literal, with one exception.
+
+**One entity in two forms (WP-1101).** One token can declare an entity in
+one observer and name it in another: `friend class T;` and `class T *p;`
+declare `T` when nothing did before. The first observer writes a literal
+piece, the second a spelled one. After §5.2, two `replace` claims with
+different `pieces` are **joined** into one edit when all of these hold:
+
+1. they are claims of the same site and give the same new bytes, piece by
+   piece;
+2. they differ only in that a piece is a literal in one and spelled in the
+   other;
+3. their `subjects` (of the collapsed claims) are equal and not empty: both
+   say that the token is that entity.
+
+The joined edit has the spelled piece, so its obligation stays; the
+observers that have a reference at the place answer it (`verify.md` §10.3).
+Its other fields are joined as in the table above, an observer that made
+both claims is counted once, and it is in the groups of both forms (§5.5).
+Everything else stays `divergent`: other bytes, other subjects or none, a
+piece of another kind, a third form. Insertion claims are not joined.
 
 This is decided, for M2 and for a script alike: `divergent` refuses, and
 reduce does not accept a site on equal text alone. The case it costs is
@@ -1293,7 +1320,7 @@ unselected subjects:
 |---|---|
 | `replace` claims with one `pieces`, and nothing else | **live**: a candidate edit |
 | `replace` claims with one `pieces`, and `unresolved` | **live** |
-| `replace` claims with two or more different `pieces` | rejected: `divergent` (`api.md` §7.1 rule 3a) |
+| `replace` claims with two or more different `pieces` | rejected: `divergent` (`api.md` §7.1 rule 3a), unless they are two that §5.3 joins: then as one `pieces` |
 | `replace` and `keep` | rejected: `contested` |
 | `refuse` (whatever else) | rejected: `site_refused` with the reason |
 | `keep` only, or `keep` and `unresolved` | **kept**: listed, not an edit |
@@ -1407,7 +1434,9 @@ with an edit inside one). That is what the effect means, not a
 disagreement let through (`spec/landed/edits/WP-062.md` §5). §5.2's
 treatment is of every shard as well: one more shard can select or
 deselect a subject, or name one at a claim, so that a `replace` becomes
-a `keep` or a `mixed_set` becomes an edit.
+a `keep` or a `mixed_set` becomes an edit. So is the comparison of subjects
+by which §5.3 joins two forms: one more shard can name the subject that
+one of the two claims lacked.
 
 **Every `replace` is explained.** Every site at which some shard claims
 a `replace` is an edit of the set, the site of a refusal, or `kept`
@@ -3638,9 +3667,9 @@ replacement is:
 | The same name in a friend declaration, `friend T::T();`, `friend T::~T();`, which declares nothing and whose entry has no referent | Kiln's written form of the friend (`kiln/spec/ast.md` §23) | literal, with the class as its subject |
 | A constructor or a destructor named by a typedef or an alias of the class: `using Alias::Alias;`, `p->~Alias()` | the using-declaration's qualifier; the entry of role `type` at the token | none: the alias keeps its name (`keep` when it is spelled like the old one) |
 | A dependent name in a template pattern | §9.4 | literal |
-| A name in a macro argument (tier 1). Each substitution votes | as its row | as its row |
+| A name in a macro argument (tier 1). Each substitution votes; when a copy is also pasted, `note` reports (§2.2) | as its row | as its row |
 | A reference in a macro's body (tier 2, WP-1103), when every copy of the token that the parser received in this observer is a reference to a subject, and none was pasted, invoked, read by a directive or only stringized. Each `#define` is one site. A name there that denotes no subject is a `keep` | `slip_kiln::sites::body_token`, the front end's preprocessing record | as its row; unproved: none, `refuse` (`macro_body`, or `pasted`) with a note `cause <name>` for each cause |
-| A declaration's own name in a macro's body (an explicit specialisation or instantiation, an out-of-line redeclaration and a befriended function included); a name pasted, or crossing (tiers 3, X) | `slip_kiln::sites` | none: `refuse` |
+| A declaration's own name in a macro's body (an explicit specialisation or instantiation, an out-of-line redeclaration and a befriended function included); a name pasted, or crossing (tiers 3, X) | `slip_kiln::sites` | none: `refuse`; of a pasted one `note` reports (§2.2) |
 | A name of a subject in a role not served for its target kind (below) | the written-reference table, every remaining role | none: `refuse(unsupported_role)` + `note` report naming the role |
 
 | An enumeration (WP-1065), wherever it is named: a type specifier, a cast, a template argument, `sizeof`, a qualifier (`E::A`), an elaborated type (`enum E x;`), `using enum E;`; its declarations, opaque ones too, are literal as in the first row | roles `type`, `nns`, `elaborated`, `redecl`, `using-decl` | spelled |
@@ -3737,7 +3766,9 @@ them. The operand of `#` is no reference either, but when it is an
 argument the parser also sees by substitution, it is edited with that
 argument (§2.2, "An argument also stringised or pasted"): after the edit
 the old name is gone from the file, so §8.4 does not list it, and
-verification reports the unit that holds the string as changed.
+verification reports the unit that holds the string as changed. An operand
+of `##` that is such an argument is edited in the same way, and a note says
+what becomes of the made token.
 
 A reference the language makes without a token (the `begin` of a
 range-based `for`, a coroutine's `await_ready`, `get` for a structured
@@ -4316,6 +4347,7 @@ refusal <cause>[ <reason>][ (the front end records no declaration holding the na
 refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
 failed run <kind>: <message> (<n> observer(s), first <main file>)
+pasted arguments: <n> edited argument(s) are also pasted by a macro; the `report note` at each names the macro and the made token    when n > 0 and the state is `not_verified` or `incomplete` (§2.2, WP-1102)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
 ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; under a namespace rule only, and each makes the result not verified
 limit open_configuration at <path>:<line>:<column> in <main file>: <causes> (a group this build skips holds an inclusion; a configuration no compile command enters may read the changed entities, and this run does not check it)    verify.md §9.3, §9.4 (WP-290): section 44 without a namespace rule; changes no state, and is stored in the result (§8.5)
@@ -4383,7 +4415,8 @@ present, else the subject's `display` in `EditSet.subjects`, else the
 Of each other kind at most 200 lines are printed; a list that is cut is
 followed by `<kind>: <n> more (slip dump <file of the record>)`. The
 records hold every entry. Lines and columns are computed by the command,
-from the pre-image file, and for a `spelling` line from the post-image
+from the pre-image file (kept over the write for the files that a report
+or an instance has a place in), and for a `spelling` line from the post-image
 blob; they are not in the records. A place a report was only attached to
 (§4.5) is followed by ` (nearest place)`. A report's message and a
 declaration's reason are bytes (§4.5): they are printed with every

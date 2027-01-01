@@ -267,7 +267,10 @@ impl Validate for Edits {
         assert!(self.renamed.is_empty(), "{name}");
         let has_note_refusal = self.claims.iter().any(|c| {
             c.stance == Stance::Refuse
-                && matches!(c.reason, Reason::CapturedAtInstance | Reason::UnsupportedRole)
+                && matches!(
+                    c.reason,
+                    Reason::CapturedAtInstance | Reason::UnsupportedRole | Reason::Pasted
+                )
         });
         assert!(
             self.reports.is_empty()

@@ -19,14 +19,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_kiln::kiln::source::{FileId, Span};
+use slip_kiln::Unit;
+use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::FileRef;
 use slip_model::edits::{
-    Claim, Instance, KeyId, MacroSite, Piece, Place, Reason, Report, Stance, tiers,
+    Claim, Instance, KeyId, MacroSite, PASTED_NOTE, Piece, Place, Reason, Report, Severity, Stance,
+    tiers,
 };
 
 use super::bodies;
+use super::pastes::{self, Note};
 
 /// How a replacement is written (§9.3 "The pieces").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +81,10 @@ pub(crate) struct Claims {
     /// The notes of each refused site in a macro's body, by its range
     /// ([`Claims::prove_bodies`]).
     pub(super) body_notes: BTreeMap<(FileId, u64, u64), Vec<Vec<u8>>>,
+    /// What [`Claims::note_pastes`] says, each with a place of its own.
+    notes: Vec<Note>,
+    /// The ranges it says a copy of is pasted.
+    pasted: BTreeSet<(FileId, u64, u64)>,
 }
 
 /// What [`Claims::finish`] gives: the files, the claims, the instances and
@@ -95,6 +102,8 @@ impl Claims {
             instances: Vec::new(),
             reports: Vec::new(),
             body_notes: BTreeMap::new(),
+            notes: Vec::new(),
+            pasted: BTreeSet::new(),
         }
     }
 
@@ -220,6 +229,35 @@ impl Claims {
         }
     }
 
+    /// Says what `##` makes of the names claimed (§2.2, "An argument also
+    /// stringised or pasted"): of an argument that is edited and that a macro
+    /// also pastes, which stays an edit, and of a name that is refused because
+    /// a macro pasted it. Asked when every claim is made: two edited arguments
+    /// may be pasted into one token.
+    pub fn note_pastes(&mut self, unit: &Unit<'_>) {
+        let mut edited = pastes::Arguments::new();
+        for (&(lo, _, stance), d) in &self.derivations {
+            let name = Loc::from_raw(lo);
+            if stance == Stance::Refuse && d.reason == Reason::Pasted {
+                self.notes.extend(pastes::of_name(unit, name));
+            } else if stance == Stance::Replace && d.tier == tiers::T1 {
+                edited.extend(pastes::argument(unit, name).zip(d.at));
+            }
+        }
+        // A list that is included more than once is one text with a use in
+        // each: the edit is of them all.
+        let edited = pastes::in_every_inclusion(unit, edited);
+        let arguments: BTreeSet<Loc> = edited.keys().copied().collect();
+        let new = String::from_utf8_lossy(&self.new);
+        for (&argument, &at) in &edited {
+            let notes = pastes::of_argument(unit, argument, &arguments, &new);
+            if !notes.is_empty() {
+                self.pasted.insert(at);
+            }
+            self.notes.extend(notes);
+        }
+    }
+
     /// Records `d` for span `name`, or joins it to the derivation of that
     /// span with that stance.
     pub(super) fn add(&mut self, name: Span, d: Derivation) {
@@ -272,19 +310,21 @@ impl Claims {
         let mut index: BTreeMap<FileId, u64> = BTreeMap::new();
         let mut refs: Vec<FileRef> = Vec::new();
         let mut claims = Vec::with_capacity(self.derivations.len());
+        let mut index_of = |file: FileId| -> Result<u64, String> {
+            if let Some(&i) = index.get(&file) {
+                return Ok(i);
+            }
+            let r = files(file).ok_or_else(|| {
+                format!("a claim lies in buffer {} that is not one of the inputs", file.index())
+            })?;
+            refs.push(r);
+            let i = (refs.len() - 1) as u64;
+            index.insert(file, i);
+            Ok(i)
+        };
         for d in self.derivations.into_values() {
             let (file, lo, hi) = d.at.unwrap_or((main, 0, 0));
-            let i = if let Some(&i) = index.get(&file) {
-                i
-            } else {
-                let r = files(file).ok_or_else(|| {
-                    format!("a claim lies in buffer {} that is not one of the inputs", file.index())
-                })?;
-                refs.push(r);
-                let i = (refs.len() - 1) as u64;
-                index.insert(file, i);
-                i
-            };
+            let i = index_of(file)?;
             let pieces = match (d.stance, pieces.get(&(file, lo, hi))) {
                 (Stance::Replace, Some(Written::Spelled(key))) => {
                     vec![Piece::Spelled { key: *key, text: self.new.clone() }]
@@ -297,6 +337,9 @@ impl Claims {
             };
             let notes = match (d.stance, d.tier, d.at) {
                 (Stance::Refuse, tiers::T2, Some(at)) => self.body_notes.get(&at).cloned(),
+                (Stance::Replace, _, Some(at)) if self.pasted.contains(&at) => {
+                    Some(vec![PASTED_NOTE.to_vec()])
+                }
                 _ => None,
             };
             claims.push(Claim {
@@ -313,6 +356,14 @@ impl Claims {
                 notes: notes.unwrap_or_default(),
             });
         }
+        let mut noted = Vec::with_capacity(self.notes.len());
+        for (at, message) in self.notes {
+            let place = match at {
+                Some((file, lo, hi)) => Some(Place { file: index_of(file)?, lo, hi }),
+                None => None,
+            };
+            noted.push(Report { place, severity: Severity::Note, message, attached: false });
+        }
         // Every range below is a claim's, so its file is indexed.
         let place = |at: (FileId, u64, u64)| {
             index.get(&at.0).map(|&file| Place { file, lo: at.1, hi: at.2 })
@@ -326,6 +377,7 @@ impl Claims {
             .reports
             .into_iter()
             .map(|(span, r)| Report { place: claimed.get(&span).and_then(|&at| place(at)), ..r })
+            .chain(noted)
             .collect();
         Ok((refs, claims, instances, reports))
     }
