@@ -7,7 +7,7 @@ Every figure is `tool main 76c23ccd5dbb reviewed + front end 3ff0b5617254 (under
 - **The seventh pass's four causes are gone.** All 1,242 images parse, every reader has a verdict, no digest differs, and nothing clashes. The front end's cure and the three hand edits did what they were for.
 - **What holds the image back is not in the list.** In the part of `AST/Opcodes.inc` with the declarations of the emitters, 2,173 names have the answer "unobserved". An image with one such place is refused as a whole, and then an equal digest no longer speaks for the 336 readers whose records differ. The list has their 1,641 records and not the places.
 - **It is a gap of the tool:** a place that one unit reads twice, through two `#include`s, gets no answer. `small/section-twice-in-a-unit` shows it in six small files, with any number of judgments.
-- **A hand edit cures the small program:** `hand/next/0019`, a section of its own for each of the two macros. A check on the real files is under way.
+- **A hand edit cures the small program:** `hand/next/0019`, a section of its own for each of the two macros. **On the real files it publishes:** moving only `clang::interp` (29 units, 378 entities, tool as in the run) gives the same 2,173 open places without the edit and nothing published; with it, published `y`, judgments run 1, readers 29 of 29 accepted.
 - **A second judgment did not run.** More judgments do not help here.
 
 ## (b) Beside the seventh pass
@@ -94,7 +94,17 @@ The small list names the place (`proof` / `slot`, `Unobserved`). In the small pr
 
 1. **A gap of the tool:** a place that one unit reads twice, in two classes, has no answer.
 2. **A second gap:** when an image is refused as a whole, the list should say so and name the places. This one has 1,641 items and none of them is about it.
-3. **A hand edit until then, `hand/next/0019`:** `#ifdef GET_EVAL_PROTO` and `#ifdef GET_LINK_PROTO`, each with its own copy of the lines, in `Opcodes.inc` and in its generator `ClangOpcodesEmitter.cpp`. **After the run:** it applies to the stand-in with the 18 edits; the text after preprocessing is the same for each of the four macros; and the edited generator, compiled and linked, writes exactly the edited file. A check on the real `lib/AST` is under way.
+3. **A hand edit until then, `hand/next/0019`:** `#ifdef GET_EVAL_PROTO` and `#ifdef GET_LINK_PROTO`, each with its own copy of the lines, in `Opcodes.inc` and in its generator `ClangOpcodesEmitter.cpp`. **After the run:** it applies to the stand-in with the 18 edits; the text after preprocessing is the same for each of the four macros; and the edited generator, compiled and linked, writes exactly the edited file. 
+
+   *On the real files* (`tool main 76c23ccd5dbb reviewed + front end 3ff0b5617254 (under review there, its PR head; as it is)`): the 27 units of `lib/AST/Interp` with its tests and the two other users in `lib/AST`, `clang::interp` -> `clang::interp_moved`, 378 entities, one judgment allowed.
+
+   | | The tree as the run had it | With `0019`'s `Opcodes.inc` |
+   |---|---|---|
+   | Readers accepted | 29 of 29 | 29 of 29 |
+   | Open places | 2,173, all in `Opcodes.inc`, all `unobserved` | 0 |
+   | Published | n ("the image as a whole is refused") | y, 59 files, in judgment 1 |
+
+   It is a smaller move than the run's (`clang::interp`, not all of `clang`), and the edited generator was not in it: no unit there reads it. A move of all `clang` names over only `lib/AST` was tried too and says nothing about the edit: 111 of its 113 units do not parse, with or without it, because the rest of clang is not there to move with them.
 
 ## (e) The second judgment
 
@@ -102,7 +112,53 @@ It did not run. After the first the search said: "each spelling that the search 
 
 ## The narrowed front end
 
-The front end's unit was narrowed after this run had begun: its new head is `18ee6cfd5249`. A run over `lib/Driver`, `lib/Basic` and `ParsedAttr.cpp` with that head is under way.
+The front end's unit was narrowed while the run went on. The run above has the front end at `3ff0b5617254`, an unlanded head that was since narrowed. The figures here are `tool main 76c23ccd5dbb reviewed + front end 18ee6cfd5249 (under review there, its PR head; as it is)` unless they say otherwise.
+
+**Yes: both real units get a verdict, and no digest that could be compared differs between the two heads.**
+
+| Judged run, `--judge-rounds 1` | Readers | Accepted | Refused | Not parsed | Without a verdict |
+|---|---|---|---|---|---|
+| `lib/Driver` + `lib/Basic` + `ParsedAttr.cpp` and 4 units that the steps file needs, `clang` -> `llvm` | 148 | 99 | 32 | 17 | **0** |
+| `ParsedAttr.cpp`, `Attributes.cpp`, `AttrImpl.cpp`, only `clang::attr` moved | 3 | 3 | 0 | 0 | **0** (published) |
+| The same 3, control: front end `4e74e6cc81`, which that Slip main pins | 3 | 2 | 0 | 0 | **1** (`ParsedAttr.cpp`) |
+
+- `Gnu.cpp`: has its verdict in the first run, and its outcome digest is equal (4,032 groups).
+- `ParsedAttr.cpp`: in the first run its image does not parse (see below), which hides the question. So the small move: accepted. The control shows that this move does reach the fault: "pre-image: its digests are not those of the map shard (first: derived `AttrParsedAttrImpl.inc`; 1 differ)".
+- 99 of 148 here against 148 of 148 in the main run. The same 148 units with the run's own front end are under way, to say whether the smaller set of units or the front end makes the difference.
+
+**Digests of the unchanged source**, as the survey stored them, for the 148 units that both runs have: 79,356 of 79,356 groups are equal (class, file, digest, count; the path of the front end's own headers taken out). (`presrc.py`.) The digest of a whole unit has that path in it and cannot be compared. The digests of the *moved* text were not compared: the two runs moved different sets of files.
+
+| Read both ways with each tool (`../seventh/twoways`) | The map's options | and `odr_uses` | All options of a judging job |
+|---|---|---|---|
+| `small-array-type/m.cpp`, declared and derived | `e3a078ecb3d2`, `fcb7e2a8df13` | the same | the same |
+| `Gnu.h` in `Gnu.cpp`, declared (117 units) and derived (76) | `a770b62a8384`, `b1a619d9db7a` | the same | the same |
+| `AttrParsedAttrImpl.inc` in `ParsedAttr.cpp`, declared (3,272) and derived (2,524) | `495644dc4e80`, `54ee947ab636` | the same | the same |
+
+The tool with the head of the run gives these same values in all nine readings.
+
+## Two questions
+
+Asked after the report was read. The source agrees with the reading of the place read twice: in `slip_verify/src/run/migration.rs` `CheckedSites::add` takes a reading only if `self.locations.insert(physical)` is true. The second candidate at the same place answers `Unobserved`. It also returns before `rejected_by_reader` is written, so the place has no reader to be named with.
+
+**1. Why the wide list does not name the open places.** They are in the wide run's `summary.json` (`unpublished.slots`: 2,177) and not in its `conflicts.json`. It is one path in both runs. The list makes an item `proof` / `slot` only if it has no other item (`sweep/control/conflicts.rs:1956`, `if items.is_empty() && out.is_empty()`).
+
+- Small program: all 3 readers are accepted by themselves, nothing else is listed, and the slot is. With `--judge-rounds 3` the item is there (`Unobserved`, `ops.inc` line 2, step `stay legacy::interp::Info`), after 2 judgments.
+- Wide run: 336 readers need the outcome digest to be accepted. The open places take that from them, so they are refused again and give 1,641 items. The list is not empty, and the places that caused it are left out.
+- The same with one judgment of `section-twice-in-a-unit`: the two readers that do not parse are listed, the open place is only in `unpublished.slots`.
+- The two sentences differ for the same reason: readers still refused gives "each spelling ... was tried" (`Stop::Rejected`), none refused gives "the image as a whole is refused" (`Stop::GateRejected`).
+
+So a list from a run with refused readers can hide its own cause. Look at `unpublished.slots` first.
+
+**2. What the second judgment changed.** A new spelling, and not at `Info`. It is the bare `using namespace legacy;` of my small programs:
+
+| | `using namespace legacy;` in the `.cpp` files | `Info` in `ops.inc`, line 2 |
+|---|---|---|
+| Judgment 1 | left as `legacy`; the unit does not parse ("expected namespace name") | `blinded`: no reader could say |
+| Judgment 2 | `::neu` | `confirmed`, with no edit of its own |
+
+Without that line the three programs that publish do so in their **first** judgment (`small/*-no-bare`), and `section-twice-in-a-unit-no-bare` names the slot after its first. The second judgment was a property of my programs, not of the hand edit.
+
+In the wide run judgment 1 had 0 readers that did not parse and the search had nothing to propose. So nothing seen there asks for a second judgment of 46 minutes. That is a forecast for the next pass, not a measurement.
 
 ## (f) Time and memory by step
 

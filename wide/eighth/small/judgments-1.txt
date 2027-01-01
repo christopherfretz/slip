@@ -5,6 +5,13 @@
    digest_equal_but_refused: 2
    not_decided: 0
 judged control: published, 1 judgment(s)
+== section-of-its-own-no-bare: exit 0
+   decided_by_records: 3
+   decided_by_digest: 3
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 0
+judged control: published, 1 judgment(s)
 == section-of-its-own: exit 1
    decided_by_records: 1
    decided_by_digest: 1
@@ -19,6 +26,13 @@ judged control: published, 1 judgment(s)
 migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
 conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
 2 cause(s) in rounds/conflicts.json
+== section-one-class-no-bare: exit 0
+   decided_by_records: 1
+   decided_by_digest: 1
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 0
+judged control: published, 1 judgment(s)
 == section-one-class: exit 1
    decided_by_records: 0
    decided_by_digest: 0
@@ -29,6 +43,17 @@ conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judge
    open slot: ops.inc 2 Info
    open slot: ops.inc 5 Info
 migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 2 stayers, old_spelling_aliases=tru
+conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
+1 cause(s) in rounds/conflicts.json
+== section-twice-in-a-unit-no-bare: exit 1
+   decided_by_records: 3
+   decided_by_digest: 3
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 0
+   why_stopped: each reader accepts what it reads, and the image as a whole is refused
+   open slot: ops.inc 2 Info
+migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
 conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
 1 cause(s) in rounds/conflicts.json
 == section-twice-in-a-unit: exit 1
@@ -56,6 +81,13 @@ conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judge
 migrate run: 1 round(s) (conflicts), plan conflicts, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, 0 ownership issues, 0 failed spellings, 0 movers, 3 stayers, old_spelling_aliases=tru
 conflicts: nothing is published; the causes are in `rounds[0].site_ladders.judged_control.unpublished` of summary.json
 1 cause(s) in rounds/conflicts.json
+== section-two-units-no-bare: exit 0
+   decided_by_records: 2
+   decided_by_digest: 2
+   decided_by_digest_over_records: 0
+   digest_equal_but_refused: 2
+   not_decided: 0
+judged control: published, 1 judgment(s)
 == section-two-units: exit 1
    decided_by_records: 0
    decided_by_digest: 0
