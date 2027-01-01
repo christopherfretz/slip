@@ -268,7 +268,7 @@ fn sides(
     }
     // A namespace that nothing moves in is one stay: "It keeps its placement, including its
     // nested declarations" (Kiln's spec/ast.md, WP-6903), so also those of an unnamed
-    // namespace in it, which cannot be stays themselves.
+    // namespace in it. Any other declaration of an unnamed namespace is a stay by itself.
     for stay in &mut stays {
         let whole = namespaces_of(ast, *stay)
             .take_while(|ns| !moved.contains(ns))

@@ -258,6 +258,10 @@ fn wp992_a_c_function_of_an_unnamed_namespace_is_no_plan_gap() {
         let patch = fs::read_to_string(ran.root.join("final.patch")).unwrap();
         assert!(patch.contains("+namespace acme::proj {"), "{patch}");
         assert!(!patch.contains("::ext_count_"), "{patch}");
+        // The function and its caller are in `acme`, and each name keeps its text.
+        unplanned_reader::apply(&ran.root);
+        let tree = fs::read_to_string(ran.root.join("src/m.cpp")).unwrap();
+        assert_eq!(tree, PLACED.replace("legacy", "acme"), "{}", ran.said);
     }
 }
 

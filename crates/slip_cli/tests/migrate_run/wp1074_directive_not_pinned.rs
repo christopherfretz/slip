@@ -418,6 +418,23 @@ namespace legacy { static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }
     written_as("assertions", x, main, (STAY_KEEP, 1), 1, &lines);
 }
 
+/// `spec/harness.md` and `spec/migrate.md` §2.2, Collision: `unnamed_splits` is the number
+/// of the units with copies on both sides. Here two assertions have one copy on each side.
+#[test]
+fn wp1074_two_units_on_two_sides_count_as_two() {
+    let x = "#pragma once
+namespace legacy { static_assert(sizeof(char) == 1, \"\"); static_assert(sizeof(int) >= 2, \"\"); struct Keep { int v; }; }
+namespace legacy { static_assert(sizeof(char) == 1, \"\"); static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }; }
+";
+    let lines = [
+        "+int main() { return legacy::Keep{1}.v + acme::Move{2}.w - 3; }",
+        "+namespace acme { static_assert(sizeof(char) == 1, \"\"); \
+         static_assert(sizeof(int) >= 2, \"\"); struct Move { int w; }; }",
+    ];
+    let main = "legacy::Keep{1}.v + legacy::Move{2}.w - 3";
+    written_as("two-assertions", x, main, (STAY_KEEP, 1), 2, &lines);
+}
+
 /// The copies are in two files. The readers of the copy that stays have a stale row and
 /// are accepted, and the reader of the other one has none.
 #[test]
