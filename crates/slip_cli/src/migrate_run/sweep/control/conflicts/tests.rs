@@ -1427,7 +1427,7 @@ fn overruled(change: impl FnOnce(&mut Refused)) -> std::result::Result<Vec<Strin
             rows.iter().map(|row| format!("{} {}", row.kind, row.entity)).collect()
         };
         match over.refused.get(&READER) {
-            Some((_, why)) => Err(why.clone()),
+            Some((_, why, _)) => Err(why.clone()),
             None => Ok(over.accepted.get(&READER).map(|(_, all)| rows(all)).unwrap_or_default()),
         }
     })
@@ -1479,7 +1479,130 @@ fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
     }
 }
 
+/// `spec/landed/migrate/WP-1127.md` §1, §2, by the class or the image that bars a reader whose
+/// digest is equal: which kinds the list has, and how many rows it leaves out.
+#[test]
+fn wp1127_the_rows_of_an_equal_digest_go_only_where_something_else_is_listed() {
+    fn of_merge(m: &mut Measured) {
+        m.verdict.issues.push(Issue {
+            cause: "ownership",
+            entity: Some(OTHER),
+            source: Source::Unit(OTHER),
+            evidence: json_obj(vec![("why", Value::Str("missing".into()))]),
+        });
+    }
+    let listed = |digest_judges, change: Change<'_>| {
+        let made = |of: &mut Refused| {
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.over = second::tests::over(READER, UnitVerdict::Equal, None);
+            change(of);
+        };
+        with_refused(made, |judged, stop| {
+            let (refused, root) = (judged.refused.clone(), Root::default());
+            let judged =
+                Judged { refused, root, digest_judges, spaces: OnceCell::new(), ..*judged };
+            let Applied::Refused((list, ..), ..) = judged.apply((&[], None), stop).unwrap() else {
+                panic!("it is accepted")
+            };
+            let items = list.get("items").and_then(Value::as_array).unwrap();
+            let kinds: Vec<_> = items.iter().map(|item| get(item, "kind")).collect();
+            let rows = list.get(UNDER_EQUAL).map(|of| of.get("rows").and_then(Value::as_u64));
+            (kinds.join(" "), rows.flatten())
+        })
+    };
+    let says = |kinds: &str, rows| (kinds.to_owned(), rows);
+    let image: Change<'_> = &|of| (of.but_for, of.more_of) = (None, of_merge);
+    assert_eq!(listed(true, image), says("ownership", Some(1)));
+    // The list has the finding of the reader where the digest is no judge.
+    assert_eq!(listed(false, image), says("Changed ownership", None));
+    // A name that finds another entity can hold the image, also as a row of the class `proof`.
+    let finds: Change<'_> = &|of| {
+        of.but_for = None;
+        of.more_of = |m| {
+            of_merge(m);
+            m.found.push(Found { reader: READER, ..found(FOUND) });
+        };
+    };
+    let (kinds, rows) = listed(true, finds);
+    assert_eq!((kinds.contains("denotes_other"), rows), (true, Some(1)), "{kinds}");
+    // Nothing else says why the image is refused.
+    assert_eq!(listed(true, &|of| of.but_for = None), says("Changed", Some(0)));
+    let (kinds, rows) = listed(true, &|of| of.more_of = of_spelling);
+    assert_eq!((kinds.contains("Changed"), rows), (false, Some(1)), "{kinds}");
+    // The digest does not speak for a reader against which verify has more.
+    let more: Change<'_> = &|of| (of.by_rows, of.more_of) = (false, of_merge);
+    assert_eq!(listed(true, more), says("Changed ownership", Some(0)));
+    let unlisted: Change<'_> = &|of| (of.more, of.more_of) = (1, of_merge);
+    assert_eq!(listed(true, unlisted), says("Changed ownership", Some(0)));
+}
+
 type Change<'a> = &'a dyn Fn(&mut Refused);
+
+/// An error in the image of the reader, which is a row that no digest overrules.
+fn of_spelling(m: &mut Measured) {
+    let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+    m.rows.add(READER, OTHER, "diagnostic", Value::Null);
+    m.rows.place(OTHER, RowId { reader: READER, kind: ("diagnostic", None), place });
+}
+
+/// `spec/landed/migrate/WP-1127.md` §1, §3. Two readers have one row, and the digest of both
+/// is equal. It speaks for the first, which an error bars, so the row of that one is not
+/// listed. It does not speak for the second, against which verify has more, so the row is an
+/// item all the same, and a line for it is not stale. Without the second reader it is.
+#[test]
+fn wp1127_a_line_for_a_row_that_another_reader_still_has_is_not_stale() {
+    const SECOND: Digest = Digest([0x21; 32]);
+    fn with_second(m: &mut Measured) {
+        of_spelling(m);
+        let (finding, image) = (open_finding(FindingKind::Changed, 2, 3), no_edits());
+        let row = rows::finding(&finding, &image);
+        m.rows.add(SECOND, row, "unverified", Value::Null);
+        m.rows.place(row, RowId::finding(SECOND, "unverified", &finding, &image));
+        m.rows.describe(SECOND, row, About::finding(0, &finding, &image));
+        m.verdict.unaccepted.insert(SECOND);
+        m.verdict.over.extend(
+            second::tests::over(SECOND, UnitVerdict::Equal, None).map(|over| (SECOND, over)),
+        );
+    }
+    let judged = |more_of: fn(&mut Measured), readers: &[Digest], line: Option<&WaiverStep>| {
+        let made = |of: &mut Refused| {
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            of.over = second::tests::over(READER, UnitVerdict::Equal, None);
+            of.more_of = more_of;
+        };
+        with_refused(made, |judged, stop| {
+            let (refused, root) = (readers.iter().copied().collect(), Root::default());
+            let judged =
+                Judged { refused, root, digest_judges: true, spaces: OnceCell::new(), ..*judged };
+            let causes = judged.causes(&[], judged.overruled(true).unwrap()).unwrap();
+            let under = causes.under_equal.json();
+            assert_eq!(under.get("readers").and_then(Value::as_u64), Some(1));
+            let said = match judged.apply((line.map_or(&[], std::slice::from_ref), None), stop) {
+                Ok(Applied::Wrong(_, why, _)) => why,
+                Ok(Applied::Refused(..)) => String::new(),
+                other => panic!("another end: {:?}", other.map(|_| ())),
+            };
+            (causes.under_equal.ids, causes.items, said)
+        })
+    };
+    let (ids, items, _) = judged(with_second, &[READER, SECOND], None);
+    let item = items.iter().find(|item| item.row.kind == "Changed").expect("the row is an item");
+    assert_eq!(item.readers, BTreeSet::from([SECOND]));
+    // One row of both: the id is the same.
+    assert_eq!(ids, BTreeSet::from([item.id.clone()]));
+    let line = WaiverStep {
+        line: 1,
+        differs: false,
+        id: item.id.clone(),
+        evidence: item.evidence(),
+        reason: "looked at".into(),
+    };
+    let (.., said) = judged(with_second, &[READER, SECOND], Some(&line));
+    assert!(said.contains("not waivable: a row of the item differs"), "{said}");
+    let (ids, items, said) = judged(of_spelling, &[READER], Some(&line));
+    assert!(ids.contains(&line.id) && items.iter().all(|item| item.id != line.id));
+    assert!(said.contains("stale: the outcome digest of each reader of the row"), "{said}");
+}
 
 fn text_row(components: Components) -> Arc<OutcomeRow> {
     Arc::new(OutcomeRow {

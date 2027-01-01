@@ -3,7 +3,7 @@
 //! of a reader decides whether the digest may speak for it, so this is asked here.
 
 use super::*;
-use crate::migrate_run::second::{Digested, Overruled, Refusing, TextRows};
+use crate::migrate_run::second::{Bar, Digested, Overruled, Refusing, TextRows};
 use crate::migrate_run::waive;
 
 /// Why the digest does not speak for a reader of which it reads the same.
@@ -17,6 +17,25 @@ const IMAGE: &str = "the image is refused for more than its readers";
 /// records that refuse it.
 pub(super) type InCore = (Digest, TextClass, BTreeSet<Refusing>);
 
+/// The rows of the records that are no items, since the outcome digest of their reader is
+/// equal (`spec/landed/migrate/WP-1127.md`).
+#[derive(Debug, Default)]
+pub(super) struct UnderEqual {
+    readers: BTreeSet<Digest>,
+    rows: usize,
+    /// The items that they would be of.
+    pub ids: BTreeSet<String>,
+}
+
+impl UnderEqual {
+    pub fn json(&self) -> Value {
+        json_obj(vec![
+            ("readers", json_u64(self.readers.len() as u64)),
+            ("rows", json_u64(self.rows as u64)),
+        ])
+    }
+}
+
 impl Judged<'_> {
     /// What verify's records may have against a reader that its digest accepts, equal or
     /// for its texts (`spec/landed/migrate/WP-990.md` §1): rows of the class `proof` alone.
@@ -27,16 +46,17 @@ impl Judged<'_> {
         &self,
         reader: Digest,
         rows: &[Row],
-    ) -> Result<std::result::Result<BTreeSet<Refusing>, String>> {
+    ) -> Result<std::result::Result<BTreeSet<Refusing>, (Bar, String)>> {
         let (m, verdict) = (self.m, &self.m.verdict);
         let lost = verdict.missing.contains(&reader)
             || verdict.no_pre_image.contains(&reader)
             || m.unread.contains_key(&reader);
         if lost || rows.is_empty() {
-            return Ok(Err(LOST.into()));
+            return Ok(Err((Bar::Unspoken, LOST.into())));
         }
         if let Some(row) = rows.iter().find(|row| row.class != Class::Proof) {
-            return Ok(Err(format!("an item of class {}: {}", row.class.name(), row.message)));
+            let why = format!("an item of class {}: {}", row.class.name(), row.message);
+            return Ok(Err((Bar::Row, why)));
         }
         // Such an image has a mover in both places, and no map of names fits it.
         let split = m.rows.of(reader).any(|(_, reason, ..)| reason == issues::SPLIT);
@@ -44,17 +64,17 @@ impl Judged<'_> {
         // leave it open, so there is no more against it. An equal digest accepts it then.
         let refused = verdict.over.contains_key(&reader);
         if split || refused && !m.by_rows.contains(&reader) {
-            return Ok(Err(MORE.into()));
+            return Ok(Err((Bar::Unspoken, MORE.into())));
         }
         // An equal digest does not accept such a reader where verify does not refuse it.
         let finds = m.found.iter().any(|found| found.reader == reader)
             || m.rows.of(reader).any(|(_, reason, ..)| reason == "binding");
         if !refused && finds {
-            return Ok(Err(FINDS.into()));
+            return Ok(Err((Bar::Row, FINDS.into())));
         }
         let (refusing, whole) = self.refusing(reader)?;
         if refused && (!whole || refusing.is_empty()) {
-            return Ok(Err(UNLISTED.into()));
+            return Ok(Err((Bar::Unspoken, UNLISTED.into())));
         }
         Ok(Ok(refusing))
     }
@@ -93,13 +113,13 @@ impl Judged<'_> {
         for (&reader, over) in self.m.verdict.over.iter().filter(|(id, _)| refused.contains(id)) {
             let Some(speaks) = over.speaks() else { continue };
             let rows = match speaks {
-                Err(why) => Err(why),
+                Err(why) => Err((Bar::Unspoken, why)),
                 Ok(_) => self.by_proof(reader, &self.own_rows(reader, &index, None))?,
             };
             let main = self.main(&reader);
             match rows {
                 Ok(rows) => drop(out.accepted.insert(reader, (main, rows))),
-                Err(why) => drop(out.refused.insert(reader, (main, why))),
+                Err((bar, why)) => drop(out.refused.insert(reader, (main, why, bar))),
             }
         }
         let mut texts = Vec::new();
@@ -122,10 +142,46 @@ impl Judged<'_> {
             let all = std::mem::take(&mut out.accepted).into_iter();
             let of_texts = std::mem::take(&mut out.for_texts);
             let all = all.filter(|(id, _)| !of_texts.contains(id));
-            out.refused.extend(all.map(|(id, (main, _))| (id, (main, IMAGE.to_owned()))));
+            let barred = |main| (main, IMAGE.to_owned(), Bar::Image);
+            out.refused.extend(all.map(|(id, (main, _))| (id, barred(main))));
             by_rule = waive::Accepted::default();
         }
         Ok((out, by_rule))
+    }
+
+    /// Takes from `rows` what verify's records find in a reader whose digest is equal, where
+    /// the digest speaks for the reader and a row of it that no digest overrules, or the image
+    /// alone, keeps it refused: there is nothing to act on in such a row. A name that finds
+    /// another entity stays, for it can be what holds the image. If nothing would be left to
+    /// say why the image is refused, all stay (`spec/landed/migrate/WP-1127.md` §1, §2).
+    pub(super) fn under_an_equal_digest(
+        &self,
+        rows: &mut Vec<Row>,
+        over: &Overruled,
+        accepted: bool,
+    ) -> UnderEqual {
+        let speaks = |row: &Row| {
+            let of = row.reader.and_then(|reader| over.refused.get(&reader));
+            of.is_some_and(|(.., bar)| *bar != Bar::Unspoken)
+        };
+        let is_under = |row: &Row| {
+            let finding = row.finding.is_some() && row.class == Class::Proof;
+            finding && row.kind != DENOTES_OTHER && speaks(row)
+        };
+        if !self.digest_judges || !rows.iter().any(is_under) {
+            return UnderEqual::default();
+        }
+        let left = rows.iter().any(|row| !is_under(row));
+        if !left && self.reasons(&[], false, accepted).is_empty() && self.openings().is_empty() {
+            return UnderEqual::default();
+        }
+        let mut out = UnderEqual::default();
+        for row in rows.extract_if(.., |row| is_under(row)) {
+            out.rows += 1;
+            out.ids.insert(row.id());
+            out.readers.extend(row.reader);
+        }
+        out
     }
 
     /// The refused readers that are accepted for the texts in their digests, with the class
