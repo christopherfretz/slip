@@ -457,11 +457,20 @@ struct Index<'a> {
     /// The callees that keep their name and have a path for the next form
     /// (`Ladder::goes_from_name`).
     names: BTreeSet<&'a Site>,
-    /// WP-1126: the kept names that have their text and a late spelling (`Ladder::late`).
+    /// WP-1126: see [`kept_names`].
     kept: BTreeSet<&'a Site>,
     /// The callees that a path is written for, before their name or after it
     /// (`Ladder::goes_to_name`, `Ladder::came_from_name`).
     paths: BTreeSet<&'a Site>,
+}
+
+/// WP-1126: the kept names that have their text and a late spelling (`Ladder::late`). A ladder
+/// with late rungs is one of a kept name. The judged search alone goes to them, so for the other
+/// one there is none.
+fn kept_names<'a>(survey: &Survey, ladders: &'a Ladders) -> BTreeSet<&'a Site> {
+    let kept = |l: &Ladder| !l.late().is_empty() && l.chosen() == &Rung::Base;
+    let sites = ladders.sites.iter().filter(|(_, l)| survey.place_spelled && kept(l));
+    sites.map(|(site, _)| site).collect()
 }
 
 impl<'a> Index<'a> {
@@ -472,8 +481,6 @@ impl<'a> Index<'a> {
         movers: &'a BTreeSet<Digest>,
     ) -> Self {
         let path = |(_, l): &(_, &Ladder)| l.goes_to_name() || l.came_from_name();
-        // A ladder with late rungs is one of a kept name.
-        let kept = |(_, l): &(_, &Ladder)| !l.late().is_empty() && l.chosen() == &Rung::Base;
         let mut this = Self {
             deliveries: BTreeMap::new(),
             pre: BTreeMap::new(),
@@ -483,7 +490,7 @@ impl<'a> Index<'a> {
             movers,
             callees: BTreeMap::new(),
             names: BTreeSet::new(),
-            kept: ladders.sites.iter().filter(kept).map(|(site, _)| site).collect(),
+            kept: kept_names(survey, ladders),
             paths: ladders.sites.iter().filter(path).map(|(site, _)| site).collect(),
         };
         for (site, ladder) in &ladders.sites {
@@ -1789,6 +1796,7 @@ mod tests {
     #[test]
     fn wp1126_the_notes_of_an_error_do_not_take_it_from_a_kept_name() {
         let (mut survey, image, mut ladders, mut movers) = fixture();
+        survey.place_spelled = true;
         let one = diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)]);
         let target = |survey: &Survey, ladders: &Ladders, movers: &BTreeSet<Digest>| {
             Index::new(survey, &image, ladders, movers).diagnostic(&one)
@@ -1797,6 +1805,10 @@ mod tests {
         ladders.sites.insert(range(2), kept_name(&range(2)));
         assert_eq!(target(&survey, &without, &movers), Target::Unit(KEY));
         assert_eq!(target(&survey, &ladders, &movers), Target::Unedited(range(2)));
+        // A search that does not go to late spellings keeps the unit.
+        survey.place_spelled = false;
+        assert_eq!(target(&survey, &ladders, &movers), Target::Unit(KEY));
+        survey.place_spelled = true;
         let other = Digest([19; 32]);
         movers.insert(other);
         let second = MemberUnit { lo: 6, hi: 7, key: other };
@@ -1824,6 +1836,7 @@ mod tests {
     #[test]
     fn wp1126_only_a_write_that_the_error_lies_in_goes_before_a_kept_name() {
         let (mut survey, image, mut ladders, movers) = callee_of_two();
+        survey.place_spelled = true;
         ladders.sites.insert(range(2), kept_name(&range(2)));
         survey.deliveries.entry(range(0)).or_default().insert((PATH.to_vec(), 6, KEY));
         let target = |survey: &Survey, ladders: &Ladders, sites: &[(Kind, u32)]| {

@@ -183,6 +183,39 @@ fn wp1126_a_class_of_a_using_declaration_gets_its_path() {
     );
 }
 
+/// The same for a name before `::`, and for a class that stays.
+#[test]
+fn wp1126_a_qualifier_and_a_class_that_stays_get_the_path_of_the_using_declaration() {
+    let dep = "#pragma once\nnamespace neu { struct X {}; }\n";
+    for (tag, from, class, main, line) in [
+        (
+            "qualifier",
+            "legacy::tooling",
+            "enum L { a, b };",
+            "Diag::L level{};",
+            "::Diag::L level{};",
+        ),
+        ("stays", "fixed", "int m;", "Diag level{};", "::Diag level{};"),
+    ] {
+        let res = format!(
+            "#pragma once
+namespace legacy {{ struct Diag {{ int n; }}; }}
+namespace {from} {{ struct Diag {{ {class} }}; }}
+"
+        );
+        let main = format!(
+            "#include \"dep/dep.h\"
+#include \"res.h\"
+using namespace neu;
+using {from}::Diag;
+{main}
+int main() {{ return 0; }}
+"
+        );
+        Program { tag, dep, res: &res, main: &main }.publishes(2, &[line]);
+    }
+}
+
 /// (4) A gap. A directive for the class's own namespace finds the class too, so the name has
 /// a declaration that stays (the using-declaration) and one that moves (the class). No one
 /// namespace is its path, and the plan has no late spelling for it.
