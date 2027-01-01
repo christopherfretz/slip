@@ -12,14 +12,14 @@ use slip_exec::store::Store;
 use slip_model::declared::Declared;
 use slip_model::editset::EditSet;
 use slip_model::json::Value;
-use slip_model::result::{Category, Residue, TransformResult, residue_reasons};
+use slip_model::result::{Category, Residue, State, TransformResult, residue_reasons};
 use slip_model::{Digest, Overlay, Plan};
 use slip_verify::run::Report;
 
 use super::lines::{
     edit_set_exempt_details, edit_set_head_details, printable, shown_path, write_capped,
 };
-use super::store::DiskFiles;
+use super::store::PreImage;
 
 /// The most `finding` groups printed (§10.5).
 pub const FINDING_GROUPS_MAX: usize = 64;
@@ -120,7 +120,7 @@ pub fn result_summary(
 /// name. `extra_pending` supplies the pending observer count when no in-memory
 /// [`Report`] is available (as in `slip apply`).
 pub fn not_permitted_causes(
-    state: slip_model::result::State,
+    state: State,
     result: &TransformResult,
     report: Option<&Report>,
     extra_pending: usize,
@@ -216,7 +216,7 @@ pub fn not_permitted_causes(
 /// `Applied::NotPermitted` (WP-180 re-check e, N-E2; N-F4).
 pub fn not_permitted_message(
     result_id: Digest,
-    state: slip_model::result::State,
+    state: State,
     asked: &str,
     result: &TransformResult,
     report: Option<&Report>,
@@ -247,6 +247,8 @@ pub struct Details<'a> {
     pub plan: &'a Plan,
     pub set: &'a EditSet,
     pub set_record: &'a Path,
+    /// The files as they were before a write.
+    pub files: &'a PreImage,
     pub declared: Option<&'a Declared>,
     pub result: &'a TransformResult,
     pub result_record: &'a Path,
@@ -318,7 +320,15 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
     if listed_first {
         listed(d, out);
     }
-    edit_set_head_details(d.set, d.plan, rel, &DiskFiles, d.set_record, out);
+    edit_set_head_details(d.set, d.plan, rel, d.files, d.set_record, out);
+    let pasted = d.set.edits.iter().filter(|e| e.is_pasted()).count();
+    if pasted > 0 && matches!(d.result.state, State::NotVerified | State::Incomplete) {
+        let _ = writeln!(
+            out,
+            "pasted arguments: {pasted} edited argument(s) are also pasted by a macro; the \
+             `report note` at each names the macro and the made token"
+        );
+    }
     if let Some(r) = d.report {
         findings(r, rel, d.report_file, out);
         if let Some(o) = r.ownership()
@@ -391,7 +401,7 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         });
         write_capped("spelling", spellings, d.result_record, out);
     }
-    edit_set_exempt_details(d.set, d.plan, rel, &DiskFiles, d.set_record, out);
+    edit_set_exempt_details(d.set, d.plan, rel, d.files, d.set_record, out);
     let residue: Vec<&Residue> =
         d.result.residue.iter().filter(|r| !listed_first || r.is_label()).collect();
     let residue = residue.into_iter().map(|r| {
