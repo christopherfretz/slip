@@ -127,3 +127,119 @@ fn wp1113_the_same_bodies_used_outside_are_written() {
     }
     published("k3-p6", QUOTES, HANDLERS, HANDLERS_OUTSIDE);
 }
+
+/// The reader of the controls: the macro is used inside the namespace that moves.
+const READER: &str = "#include \"trace.h\"
+namespace legacy { namespace app { inline int run() { int n = 1; TRACE(3); return n; } } }
+int main() { return legacy::app::run(); }
+";
+const PUT: &str = "#define TRACE(v) if (true) legacy::app::trace::put(n, v)\n";
+const MOVED: &str = "namespace legacy { namespace app { namespace trace { \
+inline void put(int &n, int) { n = 0; } } } }\n";
+
+/// What an item says, and the place it names.
+type Item = ([&'static str; 3], &'static str, u64);
+
+/// Nothing is published, after one judgment. The list is exactly `want`, and the program
+/// that was not changed has the value 0.
+fn refused(tag: &str, header: &str, main: &str, want: &[Item]) -> Value {
+    let root = test_root(&format!("wp1113-{tag}"));
+    let out = root.join("rounds");
+    let options = [&OPTIONS[..], &["--rounds-dir", out.to_str().unwrap()]].concat();
+    let files = [("trace.h", header)];
+    let (code, said, summary) =
+        run_to_end(&root, "3", main, "", &files, (&options, "c++23"), |_| {});
+    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{tag}: {said}");
+    assert!(!root.join("final.patch").exists(), "{tag}: {said}");
+    let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
+    let of = |item| {
+        let ([class, kind, label, _], (file, line, _)) = (what(item), at(item));
+        ([class, kind, label], file, line)
+    };
+    let listed: Vec<_> = items(&list).iter().map(of).collect();
+    assert_eq!(listed, want, "{tag}: {list:?}");
+    same_value("c++23", &root, &summary, 0);
+    list
+}
+
+/// Control, a wrong image. A function that is already in the destination is the better match
+/// for the rooted name, and the value would be 5.
+#[test]
+fn wp1113_a_name_that_finds_a_resident_is_refused() {
+    let resident = MOVED.replace("legacy", "acme").replace("n = 0", "n = 5");
+    let moved = MOVED.replace(", int)", ", long)");
+    let header = format!("#pragma once\n{resident}{moved}{PUT}");
+    let want = [
+        (["collision/binding", "denotes_other", "conflict"], "trace.h", 4),
+        (["proof", "digest_different", "gap"], "m.cpp", 2),
+    ];
+    refused("resident", &header, READER, &want);
+}
+
+/// Control, a wrong image that only the comparison shows. The name is written and finds its
+/// function, and the function reads its own name: the value would be 5.
+#[test]
+fn wp1113_a_written_name_with_another_outcome_is_refused() {
+    let moved = MOVED.replace("n = 0", "n = __PRETTY_FUNCTION__[5] == 'l' ? 0 : 5");
+    let header = format!("#pragma once\n{moved}{PUT}");
+    let want = [(["change/name_text", "name_text", "conflict"], "trace.h", 2)];
+    refused("outcome", &header, READER, &want);
+}
+
+/// A namespace `acme` inside the destination takes a relative name. The name is written
+/// rooted, so it does not find it.
+#[test]
+fn wp1113_a_rooted_name_passes_a_nested_namesake() {
+    let nested = "namespace acme { namespace app { namespace acme { namespace app { \
+                  namespace trace { inline void put(int &n, int) { n = 5; } } } } } }\n";
+    published("nested", &format!("#pragma once\n{nested}{MOVED}"), PUT, READER);
+}
+
+/// Control: one use finds the function that moves, the other one that stays. No one text is
+/// right for both, and the item names the macro's line.
+#[test]
+fn wp1113_two_uses_that_need_different_texts_are_refused() {
+    let other = format!("namespace other {{ {} }}\n", MOVED.trim_end());
+    let header = format!("#pragma once\n{MOVED}{other}{PUT}");
+    let main = READER.replace("int main() { return legacy::app::run(); }", "")
+        + "namespace other { inline int run() { int n = 1; TRACE(3); return n; } }
+int main() { return legacy::app::run() + other::run(); }
+";
+    let want = [
+        (["spelling", "place_read_two_ways", "gap"], "trace.h", 4),
+        (["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 4),
+    ];
+    refused("two-texts", &header, &main, &want);
+}
+
+/// A name whose root is pasted is not written, and the run ends with it.
+#[test]
+fn wp1113_a_pasted_root_is_refused() {
+    let body = PUT.replace("legacy", "le##gacy");
+    let want = [(["spelling", "sema_undeclared_var_use", "gap"], "m.cpp", 2)];
+    refused("pasted", &format!("#pragma once\n{MOVED}{body}"), READER, &want);
+}
+
+/// A name that the body also makes a string, or pastes to another token, is not written.
+#[test]
+fn wp1113_a_name_that_is_also_an_operand_is_refused() {
+    let want = [(["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 4)];
+    let string = MOVED.replace("int)", "const char *)");
+    let body = "#define BOTH(f) f(n, #f)
+#define TRACE(v) if (true) BOTH(legacy::app::trace::put)\n";
+    refused("string", &format!("#pragma once\n{string}{body}"), READER, &want);
+    let pasted = MOVED.replace("legacy", "Xlegacy");
+    let body = "#define BOTH(f) { f(n, 3); X##f(n, 3); }
+#define TRACE(v) if (true) BOTH(legacy::app::trace::put)\n";
+    let want = [(["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 5)];
+    refused("paste", &format!("#pragma once\n{MOVED}{pasted}{body}"), READER, &want);
+}
+
+/// A macro with the name of the new root: the written name would not be the name that is
+/// read, so it is not written.
+#[test]
+fn wp1113_a_macro_named_as_the_new_root_is_refused() {
+    let want = [(["spelling", "sema_undeclared_var_use", "gap"], "trace.h", 4)];
+    let header = format!("#pragma once\n{MOVED}#define acme other\n{PUT}");
+    refused("root-macro", &header, READER, &want);
+}
