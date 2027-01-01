@@ -66,9 +66,10 @@
 //!   an unkeyed declaration that is reached, or that is in the record as declared in or
 //!   below the nominee, before the directive or after it. Otherwise it is retargeted: kept,
 //!   it could name a namespace that is gone. A stayer that only another file declares, or
-//!   that a cut sample may leave out, keeps nothing (WP-1107). Neither does an entity that
-//!   is found through the directive and not shown to be declared in or below the nominee,
-//!   such as one that a using-declaration there names (WP-1114). The image is parsed again,
+//!   that a cut sample may leave out, keeps nothing (WP-1107). Nor does an entity that is
+//!   found through the directive and not shown to be declared in or below the nominee keep it
+//!   by itself, such as one that a using-declaration there names (WP-1114), but for a
+//!   directive at block scope, which any stayer found through it keeps. The image is parsed again,
 //!   and the digest judges what a resident changes. A fold that nothing judges keeps every
 //!   directive beside residents (`SF-1` of the WP-245 review).
 
@@ -264,7 +265,7 @@ pub type StaysIn<'a> = dyn Fn(&[Vec<u8>], &Digest) -> bool + 'a;
 /// are not read for it. What is declared in the nominee shows such a part where it `stays`.
 /// What is found through the directive can be declared elsewhere, so it shows one only
 /// where it `stays_in` the nominee, or where the observer's list has a `witnessed_stayer`
-/// (WP-1114). `stays_in` is read for nothing else.
+/// (WP-1114), or where the directive is at block scope. `stays_in` is read for nothing else.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
@@ -285,8 +286,12 @@ pub fn decide(
         let shown = seen.iter().any(|s| {
             // WP-1114: a using-declaration of the nominee can name what is declared in the
             // destination or in `std`. That stays, and no part of the nominee does.
+            // At block scope any stayer keeps it: with the new name the statement is another
+            // one, and the function's body a changed one.
             let found = s.reached.iter().any(stays)
-                && (s.witnessed_stayer || s.reached.iter().any(|k| stays_in(s.nominated, k)));
+                && (s.block
+                    || s.witnessed_stayer
+                    || s.reached.iter().any(|k| stays_in(s.nominated, k)));
             s.reached_unkeyed
                 || found
                 || s.before_unkeyed
@@ -795,6 +800,13 @@ mod tests {
         // The list has what a lookup found and did not select, too. That alone keeps nothing.
         let not_selected = SeenDirective { witnessed_stayer: true, ..plain };
         assert_eq!(of(not_selected), [Retarget, Retarget]);
+        // At block scope, whatever stays and is found keeps the directive, as before.
+        for found in [k(7), k(8), k(9)] {
+            let reached = [k(1), found];
+            let row = SeenDirective { reached: &reached, block: true, ..plain };
+            assert_eq!(of(row)[1], Keep, "{found:?}");
+        }
+        assert_eq!(of(SeenDirective { block: true, ..plain })[1], Retarget);
     }
 
     /// WP-1114: which of the keys that a reader finds through the directive, and which lists
@@ -824,13 +836,15 @@ mod tests {
             };
             (k(n), info)
         };
-        // Of each namespace, the first moves and the second stays. `legacy::all` moves.
+        // Of each namespace, the first moves and the second stays. `legacy::all` moves, and
+        // of `legacy::top` only what a namespace below it declares stays.
         let (sub, deep) = ("legacy::sub", "legacy::sub::deep");
         let declared = [(1, "legacy"), (2, "legacy"), (3, sub), (4, sub), (5, deep), (6, deep)];
+        let top = [(11, "legacy::top"), (12, "legacy::top::low")];
         let entities: BTreeMap<_, _> =
-            declared.into_iter().chain([(10, "legacy::all")]).map(entity).collect();
+            declared.into_iter().chain([(10, "legacy::all")]).chain(top).map(entity).collect();
         let pin = || BTreeSet::from([StayReason::S6Pin]);
-        let stay_set = BTreeMap::from([2, 4, 6].map(|n| (k(n), pin())));
+        let stay_set = BTreeMap::from([2, 4, 6, 12].map(|n| (k(n), pin())));
         let ctx = FoldContext {
             rule: &rule,
             policy: &Policy::default(),
@@ -862,6 +876,7 @@ mod tests {
         assert!(!witnessed(list(&[1, 3, 5], &["legacy::all"], false)));
         // A namespace with a stayer, or with nothing that the fold knows.
         assert!(witnessed(list(&[1], &["legacy::all", sub], false)));
+        assert!(witnessed(list(&[1], &["legacy::top"], false)));
         assert!(witnessed(list(&[1], &["legacy::empty"], false)));
         assert!(witnessed(list(&[1], &[], true)));
         let reasons = vec![DirectiveWitnessGap::UnrecordedCandidates];

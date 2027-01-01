@@ -11,12 +11,15 @@ use super::wp1088_directive_under_the_judge::{Item, OPTIONS, judgments, written}
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+/// The default judge, and the digest alone.
+const JUDGES: [(&str, &[&str]); 2] = [("default", &["--judged-control"]), ("digest", &OPTIONS)];
 const DEP: (&str, &str) = (
     "dep/dep.h",
     "#pragma once
 namespace acme { struct Ref { int n; }; template <class T> T *cast(T *p) { return p; } }
 ",
 );
+const RES: (&str, &str) = ("res.h", "#pragma once\nnamespace neu { struct Resident {}; }\n");
 const BASE: &str = "#pragma once
 #include \"dep/dep.h\"
 namespace legacy { using acme::Ref; using acme::cast; struct Node { int v = 2; }; }
@@ -243,24 +246,37 @@ fn refused(tag: &str, res: &str, main: &str, files: &[(&str, &str)], want: &[Ite
     let res = format!("#pragma once\nnamespace neu {{ {res} }}\n");
     let files = [&[DEP, ("res.h", res.as_str())], files].concat();
     for standard in STANDARDS {
-        let root = test_root(&format!("wp1114-{tag}-{standard}"));
-        let out = root.join("rounds");
-        let to = ["--from", "legacy", "--to", "neu", "--rounds-dir", out.to_str().unwrap()];
-        let options = [&OPTIONS[..], &to].concat();
-        let (code, said, summary) =
-            run_to_end(&root, "1", main, "", &files, (&options, standard), |_| {});
-        let end = (code, get_str(&summary, "stop_reason"), judgments(&summary));
-        assert_eq!(end, (1, Some("conflicts"), 1), "{tag}: {said}");
-        assert!(!root.join("final.patch").exists(), "{tag}: {said}");
-        let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
-        let of = |item| {
-            let ([class, kind, label, _], (file, line, _)) = (what(item), at(item));
-            ([class, kind, label], file, line)
-        };
-        let listed: Vec<_> = items(&list).iter().map(of).collect();
-        assert_eq!(listed, want, "{tag}: {list:?}");
-        same_value(standard, &root, &summary, 0);
+        refused_by(JUDGES[1], "1", tag, standard, main, &files, want);
     }
+}
+
+/// The same, for one judge that may be asked about `limit` images.
+fn refused_by(
+    (judge, options): (&str, &[&str]),
+    limit: &str,
+    tag: &str,
+    standard: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    want: &[Item],
+) {
+    let root = test_root(&format!("wp1114-{tag}-{judge}-{standard}"));
+    let out = root.join("rounds");
+    let to = ["--from", "legacy", "--to", "neu", "--rounds-dir", out.to_str().unwrap()];
+    let options = [options, &to].concat();
+    let (code, said, summary) =
+        run_to_end(&root, limit, main, "", files, (&options, standard), |_| {});
+    let end = (code, get_str(&summary, "stop_reason"), judgments(&summary));
+    assert_eq!(end, (1, Some("conflicts"), 1), "{tag}: {said}");
+    assert!(!root.join("final.patch").exists(), "{tag}: {said}");
+    let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
+    let of = |item| {
+        let ([class, kind, label, _], (file, line, _)) = (what(item), at(item));
+        ([class, kind, label], file, line)
+    };
+    let listed: Vec<_> = items(&list).iter().map(of).collect();
+    assert_eq!(listed, want, "{tag}: {list:?}");
+    same_value(standard, &root, &summary, 0);
 }
 
 /// Control: the destination has an entity of the same name. The new directive would find
@@ -294,4 +310,116 @@ namespace legacy { using acme::Ref; using acme::pick; struct Node { int v = 2; }
     let main = main.replace("using", "int half(double) { return 0; }\nusing");
     let res = "inline int half(long) { return 7; }";
     refused("half", res, &main, &[("base.h", BASE)], &[(different, "m.cpp", 5)]);
+}
+
+/// Control: an owned function with internal linkage, which the plan keeps in a list of its
+/// own. It moves, and the front end's list has it. The directive goes.
+#[test]
+fn wp1114_a_listed_function_with_internal_linkage_keeps_no_directive() {
+    let base = BASE.replace("struct Node", "static int s() { return 0; } struct Node");
+    let main = MAIN.replace("- 3;", "- 3 + s();");
+    published("static", &main, &[("base.h", &base)], "", &["using namespace neu;"]);
+}
+
+/// Control: of the namespace `legacy::sub`, which the front end's list has, only what a
+/// namespace below it declares stays, and no sample has that.
+#[test]
+fn wp1114_a_listed_namespace_with_a_stayer_below_it_keeps_the_directive() {
+    let deep = "#pragma once
+namespace legacy { namespace sub { namespace deep { inline int d() { return 0; } } } }
+";
+    let names = NAMES.replace("legacy {", "legacy { namespace p {").replace("\n}\n", "\n} }\n");
+    let base = format!(
+        "#pragma once
+#include \"dep/dep.h\"
+{names}#include \"dep/deep.h\"
+namespace legacy {{ using acme::Ref; namespace sub {{ struct Node {{ int v = 2; }}; }} }}
+"
+    );
+    let main = MAIN.replace("cast(&n)->v", "n.v").replace("Node n", "sub::Node n");
+    let files = [("dep/deep.h", deep), ("base.h", &base)];
+    let line = "int main() { ::neu::Ref r{1}; ::neu::sub::Node n; return r.n + n.v - 3; }";
+    published("listed-below", &main, &files, "", &[line]);
+}
+
+/// A directive in a block is decided as before this unit. In `old`, the old namespace stays
+/// open in the image, and no record of the directive shows it: the first image has the
+/// directive as written, with the names that move written out.
+fn kept_in_a_block(tag: &str, before: &str, old: &str) {
+    let base = format!(
+        "#pragma once
+#include \"dep/dep.h\"
+{before}#include \"dep/old.h\"
+namespace legacy {{ using acme::Ref; struct Node {{ int v = 2; }}; }}
+"
+    );
+    let main = "#include \"res.h\"
+#include \"base.h\"
+int main() { using namespace legacy; Ref r{1}; Node n; return r.n + n.v - 3; }
+";
+    let line = "int main() { using namespace legacy; ::neu::Ref r{1}; ::neu::Node n; return r.n + n.v - 3; }";
+    let old = format!("#pragma once\n{old}\n");
+    let files = [DEP, RES, ("dep/old.h", &old), ("base.h", &base)];
+    for (judge, options) in JUDGES {
+        let options = [options, &["--from", "legacy", "--to", "neu"]].concat();
+        for standard in STANDARDS {
+            let tag = format!("wp1114-block-{tag}-{judge}-{standard}");
+            let flag = format!("-std={standard}");
+            let run = migrate_limited("8", &[&flag], &tag, main, &files, "", &options);
+            let end = (run.stop(), judgments(&run.summary));
+            assert_eq!(end, ("refusal_free", 1), "{tag}: {:?}", run.summary);
+            assert_eq!(written(&run, "m.cpp"), [line], "{tag}: {}", run.patch);
+            same_value(standard, &run.root, &run.summary, 0);
+        }
+    }
+}
+
+/// A read-only header opens the old namespace and declares nothing in it that has a row in
+/// the facts. With the new name in the block, the default judge refused the changed body and
+/// did not try the directive as written.
+#[test]
+fn wp1114_a_block_directive_beside_an_empty_read_only_opening() {
+    for (tag, old) in [
+        ("empty", "namespace legacy {}"),
+        ("assert", "namespace legacy { static_assert(true); }"),
+        ("alias", "namespace other {} namespace legacy { namespace alias = ::other; }"),
+        ("using", "namespace other {} namespace legacy { using namespace other; }"),
+        ("enum", "enum class Kind { One }; namespace legacy { using enum Kind; }"),
+    ] {
+        kept_in_a_block(tag, "", old);
+    }
+}
+
+/// The same, where a read-only stayer comes after ten names.
+#[test]
+fn wp1114_a_block_directive_beside_a_stayer_that_no_sample_has() {
+    kept_in_a_block("cut", NAMES, "namespace legacy { inline int old() { return 0; } }");
+}
+
+/// A limit that is stated in section 2 of the specification. The old namespace has a
+/// read-only using-directive, and the literal operator that is found through it cannot be
+/// written out. The image with the new directive does not parse, and the directive as written
+/// is not tried.
+#[test]
+fn wp1114_a_literal_operator_through_a_read_only_directive_ends_with_an_item() {
+    let old = "#pragma once
+namespace other { inline int operator\"\"_q(unsigned long long) { return 1; } }
+namespace legacy { using namespace other; }
+";
+    let base = "#pragma once
+#include \"dep/old.h\"
+namespace legacy { struct Node { int v = 2; }; }
+";
+    let main = "#include \"res.h\"
+#include \"base.h\"
+using namespace legacy;
+int main() { Node n; return n.v + 1_q - 3; }
+";
+    let files = [RES, ("dep/old.h", old), ("base.h", base)];
+    let item = ["spelling", "sema_udl_no_operator_raw", "gap"];
+    for judge in JUDGES {
+        for standard in STANDARDS {
+            refused_by(judge, "8", "literal", standard, main, &files, &[(item, "m.cpp", 4)]);
+        }
+    }
 }
