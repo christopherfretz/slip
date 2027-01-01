@@ -69,7 +69,9 @@
 //!   that a cut sample may leave out, keeps nothing (WP-1107). Nor does an entity that is
 //!   found through the directive and not shown to be declared in or below the nominee keep it
 //!   by itself, such as one that a using-declaration there names (WP-1114), but for a
-//!   directive at block scope, which any stayer found through it keeps. The image is parsed again,
+//!   directive at block scope, which any stayer found through it keeps. A namespace that is
+//!   found through the directive counts as one that stays only where a reader of the directive
+//!   declares a stayer in it or below it (WP-1120). The image is parsed again,
 //!   and the digest judges what a resident changes. A fold that nothing judges keeps every
 //!   directive beside residents (`SF-1` of the WP-245 review).
 
@@ -88,6 +90,8 @@ use crate::fold::{FoldContext, FoldRule};
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of one observer's record")]
 struct Seen {
+    /// The blob with the record: its readers are readers of the directive (WP-1120).
+    blob: u32,
     repeated: bool,
     nominated: Vec<Vec<u8>>,
     reached: Vec<Digest>,
@@ -118,14 +122,19 @@ pub struct U1Directives {
     seen: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<Seen>>>,
     /// Made once per fold at the first `finish_file`.
     sides: Option<Sides>,
+    /// The blob whose rows are ingested.
+    blob: u32,
+    /// WP-1120: by namespace, the readers that declare a stayer in it or below it
+    /// ([`crate::fold::Readers::declaring`]), for the namespaces asked about so far.
+    stayers_read: BTreeMap<Vec<Vec<u8>>, Option<BTreeSet<u32>>>,
 }
 
 /// The namespaces the converged stay set gives to each side.
 #[derive(Clone, Debug)]
 pub(crate) struct Sides {
-    /// The namespace paths stayers are declared in (the converged stay set and
-    /// dependency entities).
-    stayers: BTreeSet<Vec<Vec<u8>>>,
+    /// The stayers by the namespace path they are declared in (the converged stay set
+    /// and dependency entities).
+    stayers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>>,
     /// The namespaces of internal-linkage units, keyed by their scoped keys
     /// (`local_unit_key`).
     locals: BTreeMap<Digest, Vec<Vec<u8>>>,
@@ -140,15 +149,14 @@ impl Sides {
             .iter()
             .map(|((k, f), e)| (local_unit_key(k, f), e.namespace_path.clone()))
             .collect();
-        let local = ctx.local_entities.iter().map(|((k, _), e)| (k, e));
-        let stayers = ctx
-            .entities
-            .iter()
-            .chain(local)
+        let local = ctx.local_entities.iter().map(|((k, f), e)| (k, local_unit_key(k, f), e));
+        let mut stayers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
+        for (k, unit, e) in ctx.entities.iter().map(|(k, e)| (k, *k, e)).chain(local) {
             // A dependency's declaration never moves: its opening stays too.
-            .filter(|(k, e)| ctx.stay_set.contains_key(*k) || e.ever_dependency)
-            .map(|(_, e)| e.namespace_path.clone())
-            .collect();
+            if ctx.stay_set.contains_key(k) || e.ever_dependency {
+                stayers.entry(e.namespace_path.clone()).or_default().insert(unit);
+            }
+        }
         let local = ctx.local_entities.iter().map(|((k, f), e)| (local_unit_key(k, f), e));
         let mut movers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
         for (k, e) in ctx.entities.iter().map(|(k, e)| (*k, e)).chain(local) {
@@ -183,19 +191,22 @@ impl Sides {
     /// WP-1114: Kiln's list for a directive that nominates `ns` does not clear it of a part
     /// that stays. It has a known stayer that is declared in `ns` or below it; or what only
     /// the list shows to be declared under `--from`: a key that the fold does not know, an
-    /// unkeyed declaration, a namespace that does not wholly move; or it is not exact.
+    /// unkeyed declaration, a namespace in which nothing moves, or a stayer is read
+    /// (`stayer_read`, WP-1120: one that no reader of the directive reads counts for nothing);
+    /// or it is not exact.
     fn witnessed_stayer(
         &self,
         ctx: &FoldContext<'_>,
         ns: &[Vec<u8>],
         list: &DirectiveWitnessRecord,
+        stayer_read: &mut dyn FnMut(&[Vec<u8>]) -> bool,
     ) -> bool {
         let DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } = list else {
             return true;
         };
         *unkeyed
             || keys.iter().any(|k| self.declared_in(ctx, k).is_none() || self.stays_in(ctx, ns, k))
-            || namespaces.iter().any(|p| !self.ns_moves(p))
+            || namespaces.iter().any(|p| self.movers_below(p, 1).is_empty() || stayer_read(p))
     }
 
     /// Something that moves is declared in `ns` or below it, and no stayer is.
@@ -219,10 +230,10 @@ impl Sides {
 
     /// Whether a stayer is declared directly in `ns`, and whether one is below it.
     pub(crate) fn ns_stays(&self, ns: &[Vec<u8>]) -> (bool, bool) {
-        let below = self.stayers.range(ns.to_vec()..).take_while(|p| p.starts_with(ns));
+        let below = self.stayers.range(ns.to_vec()..).take_while(|(p, _)| p.starts_with(ns));
         let mut direct = false;
         let mut nested = false;
-        for p in below {
+        for (p, _) in below {
             if p.len() == ns.len() {
                 direct = true;
             } else {
@@ -230,6 +241,12 @@ impl Sides {
             }
         }
         (direct, nested)
+    }
+
+    /// The stayers declared in `ns` or below it.
+    fn stayers_below(&self, ns: &[Vec<u8>]) -> impl Iterator<Item = &Digest> {
+        let below = self.stayers.range(ns.to_vec()..).take_while(move |(p, _)| p.starts_with(ns));
+        below.flat_map(|(_, units)| units)
     }
 
     /// `keys` with their names, as a decision's subjects.
@@ -474,6 +491,11 @@ impl FoldRule for U1Directives {
     fn reset(&mut self) {
         self.seen.clear();
         self.sides = None;
+        self.stayers_read.clear();
+    }
+
+    fn begin_blob(&mut self, blob: u32) {
+        self.blob = blob;
     }
 
     fn ingest(
@@ -490,6 +512,7 @@ impl FoldRule for U1Directives {
         let by_offset = self.seen.entry(file.to_vec()).or_default();
         for e in fact.entries {
             by_offset.entry(e.file_offset).or_default().push(Seen {
+                blob: self.blob,
                 repeated: multiplicity > 1,
                 nominated: e.nominated,
                 reached: e.reached,
@@ -542,6 +565,25 @@ impl FoldRule for U1Directives {
         };
         let mut entries = Vec::new();
         for (&file_offset, seen) in by_offset {
+            // WP-1120: a stayer in a namespace that is found through the directive keeps it
+            // where one of its readers, of whichever record, declares that stayer. Where the
+            // facts do not say who reads what, every stayer counts.
+            let mut own: Option<Option<BTreeSet<u32>>> = None;
+            let mut stayer_read = |ns: &[Vec<u8>]| {
+                if sides.ns_stays(ns) == (false, false) {
+                    return false;
+                }
+                let reading = self
+                    .stayers_read
+                    .entry(ns.to_vec())
+                    .or_insert_with(|| ctx.readers.declaring(sides.stayers_below(ns)));
+                let own =
+                    own.get_or_insert_with(|| ctx.readers.of_blobs(seen.iter().map(|s| s.blob)));
+                match (own, reading) {
+                    (Some(own), Some(reading)) => !own.is_disjoint(reading),
+                    _ => true,
+                }
+            };
             let views: Vec<SeenDirective<'_>> = seen
                 .iter()
                 .map(|s| {
@@ -561,7 +603,13 @@ impl FoldRule for U1Directives {
                                         })
                             }),
                         witnesses(&s.witnesses),
-                        sides.witnessed_stayer(ctx, &s.nominated, &s.witnesses),
+                        residents == Residents::Judged
+                            && sides.witnessed_stayer(
+                                ctx,
+                                &s.nominated,
+                                &s.witnesses,
+                                &mut stayer_read,
+                            ),
                     )
                 })
                 .collect();
@@ -664,6 +712,7 @@ fn subjects_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fold::Readers;
 
     /// [`super::decide`], where `residents` are entities that nothing judges.
     fn decide(
@@ -853,6 +902,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            readers: &Readers::default(),
             proposes: true,
         };
         let sides = Sides::new(&ctx);
@@ -867,11 +917,14 @@ mod tests {
                 let want = shown.contains(&n);
                 assert_eq!(sides.stays_in(&ctx, &path(nominee), &k(n)), want, "{nominee} {n}");
                 // The list says of an unknown one that it is declared under the old root.
-                let listed = sides.witnessed_stayer(&ctx, &path(nominee), &list(&[n], &[], false));
+                let list = list(&[n], &[], false);
+                let listed = sides.witnessed_stayer(&ctx, &path(nominee), &list, &mut |_| true);
                 assert_eq!(listed, want || n > 6, "{nominee} {n}");
             }
         }
-        let witnessed = |list| sides.witnessed_stayer(&ctx, &rule.from, &list);
+        // Each stayer is read.
+        let read = |ns: &[Vec<u8>]| sides.ns_stays(ns) != (false, false);
+        let witnessed = |list| sides.witnessed_stayer(&ctx, &rule.from, &list, &mut { read });
         assert!(!witnessed(DirectiveWitnessRecord::none()));
         assert!(!witnessed(list(&[1, 3, 5], &["legacy::all"], false)));
         // A namespace with a stayer, or with nothing that the fold knows.
@@ -965,6 +1018,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            readers: &Readers::default(),
             proposes: false,
         };
         let row = DirectivesFact {
@@ -1266,6 +1320,7 @@ mod tests {
             local_entities: &BTreeMap::new(),
             residents: &BTreeMap::new(),
             local_residents: &BTreeMap::new(),
+            readers: &Readers::default(),
             proposes: false,
         };
         let decide_with = |witnesses: DirectiveWitnessRecord| {
