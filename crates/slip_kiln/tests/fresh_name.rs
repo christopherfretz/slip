@@ -873,6 +873,15 @@ fn limit_wp1079_an_operand_of_a_test_whose_name_a_macro_makes() {
     assert_eq!(f.feature_test, 0, "{f:#?}");
 }
 
+/// The same test name outside a directive: the record has no fate for the operand.
+#[test]
+fn limit_wp1079_an_operand_of_a_made_test_name_outside_a_directive() {
+    let f = of("#define H __has_attribute\nint v = H(A);\n");
+    let untold = "the preprocessing record does not say what became of the name";
+    fails(&f.records, untold, "A", (2, 11));
+    assert_eq!(f.feature_test, 0, "{f:#?}");
+}
+
 /// A macro makes the operand of a test that is written in the argument of
 /// another macro: the record has no fate for the word.
 #[test]
