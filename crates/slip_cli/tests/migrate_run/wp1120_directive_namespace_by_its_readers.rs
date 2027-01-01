@@ -80,9 +80,12 @@ fn published(
         same_value(standard, &run.root, &run.summary, 0);
         if judge == "digest" {
             let table = get_field(&run.summary, "digest_table").unwrap();
-            let accepted = get_field(table, "accepted").unwrap();
+            let count = |digest| {
+                let of = |rows| get_u64(get_field(table, rows).unwrap(), digest).unwrap();
+                ["accepted", "undecided", "refused"].map(of).iter().sum::<u64>()
+            };
             let units = files.iter().filter(|(path, _)| path.ends_with(".cpp")).count() + 1;
-            assert_eq!(get_u64(accepted, "equal"), Some(units as u64), "{tag}: {table:?}");
+            assert_eq!(count("equal"), units as u64, "{tag}: {table:?}");
         }
         run
     })
@@ -98,9 +101,17 @@ fn first(tag: &str, main: &str, files: Files<'_>, steps: &str, want: &[&str]) {
     }
 }
 
-/// Nothing is published after one judgment of at most `limit`, and the list is `want`.
-fn refused(tag: &str, limit: &str, main: &str, files: Files<'_>, steps: &str, want: &[Item]) {
-    for (judge, options) in JUDGES {
+/// Nothing is published, and the list is `want`. `judged` has the judgments, of at most
+/// `limit`, that each of [`JUDGES`] takes.
+fn refused(
+    tag: &str,
+    (limit, judged): (&str, [u64; 2]),
+    main: &str,
+    files: Files<'_>,
+    steps: &str,
+    want: &[Item],
+) {
+    for ((judge, options), judged) in JUDGES.into_iter().zip(judged) {
         for standard in STANDARDS {
             let root = test_root(&format!("wp1120-{tag}-{judge}-{standard}"));
             let out = root.join("rounds");
@@ -109,7 +120,7 @@ fn refused(tag: &str, limit: &str, main: &str, files: Files<'_>, steps: &str, wa
             let (code, said, summary) =
                 run_to_end(&root, limit, main, steps, files, (&options, standard), |_| {});
             let end = (code, get_str(&summary, "stop_reason"), judgments(&summary));
-            assert_eq!(end, (1, Some("conflicts"), 1), "{tag} {judge}: {said}");
+            assert_eq!(end, (1, Some("conflicts"), judged), "{tag} {judge}: {said}");
             assert!(!root.join("final.patch").exists(), "{tag} {judge}: {said}");
             let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
             let of = |item| {
@@ -202,11 +213,11 @@ int other() { df::test::Fixture f; return f.f + shared(); }
 ";
     let item: [Item; 1] = [(NO_NAMESPACE, "shared.h", 4)];
     let files = [DEP, RES, BASE, FIXTURE, NAMES, ("shared.h", SHARED), ("other.cpp", other)];
-    refused("shared-found", "8", SHARED_MAIN, &files, STAY, &item);
+    refused("shared-found", ("8", [3, 3]), SHARED_MAIN, &files, STAY, &item);
 
     let other = other.replace("df::test::Fixture f; return f.f + ", "return ");
     let files = [DEP, RES, BASE, FIXTURE, NAMES, ("shared.h", SHARED), ("other.cpp", &other)];
-    refused("shared-one", "1", SHARED_MAIN, &files, STAY, &item);
+    refused("shared-one", ("1", [1, 1]), SHARED_MAIN, &files, STAY, &item);
     for run in published("shared-two", JUDGES[1], ("8", 2), SHARED_MAIN, &files, STAY) {
         let body = "inline int shared() { ::neu::Ref r{1}; ::neu::df::X x; return r.n - x.v; }";
         assert_eq!(written(&run, "shared.h"), ["using namespace ::neu;", body], "{}", run.patch);
@@ -256,14 +267,14 @@ fn wp1120_the_same_function_is_found_beside_one_of_the_destination() {
     let other = res("inline int f(long) { return 7; }");
     let files = [DEP, ("res.h", &other), ("base.h", &base), FIXTURE, OTHER];
     let taken: Item = (["collision/binding", "denotes_other", "conflict"], "m.cpp", 4);
-    for (limit, tag) in [("1", "f-better-1"), ("8", "f-better-8")] {
+    for (limit, tag) in [(("1", [1, 1]), "f-better-1"), (("8", [3, 3]), "f-better-8")] {
         refused(tag, limit, &call("1L"), &files, STAY, &[taken]);
     }
     // The same signature: two definitions of one function.
     let same = res("inline int f(int) { return 7; }");
     let files = [DEP, ("res.h", &same), ("base.h", &base), FIXTURE, OTHER];
     let clash: Item = (["collision/declaration", "sema_redefinition", "conflict"], "base.h", 3);
-    for (limit, tag) in [("1", "f-same-1"), ("8", "f-same-8")] {
+    for (limit, tag) in [(("1", [1, 1]), "f-same-1"), (("8", [1, 1]), "f-same-8")] {
         refused(tag, limit, &call("1"), &files, STAY, &[clash]);
     }
 }
@@ -276,7 +287,7 @@ fn wp1120_without_a_resident_a_stayer_of_another_file_counts_as_before() {
     let base = BASE.1.replace("using acme::Ref; ", "");
     let main = MAIN.replace("Ref r{1}; ", "").replace("r.n", "1");
     let files = [DEP, ("res.h", "#pragma once\n"), ("base.h", &base), FIXTURE, OTHER];
-    refused("empty-one", "1", &main, &files, STAY, &[(NO_NAMESPACE, "m.cpp", 3)]);
+    refused("empty-one", ("1", [1, 1]), &main, &files, STAY, &[(NO_NAMESPACE, "m.cpp", 3)]);
     for run in published("empty-two", JUDGES[1], ("8", 2), &main, &files, STAY) {
         let body = "int main() { ::neu::df::X x; return 1 - x.v; }";
         assert_eq!(written(&run, "m.cpp"), ["using namespace ::neu;", body], "{}", run.patch);
@@ -291,7 +302,7 @@ fn wp1120_a_block_scope_directive_is_decided_as_before() {
         .replace("using namespace legacy;\n", "")
         .replace("main() { ", "main() { using namespace legacy; ");
     let files = [DEP, RES, BASE, FIXTURE, OTHER];
-    refused("block-one", "1", &main, &files, STAY, &[(NO_NAMESPACE, "m.cpp", 3)]);
+    refused("block-one", ("1", [1, 1]), &main, &files, STAY, &[(NO_NAMESPACE, "m.cpp", 3)]);
     for run in published("block-two", JUDGES[1], ("8", 2), &main, &files, STAY) {
         let line = SPELLED_OUT.replace("main() { ", "main() { using namespace ::neu; ");
         assert_eq!(written(&run, "m.cpp"), [line], "{}", run.patch);
