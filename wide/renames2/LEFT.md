@@ -8,7 +8,7 @@ They matter: two are in headers that nearly every unit reads (`Type.h:8596`, `Ty
 every unit would fail. They were found by compiling all 1,242 units with `-UNDEBUG` (`gcc-all.sh ROOT OUT -UNDEBUG`), and are changed by hand in the last patch,
 `29-assertions-by-hand.patch`. Each is a line of kind N in [HAND.md](HAND.md).
 
-After all patches, with `-UNDEBUG`, two files still fail: `ASTReader.cpp:4268` and `ModuleMap.cpp:480` to `485` and `946`. Both are `Module`, an older rename (patch
+After all patches, with `-UNDEBUG`, 1,240 of the 1,242 units have no error. Two files still fail: `ASTReader.cpp:4268` and `ModuleMap.cpp:480` to `485` and `946`. Both are `Module`, an older rename (patch
 `06`); they fail in the same way on the tree before this unit.
 
 | Name | Places left |

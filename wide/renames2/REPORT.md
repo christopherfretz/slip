@@ -1,4 +1,4 @@
-ten more renames, tool 5d0b506873f3 (front end f020a069d3dd), 64 CPUs: one run for ten y (runs 2, a third is running); state refused; names renamed by slip rename 0 of 10; readers not accepted 868 (finding kinds: none of the run for ten, which ends before the judge; of StringLiteral alone not_parsed 827, mismatch 41); places left 43; hand edits 204 (paste 82, list 0, forward declaration 0, other 122); names finished 10 of 10 (open: none); units that parse before -> after 1242 -> 1242 of 1,242; wall 8.5 min, all processes peak 32.26 GiB; tree after all patches aec9457238d3c38eafdb4c214726fc7741f71931
+ten more renames, tool 5d0b506873f3 (front end f020a069d3dd), 64 CPUs: one run for ten y (runs 3); state refused (two names alone: not_verified); names renamed by slip rename 0 of 10; readers not accepted 868 (finding kinds: none of the run for ten, which ends before the judge; of StringLiteral alone not_parsed 827, mismatch 41; of ConstantExpr alone 830, all not_parsed); places left 43; hand edits 204 (paste 82, list 0, forward declaration 0, other 122); names finished 10 of 10 (open: none); units that parse before -> after 1242 -> 1242 of 1,242; wall 8.5 min, all processes peak 32.26 GiB; tree after all patches aec9457238d3c38eafdb4c214726fc7741f71931
 
 # Ten more renames over all of clang
 
@@ -122,7 +122,25 @@ One finding of each kind in full: [refused-StringLiteral.md](refused-StringLiter
 
 ## Run C: `ConstantExpr` alone, after one forward declaration
 
-Still running when this version was written.
+In run A `ConstantExpr` is refused as `divergent` only, at a `friend class ConstantExpr;` in `Stmt.h`. Here `class ConstantExpr;` was first added by hand to the forward declarations of `Stmt.h`
+(this line is not in the patches), then the name was run alone.
+
+| | Run C |
+|---|---:|
+| Exit, state | 1, `not_verified` |
+| Places / files | 125 / 55 |
+| Wall min / CPU min | 17.0 / 620 |
+| Map s / verify s | 643 / 370 |
+| Top process GiB / all processes GiB | 0.04 / 23.94 |
+| Readers unchanged | 396 |
+| Accepted by the fresh-name rule / by outcome | 16 / 0 |
+| NOT accepted | 830 |
+| Written unjudged / left | 0 / 2 |
+
+**One declaration removes the `divergent`; the node list then stops the name.** All 830 readers that are not accepted do not parse, with one first error:
+`StmtNodes.inc:401:1: use of undeclared identifier 'ConstantExprClass'`. The 16 readers that do parse are accepted by the fresh-name rule.
+Of the 125 edits, 123 are the places of the patches; the other two are the list entry `CONSTANTEXPR(ConstantExpr, FullExpr)` and `DEF_TRAVERSE_STMT(ConstantExpr, {})`.
+The two places left are the same entry as an operand of another macro, and an `assert` in `Expr.cpp:340`.
 
 ## The hand edits
 
@@ -179,8 +197,8 @@ stood in code no unit parses are in [LEFT.md](LEFT.md).
 
 - No build and no test of the renamed tree.
 - No run of Slip judged the final tree: that the edits mean the same is shown only by parsing. A run over the last tree with a declared rename was not tried.
-- Names other than `StringLiteral` were not run alone; run A shows a refused place for each.
-- After the rework of 43 places, a build with assertions was checked by GCC for syntax only. Two files still fail there for `Module`, an older rename ([LEFT.md](LEFT.md)).
+- The other eight names were not run alone; run A shows a refused place for each.
+- A build with assertions was checked by GCC for syntax only. Two files still fail there for `Module`, an older rename ([LEFT.md](LEFT.md)).
 - Lines that became longer were not reformatted; the `\` at the end of macro lines are no longer in one column.
 - Code for other systems (`#ifdef _WIN32`) was searched by text only, and the many parameters called `Type` in macro bodies were not read one by one. `clang/test` was not searched.
 - The wall times of the runs include other work on the same machine.
