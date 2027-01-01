@@ -53,20 +53,16 @@ const UNNAMED: [&str; 3] = [
 ];
 const ORDER: &str = "source: NotCovered(order of early names without a key)";
 
-/// The type of a variable at namespace scope has no name. It does not matter whether the
-/// variable moves.
+/// The type of a variable at namespace scope has no name. It is keyed by the variable, and it
+/// does not matter whether the variable moves (WP-1078).
 #[test]
-fn gap_wp1046_an_unnamed_class_at_namespace_scope_has_no_key() {
+fn wp1046_an_unnamed_class_at_namespace_scope_is_keyed_by_its_variable() {
     const USE: &str = "namespace legacy { void reset() { slot[1].n = 0; } }
 int main() { legacy::reset(); return legacy::g() - 7; }\n";
     let of = |decl: &str| format!("{decl}\n{USE}");
-    unknown("unnamed", &of("static struct { int n; } slot[2];"), &UNNAMED);
-    unknown("unnamed-inside", &of("namespace { struct { int n; } slot[2]; }"), &UNNAMED);
-    unknown(
-        "unnamed-moves",
-        &of("namespace legacy { static struct { int n; } slot[2]; }"),
-        &UNNAMED,
-    );
+    equal("unnamed", &of("static struct { int n; } slot[2];"));
+    equal("unnamed-inside", &of("namespace { struct { int n; } slot[2]; }"));
+    equal("unnamed-moves", &of("namespace legacy { static struct { int n; } slot[2]; }"));
     equal("named", &of("static struct Slot { int n; } slot[2];"));
     equal("named-by-typedef", &of("typedef struct { int n; } Slot; static Slot slot[2];"));
     equal(
@@ -76,16 +72,26 @@ static auto &slot = own.slot;"),
     );
 }
 
+/// The type has no key where one of its members is the first to declare a class.
+#[test]
+fn gap_wp1078_an_unnamed_class_that_first_declares_another_has_no_key() {
+    const USE: &str = "namespace legacy { void reset() { slot[1].n = 0; } }
+int main() { legacy::reset(); return legacy::g() - 7; }\n";
+    let of = |decl: &str| format!("{decl}\n{USE}");
+    unknown("first", &of("static struct { struct Q *q; int n; } slot[2];"), &UNNAMED);
+    equal("not-first", &of("struct Q; static struct { struct Q *q; int n; } slot[2];"));
+}
+
 /// An enumeration is named by its first enumerator. One that has none is like a class.
 #[test]
-fn gap_wp1046_an_unnamed_enumeration_without_enumerators_has_no_key() {
+fn wp1046_an_unnamed_enumeration_without_enumerators_is_keyed_by_its_variable() {
     let of = |list: &str| {
         format!(
             "static enum : int {{ {list} }} mode;
 int main() {{ return legacy::g() - 7 + int(mode); }}\n"
         )
     };
-    unknown("enum-empty", &of(""), &UNNAMED);
+    equal("enum-empty", &of(""));
     equal("enum", &of("First"));
 }
 
@@ -165,8 +171,8 @@ int main() { return legacy::use() - 16; }\n";
 
 /// Two instances of a `constexpr` function have internal linkage, no key and no use at run
 /// time. Their names are taken in an order that the digest cannot tell then. Two unnamed
-/// classes lead to it. Two internal variables as the arguments do not: they have a key, and so
-/// has what is made of them.
+/// classes that have no key lead to it. Two internal variables as the arguments do not: they
+/// have a key, and so has what is made of them.
 #[test]
 fn gap_wp1046_the_order_of_two_early_names_without_a_key_is_unknown() {
     let of = |half: &str, sum: &str| {
@@ -189,11 +195,13 @@ int main() {{ return {sum}; }}\n"
 
     let of = |one: &str, two: &str| {
         format!(
-            "static struct {one} {{ int n; }} one;
-static struct {two} {{ int n; }} two;
+            "static struct {one} int n; }} one;
+static struct {two} int n; }} two;
 int main() {{ return std::move(one).n + std::move(two).n + legacy::g() - 7; }}\n"
         )
     };
-    unknown("order-unnamed", &of("", ""), &[&[ORDER][..], &UNNAMED].concat());
-    equal("order-named", &of("One", "Two"));
+    let first = of("{ struct Q *q;", "{ struct R *r;");
+    unknown("order-unnamed", &first, &[&[ORDER][..], &UNNAMED].concat());
+    equal("order-by-variable", &of("{", "{"));
+    equal("order-named", &of("One {", "Two {"));
 }

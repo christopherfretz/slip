@@ -271,7 +271,7 @@ fn wp584_a_split_entity_rejects_its_reader() {
 /// with `T`. Until WP-1074 the fold refused that plan, and only the split verdict held the
 /// image back. Now the run publishes with `f` whole.
 #[test]
-fn wp584_a_split_between_two_readers_is_not_published() {
+fn wp584_a_split_between_two_readers_is_published_with_f_whole() {
     let _back_out = one_pass::back_out_by_compiler();
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
     let tied = "namespace ext { struct E {}; }\n\

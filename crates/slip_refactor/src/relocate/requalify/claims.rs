@@ -99,7 +99,8 @@ use super::spell::{self, Ask, PostReason};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{
-    MigrateClaimBuilder, PlaceReading, Wanted, invocation_macro_site, invocation_range, tied_movers,
+    MigrateClaimBuilder, Part, PlaceReading, Wanted, invocation_macro_site, invocation_range,
+    tied_movers,
 };
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
@@ -150,6 +151,10 @@ struct Landing {
     /// It keeps its text. `want` is a refusal then where the text that another landing
     /// needs cannot be told from its own (WP-1055).
     keeps: bool,
+    /// It is never edited, and no other text can be read here: a declaring tag, or a
+    /// name of a local scope ([`only_as_written`]). A callee that its arguments find
+    /// could have a path as well (WP-1089).
+    holds: bool,
 }
 
 /// A tier-2 site's body sites (one, or several definitions read from the same
@@ -724,6 +729,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 next_rung: None,
                                 unasked: None,
                                 keeps: false,
+                                holds: false,
                             });
                             continue;
                         }
@@ -1335,6 +1341,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         next_rung,
                         unasked,
                         keeps,
+                        holds: false,
                     });
                 }
                 RowClass::X => {
@@ -1390,6 +1397,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             next_rung: None,
                             unasked: None,
                             keeps: false,
+                            holds: !edit,
                         });
                         continue;
                     }
@@ -1474,6 +1482,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             next_rung: None,
                             unasked: None,
                             keeps: false,
+                            holds: row.class == RowClass::L && only_as_written(ast, r),
                         });
                     }
                 }
@@ -1499,11 +1508,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     kept || !refuses || text.is_some_and(|text| text.starts_with(b"::"))
                 };
                 let wants = landings.iter().filter(told).filter_map(|l| reading_of(unit, keys, l));
-                let (file, lo, hi) = *site;
-                readings.extend(wants.map(|(unit, name, text, edits)| {
-                    let (lo, hi) = (lo.into(), hi.into());
-                    PlaceReading { path: subject_path(file), lo, hi, unit, name, text, edits }
-                }));
+                readings.extend(wants.map(|want| want.at(subject_path(site.0), *site)));
+            } else if builder.judged {
+                // This reader agrees with itself, and another one can still hold the
+                // place (WP-1089).
+                let wants = argument_readings(unit, keys, landings, reads);
+                readings.extend(wants.into_iter().map(|want| want.at(subject_path(site.0), *site)));
             }
             if let Some(mut c) =
                 combine_landings(landings, reads, stage, builder.judged, &mut t1_counters)?
@@ -3387,6 +3397,9 @@ struct SiteFates {
     /// `stringized <macro>`: the macros whose `#` made a string of the site's
     /// tokens.
     notes: BTreeSet<Vec<u8>>,
+    /// A `##` joins a token of the site to one before it, so no path can be written
+    /// there (tier 1, WP-1089).
+    joined: bool,
 }
 
 impl SiteFates {
@@ -3451,6 +3464,7 @@ fn site_fates(unit: &Unit<'_>, ast: &Ast, anchors: &[WrittenRefId]) -> SiteFates
             unrowed = true;
         }
         if let Some(pp) = pp {
+            out.joined |= account.pasted.iter().any(|&(_, made)| fates::joined(pp, sm, made, at));
             for &(_, made) in &account.stringized {
                 if let Some(def) = fates::stringizer(pp, sm, made) {
                     let mut note = b"stringized ".to_vec();
@@ -3702,19 +3716,37 @@ fn disagree(landings: &[Landing], site: Option<&SiteFates>, stage: Stage) -> boo
     matches!(landings::combine(&votes, shape), Combined::Disagree)
 }
 
-/// What a landing wants at its place ([`PlaceReading`]): the unit of its entity, the
-/// entity's name, the text and whether that is an edit. None if one of these is not
-/// known.
-fn reading_of(
-    unit: &Unit<'_>,
-    keys: &mut Keys<'_>,
-    landing: &Landing,
-) -> Option<(Digest, String, Option<Vec<u8>>, bool)> {
+/// A [`PlaceReading`] without its place.
+struct Reading {
+    unit: Digest,
+    name: String,
+    text: Option<Vec<u8>>,
+    edits: bool,
+    part: Part,
+}
+
+impl Reading {
+    fn at(self, path: Vec<u8>, (_, lo, hi): Site) -> PlaceReading {
+        let Self { unit, name, text, edits, part } = self;
+        PlaceReading { path, lo: lo.into(), hi: hi.into(), unit, name, text, edits, part }
+    }
+}
+
+/// The unit of the entity that a landing reads, and the entity's name. None if one of
+/// these is not known.
+fn entity_of(unit: &Unit<'_>, keys: &mut Keys<'_>, landing: &Landing) -> Option<(Digest, String)> {
     let ast = unit.ast();
     let r = ast.written_refs.get(landing.anchor);
     let entity = slip_kiln::written::origin(unit, r.entity.or(r.found)?);
     let owner = namespace_scope_unit(ast, keys, entity);
     let key = keys.unit_id(owner).ok().or_else(|| keys.key_id(entity).ok())?;
+    Some((key, slip_digest::display_name(ast, entity)))
+}
+
+/// What a landing wants at its place: its entity, the text and whether that is an edit.
+/// None if one of these is not known.
+fn reading_of(unit: &Unit<'_>, keys: &mut Keys<'_>, landing: &Landing) -> Option<Reading> {
+    let (key, name) = entity_of(unit, keys, landing)?;
     let rooted = landing.rooted.as_ref().or(landing.unasked.as_ref());
     let in_body = landing.at.tier & tiers::T2 != 0;
     let (pieces, edits) = match &landing.want {
@@ -3730,7 +3762,56 @@ fn reading_of(
         Some(pieces) => Some(spell::text_of(pieces)?),
         None => None,
     };
-    Some((key, slip_digest::display_name(ast, entity), text, edits))
+    Some(Reading { unit: key, name, text, edits, part: Part::Compared })
+}
+
+/// Whether a name found in a local scope denotes what that scope declares. What a
+/// using-declaration or an alias brings there can have another text too: the judge
+/// compares what that denotes.
+fn only_as_written(ast: &Ast, r: &slip_kiln::kiln::ast::written_refs::WrittenRef) -> bool {
+    r.entity.or(r.found).is_some_and(|d| {
+        let alias = matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::NamespaceAlias
+        );
+        !alias && rows::is_local(ast, d)
+    })
+}
+
+/// What a reader that agrees with itself tells of a place in an argument (WP-1089): that
+/// it holds the place, where it can read no other text (it declares the name or pastes
+/// it to what is before it), and each edit. A landing that only keeps its text tells
+/// nothing.
+fn argument_readings(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    landings: &[Landing],
+    site: Option<&SiteFates>,
+) -> Vec<Reading> {
+    let mut out = Vec::new();
+    let mut joined = site.is_some_and(|site| site.joined);
+    for landing in landings {
+        if landing.holds || joined {
+            let held = entity_of(unit, keys, landing);
+            // One row says it for the site.
+            joined &= held.is_none();
+            out.extend(held.map(|(unit, name)| Reading {
+                unit,
+                name,
+                text: None,
+                edits: false,
+                part: Part::Holds,
+            }));
+        }
+        if matches!(landing.want, Want::Claim(Stance::Replace { .. })) {
+            let edit = reading_of(unit, keys, landing);
+            out.extend(edit.map(|edit| Reading { part: Part::Edits, ..edit }));
+        }
+    }
+    out
 }
 
 fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
@@ -4564,6 +4645,7 @@ using namespace legacy::fs;
                 next_rung: None,
                 unasked: None,
                 keeps: false,
+                holds: false,
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
@@ -4597,6 +4679,7 @@ using namespace legacy::fs;
                 next_rung: None,
                 unasked: None,
                 keeps: false,
+                holds: false,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
@@ -4608,6 +4691,7 @@ using namespace legacy::fs;
                 guard: Some(Guard { reason: Reason::Pasted, cause: "pasted" }),
                 also: vec!["use_unrecorded"],
                 notes: BTreeSet::new(),
+                joined: false,
             };
             let cases = [
                 ([landing(edit()), landing(edit())], Reason::Pasted),
@@ -4651,6 +4735,7 @@ using namespace legacy::fs;
                 next_rung: None,
                 unasked: None,
                 keeps: false,
+                holds: false,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
@@ -4662,6 +4747,7 @@ using namespace legacy::fs;
                 guard: Some(Guard { reason: Reason::MacroBody, cause }),
                 also: also.to_vec(),
                 notes: BTreeSet::new(),
+                joined: false,
             };
             let combine = |landings: &[Landing], site: &SiteFates, stage, judged| {
                 let mut counters = BTreeMap::new();
