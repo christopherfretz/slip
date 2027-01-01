@@ -1,0 +1,1 @@
+readers 1242, with a stored verdict 1242

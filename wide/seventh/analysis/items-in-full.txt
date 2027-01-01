@@ -1,0 +1,80 @@
+14429 owned, 14429 proposed, 0 declared to stay
+1242 reader(s): 1238 accepted, 1 not parsed, 1 refused, 2 without a verdict
+5 conflict(s), 225 gap(s)
+40 spelling, 1 collision/declaration, 4 collision/binding, 183 proof, 2 unattributed
+904 decided_by_records, 0 decided_by_compiler_equal_rows, 0 decided_by_compiler_differing_rows, 4 not_decided, 890 decided_by_digest, 334 decided_by_digest_over_records
+items without a step: 222 of 230
+why the search stopped: readers without a verdict: 2, and nothing is published while there is one (each has an item); the judgments that `--judge-rounds` allows are used up; with more the search goes on
+
+2c34b4cf505cf1a5 gap spelling (sema_ambiguous_reference)
+  not_parsed: 1 reader(s), as src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp
+  at src/clang/unittests/Analysis/FlowSensitive/TransferTest.cpp:219:15
+  reference to 'Value' is ambiguous
+  step: none, a gap of the tool (spelling)
+
+b160ffac723cc238 conflict collision/binding (denotes_other)
+  refused: 1 reader(s), as src/clang/unittests/AST/Interp/toAPValue.cpp
+  at src/clang/unittests/AST/Interp/toAPValue.cpp:69:5
+  the name of clang::interp::APSInt is bound to llvm::APSInt
+  subject llvm::APSInt: read_only
+  subject clang::interp::APSInt: moves
+  > stay clang::interp::APSInt
+  near clang::operator<<: moves
+  near clang::operator<<: moves
+  near clang::ast_matchers::internal::matcher_hasAnyArgument0Matcher: moves
+
+0b43df984a4370d1 conflict collision/declaration (ownership_merge)
+  refused: the image, no reader
+  at src/clang/include/clang/Analysis/CallGraph.h:42:1
+  ownership_merge
+  subject clang::CallGraph: moves
+  other llvm::CallGraph: read_only
+  > rename clang::CallGraph CallGraph_clang class
+  > stay clang::CallGraph
+
+8032dd6691324914 gap unattributed (no_verdict)
+  refused: 1 reader(s), as src/clang/lib/Driver/ToolChains/Gnu.cpp
+  at src/clang/lib/Driver/ToolChains/Gnu.cpp:?:?
+  no_verdict: pre-image: its digests are not those of the map shard (first: declared src/clang/lib/Driver/ToolChains/Gnu.h; 1 differ)
+  no step gives a reader its verdict: the other readers are judged without it, and nothing is published until it has one; run again, and report the item's words if it stays
+  step: none, a gap of the tool (no verdict)
+
+004bcef9cbb40aab gap proof (DerivedIndeterminate)
+  refused: 1 reader(s), as src/clang/unittests/AST/Interp/toAPValue.cpp
+  at /usr/include/c++/13/bits/shared_ptr_base.h:1742:8
+  DerivedIndeterminate: bindings in alias std::__shared_ptr<clang::GlobalCodeCompletionAllocator, __gnu_cxx::_S_atomic>::__esft_base_t<clang::GlobalCodeCompletionAllocator>
+  enclosing bindings in alias std::__shared_ptr<clang::GlobalCodeCompletionAllocator, __gnu_cxx::_S_atomic>::__esft_base_t<clang::GlobalCodeCompletionAllocator>: read_only
+  step: none, a gap of the tool (proof)
+  near clang::operator<<: moves
+  near clang::operator<<: moves
+  near clang::ast_matchers::internal::matcher_hasAnyArgument0Matcher: moves
+
+e80c1baade697e08 gap proof (DerivedChanged)
+  refused: 1 reader(s), as src/clang/unittests/AST/Interp/toAPValue.cpp
+  at src/clang/include/clang/Sema/ParsedAttr.h:1128:35
+  DerivedChanged: bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<char[8]>
+  enclosing bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<llvm_gtest::ConvertibleTo<const int &>>: moves
+  enclosing bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<llvm_gtest::ConvertibleTo<const unsigned long &>>: moves
+  enclosing bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<llvm_gtest::ConvertibleTo<const std::__cxx11::basic_string<char> &>>: moves
+  enclosing bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<llvm_gtest::ConvertibleTo<const long long &>>: moves
+  enclosing bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<llvm_gtest::ConvertibleTo<const char (&)[12]>>: moves
+  enclosing bindings in deduction of template <class, typename enable_if<std::is_same<ACI, AttributeCommonInfo>::value, int>::type> const llvm::StreamingDiagnostic & llvm::operator<<(const llvm::StreamingDiagnostic &, const type-parameter-0-0 &)<llvm_gtest::ConvertibleTo<const char *const &>>: moves
+  > stay clang::operator<< (workaround)
+  and 8 more
+
+b70c1d012ddab474 gap proof (Changed)
+  refused: 1 reader(s), as src/clang/unittests/AST/Interp/toAPValue.cpp
+  at src/clang/include/clang/AST/DeclBase.h:2843:40
+  Changed: llvm::cast_convert_val<clang::DeclContext, type-parameter-0-0, type-parameter-0-0>::doit(const type-parameter-0-0 &)
+  enclosing llvm::cast_convert_val<clang::DeclContext, type-parameter-0-0, type-parameter-0-0>::doit(const type-parameter-0-0 &): unknown
+  step: none, a gap of the tool (proof)
+  near clang::operator<<: moves
+  near clang::operator<<: moves
+  near clang::ast_matchers::internal::matcher_hasAnyArgument0Matcher: moves
+
+3c7ac2ffe9483780 gap unattributed (no_verdict)
+  refused: 1 reader(s), as src/clang/lib/Sema/ParsedAttr.cpp
+  at src/clang/lib/Sema/ParsedAttr.cpp:?:?
+  no_verdict: pre-image: its digests are not those of the map shard (first: derived build/tools/clang/include/clang/Sema/AttrParsedAttrImpl.inc; 1 differ)
+  no step gives a reader its verdict: the other readers are judged without it, and nothing is published until it has one; run again, and report the item's words if it stays
+  step: none, a gap of the tool (no verdict)

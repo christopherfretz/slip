@@ -1,0 +1,10 @@
+# Put this folder beside a checkout of Slip that is called `tool`.
+[package]
+name = "twoways"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+slip_model = { path = "../tool/crates/slip_model" }
+slip_kiln = { path = "../tool/crates/slip_kiln" }
+slip_digest = { path = "../tool/crates/slip_digest" }
