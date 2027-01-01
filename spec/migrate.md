@@ -813,10 +813,13 @@ the per-use fallback.
 
 **What is in the destination already (WP-1088).** A resident can be found through a
 directive that names the destination. Where the destination holds an entity, a judged run,
-which is every `slip migrate run`, retargets a directive by the rules above only where no
-reader shows a part of the nominee that stays, before the directive or after it. The image
-is then parsed again, and the digest of each reader judges what a resident changes. Every
-other directive is kept as written there, where an empty destination would get a pair or a
+which is every `slip migrate run`, retargets a directive by the rules above, but a directive
+beside a resident is retargeted only where no reader of it shows a stayer to the plan, before
+the directive or after it. A read-only header that only holds, in the old root, a
+using-declaration, a namespace alias, a using-directive, a `static_assert` or nothing does
+not keep a directive through which nothing of it is found. The image is then parsed again,
+and the digest of each reader judges what a resident changes. Every other directive is kept
+as written there, where an empty destination would get a pair or a
 refusal. A fold that nothing judges keeps every directive as soon as the destination holds
 an entity. The rule is in `spec/landed/migrate/WP-1088.md`.
 
