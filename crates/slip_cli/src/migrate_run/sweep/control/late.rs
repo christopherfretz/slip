@@ -38,6 +38,17 @@ pub(super) struct Late {
     pub judged: BTreeMap<protocol::ImageId, [BTreeSet<Site>; 2]>,
 }
 
+/// WP-1122. The late spellings that a run with more judgments goes on with.
+#[derive(Default)]
+pub(super) struct Untried {
+    /// Of each name that the image refuses, in the order of the search.
+    pub at: BTreeMap<Site, Vec<Vec<u8>>>,
+    /// The judgments of the run until now.
+    pub judges: u64,
+    /// The search did not end for another reason than its limit.
+    pub goes_on: bool,
+}
+
 fn text(rung: &Rung) -> Option<&Vec<u8>> {
     match rung {
         Rung::Write { pieces, .. } => match &pieces[..] {
@@ -60,6 +71,22 @@ fn standing<'a>(
 ) -> impl Iterator<Item = &'a Site> {
     let written = |(at, l): (_, &Ladder)| (l.is_kept() && *l.chosen() != Rung::Base).then_some(at);
     sites.filter_map(written)
+}
+
+/// The choices of a trial that did not stand which have failed. `judged` is what its image
+/// failed at. Where that names none of them, any can be the cause, but not `beside` texts of
+/// the front end: it can be one of those.
+fn failed<'t>(
+    trial: &'t [Choice],
+    judged: Option<&[BTreeSet<Site>; 2]>,
+    beside: bool,
+) -> Vec<&'t Choice> {
+    let named = |failures: &BTreeSet<Site>| {
+        let names = |c: &&Choice| c.steps.iter().any(|(_, at, _)| failures.contains(at));
+        trial.iter().filter(names).collect::<Vec<_>>()
+    };
+    let named = judged.into_iter().flatten().map(named).find(|named| !named.is_empty());
+    named.unwrap_or_else(|| if beside { Vec::new() } else { trial.iter().collect() })
 }
 
 impl Engine<'_, '_> {
@@ -135,9 +162,8 @@ impl Engine<'_, '_> {
     }
 
     /// Read the last trial, if the control is not its image. The groups that its
-    /// failures name have failed with their spellings, and the others have not.
-    /// Where the failures name none, any of them can be the cause. Beside texts of the
-    /// front end it can be one of those. They are not tried again, and the groups are.
+    /// failures name have failed with their spellings, and the others have not
+    /// ([`failed`]). They are not tried again, and the groups are.
     pub(super) fn read_trial(&mut self) {
         let trial = std::mem::take(&mut self.late.trial);
         let beside = std::mem::take(&mut self.late.beside);
@@ -147,17 +173,48 @@ impl Engine<'_, '_> {
         if trial.iter().flat_map(|c| &c.steps).all(stands) {
             return;
         }
-        let image = self.late.image.take().and_then(|id| self.late.judged.get(&id));
-        let named = |failures: &BTreeSet<Site>| {
-            let names = |c: &&Choice| c.steps.iter().any(|(_, at, _)| failures.contains(at));
-            trial.iter().filter(names).collect::<Vec<_>>()
-        };
-        let named = image.into_iter().flatten().map(named).find(|named| !named.is_empty());
-        let any = || if beside { Vec::new() } else { trial.iter().collect() };
-        for choice in named.unwrap_or_else(any) {
+        let judged = self.late.image.take().and_then(|id| self.late.judged.get(&id));
+        for choice in failed(&trial, judged, beside) {
             let failed = self.p.trace.late.entry(choice.group.clone()).or_default();
             failed.extend(choice.texts.iter().cloned());
         }
+    }
+
+    /// The late spellings that are left at each name that the image of `m` refuses: none that
+    /// the image has, and none that failed. Nothing is noted here, so the search is as it was.
+    pub(super) fn untried(&mut self, m: &Measured) -> Result<Untried> {
+        let stands =
+            |(_, at, rung): &Step| m.frame.sites.get(at).is_some_and(|l| l.chosen() == rung);
+        let trial = &self.late.trial;
+        let judged = self.late.image.and_then(|id| self.late.judged.get(&id));
+        // The last trial can be unread, and one without a judgment says nothing.
+        let unread = judged.filter(|_| !trial.iter().flat_map(|c| &c.steps).all(stands));
+        let unread = unread.map(|judged| failed(trial, Some(judged), self.late.beside));
+        let unread: Vec<_> = unread.into_iter().flatten().cloned().collect();
+        let mut out = Untried { judges: self.judges, goes_on: true, ..Untried::default() };
+        for at in &m.misnamed {
+            let steps = |l: &&Ladder| {
+                l.is_kept() && l.unit.is_none() && !self.p.ladders.dropped.contains_key(at)
+            };
+            let Some(ladder) = m.frame.sites.get(at).filter(steps) else { continue };
+            let Some(group) = self.group(at)? else { continue };
+            let mut gone = self.p.trace.late.get(&group).cloned().unwrap_or_default();
+            gone.extend(unread.iter().filter(|c| c.group == group).flat_map(|c| &c.texts).cloned());
+            gone.extend(text(ladder.chosen()).cloned());
+            let here = self.tried.get(at).into_iter().flatten();
+            gone.extend(here.filter_map(|((rung, _), _)| text(rung).cloned()));
+            gone.insert(group.0);
+            let mut left = Vec::new();
+            for text in ladder.late().iter().filter_map(|(_, rung)| text(rung)) {
+                if gone.insert(text.clone()) {
+                    left.push(text.clone());
+                }
+            }
+            if !left.is_empty() {
+                out.at.insert(at.clone(), left);
+            }
+        }
+        Ok(out)
     }
 
     /// The next spelling of each group with a refused name, as one choice.

@@ -16,6 +16,9 @@ const RENAME_FRESH_NAME: bool = true;
 const FRESH_NAME: &str = "rename-fresh-name";
 const RENAME_KIND: &str = "rename-kind";
 
+/// The step of an item that a run with more judgments can settle.
+pub(super) const RERUN: &str = "rerun";
+
 /// The files of the lines, beside the list.
 pub(super) const PROPOSED: &str = "steps.proposed";
 pub(super) const NEXT: &str = "steps.next";
@@ -251,6 +254,26 @@ pub(super) struct Rules<'a> {
     pub cxx20: bool,
 }
 
+/// WP-1122. The step of an item whose place has the spellings `left`. The search takes one while
+/// twice its judgments are under the limit (`late_is_over`), and other steps can come first.
+pub(super) fn rerun(left: &[String], judges: u64) -> Resolution {
+    let least = (judges + left.len() as u64).saturating_mul(2).saturating_sub(1);
+    Resolution {
+        step: RERUN,
+        effect: format!(
+            "the search goes on with {} at a `--judge-rounds` of at least {least}",
+            quoted(left)
+        ),
+        ..Resolution::default()
+    }
+}
+
+/// The texts as the list has them in a line.
+pub(super) fn quoted(texts: &[String]) -> String {
+    let texts: Vec<_> = texts.iter().map(|text| format!("`{text}`")).collect();
+    texts.join(", ")
+}
+
 impl Rules<'_> {
     /// WP-997. A moving namespace stays if all that is in it does: it has no label if
     /// nothing is. The migration is then not complete, so this is the last step.
@@ -364,7 +387,7 @@ impl Rules<'_> {
         }
         if cause.class == "search_budget" {
             out.push(Resolution {
-                step: "rerun",
+                step: RERUN,
                 effect: format!(
                     "the search goes on with a larger `--judge-rounds` than {}",
                     self.args.judge_rounds
@@ -375,7 +398,7 @@ impl Rules<'_> {
         if cause.class == "proof" {
             out.extend(renames);
         }
-        for one in out.iter_mut().filter(|one| one.step != "rerun") {
+        for one in out.iter_mut().filter(|one| one.step != RERUN) {
             one.workaround = true;
         }
         if only_uncertified(cause.class, cause.equal) {
