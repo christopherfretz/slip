@@ -80,7 +80,7 @@ impl Overlay {
                 }
                 SPELLING_ROLES => {
                     // The ids ascend, so the sections that the rows refer to were read.
-                    let mut x = parts(version, at, std::mem::take(&mut sections))?;
+                    let mut x = parts(version, at, &std::mem::take(&mut sections))?;
                     let whole = input.roles(len, &mut x, observer)?;
                     read = Some((x, whole));
                 }
@@ -94,7 +94,7 @@ impl Overlay {
         let id = input.trailer()?;
         let (overlay, whole) = match read {
             Some(read) => read,
-            None => (parts(version, end, sections)?, true),
+            None => (parts(version, end, &sections)?, true),
         };
         Ok(OneReader { overlay, id, whole })
     }
@@ -104,7 +104,7 @@ impl Overlay {
 fn parts(
     version: u32,
     end: usize,
-    sections: [Option<(usize, Vec<u8>)>; 3],
+    sections: &[Option<(usize, Vec<u8>)>; 3],
 ) -> FormatResult<Overlay> {
     let decoders = sections.each_ref().map(|section| {
         section.as_ref().map(|(start, payload)| Decoder::with_base(payload, *start))
