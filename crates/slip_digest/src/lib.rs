@@ -338,6 +338,9 @@ pub enum Detail<'a> {
     /// digest §11: every group whose sum is not in the list, and every
     /// group with an indeterminate unit.
     Differing(&'a [GroupSum]),
+    /// The groups of the first list, and every group whose sum is not in the
+    /// second (WP-1119).
+    GroupsAndOthers(&'a [(GroupClass, Vec<u8>)], &'a [GroupSum]),
 }
 
 /// How to walk.

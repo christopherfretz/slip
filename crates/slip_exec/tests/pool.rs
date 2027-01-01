@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use slip_exec::admission::{Config, GIB};
 use slip_exec::jobserver::{self, Kind, Pool};
-use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand};
+use slip_exec::pool::{self, Again, JobExtra, Options, PoolError, Summary, WorkerCommand};
 use slip_exec::process::{Sample, Sampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Store, StoreError};
@@ -1052,6 +1052,75 @@ fn s5_2_worker_jobs_above_one() {
     check_run(&s, &r.store, &obs, 1);
     assert_eq!(s.statuses, [5, 0, 0, 1]);
     assert_eq!(shard_of(&r.store, &obs[1]).outcome.message, "once");
+}
+
+/// The shard of observer 1 asks for another run.
+fn first_asks(shard: &Shard) -> Option<String> {
+    let of_it = |f: &FileRef| f.path == b"/d1/m.c";
+    shard.inputs.iter().flatten().any(of_it).then(|| "odd".to_owned())
+}
+
+/// `spec/landed/migrate/WP-1119.md` §1: the worker whose shard asks for another run gets no
+/// other job, though it could serve more and other jobs are pending.
+///
+/// The memory budget makes the order. Observer 0 runs until observer 3 has started, and has
+/// been sampled at 30 MiB before observer 1 answers. So the second run of observer 1 (50 MiB)
+/// has no room, and observers 2 and 3 (1 MiB) start before it, when its worker has no job.
+#[test]
+fn wp1119_a_worker_whose_shard_asks_gets_no_other_job() {
+    let dir = scratch("asks");
+    let file = |name: &str| dir.join(name).display().to_string();
+    let note = |name: &str| format!("note:{}", file(name));
+    let mut obs = vec![
+        observer(0, &[&note("holds"), &file("third")]),
+        observer(1, &[&note("odd"), &file("sampled")]),
+        observer(2, &[&note("second")]),
+        observer(3, &[&note("third")]),
+    ];
+    for (o, mib) in obs.iter_mut().zip([0, 49, 0, 0]) {
+        o.main.size = mib * MIB;
+    }
+    let mut opts = options(2, Config { estimate_per_byte: 1, ..config(64 * MIB, None) });
+    opts.worker_jobs = 16;
+    opts.again = Some(Again { asks: first_asks, most: 1 });
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![dir.join("one"), dir.join("sampled")],
+        rss: Some(30 * MIB),
+        want_worker_exec: true,
+    });
+    let r = run_bounded(open(&dir), &obs, &fake_worker(16), &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_order(&s, &obs);
+    assert_eq!(s.statuses, [4, 0, 0, 0]);
+    let again: Vec<_> = s.again.iter().map(|a| (a.observer, a.times, a.still)).collect();
+    assert_eq!(again, [(obs[1].id, 1, true)]);
+
+    let by = |name: &str| -> Vec<u32> {
+        let text = fs::read_to_string(dir.join(name)).unwrap();
+        text.lines().map(|pid| pid.parse().unwrap()).collect()
+    };
+    let odd = by("odd");
+    assert_eq!(odd.len(), 2, "{odd:?}");
+    assert_ne!(odd[0], odd[1]);
+    for name in ["holds", "second", "third"] {
+        let one = by(name);
+        assert_eq!(one.len(), 1, "{name}: {one:?}");
+        assert!(!odd.contains(&one[0]), "{name} is judged by {one:?}, which {odd:?} has asked");
+    }
+}
+
+/// Observers 2 and 3 started between the two runs of observer 1: without that the test above
+/// says nothing.
+fn check_order(s: &Summary, obs: &[Observer]) {
+    let started = |i: usize| -> Vec<u64> {
+        records_of(&s.run, &obs[i]).iter().map(|j| j.queued_ns).collect()
+    };
+    let odd = started(1);
+    assert_eq!(odd.len(), 2, "{:?}", s.run.jobs);
+    for i in [2, 3] {
+        let one = started(i);
+        assert!(one.len() == 1 && odd[0] < one[0] && one[0] < odd[1], "{:?}", s.run.jobs);
+    }
 }
 
 // ---------------------------------------------------------------------------

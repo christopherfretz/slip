@@ -386,6 +386,7 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
         rename_request: false,
         outcome_digest: false,
         spelling_query: slip_cli::args::SpellingQuery::Off,
+        evidence: None,
         symbols: None,
         limit: 100_000,
         locate: 64,

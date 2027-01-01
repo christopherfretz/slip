@@ -18,7 +18,7 @@
 
 mod differing;
 mod expansions;
-mod map_digests;
+pub(crate) mod map_digests;
 pub(crate) mod outcome_digest;
 mod pre_cache;
 mod source_keys;
@@ -121,6 +121,9 @@ pub struct Params {
     pub spelling_query: SpellingQuery,
     /// Whose symbols the shard gets, as the front end names them (section 57).
     pub symbols: Option<Arc<Compilers>>,
+    /// Where a job writes what its parse of the source had, if its digests are not the
+    /// map's (`spec/landed/migrate/WP-1119.md`).
+    pub evidence: Option<PathBuf>,
     /// The findings a verdict keeps.
     pub limit: usize,
     /// The findings that are named (and, from WP-054, localised).
@@ -147,6 +150,8 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
 /// what it says of each indeterminate key.
 struct PreImage {
+    /// [`map_digests::odd`] of it.
+    odd: Option<String>,
     body_answers: expansions::Answers,
     directives: Directives,
     aliases: Aliases,
@@ -241,7 +246,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     // Step 0: the pre shard.
     let mut pre = read_pre(store, job, params.pre)?;
     let stored = pre.as_mut().and_then(|p| p.shard.digests.as_mut());
-    map_digests::spoil(stored, &observer.main.path);
+    let before = map_digests::before(params.evidence.as_deref(), observer.id);
+    map_digests::spoil(stored, &observer.main.path, before);
     let pre_digests = pre
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
@@ -1845,13 +1851,16 @@ fn pre_image(
     let exemptions = Exemptions::from_declared(&params.declared);
     let (limit, locate_n) = (params.limit, params.locate);
     let no_rules = RuleTable::empty();
+    let stored = pre.shard.digests.as_ref();
+    let sums: Vec<GroupSum> =
+        stored.map_or(&[][..], |d| &d.groups).iter().map(Group::sum).collect();
     let options = Options {
         rules: &no_rules,
         read_only: ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
         existing_openings: &[],
-        detail: Detail::Groups(g),
+        detail: Detail::GroupsAndOthers(g, &sums),
         names: false,
         rule_use: false,
         reach_net: false,
@@ -2022,7 +2031,12 @@ fn pre_image(
                         }
                         Err(_) => crate::verify_sites::PreSites::default(),
                     };
+                    let main = (input, &*observer.main.path);
+                    let odd = params.evidence.as_ref();
+                    let odd =
+                        odd.and_then(|_| map_digests::odd(stored, &out.digests, main, &options));
                     let image = PreImage {
+                        odd,
                         body_answers,
                         keys: key_facts(&out),
                         digests: out.digests,
@@ -2043,8 +2057,10 @@ fn pre_image(
         Err(reason) => return Ok(Err(reason)),
     };
     // R2.
-    let stored = pre.shard.digests.as_ref();
     if let Some(reason) = map_digests::differ(stored, &pre_parsed.digests) {
+        if let Some(odd) = &pre_parsed.odd {
+            map_digests::keep(params.evidence.as_deref(), observer.id, odd, work.pre_cached);
+        }
         return Ok(Err(reason));
     }
     Ok(Ok((comparison, pre_side, pre_parsed)))
@@ -4061,6 +4077,7 @@ mod tests {
                 rename_request: false,
                 outcome_digest: false,
                 spelling_query: SpellingQuery::Off,
+                evidence: None,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -4096,6 +4113,7 @@ mod tests {
                 rename_request: false,
                 outcome_digest: false,
                 spelling_query: SpellingQuery::Off,
+                evidence: None,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -4178,6 +4196,7 @@ mod tests {
             rename_request: false,
             outcome_digest: false,
             spelling_query: SpellingQuery::Off,
+            evidence: None,
             symbols: None,
             limit: 1,
             locate: 1,
@@ -4325,6 +4344,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 rename_request: false,
                 outcome_digest: false,
                 spelling_query: SpellingQuery::Off,
+                evidence: None,
                 symbols: None,
                 limit: 64,
                 locate,
@@ -4393,6 +4413,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             rename_request: true,
             outcome_digest: false,
             spelling_query: SpellingQuery::Off,
+            evidence: None,
             symbols: None,
             limit: 64,
             locate: 16,

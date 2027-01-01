@@ -33,6 +33,7 @@
 //! | `hang` | sleeps for ever |
 //! | `alloc:<MiB>` | allocates `<MiB>` MiB and touches every page, holds it for `argv[2]` milliseconds if present, then as `ok` |
 //! | `sleep:<ms>` | sleeps `<ms>` milliseconds, then as `ok` |
+//! | `note:<file>` | appends its process id and a newline to `<file>`, waits for the file `argv[2]` if present, then as `ok` |
 //! | `garbage` | writes `ff ff ff ff` and `garbage` to standard output (a frame length above any limit) and exits 0 |
 //! | `wrong-work` | reports verify measurements for a map job |
 //! | `wrong-observer` | publishes the `ok` shard, answers `Done` naming another observer (the id with its first byte inverted), exits 0 |
@@ -224,6 +225,16 @@ fn wait_for_gate(gate: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Says in `file` which process has the job, then waits for `gate`.
+fn note(file: &str, gate: Option<String>) -> Result<(), String> {
+    let line = format!("{}\n", std::process::id());
+    let notes = std::fs::OpenOptions::new().create(true).append(true).open(file);
+    notes
+        .and_then(|mut notes| notes.write_all(line.as_bytes()))
+        .map_err(|e| format!("note: {file}: {e}"))?;
+    gate.map_or(Ok(()), |gate| wait_for_gate(std::path::Path::new(&gate)))
+}
+
 fn fake_verify_work(pre_cached: bool) -> slip_model::VerifyWork {
     slip_model::VerifyWork {
         frontend_runs: if pre_cached { 1 } else { 2 },
@@ -288,6 +299,10 @@ fn behave(job: &Job) -> Result<Shard, String> {
         }
         "wait" => {
             wait_for_gate(std::path::Path::new(value))?;
+            Ok(ok_shard(job))
+        }
+        "note" => {
+            note(value, arg(2))?;
             Ok(ok_shard(job))
         }
         "garbage" => {
