@@ -28,6 +28,7 @@ pub(super) fn is_conflict(stop: &str) -> bool {
             | "budget_exhausted"
             | "regression_without_difference"
             | "reader_retry_disagreed"
+            | "readers_worse"
             | "reader_not_accepted"
             | "verify_rejected"
             | NOT_WRITTEN
@@ -146,7 +147,13 @@ mod tests {
 
     #[test]
     fn wp942_only_what_a_judgment_said_is_a_conflict() {
-        for stop in ["rejected", "gate_rejected", "budget_exhausted", "reader_not_accepted"] {
+        for stop in [
+            "rejected",
+            "gate_rejected",
+            "budget_exhausted",
+            "readers_worse",
+            "reader_not_accepted",
+        ] {
             assert!(is_conflict(stop), "{stop}");
         }
         assert!(is_conflict(NOT_WRITTEN));

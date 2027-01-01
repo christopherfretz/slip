@@ -41,6 +41,7 @@ mod overrule;
 mod resolutions;
 mod spaces;
 mod stays;
+pub(super) mod worse;
 use resolutions::{Cause, Names, Resolution, Rules, Side};
 use spaces::Spaces;
 pub(super) use stays::SPREADS;
@@ -944,6 +945,15 @@ impl Texts<'_> {
             }
         }
         Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// What a place says: the text there, and that of its companion.
+    fn form(&mut self, at: &Site, (rung, companion): &Form) -> String {
+        let text = self.spelling(at, rung).unwrap_or_else(|| "?".into());
+        match companion.as_ref().and_then(|rung| self.spelling(at, rung)) {
+            Some(more) => format!("{text}; {}", more.trim().trim_end_matches(';')),
+            None => text,
+        }
     }
 
     /// Line and column of an offset, from 1. None if the file cannot be read.
@@ -2176,12 +2186,8 @@ impl Judged<'_> {
             judged.extend(here);
         }
         for (at, forms) in judged {
-            for ((rung, companion), by) in forms {
-                let mut text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
-                if let Some(more) = companion.as_ref().and_then(|rung| texts.spelling(at, rung)) {
-                    text = format!("{text}; {}", more.trim().trim_end_matches(';'));
-                }
-                out.push((text, by.clone()));
+            for (form, by) in forms {
+                out.push((texts.form(at, form), by.clone()));
             }
         }
         out
@@ -3240,6 +3246,9 @@ fn words(list: &Value) -> String {
     }
     if list.get(WHY).is_some() {
         let _ = writeln!(out, "why the search stopped: {}", word(list, WHY));
+    }
+    for line in worse::lines(list) {
+        let _ = writeln!(out, "{line}");
     }
     for item in list.get("items").and_then(Value::as_array).unwrap_or_default() {
         let state = if word(item, "state") == "looked_past" { ", looked past" } else { "" };
