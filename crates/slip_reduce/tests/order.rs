@@ -163,6 +163,16 @@ fn generate(seed: u64) -> (Transform, Vec<(Digest, Option<Shard>)>) {
             pool.push(C { lo, hi: lo + 1, pieces: vec![lit("i")], ..c });
         }
     }
+    // One entity in two forms (§5.3, WP-1101): the literal twin of a spelled
+    // claim, from a generator of its own, so that the other cases stay.
+    let mut twins = Rng(seed ^ 0x1101);
+    let spelled: Vec<C> =
+        pool.iter().filter(|c| matches!(c.pieces[..], [P::S(..)])).cloned().collect();
+    for c in spelled {
+        if twins.chance(60) {
+            pool.push(C { pieces: vec![lit("n")], ..c });
+        }
+    }
     let mut out = Vec::new();
     for i in 0..n {
         let roll = r.below(100);
