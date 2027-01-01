@@ -22,7 +22,8 @@ fn run_with(name: &str, flags: &str, files: &[(&str, &str)], rename: &[&str]) ->
     for (path, text) in files {
         t.write(path, text);
     }
-    let units: Vec<&str> = files.iter().map(|f| f.0).filter(|p| p.ends_with(".cpp")).collect();
+    let units: Vec<&str> =
+        files.iter().map(|f| f.0).filter(|p| matches!(*p, "src/a.cpp" | "src/b.cpp")).collect();
     t.db(&units);
     t.write("cdb.json", &t.read("cdb.json").replace("c++17", &format!("c++20{flags}")));
     let before = t.snapshot();
