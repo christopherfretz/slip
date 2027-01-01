@@ -62,6 +62,18 @@ fn run_with(
     steps: &str,
     options: &[&str],
 ) -> Ran {
+    run_flagged(tag, units, more, steps, options, "")
+}
+
+/// The command of each of `units`, and not that of `m.cpp`, has `flag` too.
+fn run_flagged(
+    tag: &str,
+    units: &[(&str, &str)],
+    more: &[(&str, &str)],
+    steps: &str,
+    options: &[&str],
+    flag: &str,
+) -> Ran {
     let root = test_root(&format!("wp1129-{tag}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -72,6 +84,15 @@ fn run_with(
     }
     let commands: Vec<_> = ["m.cpp"].into_iter().chain(units.iter().map(|unit| unit.0)).collect();
     let db = write_cdb(&src, oracle::oracle().as_command_word(), &commands);
+    if !flag.is_empty() {
+        let mut text = fs::read_to_string(&db).unwrap();
+        for (name, _) in units {
+            let end = format!("\"-c\", \"{}/{name}\"", src.display());
+            assert_eq!(text.matches(&end).count(), 1, "{text}");
+            text = text.replace(&end, &format!("\"{flag}\", {end}"));
+        }
+        fs::write(&db, text).unwrap();
+    }
     let policy = root.join("steps");
     fs::write(&policy, steps).unwrap();
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "neu", "-j", "1"]);
@@ -151,6 +172,17 @@ impl Ran {
     }
 }
 
+/// The program of `units` links and returns 0 before the move. After it, each linker finds
+/// `twice` in two of them.
+fn two_definitions(ran: &Ran, units: &[&str], twice: &str) {
+    for [before, after] in ran.programs(units) {
+        assert_eq!(before, Ok(0));
+        let said = after.unwrap_err();
+        let found = ["duplicate symbol", "multiple definition"].iter().any(|s| said.contains(s));
+        assert!(found && said.contains(twice), "{said}");
+    }
+}
+
 /// The one item of a run that publishes nothing: both classes, the file of the other one, and
 /// a step for each way out.
 fn clash(ran: &Ran, other: (&str, u64, u64)) {
@@ -220,12 +252,96 @@ fn wp1129_the_rename_of_the_moving_class_ends_the_clash() {
 fn limit_wp1129_a_class_that_no_unit_of_the_database_declares_is_not_seen() {
     let ran = run("outside", &[], &[("library.cc", LIBRARY)], "");
     ran.published(MOVED);
-    for [before, after] in ran.programs(&["m.cpp", "library.cc"]) {
-        assert_eq!(before, Ok(0));
-        let said = after.unwrap_err();
-        let twice = ["duplicate symbol", "multiple definition"].iter().any(|s| said.contains(s));
-        assert!(twice && said.contains("neu::Node::print() const"), "{said}");
+    two_definitions(&ran, &["m.cpp", "library.cc"], "neu::Node::print() const");
+    // Each command was read, so the run has nothing to say of one that was not.
+    assert!(!ran.said.contains("were not read"), "{}", ran.said);
+    assert_eq!(get_u64(&ran.summary, "not_read"), Some(0));
+}
+
+/// Program 4 with a shared library in the place of the unit. It links after the move too, and
+/// the library calls the program's function: no linker says that two classes became one.
+#[test]
+fn limit_wp1129_a_shared_library_with_the_other_class_links_and_does_something_else() {
+    let header = "#pragma once
+namespace neu { struct Node { int print() const; }; int lib_value(); }
+";
+    let print = "#include \"lib.h\"\nint neu::Node::print() const { return 1; }\n";
+    let value = "#include \"lib.h\"\nint neu::lib_value() { Node n; return n.print(); }\n";
+    let main = "#include \"res.h\"
+namespace neu { int lib_value(); }
+int legacy::Node::print() const { return 0; }
+int main() { return neu::lib_value(); }
+";
+    let more = [("lib.h", header), ("print.cc", print), ("value.cc", value), ("m.cpp", main)];
+    let ran = run("shared", &[], &more, "");
+    ran.published(MOVED);
+    let src = ran.root.join("src");
+    let library = src.join("libother.so");
+    let mut compiler = oracle::oracle().link();
+    compiler.args(["-std=c++20", "-shared", "-fPIC", "-I"]).arg(&src);
+    compiler.args([src.join("print.cc"), src.join("value.cc")]).arg("-o").arg(&library);
+    let built = compiler.output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for ends in ran.programs(&["m.cpp", "libother.so"]) {
+        assert_eq!(ends, [Ok(1), Ok(0)], "{}", ran.said);
     }
+}
+
+/// KNOWN GAP. The front end does not take the command of the library's unit, for its option.
+/// Nothing reads what the unit declares, and its compiler says only that it reads no file that
+/// the image changes. So the image is published, and does not link. The run says that it did
+/// not read the command.
+#[test]
+fn gap_wp1129_a_refused_command_declares_the_other_class() {
+    let own = [
+        ("res.h", "#pragma once\nnamespace legacy { struct Node { int print() const; }; }\n"),
+        (
+            "m.cpp",
+            "#include \"res.h\"
+int legacy::Node::print() const { return 0; }
+int main() { legacy::Node n; return n.print(); }
+",
+        ),
+    ];
+    let library = "namespace neu { struct Node { int print() const; }; }
+int neu::Node::print() const { return 1; }
+";
+    let units = [("library.cc", library)];
+    let line = "slip: 1 command(s) of the database were not read: \
+                a clash with a name that they declare is not seen";
+    let lines = |ran: &Ran| ran.said.lines().filter(|l| *l == line).count();
+    let ran = run_flagged("refused", &units, &own, "", &[], "-fopenmp");
+    ran.published("namespace neu { struct Node { int print() const; }; }");
+    assert_eq!(lines(&ran), 1, "{}", ran.said);
+    assert_eq!(get_u64(&ran.summary, "not_read"), Some(1));
+    two_definitions(&ran, &["m.cpp", "library.cc"], "neu::Node::print() const");
+
+    // One that `--only` leaves out is in the line for that, and is not counted twice.
+    let ran = run_flagged("refused-left", &units, &own, "", &["--only=m.cpp"], "-fopenmp");
+    assert_eq!(lines(&ran), 0, "{}", ran.said);
+    assert_eq!(get_u64(&ran.summary, "not_read"), Some(0));
+    assert!(ran.said.contains("not compared: 1 reader(s) that --only"), "{}", ran.said);
+}
+
+/// KNOWN GAP. The other side is a namespace, and no list of a unit has one. The image is
+/// published, and with the library it does not link. Clang's linker says `duplicate symbol:
+/// neu::Node::f()`, and that of GCC says `multiple definition of 'neu::Node::f()'`.
+#[test]
+fn gap_wp1129_a_class_and_a_namespace_of_its_name() {
+    let own = [
+        ("res.h", "#pragma once\nnamespace legacy { struct Node { static int f(); }; }\n"),
+        (
+            "m.cpp",
+            "#include \"res.h\"
+int legacy::Node::f() { return 0; }
+int main() { return legacy::Node::f(); }
+",
+        ),
+    ];
+    let units = [("library.cc", "namespace neu { namespace Node { int f() { return 1; } } }\n")];
+    let ran = run("namespace", &units, &own, "");
+    ran.published("namespace neu { struct Node { static int f(); }; }");
+    two_definitions(&ran, &["m.cpp", "library.cc"], "neu::Node::f()");
 }
 
 /// Program 5. Control: overloads are two functions after the move too.

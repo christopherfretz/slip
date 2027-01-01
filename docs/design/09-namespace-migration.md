@@ -131,7 +131,9 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
   What no command declares is not seen. If a library that is built elsewhere has an
   `acme::Node` and `legacy::Node` moves, the run publishes two classes of one name
   (`spec/landed/migrate/WP-1018.md` §4). Give the run the library's own commands, or
-  one file more that includes its headers, which nothing has to link:
+  one file more that includes its headers, which nothing has to link. A command that the
+  front end does not take, such as one with `-fopenmp`, does not help, and the run says
+  that it was not read. Use the one file then:
 
   ```
   // library_headers.cc
