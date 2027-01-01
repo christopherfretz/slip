@@ -123,8 +123,6 @@ fn rows(assumptions: &Value) -> &[Value] {
 
 #[test]
 fn clear_preprocessing_keeps_the_same_image_and_is_order_independent() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     run(
         "wp499-clear",
         &[
@@ -148,8 +146,6 @@ fn clear_preprocessing_keeps_the_same_image_and_is_order_independent() {
 
 #[test]
 fn direct_skipped_and_probed_owned_files_withhold_their_cut() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     for (label, source) in [
         // Unlike a header lookup, an embed probe need not create a file
         // buffer. Its tie depends on the consulted path alone.
@@ -195,8 +191,6 @@ fn assert_macro(row: &Value, name: &str, file: &str) {
 
 #[test]
 fn assembly_takes_the_opposite_conditional_arm() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     run(
         "wp499-wrong-answer",
         &[Case { name: "probe.S", source: "#include \"src/edit.h\"\n", flags: &["-DA6_SCOPE"] }],
@@ -211,8 +205,6 @@ fn assembly_takes_the_opposite_conditional_arm() {
 
 #[test]
 fn owned_definition_seen_only_by_assembly_is_tied() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     run(
         "wp499-asm-only",
         &[Case {
@@ -231,8 +223,6 @@ fn owned_definition_seen_only_by_assembly_is_tied() {
 
 #[test]
 fn defined_and_undefined_reads_withhold_the_macro_edit_but_leave_the_other_split() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     // Includes define CALL. A probe consults the same file without defining
     // CALL. Each reader must identify the same owned definition.
     for (label, prefix, expand) in [
@@ -263,8 +253,6 @@ fn defined_and_undefined_reads_withhold_the_macro_edit_but_leave_the_other_split
 
 #[test]
 fn macro_only_header_and_owned_main_do_not_withhold_unrelated_edits() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     run(
         "wp499-scoped",
         &[Case { name: "src/owned.S", source: "#include \"config.h\"\n.long OWNED\n", flags: &[] }],
@@ -284,8 +272,6 @@ fn macro_only_header_and_owned_main_do_not_withhold_unrelated_edits() {
 
 #[test]
 fn tested_undefined_and_expanded_names_match_owned_definitions() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     run(
         "wp499-macros",
         &[
@@ -379,8 +365,6 @@ fn driver_refusal_is_run_wide_and_cannot_be_inferred_from_extension() {
 
 #[test]
 fn a5_split_depends_on_a_name_tested_without_including_its_header() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     for (label, name, tied) in
         [("wp499-a5-clear", "UNRELATED", false), ("wp499-a5-tied", "PATH_MAX", true)]
     {

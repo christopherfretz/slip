@@ -483,8 +483,6 @@ fn anonymous_stays() -> &'static str {
 /// the session on A8 with the same witnesses, and the wrap closes.
 #[test]
 fn a8_admits_an_anonymous_wrap_through_its_session() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     let header = format!("{SCOPE_ARM}{LEGACY_ANONYMOUS}");
     let units = [
         ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),
@@ -504,8 +502,6 @@ fn a8_admits_an_anonymous_wrap_through_its_session() {
 /// there and only `first.cpp` carries the obligation (C3).
 #[test]
 fn a8_admits_a_session_whose_refusing_command_has_it_dead() {
-    // The digest refuses the reader: `StayInUnnamedNamespace`.
-    let _judge = one_pass::by_compiler();
     let header = format!("{SCOPE_ARM}#ifndef A6_SCOPE\n{LEGACY_ANONYMOUS}#endif\n");
     let units = [
         ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),

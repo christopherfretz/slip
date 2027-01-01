@@ -3711,7 +3711,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  26; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  34; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4291,6 +4291,11 @@ WP-1075 moves `scheme` to **28**. No strict stream, key or table row changes. Wh
 declarations are owned does (`spec/verify.md` §2.1: one that a read-only macro writes in an
 owned opening and that is local to its translation unit), so the owned lists of an older
 store lack them.
+
+WP-1078 moves `scheme` to **34** (the numbers between are left to changes made beside
+it). No stream, key or table row changes. The written range of a token directly after a
+line splice starts at the token and not at the splice, so the places in an older store
+are not those of this one.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

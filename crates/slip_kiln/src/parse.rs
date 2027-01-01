@@ -323,7 +323,10 @@ impl<'u> Tokens<'u> {
     /// the tokens that each of the three gives lexed alone. So no token of
     /// `text` joins a neighbour, and no neighbour joins `text`: `:` then
     /// `::acme` lexes `::` `:` (maximal munch), `<` then `::>` the digraph
-    /// `<:`. The lexer decides; no byte is read for its meaning here. False
+    /// `<:`. The lexer decides; no byte is read for its meaning here. `lo` is
+    /// a token's first byte, as `written_range` gives it, and every token is
+    /// taken from its first byte ([`first_byte`]): line splices before
+    /// it stay in the file and are no part of it. False
     /// when `lo..hi` is not a range of the file on character boundaries or
     /// `text` is not UTF-8.
     pub fn splice_keeps_tokens(&self, file: FileId, lo: u32, hi: u32, text: &[u8]) -> bool {
@@ -335,7 +338,11 @@ impl<'u> Tokens<'u> {
             return false;
         }
         let starts = self.starts.of(file, || self.lex_starts(file));
-        let before = starts.partition_point(|&s| s < lo).checked_sub(1).map_or(lo, |i| starts[i]);
+        let trigraphs = self.lex.trigraphs;
+        let before = starts
+            .partition_point(|&s| first_byte(src, s, trigraphs) < lo)
+            .checked_sub(1)
+            .map_or(lo, |i| starts[i]);
         // Through the start of the token after the next one: the next token
         // whole, with the blanks and comments after it.
         let after = starts.get(starts.partition_point(|&s| s < hi) + 1).copied().unwrap_or(len);
@@ -367,7 +374,7 @@ impl<'u> Tokens<'u> {
                 }
                 let lo = sm.same_entry_distance(base, t.span.lo)?;
                 let hi = sm.same_entry_distance(base, t.span.hi)?;
-                out.push((t.kind, lo, hi));
+                out.push((t.kind, first_byte(sm.text(window), lo, trigraphs), hi));
             }
         };
         let mut alone = Vec::new();
@@ -510,6 +517,14 @@ impl<'u> Tokens<'u> {
         }
         out
     }
+}
+
+/// The first byte of the token whose span starts at byte `lo` of `text`: a
+/// span starts at the line splices directly before its token, and Kiln's
+/// `skip_line_splices` steps over them (its `spec/lex.md`, "Phases 1-2").
+fn first_byte(text: &str, lo: u32, trigraphs: bool) -> u32 {
+    let first = crate::kiln::lex::skip_line_splices(text, lo as usize, trigraphs);
+    u32::try_from(first).unwrap_or(u32::MAX)
 }
 
 /// The finished front end of one observer, as the closure of
