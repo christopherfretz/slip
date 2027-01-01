@@ -17,7 +17,8 @@ use slip_verify::run::migration::{JudgedRow, RowClass, Undecided};
 use super::super::{Value, json_obj, json_u64};
 
 /// Why the rows of a reader bar its acceptance although its compiled code is
-/// equal; `None`: they do not. A row without a known place always does. With
+/// equal; `None`: they do not. A row without a known place always does: nothing says
+/// whose code to look at. An equal outcome digest asks this only with `hold`. With
 /// `hold` (`--hold-unseen-rows`) so does each row of which the reader's own
 /// code may not show everything.
 pub(super) fn held(rows: &Undecided, hold: bool) -> Option<String> {
@@ -109,6 +110,81 @@ pub(super) fn json(row: &JudgedRow) -> Value {
         ("further_places_may_exist", Value::Bool(row.further)),
         ("why", if why.is_empty() { Value::Null } else { Value::Str(why.to_owned()) }),
     ])
+}
+
+/// The field of the summary for [`Unplaced`].
+pub(super) const BY_DIGEST: &str = "released_by_digest";
+
+/// Those of `rows` that differ and have no known place.
+pub(super) fn unplaced(rows: &Undecided) -> Vec<JudgedRow> {
+    rows.differing.iter().filter(|row| row.class == RowClass::Unknown).cloned().collect()
+}
+
+/// The rows without a known place in the readers of one image that the outcome digest
+/// accepts (`spec/landed/migrate/WP-1104.md`). The compiled comparison releases none.
+#[derive(Debug, Default)]
+pub(super) struct Unplaced<'a> {
+    readers: usize,
+    /// Each row once, with the main files of its readers.
+    rows: BTreeMap<(&'a str, &'a str, &'static str, Digest), (&'a JudgedRow, Vec<String>)>,
+}
+
+impl<'a> Unplaced<'a> {
+    /// `readers`: each with its main file.
+    pub fn of(
+        accepted: impl IntoIterator<Item = (Digest, &'a [JudgedRow])>,
+        main: impl Fn(Digest) -> String,
+    ) -> Self {
+        let mut out = Self::default();
+        for (id, rows) in accepted {
+            out.readers += 1;
+            let main = main(id);
+            for row in rows {
+                let at = (row.name.as_str(), row.why.as_str(), row.kind_name(), row.key);
+                out.rows.entry(at).or_insert((row, Vec::new())).1.push(main.clone());
+            }
+        }
+        for (_, readers) in out.rows.values_mut() {
+            readers.sort();
+            readers.dedup();
+        }
+        out
+    }
+
+    pub fn json(&self) -> Value {
+        let rows = self.rows.values().map(|(row, readers)| {
+            let mut row = json(row);
+            if let Value::Object(fields) = &mut row {
+                let readers = readers.iter().cloned().map(Value::Str).collect();
+                fields.push(("readers".into(), Value::Array(readers)));
+            }
+            row
+        });
+        json_obj(vec![
+            ("readers", json_u64(self.readers as u64)),
+            ("rows", Value::Array(rows.collect())),
+        ])
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        if self.rows.is_empty() {
+            return Vec::new();
+        }
+        let head = format!(
+            "released by the outcome digest: {} row(s) that differ and have no known place, in {} reader(s)",
+            self.rows.len(),
+            self.readers
+        );
+        let each = self.rows.iter().map(|((name, why, kind, _), (row, readers))| {
+            format!(
+                "released, {}: {why}: {kind} `{name}`, in {} reader(s), first {}",
+                row.class.name(),
+                readers.len(),
+                readers[0]
+            )
+        });
+        std::iter::once(head).chain(each).collect()
+    }
 }
 
 /// The released rows of the accepted readers of one image.
@@ -268,6 +344,35 @@ mod tests {
         assert_eq!(of(pair, RowClass::Class), said("removed+added", ASSERTION));
         assert_eq!(of(class, RowClass::Class), said("changed", MEMBER_ASSERTION));
         assert_eq!(of(pair, RowClass::Unknown), said("removed+added", "place/none"));
+    }
+
+    /// WP-1104: of the readers that the digest accepts only the rows without a known place
+    /// are listed, each once with its reason and its readers.
+    #[test]
+    fn wp1104_the_rows_without_a_place_are_listed_with_their_readers() {
+        let all = of(RowClass::ALL.into_iter().map(|class| row(class, false)).collect());
+        let found = unplaced(&all);
+        assert_eq!(found, [row(RowClass::Unknown, false)]);
+        let other = [JudgedRow { key: Digest([2; 32]), name: "g<int>".into(), ..found[0].clone() }];
+        let readers = [(2, &found[..]), (1, &found[..]), (3, &other[..])];
+        let readers = readers.map(|(id, rows)| (Digest([id; 32]), rows));
+        let released = Unplaced::of(readers, |id| format!("{}.cpp", id.0[0]));
+        let lines = [
+            "released by the outcome digest: 2 row(s) that differ and have no known place, in 3 reader(s)",
+            "released, place_not_known: place/none: derived_changed `f<int>`, in 2 reader(s), first 1.cpp",
+            "released, place_not_known: place/none: derived_changed `g<int>`, in 1 reader(s), first 3.cpp",
+        ];
+        assert_eq!(released.lines(), lines);
+        let json = released.json();
+        assert_eq!(json_u64(3), *json.get("readers").unwrap());
+        let Some(Value::Array(rows)) = json.get("rows") else { panic!("{json:?}") };
+        let text = |row: &Value, key| row.get(key).and_then(Value::as_str).map(str::to_owned);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(text(&rows[0], "why").as_deref(), Some("place/none"));
+        assert_eq!(text(&rows[0], "class").as_deref(), Some("place_not_known"));
+        let mains = ["1.cpp", "2.cpp"].map(|main| Value::Str(main.into())).to_vec();
+        assert_eq!(rows[0].get("readers"), Some(&Value::Array(mains)));
+        assert_eq!(Unplaced::of([], |_| String::new()).lines(), [""; 0]);
     }
 
     /// Each released row is counted by its class, and listed once with its
