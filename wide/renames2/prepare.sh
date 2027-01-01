@@ -17,8 +17,9 @@ cd "$ROOT"
 git init -q -b main .
 git config user.name stand-in; git config user.email stand-in@users.noreply.github.com
 git config core.autocrlf false; git config gc.auto 0
-printf '%s\n' '/wide/' '/src/*' '!/src/clang/' '/build/*' '!/build/tools/' '/build/tools/*' '!/build/tools/clang/' \
-  '/build/tools/clang/test/' 'CMakeFiles/' 'cmake_install.cmake' '/build/**/Makefile' '/build/**/CTestTestfile.cmake' > .git/info/exclude
+b=build  # the stand-in's own directory of generated files
+printf '%s\n' '/wide/' '/src/*' '!/src/clang/' "/$b/*" "!/$b/tools/" "/$b/tools/*" "!/$b/tools/clang/" \
+  "/$b/tools/clang/test/" 'CMakeFiles/' 'cmake_install.cmake' "/$b/**/Makefile" "/$b/**/CTestTestfile.cmake" > .git/info/exclude
 git add -A .
 git commit -qm "The stand-in as wide/make-wide.sh makes it"
 echo "tree $(git rev-parse 'HEAD^{tree}'), $(git ls-files | wc -l) files"
