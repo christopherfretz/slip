@@ -7,11 +7,11 @@ Every figure is from ONE run with two unreviewed cures (WP-1114, WP-1113) and te
 - **922 of the 938 judged images parse, 16 do not** (fifth pass: 500 and 742 of 1,242). No digest is different.
 - **After the stop** the other 304 images were judged from the same stored image: 301 parse, 3 do not. So of all 1,242 images 1,223 parse and **19 do not**.
 - **The 19 have five causes.** Ten come from one test fixture that does not move, five from one header, four from three name clashes.
-- **Five more hand edits make all 19 parse** (`hand/next/`; after the stop: the 54 units at those places, 0 with errors, in the source and in the image).
+- **Five more hand edits make all 19 parse** (`hand/next/`; after the stop: the 54 units that read an edited file, the 19 among them, 0 with errors, in the source and in a copy of the image). In that copy the directives of the nine tests are written by hand as a retargeted one is: the edits remove what keeps them, but no run has shown that the tool then writes them.
 - **Two readers would still hold back a migration:** their images parse with an equal digest, but the job's own reading of the unchanged source had another digest than the map. They count as readers without a verdict, and nothing is published while there is one. No hand edit helps.
 - **The run was too short, not stuck.** More images parse, so a reader costs twice the CPU, and only 20 workers ran on 64 CPUs. At that pace the judgment needs about 65 minutes and the run about 146.
 
-**What is left before a run that publishes:** the five hand edits, the two readers without a verdict, and a longer limit or more workers. What a list would still add is not known.
+**What is left before a run that publishes:** the five hand edits, a second judgment of any reader that has no verdict, and a longer limit or more workers. What a list would still add is not known.
 
 ## (b) Beside the fifth pass
 
@@ -130,7 +130,7 @@ A judging job reads the unchanged source again and compares its digests with the
 
 - **After the stop** both units were read twelve times with fresh stores: every reading gave the map's value. So the odd value is the job's.
 - `Gnu.cpp` is also unusual in the map: the 33 other tool-chain units that were looked at have `29085ca1c658` for the same header.
-- **Also after the stop** both were judged again with the same image, and the first time both had a verdict.
+- **Also after the stop** both were judged six times more with the same image, next to two other units. All six times both had a verdict, so the odd value is rare and did not come back.
 - **Gap of the tool:** the digest of an unchanged source is not always the same. What changes it is not found. The cure for a run is to judge such a reader again; no hand edit and no step helps.
 
 ## (e) Where the run stopped
