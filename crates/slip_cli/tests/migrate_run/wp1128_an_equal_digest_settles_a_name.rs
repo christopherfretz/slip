@@ -146,6 +146,23 @@ fn wp1128_another_judge_refuses_the_alias_beside_its_class() {
     }
 }
 
+/// A text that changes alone is accepted too, but not beside the name: the digest is not
+/// equal then, so it settles no name.
+#[test]
+fn gap_wp1128_alias_beside_its_class_with_a_text_is_refused() {
+    let dep = "#pragma once
+#define STR(x) (sizeof(x) ? #x : \"\")
+namespace neu { struct Int { int v = 0; }; }
+";
+    let main = ALIAS_MAIN.replace(
+        "int main() {",
+        "int says(const char *s) { return s ? 0 : 1; }
+int main() { if (says(STR(legacy::Here))) return 1;",
+    );
+    let files = [("dep/dep.h", dep), ALIAS];
+    refused("text", &main, &files, "collision/binding denotes_other the name of", &[]);
+}
+
 /// Two readers of the line that finds the class: both are told.
 #[test]
 fn wp1128_alias_beside_its_class_in_a_header_of_two_readers() {

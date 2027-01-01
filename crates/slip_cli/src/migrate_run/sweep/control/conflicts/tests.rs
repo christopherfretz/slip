@@ -1536,8 +1536,8 @@ fn emitted(m: &mut Measured) {
 }
 
 /// §1, of a reader that the compiled comparison refuses and that verify does not refuse:
-/// a row that is more than undecided keeps it refused. So does a name that finds another
-/// entity, but not where the digest judges (WP-1128).
+/// a row that is more than undecided, and a name that finds another entity, keep it refused.
+/// Also where the digest judges: it is not equal here (WP-1128).
 #[test]
 fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
     let accepted_by = |only, more_of: fn(&mut Measured)| {
@@ -1567,12 +1567,10 @@ fn wp982_the_rule_asks_the_same_of_a_reader_that_verify_does_not_refuse() {
         m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
         m.rows.place(OTHER, RowId { reader: READER, kind, place });
     }));
-    let finds: fn(&mut Measured) = |m| {
+    assert!(!accepted(|m| {
         emitted(m);
         m.found.push(Found { reader: READER, ..found(FOUND) });
-    };
-    assert!(!accepted_by(false, finds));
-    assert!(accepted_by(true, finds));
+    }));
 }
 
 /// `spec/landed/migrate/WP-984.md` §1, the accepted classes in each row of the table: a
@@ -1716,8 +1714,8 @@ fn wp990_a_finding_beside_the_texts_is_overruled_and_told() {
 }
 
 /// WP-979: a reader in which a name finds another entity is not offered to the line
-/// `waive-class name-text`, though only a name's text differs in its digest. It is where the
-/// digest judges (WP-1128).
+/// `waive-class name-text`, though only a name's text differs in its digest. Also where the
+/// digest judges: it is not equal here (WP-1128).
 #[test]
 fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     let named = |name: &str| {
@@ -1748,7 +1746,7 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     };
     for only in [false, true] {
         assert_eq!(offered(only, |_| ()), (false, true));
-        assert_eq!(offered(only, |m| m.found.push(found(FOUND))), (true, only));
+        assert_eq!(offered(only, |m| m.found.push(found(FOUND))), (true, false));
     }
 }
 

@@ -35,11 +35,13 @@ impl Judged<'_> {
         if lost || rows.is_empty() {
             return Ok(Err(LOST.into()));
         }
-        // WP-1128: where the digest judges, a name that finds another entity of the same
-        // name is a question of what the reader resolves to, and its digest answers that.
-        let settled = |row: &Row| {
-            row.class == Class::Proof || self.digest_judges && row.class == Class::Binding
-        };
+        let over = verdict.over.get(&reader);
+        // WP-1128: where the digest judges and is equal, it answers what a name finds that
+        // finds another entity. One that differs by texts settles no name: the gate leaves
+        // the place refuted then, so the image could not be published.
+        let equal = over.is_some_and(|over| matches!(over.speaks(), Some(Ok(_))));
+        let names = self.digest_judges && equal;
+        let settled = |row: &Row| row.class == Class::Proof || names && row.class == Class::Binding;
         if let Some(row) = rows.iter().find(|row| !settled(row)) {
             return Ok(Err(format!("an item of class {}: {}", row.class.name(), row.message)));
         }
@@ -47,22 +49,20 @@ impl Judged<'_> {
         let split = m.rows.of(reader).any(|(_, reason, ..)| reason == issues::SPLIT);
         // Of a reader in `emitted` verify itself says that it is accepted or that its rows
         // leave it open, so there is no more against it. An equal digest accepts it then.
-        let over = verdict.over.get(&reader);
         // One in `over` that verify accepts is refused for a name alone (WP-1128).
         let refused = over.is_some_and(|over| over.by_records);
         if split || refused && !m.by_rows.contains(&reader) {
             return Ok(Err(MORE.into()));
         }
-        // Where another judge decides, an equal digest does not accept such a reader if verify
-        // does not refuse it.
+        // Else nothing accepts such a reader where verify does not refuse it.
         let finds = m.found.iter().any(|found| found.reader == reader)
             || m.rows.of(reader).any(|(_, reason, ..)| reason == "binding");
-        if !refused && finds && !self.digest_judges {
+        if !refused && finds && !names {
             return Ok(Err(FINDS.into()));
         }
         let (mut refusing, whole) = self.refusing(reader)?;
         // No finding says what such a name finds.
-        if self.digest_judges {
+        if names {
             refusing.extend(rows.iter().filter_map(|row| self.finding_other(row)));
         }
         if refused && !whole || over.is_some() && refusing.is_empty() {
