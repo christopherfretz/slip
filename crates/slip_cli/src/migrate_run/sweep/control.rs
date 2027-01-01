@@ -516,9 +516,9 @@ pub(super) fn run(
                             let mut held = rejected.clone();
                             held.retain(|id| refused.contains(&Digest(*id)));
                             let end = (result.stop, result.forward_stop);
-                            let mut head = m.why_stopped(end, &held);
-                            head.extend(got_worse);
-                            conflicts::say_why(&mut list.0, head);
+                            let mut said = m.why_stopped(end, &held);
+                            said.extend(got_worse);
+                            conflicts::say_why(&mut list.0, said);
                             p.list_alone(list, basis)?;
                             return Err(Failure::Input(why));
                         }

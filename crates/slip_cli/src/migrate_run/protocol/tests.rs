@@ -78,8 +78,14 @@ struct Lab {
     /// How many units each call of `project_each` had, and all calls of `project`.
     batches: Vec<usize>,
     projected: usize,
-    /// [`Driver::ends_when_worse`].
-    ends: bool,
+    worse: Worse,
+}
+
+/// [`Driver::ends_when_worse`].
+#[derive(PartialEq)]
+enum Worse {
+    Charges,
+    Ends,
 }
 
 impl Lab {
@@ -104,7 +110,7 @@ impl Lab {
             at_once: false,
             batches: vec![],
             projected: 0,
-            ends: false,
+            worse: Worse::Charges,
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -166,7 +172,7 @@ impl Driver for Lab {
         self.judged.len() >= self.back_after
     }
     fn ends_when_worse(&self) -> bool {
-        self.ends
+        self.worse == Worse::Ends
     }
     fn refutes(&self, trial: &Judgment<u32>, _: &[Unit]) -> BTreeSet<UnitId> {
         (self.names)(trial.evidence).into_iter().map(|bit| unit(bit).deltas).collect()
@@ -2101,7 +2107,7 @@ fn a_round(harm: u32, worse: fn(u8, u32) -> Reader, names: fn(u32) -> Vec<u8>) -
     };
     let mut lab = Lab::new(oracle, vec![(0..16).map(unit).collect()]);
     lab.files = std::array::from_fn(|i| i as u8);
-    (lab.names, lab.ends) = (names, true);
+    (lab.names, lab.worse) = (names, Worse::Ends);
     lab
 }
 
@@ -2167,7 +2173,7 @@ fn wp1110_a_named_unit_and_a_batch_of_one_do_not_end_the_search() {
     assert_eq!(out.control.unwrap().image.bits, 0xfffe);
 
     let mut lab = a_round(1 << 7, rejects, |_| vec![]);
-    lab.ends = false;
+    lab.worse = Worse::Charges;
     let out = lab.go();
     assert_eq!((out.stop, &*lab.batches), (Stop::Published, &[16][..]));
 }

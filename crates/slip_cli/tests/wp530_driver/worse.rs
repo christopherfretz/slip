@@ -37,9 +37,9 @@ fn check_round(good: usize, bad: usize, kept: bool) {
     // No image of one step alone: nothing is reduced or built after the second judgment.
     let judged = ran.steps.iter().filter(|step| *step == JUDGED).count();
     assert_eq!(judged, 2, "{tag}: {:?}", ran.steps);
-    let last = ran.steps.iter().rposition(|step| step == JUDGED).unwrap();
+    let end = ran.steps.iter().rposition(|step| step == JUDGED).unwrap();
     let built = |step: &String| step == "reduce" || step == "image";
-    assert!(!ran.steps[last..].iter().any(built), "{tag}: {:?}", ran.steps);
+    assert!(!ran.steps[end..].iter().any(built), "{tag}: {:?}", ran.steps);
 
     // The list is that of the image that more readers accept.
     let (harmed, mut cured) = (units(&root, "c", bad), units(&root, "a", bad));
@@ -66,8 +66,8 @@ fn check_round(good: usize, bad: usize, kept: bool) {
     let counts = ["gained", "readers", "steps_of_round"].map(|key| number(worse, key) as usize);
     assert_eq!(counts, [cured.len(), bad, good + bad], "{tag}");
     let each = rows(worse, "each");
-    let named: Vec<_> = each.iter().map(|reader| field(reader, "reader").to_owned()).collect();
-    assert_eq!(named, harmed.iter().cloned().collect::<Vec<_>>(), "{tag}");
+    let in_order: Vec<_> = each.iter().map(|reader| field(reader, "reader").to_owned()).collect();
+    assert_eq!(in_order, harmed.iter().cloned().collect::<Vec<_>>(), "{tag}");
     let words = words.as_ref().unwrap();
     for (b, reader) in each.iter().enumerate() {
         let [step] = rows(reader, "steps") else { panic!("{tag}: {reader:?}") };
