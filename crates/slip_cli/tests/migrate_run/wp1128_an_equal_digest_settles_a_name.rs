@@ -1,7 +1,8 @@
 //! WP-1128 (`spec/landed/migrate/WP-1128.md`). With `--outcome-digest only`, a name that
 //! finds another declaration of its name after the move is settled by the digest of each
 //! reader that finds it: where all are equal, the image is published and the name is told.
-//! Where one differs or has no digest, nothing is published. Each run has one judgment.
+//! Where one differs or has no digest, nothing is published. What is published is the image
+//! of the first judgment, also where the run may have more.
 use super::conflict_resolutions::file;
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
@@ -10,6 +11,8 @@ use super::wp1088_directive_under_the_judge::{OPTIONS, judgments};
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
+/// Limits at which the search can go on after the first judgment.
+const MORE: [&str; 2] = ["5", "40"];
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -49,7 +52,7 @@ template <class T> int call(T) { return legacy::pick((char)1); }
 ",
 );
 
-/// What ended a run of one judgment.
+/// What a run ended with.
 struct Ended {
     root: case_scratch::Scratch,
     tag: String,
@@ -88,21 +91,39 @@ impl Ended {
     }
 }
 
-/// The program moves from `legacy` to `neu`, with each standard. It has the value 0 before,
-/// and after if it is published.
+/// The program moves from `legacy` to `neu` with at most `limit` judgments and the options
+/// `also`. It has the value 0 before, and after if it is published.
+fn run(tag: &str, main: &str, files: Files<'_>, of: (&str, &str), also: &[&str]) -> Ended {
+    let (standard, limit) = of;
+    let tag = format!("wp1128-{tag}-{limit}-{standard}");
+    let root = test_root(&tag);
+    let out = root.join("rounds");
+    let out = ["--rounds-dir", out.to_str().unwrap(), "--from", "legacy", "--to", "neu"];
+    let options = [&OPTIONS[..1], &out, also].concat();
+    let (code, out, summary) =
+        run_to_end(&root, limit, main, "", files, (&options, standard), |_| {});
+    same_value(standard, &root, &summary, 0);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    Ended { root, tag, code, out, summary, patch }
+}
+
+/// Each standard, with one judgment.
 fn end(tag: &str, main: &str, files: Files<'_>, digest: &str, each: impl Fn(Ended)) {
     for standard in STANDARDS {
-        let tag = format!("wp1128-{tag}-{digest}-{standard}");
-        let root = test_root(&tag);
-        let out = root.join("rounds");
-        let out = ["--rounds-dir", out.to_str().unwrap(), "--from", "legacy", "--to", "neu"];
-        let options = [&OPTIONS[..2], &[digest], &out].concat();
-        let (code, out, summary) =
-            run_to_end(&root, "1", main, "", files, (&options, standard), |_| {});
-        assert_eq!(judgments(&summary), 1, "{tag}: {out}");
-        same_value(standard, &root, &summary, 0);
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-        each(Ended { root, tag, code, out, summary, patch });
+        let tag = format!("{tag}-{digest}");
+        let ended = run(&tag, main, files, (standard, "1"), &["--outcome-digest", digest]);
+        assert_eq!(judgments(&ended.summary), 1, "{}: {}", ended.tag, ended.out);
+        each(ended);
+    }
+}
+
+/// With more judgments the search goes on, and nothing is published either.
+fn refused_with_more(tag: &str, main: &str, files: Files<'_>) {
+    for standard in STANDARDS {
+        for limit in MORE {
+            let ended = run(tag, main, files, (standard, limit), &OPTIONS[1..]);
+            assert_eq!((ended.code, &*ended.patch), (1, ""), "{}: {}", ended.tag, ended.out);
+        }
     }
 }
 
@@ -123,9 +144,9 @@ fn refused(tag: &str, main: &str, files: Files<'_>, what: &str, told: &[(&str, &
 }
 
 /// The image is published, `uses` are the lines of it in `m.cpp`, and `told` is what the
-/// digest overrules, by reader.
-fn published(tag: &str, main: &str, files: Files<'_>, uses: &[&str], told: &[(&str, &[&str])]) {
-    end(tag, main, files, "only", |ended| {
+/// digest overrules, by reader. With more judgments it is the same image, after one.
+fn published(name: &str, main: &str, files: Files<'_>, uses: &[&str], told: &[(&str, &[&str])]) {
+    end(name, main, files, "only", |ended| {
         let Ended { tag, code, out, patch, .. } = &ended;
         assert_eq!(*code, 0, "{tag}: {out}");
         let told: Vec<_> = told.iter().map(|(main, names)| (*main, names.to_vec())).collect();
@@ -134,6 +155,13 @@ fn published(tag: &str, main: &str, files: Files<'_>, uses: &[&str], told: &[(&s
         let lines = of_main.unwrap_or_default().lines().skip(2);
         let lines: Vec<_> = lines.filter_map(|line| line.strip_prefix('+')).collect();
         assert_eq!(lines, uses, "{tag}: {patch}");
+        let standard = if tag.ends_with(STANDARDS[0]) { STANDARDS[0] } else { STANDARDS[1] };
+        for limit in MORE {
+            let more = run(name, main, files, (standard, limit), &OPTIONS[1..]);
+            assert_eq!((more.code, judgments(&more.summary)), (0, 1), "{}: {}", more.tag, more.out);
+            assert_eq!(more.patch, *patch, "{}", more.tag);
+            assert_eq!(more.told(), told, "{}: {}", more.tag, more.out);
+        }
     });
 }
 
@@ -165,7 +193,106 @@ fn wp1128_another_judge_refuses_the_alias_beside_its_class() {
             let want = "collision/binding denotes_other the name of legacy::inner::Int is bound";
             let listed = ended.listed();
             assert!(listed.iter().any(|item| item.starts_with(want)), "{}: {listed:?}", ended.tag);
+            // Nor does it tell of a digest that would have settled the name.
+            if digest == "first" {
+                let equal = ended.summary.get("digest_equal_but_refused").unwrap();
+                assert_eq!(get_u64(equal, "readers"), Some(0), "{}: {equal:?}", ended.tag);
+            }
         });
+    }
+}
+
+/// Other uses of such an alias: a conversion, a constant expression, a template with a name
+/// that depends on its argument, a `using enum`, and a function that another unit defines.
+#[test]
+fn wp1128_other_uses_of_an_alias_beside_its_type() {
+    let dep = "#pragma once
+namespace neu {
+struct Int { int v = 0; operator long() const { return v; } };
+enum class Color { red };
+}
+";
+    let res = "#pragma once
+#include \"dep/dep.h\"
+namespace legacy { struct Here {}; namespace inner { using Int = neu::Int; using Color = neu::Color; } }
+using namespace legacy;
+using namespace legacy::inner;
+";
+    let takes = ("o.cpp", "#include \"res.h\"\nlong take(Int i) { return i; }\n");
+    let programs: [(&str, &str, Files<'_>, &str); 5] = [
+        ("conversion", "long to(Int i) { return i; }\nint main() { return to({}); }", &[], "Int"),
+        ("constant", "static_assert(sizeof(Int) == sizeof(int));\nint main() {}", &[], "Int"),
+        (
+            "dependent",
+            "template <class T> int of(T t) { Int i; return t.v + i.v; }
+struct Own { int v = 0; };
+int main() { return of(Own{}); }",
+            &[],
+            "Int",
+        ),
+        (
+            "using-enum",
+            "int main() { using enum Color; return static_cast<int>(red); }",
+            &[],
+            "Color",
+        ),
+        ("linkage", "long take(Int);\nint main() { return take({}); }", &[takes], "Int"),
+    ];
+    for (tag, main, others, name) in programs {
+        let main = format!("#include \"res.h\"\n{main}\n");
+        let files = [&[("dep/dep.h", dep), ("res.h", res)], others].concat();
+        let name = [&*format!("neu::{name}")];
+        let told: Vec<(&str, &[&str])> = match others {
+            [] => vec![("m.cpp", &name)],
+            _ => vec![("m.cpp", &name), ("o.cpp", &name)],
+        };
+        published(tag, &main, &files, &[], &told);
+    }
+}
+
+/// `Int i;` is settled, and the call needs the path of the function that the new namespace
+/// hides. The second image writes that path and leaves the name as it is.
+#[test]
+fn wp1128_a_settled_name_keeps_its_text_beside_a_late_spelling() {
+    let dep = "#pragma once
+struct Err { int e; };
+namespace neu { struct Int { int v = 0; }; int str(Err); }
+";
+    let main = format!(
+        "{ALIAS_MAIN}namespace lib {{ struct Set {{}}; }}
+static int str(lib::Set) {{ return 4; }}
+namespace legacy {{
+struct D {{ int f() {{
+return str(lib::Set{{}});
+}} }};
+}}
+int late() {{ return legacy::D{{}}.f(); }}
+"
+    );
+    for standard in STANDARDS {
+        for limit in MORE {
+            let files = [("dep/dep.h", dep), ALIAS];
+            let ended = run("late", &main, &files, (standard, limit), &OPTIONS[1..]);
+            let Ended { tag, code, out, summary, patch, .. } = &ended;
+            assert_eq!((*code, judgments(summary)), (0, 2), "{tag}: {out}");
+            assert!(patch.contains("\n+return ::str(lib::Set{});\n"), "{tag}: {patch}");
+            // The line with `Int i;` is no change of the patch.
+            assert!(patch.contains("\n int main() { Here h; Int i; Other o;"), "{tag}: {patch}");
+            assert_eq!(ended.told(), [("m.cpp", vec!["neu::Int"])], "{tag}: {out}");
+        }
+    }
+}
+
+/// Nothing stays for an image that the end of the search accepts.
+#[test]
+fn wp1128_no_unit_stays_for_a_settled_name() {
+    let plain = run("stay", ALIAS_MAIN, &[INT, ALIAS], ("c++20", "1"), &OPTIONS[1..]);
+    for limit in ["1", MORE[1]] {
+        let also = [&OPTIONS[1..], &["--back-out"]].concat();
+        let ended = run("stay-out", ALIAS_MAIN, &[INT, ALIAS], ("c++20", limit), &also);
+        let Ended { tag, code, out, summary, patch, .. } = &ended;
+        assert_eq!((*code, judgments(summary)), (0, 1), "{tag}: {out}");
+        assert_eq!(*patch, plain.patch, "{tag}: {out}");
     }
 }
 
@@ -248,6 +375,7 @@ namespace neu { struct Int { int v = 0; long w = 7; }; }
     let res = ALIAS.1.replace("neu::Int", "third::Int");
     let files = [("dep/dep.h", dep), (ALIAS.0, &*res)];
     refused("third", ALIAS_MAIN, &files, "spelling sema_ambiguous_reference", &[]);
+    refused_with_more("third", ALIAS_MAIN, &files);
 }
 
 /// (3) The call finds the other function, so its digest differs.
@@ -266,6 +394,7 @@ int main() { return pick('a'); }
             "collision/binding denotes_other the name of legacy::pick",
             &[],
         );
+        refused_with_more(tag, main, &[PICK, PICKS]);
     }
 }
 
@@ -305,6 +434,7 @@ fn wp1128_a_template_that_another_unit_instantiates_is_not_published() {
             "collision/binding denotes_other the name of legacy::pick",
             &[("m.cpp", "neu::pick(char)")],
         );
+        refused_with_more(tag, CALLS_OTHER, &files);
     }
 }
 
@@ -326,10 +456,12 @@ static inline int call(int) { return legacy::pick((char)1); }
             "collision/binding denotes_other the name of legacy::pick",
             &[("m.cpp", "neu::pick(char)")],
         );
+        refused_with_more(tag, CALLS_OTHER, &files);
     }
 }
 
-/// (7) The size of the type is an array bound.
+/// (7) The size of the type is an array bound. Its digest differs, so nothing is settled: the
+/// name steps as before, and a second judgment publishes the type that it had.
 #[test]
 fn wp1128_a_size_of_another_type_is_not_published() {
     let dep = "#pragma once
@@ -341,5 +473,15 @@ namespace neu { struct Int { int v[4]; }; }
 namespace legacy { inline int size() { char b[sizeof(Int)]; return sizeof b; } }
 ";
     let main = "#include \"res.h\"\nint main() { return legacy::size() - 3; }\n";
-    refused("bound", main, &[("dep/dep.h", dep), ("res.h", res)], "proof digest_different", &[]);
+    let files = [("dep/dep.h", dep), ("res.h", res)];
+    refused("bound", main, &files, "proof digest_different", &[]);
+    for standard in STANDARDS {
+        for limit in MORE {
+            let ended = run("bound", main, &files, (standard, limit), &OPTIONS[1..]);
+            let Ended { tag, code, out, summary, patch, .. } = &ended;
+            assert_eq!((*code, judgments(summary)), (0, 2), "{tag}: {out}");
+            assert!(patch.contains("char b[sizeof(::Int)];"), "{tag}: {patch}");
+            assert!(ended.told().is_empty(), "{tag}: {out}");
+        }
+    }
 }

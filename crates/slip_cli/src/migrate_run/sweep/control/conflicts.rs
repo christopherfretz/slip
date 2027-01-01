@@ -42,6 +42,7 @@ mod resolutions;
 mod spaces;
 mod stays;
 pub(super) mod worse;
+pub use overrule::can_publish;
 use resolutions::{Cause, Names, RERUN, Resolution, Rules, Side};
 use spaces::Spaces;
 pub(super) use stays::SPREADS;
@@ -2810,12 +2811,7 @@ impl Judged<'_> {
         let by_digest = !causes.over.accepted.is_empty() || !causes.by_rule.is_empty();
         // Nobody else refuses it. A line about it would have no item.
         if causes.refused.is_empty() && by_digest && waivers.is_empty() {
-            // No plan that looks past a collision is published, none with a gap (WP-992),
-            // and no image with stays that nobody declared (WP-980).
-            if self.p.trace.past.plans > 0
-                || !self.basis.plan_gaps.is_empty()
-                || !self.p.trace.gaps.is_empty()
-            {
+            if !can_publish(self.p, self.basis) {
                 return self.left(causes, &BTreeSet::new());
             }
             return Ok(Applied::Accepted(causes.by_rule, causes.over));

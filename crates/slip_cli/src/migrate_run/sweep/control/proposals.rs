@@ -255,7 +255,9 @@ impl Engine<'_, '_> {
         let m = &c.judgment.evidence;
         self.withheld.clear();
         self.ends_accepted = false;
-        if !m.settled.is_empty() {
+        // A line of the steps file is about the image that the whole search ends on.
+        let may_end = self.driver.waivers.is_empty() && conflicts::can_publish(self.p, self.basis);
+        if may_end && !m.settled.is_empty() {
             let accepts = self.end_accepts(c)?;
             if !(accepts && m.only_settled()) {
                 self.withheld = m.settled.keys().cloned().collect();

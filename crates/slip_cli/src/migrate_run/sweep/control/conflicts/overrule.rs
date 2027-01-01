@@ -17,6 +17,13 @@ const IMAGE: &str = "the image is refused for more than its readers";
 /// records that refuse it.
 pub(super) type InCore = (Digest, TextClass, BTreeSet<Refusing>);
 
+/// Whether an image of this plan can be published for its digests. No plan that looks past a
+/// collision is, none with a gap (WP-992), and no image with stays that nobody declared
+/// (WP-980).
+pub fn can_publish(p: &Projection, basis: &Basis<'_>) -> bool {
+    p.trace.past.plans == 0 && basis.plan_gaps.is_empty() && p.trace.gaps.is_empty()
+}
+
 impl Judged<'_> {
     /// What verify's records may have against a reader that its digest accepts, equal or
     /// for its texts (`spec/landed/migrate/WP-990.md` §1): rows of the class `proof` alone.
@@ -145,7 +152,8 @@ impl Judged<'_> {
     pub fn end_accepts(&self) -> Result<bool> {
         let (over, by_rule) = self.overruled(true)?;
         let texts = by_rule.readers();
-        Ok(self.refused().iter().all(|id| over.is(*id) || texts.contains(id)))
+        Ok(!self.refused().is_empty()
+            && self.refused().iter().all(|id| over.is(*id) || texts.contains(id)))
     }
 
     /// The refused readers that are accepted for the texts in their digests, with the class
