@@ -673,10 +673,14 @@ pub(super) fn lookup_unanswered(ask: &Ask<'_>, side: Side, view: DeclId, why: Wh
 /// The rooted spelling of `view` for a name in a macro body whose image lookup
 /// gave no answer. The refusal comes after every check of the written tokens,
 /// so only the new text is checked here.
+///
+/// The same where the lookup was refused for a macro at a paste that no edit makes
+/// ([`ImageLookupError::PastedMacro`]), unless the name is also made a string.
 pub(super) fn body_rooted(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     (side, view): (Side, DeclId),
+    stringized: bool,
     why: Why,
 ) -> Option<Replacement> {
     let refs = &ask.unit.ast().written_refs;
@@ -691,8 +695,10 @@ pub(super) fn body_rooted(
         return None;
     }
     let image = image_path(ask, side, view).ok()?;
-    if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
-        return None;
+    match image.lookup {
+        Err(ImageLookupError::Structure(_)) => return None,
+        Err(ImageLookupError::PastedMacro(_)) if stringized => return None,
+        _ => {}
     }
     let (_, path) = image_spelling(ask, Form::FullRooted, false, (view, &image.components)).ok()?;
     let replacement = if ask.head {
@@ -1179,7 +1185,12 @@ fn pieces_of(
                 Err(reason) => return Err(reason),
             };
             let post = match (image.lookup, expected) {
-                (Err(why), Some(expected)) if !matches!(why, ImageLookupError::Structure(_)) => {
+                (Err(why), Some(expected))
+                    if !matches!(
+                        why,
+                        ImageLookupError::Structure(_) | ImageLookupError::PastedMacro(_)
+                    ) =>
+                {
                     Some((expected, PostReason::LookupRefused(why.reason())))
                 }
                 (Err(image), _) if side == Side::M => {
@@ -2269,6 +2280,10 @@ struct ImagePath {
 enum ImageLookupError {
     Lookup(R),
     Structure(R),
+    /// A macro in the text of a moved opening is not the same at every place where
+    /// the question pastes that opening ([`admit_moved_verdict`]). The edit pastes
+    /// nothing. Only the name in a macro body goes on from here (WP-1113).
+    PastedMacro(R),
     /// The view moves with an unnamed namespace, which no path names. The path is
     /// that of the named namespaces around it, and qualified lookup goes on
     /// from the last one into the unnamed one only where it finds no member of
@@ -2316,7 +2331,9 @@ impl ImageLookupError {
 
     fn reason(self) -> Why {
         match self {
-            Self::Lookup(reason) | Self::Structure(reason) => reason.into(),
+            Self::Lookup(reason) | Self::Structure(reason) | Self::PastedMacro(reason) => {
+                reason.into()
+            }
             Self::Unnamed => Reason::UnnamedView.into(),
         }
     }
@@ -2489,12 +2506,17 @@ fn admit_moved(
         [(child, _)] => ast.primary_context(opening) == ast.primary_context(*child),
         _ => false,
     };
-    admit_moved_verdict(result, expected, child_opening)
+    // `namespace` and `--to` are the only words that the renamed openings add.
+    let added = |name: Symbol| {
+        to.contains(&name) || matches!(ast.symbols().as_str(name), "namespace" | "inline")
+    };
+    admit_moved_verdict(result, expected, child_opening, added)
 }
 
 /// The verdict on [`admit_moved`]'s lookup. `child_opening` tells whether a
 /// declaration is an opening of the re-homed child (false when no child is
-/// re-homed).
+/// re-homed), and `added` whether a word is one that the renamed openings are
+/// written with.
 ///
 /// The lookup models a physical re-home of every opening of the child and a
 /// paste of a new opening of `--to` at a place it does not give. An actual
@@ -2506,12 +2528,18 @@ fn admit_moved(
 /// - a position-dependent builtin that the paste or cut would shift
 ///   (`PositionBuiltin`).
 ///
+/// A third concerns it too: a macro in the child's text that is not the same at
+/// every place of the paste (`MacroStateDiffers`). The edit leaves that text where
+/// the macro is what it was (`PastedMacro`). A macro that is a word of the new
+/// opening stays structural: the edit writes that word.
+///
 /// Every other result goes to [`admit_verdict`]. Any other refusal stays
 /// structural, except `Unanswerable`.
 fn admit_moved_verdict(
     result: Result<Option<NsRef>, NsViewError>,
     expected: NsRef,
     child_opening: impl Fn(DeclId) -> bool,
+    added: impl Fn(Symbol) -> bool,
 ) -> Result<(), ImageLookupError> {
     match result {
         Err(NsViewError::NotPlainText(opening)) if child_opening(opening) => {
@@ -2519,6 +2547,9 @@ fn admit_moved_verdict(
         }
         Err(NsViewError::PositionBuiltin) => {
             Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+        }
+        Err(NsViewError::MacroStateDiffers(name)) if !added(name) => {
+            Err(ImageLookupError::PastedMacro(R::AdmitImageLookupFailed))
         }
         result => admit_verdict(result, expected),
     }
@@ -3198,6 +3229,87 @@ int f() {{ return sizeof(legacy::tok::Kind); }}
         }
     }
 
+    /// WP-1113: a macro in the text of the namespace is not the same at every place of a
+    /// paste that no edit makes. Such a refusal leaves the rooted name of a macro body to the
+    /// judged image, unless the name is also made a string. A macro with the name of the new
+    /// root is a refusal of the written text.
+    #[test]
+    fn wp1113_a_macro_at_the_modelled_paste_leaves_a_body_name_to_the_judge() {
+        for (to, stringized, written) in
+            [("acme", false, true), ("acme", true, false), ("FIRST", false, false)]
+        {
+            let source = "#define FIRST a
+namespace legacy { namespace tok { enum Kind { FIRST, b }; } }
+int f() { return sizeof(legacy::tok::Kind); }
+";
+            with_name(source, "legacy::tok::Kind", "legacy", to, |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Full, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                let rooted = body_rooted(ask, keys, (Side::M, view), stringized, why);
+                let text = rooted.map(|replacement| {
+                    let bytes = replacement.pieces.iter().flat_map(|piece| match piece {
+                        Piece::Literal(text)
+                        | Piece::Identifier { text, .. }
+                        | Piece::Spelled { text, .. } => text.clone(),
+                        Piece::Copy(_) | Piece::Dependent { .. } => panic!("{piece:?}"),
+                    });
+                    String::from_utf8(bytes.collect()).unwrap()
+                });
+                let want = written.then(|| "::acme::tok::Kind".to_owned());
+                assert_eq!(text, want, "{to}, {stringized}");
+            });
+        }
+    }
+
+    /// WP-1113 §2: a macro with the name of a word that the edit writes. `namespace` is a macro
+    /// after the last opening, so a new opening there would be another text. `inline` is one
+    /// that the text of the namespace uses. Neither name is left to the judged image.
+    #[test]
+    fn wp1113_a_macro_named_as_a_keyword_of_an_opening_is_refused() {
+        for source in [
+            "namespace legacy { namespace tok { enum Kind { a, b }; } }
+#define namespace namespace
+int f() { return sizeof(legacy::tok::Kind); }
+",
+            "#define inline static
+namespace legacy { namespace tok { enum Kind { a, b }; inline int g() { return 0; } } }
+int f() { return sizeof(legacy::tok::Kind); }
+",
+        ] {
+            with_name(source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Full, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed), "{source}");
+                let rooted = body_rooted(ask, keys, (Side::M, view), false, why);
+                assert!(rooted.is_none(), "{source}");
+            });
+        }
+    }
+
+    /// WP-1113 §1: a name in file text whose lookup was refused for a macro at the modelled
+    /// paste is not offered to the judge, in any form. One whose lookup has no answer is.
+    #[test]
+    fn wp1113_a_macro_at_the_modelled_paste_offers_no_name_in_file_text() {
+        for (first, offered) in [("__LINE__", true), ("FIRST", false)] {
+            let source = format!(
+                "#define FIRST 1
+namespace legacy {{ namespace tok {{ enum Kind {{ a = {first}, b }}; }} }}
+int f() {{ return sizeof(legacy::tok::Kind); }}
+"
+            );
+            with_name(&source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                assert!(judge_binding(ask, keys).is_some(), "{first}");
+                let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                let refused = PostReason::LookupRefused(R::AdmitImageLookupFailed.into());
+                let asked = |c: &JudgeSpelling| matches!(c.check, SpellingCheck::Post { reason, .. } if reason == refused);
+                let all = rungs.iter().all(|(_, c)| c.as_ref().is_ok_and(asked));
+                let none = rungs.iter().all(|(_, c)| c.is_err());
+                let checks: Vec<_> =
+                    rungs.iter().map(|(_, c)| c.as_ref().map(|c| c.check)).collect();
+                assert_eq!((all, none), (offered, !offered), "{first}: {checks:?}");
+            });
+        }
+    }
+
     /// WP-567: a replacement is written only after Kiln admits a respelling of
     /// the name, so without a session to ask there is none, in a plan or as a
     /// judge's candidate.
@@ -3775,7 +3887,9 @@ mod wp404_tests {
 
     /// WP-259: only a cut of the child's opening and a position builtin are
     /// lookup refusals of the moved admission; `Unanswerable` is one through
-    /// [`ImageLookupError::query`]. Every other Kiln error stays structural.
+    /// [`ImageLookupError::query`]. A macro of the
+    /// child's text that differs at the paste is a class of its own (WP-1113).
+    /// Every other Kiln error stays structural.
     /// The match has no wildcard, so a new `NsViewError` variant must be
     /// classified here.
     #[test]
@@ -3787,11 +3901,16 @@ mod wp404_tests {
         let (want, other) = (NsRef::New(0), NsRef::New(1));
         let (child, elsewhere) = (DeclId::new(3), DeclId::new(4));
         let child_opening = |d: DeclId| d == child;
+        let (used, written) = (Symbol::from_index(1), Symbol::from_index(2));
+        let added = |name: Symbol| name == written;
         let lookup = Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
         let structure = Err(ImageLookupError::Structure(R::AdmitImageLookupFailed));
         let expected = |error: &NsViewError| match error {
             NsViewError::PositionBuiltin | NsViewError::Unanswerable(_) => lookup,
             NsViewError::NotPlainText(d) if *d == child => lookup,
+            NsViewError::MacroStateDiffers(name) if *name == used => {
+                Err(ImageLookupError::PastedMacro(R::AdmitImageLookupFailed))
+            }
             NsViewError::NotPlainText(_)
             | NsViewError::NoSuchDecl(_)
             | NsViewError::NoSuchNewNs(_)
@@ -3838,7 +3957,8 @@ mod wp404_tests {
             NsViewError::NamespaceInAddRemove(elsewhere),
             NsViewError::NotAMember { ns: other, decl: elsewhere },
             NsViewError::ParentCycle(other),
-            NsViewError::MacroStateDiffers(Symbol::from_index(1)),
+            NsViewError::MacroStateDiffers(used),
+            NsViewError::MacroStateDiffers(written),
             NsViewError::MacroStateUnknown,
             NsViewError::InlineNamespaceCollision(elsewhere),
             NsViewError::SplitRedeclaration(elsewhere),
@@ -3854,24 +3974,24 @@ mod wp404_tests {
         ];
         for error in errors {
             assert_eq!(
-                admit_moved_verdict(Err(error), want, child_opening),
+                admit_moved_verdict(Err(error), want, child_opening, added),
                 expected(&error),
                 "{error:?}"
             );
         }
         // The child's opening is a lookup refusal only when a child is re-homed.
         assert_eq!(
-            admit_moved_verdict(Err(NsViewError::NotPlainText(child)), want, |_| false),
+            admit_moved_verdict(Err(NsViewError::NotPlainText(child)), want, |_| false, added),
             structure
         );
         // Answers go to `admit_verdict` unchanged.
-        assert_eq!(admit_moved_verdict(Ok(Some(want)), want, child_opening), Ok(()));
+        assert_eq!(admit_moved_verdict(Ok(Some(want)), want, child_opening, added), Ok(()));
         assert_eq!(
-            admit_moved_verdict(Ok(Some(other)), want, child_opening),
+            admit_moved_verdict(Ok(Some(other)), want, child_opening, added),
             Err(ImageLookupError::Lookup(R::AdmitNamesOther))
         );
         assert_eq!(
-            admit_moved_verdict(Ok(None), want, child_opening),
+            admit_moved_verdict(Ok(None), want, child_opening, added),
             Err(ImageLookupError::Lookup(R::AdmitNamesNothing))
         );
     }

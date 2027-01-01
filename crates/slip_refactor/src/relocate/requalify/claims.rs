@@ -550,6 +550,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         for (&site, body) in &bodies_at {
             site_reads.insert(site, body_fates(unit, body));
         }
+        let stringized = |site: Site| site_reads.get(&site).is_some_and(SiteFates::stringized);
         // Rule 3 reads each landing's found view (π), asked before the rows'
         // spellings borrow the world.
         let mut found_views: HashMap<WrittenRefId, (Side, DeclId)> = HashMap::new();
@@ -946,16 +947,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if builder.judged
                                 && body.is_some()
                                 && let Err(why) = planned
-                                && let Some(write) =
-                                    spell::body_rooted(&ask, keys, (view_side, view), why)
-                                        .or_else(|| spell::body_qualifier(&ask, keys, why))
+                                && let Some(write) = spell::body_rooted(
+                                    &ask,
+                                    keys,
+                                    (view_side, view),
+                                    stringized(site),
+                                    why,
+                                )
+                                .or_else(|| spell::body_qualifier(&ask, keys, why))
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
                             if builder.judged
                                 && tier == Tier::MacroArgument
                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
-                                && !site_reads.get(&site).is_some_and(SiteFates::stringized)
+                                && !stringized(site)
                                 && let Some((write, rooted)) =
                                     spell::renamed_qualifier(&ask, keys, spell::argument_writable)
                             {
@@ -1253,6 +1259,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                                 &ask,
                                                 keys,
                                                 (target_side, view),
+                                                stringized(site),
                                                 why,
                                             )
                                             .or_else(|| spell::body_qualifier(&ask, keys, why)) =>
