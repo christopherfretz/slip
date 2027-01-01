@@ -47,7 +47,15 @@ print('| any other | - | %d |\n| images not parsed | 1,054 | %d |' % (len({r for
 
 print('\n## 2. Using-directives of owned files that name `clang`\n')
 rx = re.compile(rb'^[^\n/"]*?\busing\s+namespace\s+(?:::\s*)?clang((?:\s*::\s*\w+)*)\s*;', re.M)
-owned = [x.strip() for x in open(root + '/wide/owned.txt') if x.strip()]
+EXT = ('.h', '.cpp', '.c', '.cc', '.hpp', '.def', '.inc', '.td', '.m', '.mm')
+owned = set()
+for o in (x.strip() for x in open(out + '/owned.txt') if x.strip()):
+    o = o if o.startswith('/') else root + '/' + o
+    if os.path.isdir(o):  # the list holds directories and single files
+        owned |= {os.path.join(d, f) for d, _, fs in os.walk(o) for f in fs if f.endswith(EXT)}
+    else:
+        owned.add(o)
+owned = sorted(owned)
 tally, kept = collections.Counter(), []
 for o in owned:
     f = o if o.startswith('/') else root + '/' + o
