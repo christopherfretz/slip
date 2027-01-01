@@ -14,7 +14,7 @@ Every figure is `tool main 76c23ccd5dbb reviewed + front end 3ff0b5617254 (under
 
 | | Fifth pass | Sixth pass | Seventh pass | This pass |
 |---|---|---|---|---|
-| Hand edits | 10 | 10 | 15 | 18 |
+| Hand edits | 7 | 10 | 15 | 18 |
 | Readers judged | 1,242 | 938, and 304 after the stop | 1,242 | 1,242 |
 | Readers accepted | 500 | not known: no list | 1,238 | 906; the other 336 only wait for the image |
 | Readers refused | 0 | not known: no list | 1 | 336 |
