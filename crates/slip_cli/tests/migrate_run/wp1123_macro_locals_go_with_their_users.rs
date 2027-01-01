@@ -267,6 +267,19 @@ fn wp1123_the_only_user_keeps_the_declarations_though_it_can_have_the_path() {
     assert_eq!(ran.patch, OTHER_MOVES.replace("(TOPIC()", "(topic_slot(0)"));
 }
 
+/// The user is a template that nothing instantiates, and its call depends on a parameter.
+/// What the lookup at its definition found is the only record of the use.
+#[test]
+fn wp1123_a_template_that_finds_a_declaration_at_its_definition_is_a_user() {
+    let topic = TOPIC.replace("topic_slot(TOPIC_SLOT_)", "1\n#define TOPIC_AT(AT) topic_slot(AT)");
+    let deep = "template <class T> int deep(T at) { return TOPIC_AT(at)[0]; }\nint Util::read()";
+    let main = MAIN.replace("int Util::read()", deep).replace("(TOPIC()[0] == 'U' ? 1 : 0)", "1");
+    let ran = program("template", &main, &topic, "stay legacy::proj::rx::deep\n");
+    let held = ran.published();
+    assert_eq!(held[..2], [(ENUM, LOCAL), (SLOT, LOCAL)], "{held:?}");
+    assert!(held.len() == 3 && held[2].1 == HELD.1, "{held:?}");
+}
+
 /// The user stays by a rule: `lost` is a member without a definition, and it is called.
 #[test]
 fn wp1123_a_user_that_a_rule_holds_is_as_one_of_the_steps_file() {
