@@ -1,0 +1,5 @@
+# Every reference to the function is in the replacement list of a macro (the shape of `llvm::callDefaultCtor`, docs/demos/demo-2.md §2.3): one edit at each body token, two votes where the macro is expanded twice.
+spec: edits §2.2
+spec: edits §9.3
+run: rename --from a::f --to g
+state: verified

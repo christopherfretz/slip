@@ -38,15 +38,15 @@ use std::collections::{BTreeSet, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::lex::TokKind;
 use slip_kiln::kiln::pp::{DefIx, ExpIx, Fate};
-use slip_kiln::kiln::source::Loc;
-use slip_model::edits::Reason;
+use slip_kiln::kiln::source::{FileId, Loc};
+use slip_model::edits::{MacroSite, Reason};
 
 use super::rows::BodyKey;
 
 /// Why a tier-2 site's `replace` is refused by its tokens' fates (design
 /// macro-sites §1.4, §8), in the order a refusal names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum Cause {
+pub(crate) enum Cause {
     /// A landing joined by `##` (`refuse(pasted)`).
     Pasted,
     /// A landing is the name or punctuation of an invocation, on
@@ -66,7 +66,7 @@ pub(super) enum Cause {
 
 impl Cause {
     /// The cause's name, in notes and counters (`m4.rq.t2.<cause>`).
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Cause::Pasted => "pasted",
             Cause::Invoked => "invoked",
@@ -78,7 +78,7 @@ impl Cause {
     }
 
     /// The refusal's reason: `pasted` for a paste, else `macro_body` (§8).
-    pub(super) fn reason(self) -> Reason {
+    pub(crate) fn reason(self) -> Reason {
         match self {
             Cause::Pasted => Reason::Pasted,
             _ => Reason::MacroBody,
@@ -88,25 +88,25 @@ impl Cause {
 
 /// One body token of a site and every fate Kiln gives for it.
 #[derive(Clone, Debug)]
-pub(super) struct TokenFates {
+pub(crate) struct TokenFates {
     /// An identifier (a component of the name), not a `::`.
-    pub(super) ident: bool,
-    pub(super) fates: Vec<(Option<ExpIx>, Fate)>,
+    pub(crate) ident: bool,
+    pub(crate) fates: Vec<(Option<ExpIx>, Fate)>,
 }
 
 /// The verdict on one site's fates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Judged {
+pub(crate) struct Judged {
     /// Every cause that refuses the site; empty when it may be written.
-    pub(super) causes: BTreeSet<Cause>,
+    pub(crate) causes: BTreeSet<Cause>,
     /// The locations of the strings an admitted stringized landing made.
-    pub(super) stringized: BTreeSet<Loc>,
+    pub(crate) stringized: BTreeSet<Loc>,
 }
 
 /// (C), (P) and (S) over the fates of a site's tokens (module docs).
 /// `rows`: the locations the parser received for the components of the
 /// site's landings in this observer.
-pub(super) fn judge(tokens: &[TokenFates], rows: &HashSet<Loc>) -> Judged {
+pub(crate) fn judge(tokens: &[TokenFates], rows: &HashSet<Loc>) -> Judged {
     let mut out = Judged::default();
     // The expansions in which the name is delivered as a row of this name.
     let delivered: HashSet<Option<ExpIx>> = tokens
@@ -159,7 +159,7 @@ pub(super) fn judge(tokens: &[TokenFates], rows: &HashSet<Loc>) -> Judged {
 /// its definitions and their tokens), each definition read again from the
 /// same bytes included. `Err(RecordGap)` when the record is not there or a
 /// definition's tokens are not the ones the site names.
-pub(super) fn site_fates(
+pub(crate) fn site_fates(
     unit: &Unit<'_>,
     keys: &BTreeSet<BodyKey>,
 ) -> Result<Vec<TokenFates>, Cause> {
@@ -197,9 +197,21 @@ pub(super) fn site_fates(
     Ok(out)
 }
 
+/// The name token of the `#define` of `def`, which lies in `file`: the
+/// `MacroSite` of a claim in its replacement list (`spec/edits.md` §4.2;
+/// design macro-sites §1.4), read from Kiln's definition.
+pub(crate) fn define_site(unit: &Unit<'_>, def: DefIx, file: FileId) -> Option<MacroSite> {
+    let name = unit.pp_record()?.def(def).def.span();
+    let sm = unit.sm();
+    let (f, lo) = sm.offset_of(name.lo)?;
+    let (g, hi) = sm.offset_of(name.hi)?;
+    let text = sm.text(f).as_bytes().get(lo as usize..hi as usize)?;
+    (f == file && g == file).then(|| MacroSite { name_start: u64::from(lo), name: text.to_vec() })
+}
+
 /// The names of the macros whose `#` made the strings `made` (the claim's
 /// `stringized <macro>` notes).
-pub(super) fn stringizers(unit: &Unit<'_>, made: &BTreeSet<Loc>) -> BTreeSet<Vec<u8>> {
+pub(crate) fn stringizers(unit: &Unit<'_>, made: &BTreeSet<Loc>) -> BTreeSet<Vec<u8>> {
     let Some(pp) = unit.pp_record() else { return BTreeSet::new() };
     let sm = unit.sm();
     let symbols = unit.ast().symbols();
