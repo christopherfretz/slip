@@ -392,14 +392,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     };
     let partial_move =
         partial_paths.as_ref().map(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    // Each reader of a judged mode counts in exactly one of these (WP-1106).
+    if builder.judge_sites.is_some() {
+        let state = match &partial_move {
+            Some(Ok(_)) => "has_movement",
+            Some(Err(why)) => why.name(),
+            None if world.whole_namespace_renamed() => "whole_renamed",
+            None => "no_namespace_path",
+        };
+        builder.add_counter(&format!("m4.rq.movement.{state}"), 1);
+    }
     let movement = match &partial_move {
         Some(Ok(selected)) => spell::Movement::Selected(selected),
         // The guard keeps the change to the judged modes (WP-798). It decides
         // nothing: no program is known that ends otherwise without it.
-        Some(Err(why)) => {
-            builder.add_counter(&format!("m4.rq.movement.{}", why.name()), 1);
-            spell::Movement::Unplanned
-        }
+        Some(Err(_)) => spell::Movement::Unplanned,
         None => spell::Movement::Unasked,
     };
     let mut ns_cache = NsCache::new(rule);
