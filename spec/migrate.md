@@ -53,7 +53,8 @@ units of the database agree on, also where that image does not link against a pr
 outside it ([WP-1018](landed/migrate/WP-1018.md) §1).
 It also publishes an image in which a name that the plan does not rewrite finds another
 declaration than before, where the outcome digest of every reader that finds it is equal and
-nothing else refuses the image ([WP-1128](landed/migrate/WP-1128.md) section 3).
+nothing else refuses the image. For a name that the plan rewrites this holds only of a later
+spelling of the search ([WP-1128](landed/migrate/WP-1128.md) section 3).
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
