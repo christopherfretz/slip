@@ -3176,5 +3176,9 @@ mod wp1113_macro_body_used_inside;
 
 #[path = "migrate_run/wp1114_directive_unknown_entity.rs"]
 mod wp1114_directive_unknown_entity;
+
+#[path = "migrate_run/wp1120_directive_namespace_by_its_readers.rs"]
+mod wp1120_directive_namespace_by_its_readers;
+
 #[path = "migrate_run/wp1123_macro_locals_go_with_their_users.rs"]
 mod wp1123_macro_locals_go_with_their_users;
