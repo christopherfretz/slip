@@ -3170,3 +3170,5 @@ mod wp1105_names_in_a_macro_body;
 mod wp1107_own_readers;
 #[path = "migrate_run/wp1113_macro_body_used_inside.rs"]
 mod wp1113_macro_body_used_inside;
+#[path = "migrate_run/zz_wp1113_string_in_another_unit.rs"]
+mod zz_wp1113_string_in_another_unit;
