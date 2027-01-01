@@ -52,6 +52,9 @@ use crate::worker::{
 };
 use crate::{progress, signals};
 
+mod verify_ratio;
+use verify_ratio::{Ratio, VerifyRatio};
+
 /// `--observer-timeout` by default (§5.4).
 pub const DEFAULT_OBSERVER_TIMEOUT: Duration = Duration::from_hours(1);
 
@@ -414,6 +417,8 @@ struct Coordinator<'a> {
     tx: Sender<Event>,
     active: Arc<Active>,
     admission: Admission,
+    /// What the jobs of this phase need for their map's peak, if it is a verify.
+    verify_ratio: VerifyRatio,
     state: Vec<JobState>,
     workers: Vec<Worker>,
     next_serial: u64,
@@ -520,7 +525,8 @@ pub fn run_with(
     let started_unix_ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
-    let previous = previous_peaks(store, plan_id, observers, phase)?;
+    let Previous { peaks, of_map } = previous_peaks(store, plan_id, observers, phase)?;
+    let map_peaks = observers.iter().map(|o| of_map.get(&o.id).copied()).collect();
     let (tx, rx) = mpsc::channel();
     let active = ActiveGuard::register(tx.clone(), crate::store::tmp_dir_of(store));
     let mut c = Coordinator {
@@ -539,7 +545,8 @@ pub fn run_with(
         worker_jobs: options.worker_jobs.max(1),
         tx,
         active: Arc::clone(&active.0),
-        admission: Admission::new(options.admission, &previous, observers),
+        admission: Admission::new(options.admission, &peaks, observers),
+        verify_ratio: VerifyRatio::new(map_peaks, VERIFY_FROM_MAP),
         state: vec![JobState { attempt: 1, ..JobState::default() }; observers.len()],
         workers: Vec::new(),
         next_serial: 0,
@@ -566,11 +573,19 @@ pub fn run_with(
 /// What a map's peak is multiplied by for a verify before
 /// [`admission::estimate`] adds its quarter, as a fraction: together the factor
 /// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
-const VERIFY_FROM_MAP: (u64, u64) = (14, 5);
+const VERIFY_FROM_MAP: Ratio = Ratio { times: 13, over: 5 };
 
 /// How many run records of a phase are read for the peaks, the newest first
 /// (`spec/exec.md` §6.1 "Estimate").
 const PEAK_RECORDS: usize = 8;
+
+/// What the run records say of a phase's observers before it starts.
+struct Previous {
+    /// The peak resident size to expect of each.
+    peaks: HashMap<Digest, u64>,
+    /// The peak in the map of each one that `peaks` has from there.
+    of_map: HashMap<Digest, u64>,
+}
 
 /// The peak resident size to expect of each of `observers` in `phase` (§6
 /// "Estimate"): its newest peak in the plan's records of `phase`; for a verify,
@@ -581,15 +596,15 @@ fn previous_peaks(
     plan: &Digest,
     observers: &[Observer],
     phase: Phase,
-) -> Result<HashMap<Digest, u64>, PoolError> {
+) -> Result<Previous, PoolError> {
     let mut lacking: HashSet<Digest> = observers.iter().map(|o| o.id).collect();
-    let mut out = recorded_peaks(store, plan, phase, &mut lacking)?;
+    let mut peaks = recorded_peaks(store, plan, phase, &mut lacking)?;
+    let mut of_map = HashMap::new();
     if phase == Phase::Verify {
-        let (times, over) = VERIFY_FROM_MAP;
-        let map = recorded_peaks(store, plan, Phase::Map, &mut lacking)?;
-        out.extend(map.into_iter().map(|(o, peak)| (o, peak.saturating_mul(times) / over)));
+        of_map = recorded_peaks(store, plan, Phase::Map, &mut lacking)?;
+        peaks.extend(of_map.iter().map(|(o, &peak)| (*o, VERIFY_FROM_MAP.of(peak))));
     }
-    Ok(out)
+    Ok(Previous { peaks, of_map })
 }
 
 /// The run records of `phase` that the peaks are read from: the newest
@@ -1248,10 +1263,26 @@ impl Coordinator<'_> {
                 record.peak_rss >> 20
             )
         });
+        let completed = record.end == End::Completed;
+        let peak = record.peak_rss;
         self.records.push(record);
         self.admission.finished(key, retry);
+        if completed {
+            self.learn(key, peak);
+        }
         drop(a.token);
         Ok(())
+    }
+
+    /// `key` completed with `peak`: where that changes what this verify has learned, the
+    /// jobs that have not started are estimated again (§6 "Estimate").
+    fn learn(&mut self, key: JobKey, peak: u64) {
+        if self.verify_ratio.completed(key, peak) {
+            self.admission.estimate_again(|job| self.verify_ratio.expected(job));
+            if let Some(line) = self.verify_ratio.line() {
+                self.progress.note(|| line);
+            }
+        }
     }
 
     /// A crashed attempt: retried once, then failed. Returns
