@@ -41,7 +41,8 @@
 //!   `directive_use`, `record_gap`), and each stringized one beside a
 //!   delivered row (else `stringized_only`). A class D landing refuses
 //!   `macro_body` (cause `declarative`). In the judged search a whole name
-//!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]).
+//!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]), and
+//!   so is a base class, which declares nothing (WP-1105).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -390,14 +391,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     } else {
         None
     };
-    let partial_move = partial_paths
-        .as_ref()
-        .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    let partial_move =
+        partial_paths.as_ref().map(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    // With the judged control each reader counts in exactly one of these (WP-1106).
+    // The site ladders alone leave the counters of the plan as they are.
+    if builder.judged {
+        let state = match &partial_move {
+            Some(Ok(_)) => "has_movement",
+            Some(Err(why)) => why.name(),
+            None if world.whole_namespace_renamed() => "whole_renamed",
+            None => "no_namespace_path",
+        };
+        builder.add_counter(&format!("m4.rq.movement.{state}"), 1);
+    }
     let movement = match &partial_move {
-        Some(selected) => spell::Movement::Selected(selected),
+        Some(Ok(selected)) => spell::Movement::Selected(selected),
         // The guard keeps the change to the judged modes (WP-798). It decides
         // nothing: no program is known that ends otherwise without it.
-        None if partial_paths.is_some() => spell::Movement::Unplanned,
+        Some(Err(_)) => spell::Movement::Unplanned,
         None => spell::Movement::Unasked,
     };
     let mut ns_cache = NsCache::new(rule);
@@ -701,8 +712,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // Tier 2: what each landing is, Kiln's fates say when
                         // the site is written (`combine_landings`); a declarative
                         // name in a replacement list needs Kiln's placement
-                        // certificates per landing (KM-3).
-                        guard = (row.class == RowClass::D && !checked_using)
+                        // certificates per landing (KM-3). A base is looked up and
+                        // declares nothing: the judged search proposes it (WP-1105).
+                        let judged_base = builder.judged
+                            && ast.written_refs.get(row.terminal).role == RefRole::Base;
+                        guard = (row.class == RowClass::D && !checked_using && !judged_base)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
                     }
                     if argument || body.is_some() {
@@ -934,6 +948,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && let Err(why) = planned
                                 && let Some(write) =
                                     spell::body_rooted(&ask, keys, (view_side, view), why)
+                                        .or_else(|| spell::body_qualifier(&ask, keys, why))
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
@@ -994,6 +1009,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 }
                                 if let Some(offer) = &mut offer {
                                     offer.unanswered = unanswered;
+                                }
+                                // This reader cannot say what the name has to find, as
+                                // one without a movement. No binding is promised: the
+                                // image alone decides on the renamed qualifier (WP-1106).
+                                if builder.judged
+                                    && tier == Tier::File
+                                    && offer.is_none()
+                                    && matches!(
+                                        planned,
+                                        Err(Why::Spell(SpellRejected::AnchorUnnamed))
+                                    )
+                                    && let Some((renamed, rooted)) = spell::renamed_qualifier(
+                                        &ask,
+                                        keys,
+                                        spell::argument_writable,
+                                    )
+                                {
+                                    next_rung = rooted.unwrap_or(renamed).bytes();
                                 }
                             }
                             match planned {
@@ -1221,7 +1254,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                                 keys,
                                                 (target_side, view),
                                                 why,
-                                            ) =>
+                                            )
+                                            .or_else(|| spell::body_qualifier(&ask, keys, why)) =>
                                     {
                                         Ok(spell::Spelled::Replace(write))
                                     }
@@ -1826,6 +1860,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             Stance::Replace { .. } => true,
             Stance::Keep => !taken,
             Stance::Refuse { reason: Why::Other(Reason::UnnamedView), .. } => offer.is_some(),
+            // The renamed qualifier that no reader's binding stands behind (WP-1106).
+            Stance::Refuse { reason: Why::Spell(SpellRejected::AnchorUnnamed), .. } => {
+                !taken && offer.is_none()
+            }
             _ => false,
         });
         match c.stance {
