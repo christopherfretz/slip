@@ -1652,7 +1652,9 @@ template <class X> struct P { friend class B; };
     with_unit("wp1101-friends", src, |u| {
         let mut got: Vec<(usize, usize)> = written_refs(u)
             .iter()
-            .filter(|r| declaring_class_friends(u).contains(&(r.name.lo().raw(), r.name.hi().raw())))
+            .filter(|r| {
+                declaring_class_friends(u).contains(&(r.name.lo.to_raw(), r.name.hi.to_raw()))
+            })
             .map(|r| bytes(u, r.name))
             .collect();
         got.sort_unstable();
