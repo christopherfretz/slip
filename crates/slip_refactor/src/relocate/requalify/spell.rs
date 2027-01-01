@@ -683,7 +683,8 @@ pub(super) fn body_rooted(
     // Kiln answers `DependentName` for `REF_DEPENDENT`, which ends here, and for
     // `REF_WOULD_BE_DEPENDENT`, which only a member of the current instantiation
     // or a parameter or local of a template has. So `argument_writable` would
-    // admit nothing more for a name in a body.
+    // admit nothing more for a name that gets past here. A dependent call is
+    // [`body_qualifier`]'s.
     if why != Why::from(R::AdmitImageLookupFailed)
         || [ask.anchor, ask.terminal].iter().any(|&id| refs.get(id).flags & INCOMPLETE_BINDING != 0)
     {
@@ -703,6 +704,21 @@ pub(super) fn body_rooted(
     };
     writable(ask, &replacement).ok()?;
     Some(replacement)
+}
+
+/// The rooted spelling of a dependent call in a macro body that no declaration can
+/// be named for (WP-1105): its written qualifier with the root renamed. Like
+/// [`body_rooted`] it is for the judged search alone, which reads the image.
+pub(super) fn body_qualifier(ask: &Ask<'_>, keys: &mut Keys<'_>, why: Why) -> Option<Replacement> {
+    if ask.tier != Tier::MacroBody || ask.head || why != Why::from(R::AnchorUnnamed) {
+        return None;
+    }
+    let (renamed, rooted) = renamed_qualifier(ask, keys, argument_writable)?;
+    // No second form is given for a name that is rooted already, and none for one
+    // whose rooted form is refused. Only the first may be written here.
+    let leads = |r: &Replacement| matches!(r.pieces.first(), Some(Piece::Literal(lead)) if lead.starts_with(b"::"));
+    let rooted = rooted.or_else(|| leads(&renamed).then_some(renamed))?;
+    Some(Replacement { rung: 3, ..rooted })
 }
 
 /// A refused argument has no mapped write. Ask for P0's physical form
