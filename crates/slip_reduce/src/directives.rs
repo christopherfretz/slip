@@ -59,11 +59,14 @@
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
 //!   on the nominated namespace.
-//! - Entities already in the destination (residents) could be found through the image
-//!   directive. A fold that only proposes (`FoldContext::proposes`, every
-//!   `slip migrate run`) decides by the rules above all the same: the image is parsed
-//!   again, and the digest judges what a resident changes (WP-1088). A fold that nothing
-//!   judges keeps every directive then (`SF-1` of the WP-245 review).
+//! - Entities already in the destination (residents) come into view wherever the image
+//!   names it in a directive. A fold that only proposes (`FoldContext::proposes`, every
+//!   `slip migrate run`) then takes `retarget` alone from the rules above, and only where
+//!   no observer shows a stayer in or below the nominee, before the directive or after it:
+//!   kept there, it would name a namespace that is gone. The image is parsed again, and the
+//!   digest judges what a resident changes. Every other directive is kept as written
+//!   (WP-1088). A fold that nothing judges keeps every directive beside residents (`SF-1`
+//!   of the WP-245 review).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -211,19 +214,20 @@ impl U1Directives {
 pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
 /// The decision for one directive from its observers' records under `stays`
-/// (module docs). `residents`: the destination already holds entities, and nothing
-/// judges the image.
+/// (module docs). `residents`: whether the destination already holds entities. Where the
+/// image is judged, `Retarget` is then the answer only where no stayer is declared for the
+/// directive, and the caller takes no other answer.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
     seen: &[SeenDirective<'_>],
-    residents: bool,
+    residents: Residents,
     movers_below: bool,
     stays: &dyn Fn(&Digest) -> bool,
     ns_stays: &NsStays<'_>,
 ) -> DirectiveAfter {
     let Some(first) = seen.first() else { return DirectiveAfter::Keep };
-    if residents || seen.iter().any(|s| s.nominated != first.nominated) {
+    if residents == Residents::Unjudged || seen.iter().any(|s| s.nominated != first.nominated) {
         return DirectiveAfter::Keep;
     }
     let mut moves = false;
@@ -278,6 +282,10 @@ pub fn decide(
     });
     let retarget = if later_stayer && moves {
         DirectiveAfter::RefuseVisibility
+    } else if residents == Residents::Judged && (later_stayer || nested_stayer_seen) {
+        // WP-1088: one reader of the directive declares a part that stays, so the old
+        // name is still right there.
+        DirectiveAfter::Keep
     } else {
         DirectiveAfter::Retarget
     };
@@ -328,6 +336,17 @@ pub fn decide(
         // Movers only, or reaches nothing and the image lacks the stayers' view.
         (_, false) => retarget,
     }
+}
+
+/// Whether the destination holds entities before the move, as [`decide`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Residents {
+    /// It holds none.
+    None,
+    /// It holds some, and the image is parsed again and judged (`FoldContext::proposes`).
+    Judged,
+    /// It holds some, and nothing judges the image.
+    Unjudged,
 }
 
 /// One observer's record of a directive, as [`decide`] reads it.
@@ -428,9 +447,12 @@ impl FoldRule for U1Directives {
     #[allow(clippy::too_many_lines, reason = "U1 reads the converged fold and emits its decisions")]
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
-        // Where the image is judged, a resident that a lookup finds is the judge's to see.
-        let has_any = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
-        let residents = has_any && !ctx.proposes;
+        let residents =
+            match (ctx.residents.is_empty() && ctx.local_residents.is_empty(), ctx.proposes) {
+                (true, _) => Residents::None,
+                (false, true) => Residents::Judged,
+                (false, false) => Residents::Unjudged,
+            };
         let sides = self.sides.get_or_insert_with(|| Sides::new(ctx));
         let stays = |k: &Digest| sides.stays(ctx, k);
         let movers_below = |ns: &[Vec<u8>], cap: usize| sides.movers_below(ns, cap);
@@ -475,7 +497,11 @@ impl FoldRule for U1Directives {
             let below = views.first().map(|v| movers_below(v.nominated, PAIR_SUBJECTS_CAP));
             let has_movers_below = below.as_ref().is_some_and(|b| !b.is_empty());
             let after = decide(&views, residents, has_movers_below, &stays, &ns_stays);
-            if after == DirectiveAfter::Keep {
+            // WP-1088: beside residents, a directive that can stay as written does. With the
+            // new name added, each resident would come into view where it stands.
+            let only_retarget = residents == Residents::Judged;
+            if after == DirectiveAfter::Keep || (only_retarget && after != DirectiveAfter::Retarget)
+            {
                 continue;
             }
             let subjects = if after.needs_subjects() {
@@ -567,6 +593,44 @@ fn subjects_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::decide`], where `residents` are entities that nothing judges.
+    fn decide(
+        seen: &[SeenDirective<'_>],
+        residents: bool,
+        movers_below: bool,
+        stays: &dyn Fn(&Digest) -> bool,
+        ns_stays: &NsStays<'_>,
+    ) -> DirectiveAfter {
+        let residents = if residents { Residents::Unjudged } else { Residents::None };
+        super::decide(seen, residents, movers_below, stays, ns_stays)
+    }
+
+    /// WP-1088: beside residents whose image is judged, `Retarget` is the answer only where
+    /// no reader of the directive shows a part that stays.
+    #[test]
+    fn wp1088_a_stayer_of_one_reader_keeps_the_directive_beside_judged_residents() {
+        use DirectiveAfter::{Keep, Retarget};
+        let (legacy, mover, stayer) = (vec![b"legacy".to_vec()], [k(1)], [k(9)]);
+        let stays = |key: &Digest| *key == k(9);
+        let both = |seen: &[SeenDirective<'_>], ns: (bool, bool)| {
+            [Residents::None, Residents::Judged]
+                .map(|residents| super::decide(seen, residents, false, &stays, &|_| ns))
+        };
+        // Each name found through it moves. Another namespace below `legacy` has a stayer,
+        // which no reader declares, or which one declares before the directive.
+        let mut without = seen(&legacy, &mover, &mover);
+        without.witnesses = Witnesses::Exact { all_move: true };
+        let mut with = without;
+        with.before_nested_sample = &stayer;
+        assert_eq!(both(&[without], (false, true)), [Retarget, Retarget]);
+        assert_eq!(both(&[with, without], (false, true)), [Retarget, Keep]);
+        // Nothing is found through it, and a stayer is declared after it.
+        let mut unused = seen(&legacy, &[], &mover);
+        assert_eq!(both(&[unused], (false, false)), [Retarget, Retarget]);
+        unused.after_sample = &stayer;
+        assert_eq!(both(&[unused], (true, false)), [Retarget, Keep]);
+    }
 
     fn k(n: u8) -> Digest {
         Digest([n; 32])

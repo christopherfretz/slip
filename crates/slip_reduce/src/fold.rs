@@ -137,7 +137,7 @@ pub struct FoldContext<'a> {
     pub residents: &'a BTreeMap<Digest, ExistingEntry>,
     pub local_residents: &'a BTreeMap<(Digest, Vec<u8>), ExistingEntry>,
     /// The fold only proposes ([`FoldOptions::physical_only`]): the image is parsed again
-    /// and judged, so a rule need not hold back what a resident might change (WP-1088).
+    /// and judged, so U1 may retarget a directive beside residents (WP-1088).
     pub proposes: bool,
 }
 
