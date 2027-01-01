@@ -60,13 +60,15 @@
 //!   stayers' part and no view to retarget into), and whenever observers disagree
 //!   on the nominated namespace.
 //! - Entities already in the destination (residents) come into view wherever the image
-//!   names it in a directive. A fold that only proposes (`FoldContext::proposes`, every
-//!   `slip migrate run`) then takes `retarget` alone from the rules above, and only where
-//!   no observer shows a stayer in or below the nominee, before the directive or after it:
-//!   kept there, it would name a namespace that is gone. The image is parsed again, and the
-//!   digest judges what a resident changes. Every other directive is kept as written
-//!   (WP-1088). A fold that nothing judges keeps every directive beside residents (`SF-1`
-//!   of the WP-245 review).
+//!   names it in a directive. In a fold that only proposes (`FoldContext::proposes`, every
+//!   `slip migrate run`) none of the rules above is read then. The directive is kept as
+//!   written where one of its own observers shows a part that stays (WP-1088): a stayer or
+//!   an unkeyed declaration that is reached, or that is in the record as declared in or
+//!   below the nominee, before the directive or after it. Otherwise it is retargeted: kept,
+//!   it could name a namespace that is gone. A stayer that only another file declares, or
+//!   that a cut sample may leave out, keeps nothing (WP-1107). The image is parsed again,
+//!   and the digest judges what a resident changes. A fold that nothing judges keeps every
+//!   directive beside residents (`SF-1` of the WP-245 review).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -215,8 +217,9 @@ pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
 /// The decision for one directive from its observers' records under `stays`
 /// (module docs). `residents`: whether the destination already holds entities. Where the
-/// image is judged, `Retarget` is then the answer only where no stayer is declared for the
-/// directive, and the caller takes no other answer.
+/// image is judged, the answer is then `Keep` where a record in `seen` shows a part that
+/// stays, and `Retarget` otherwise. `ns_stays` and `movers_below`, which are corpus-wide,
+/// are not read for it.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
@@ -229,6 +232,21 @@ pub fn decide(
     let Some(first) = seen.first() else { return DirectiveAfter::Keep };
     if residents == Residents::Unjudged || seen.iter().any(|s| s.nominated != first.nominated) {
         return DirectiveAfter::Keep;
+    }
+    if residents == Residents::Judged {
+        // WP-1107: only what the directive's own readers show keeps it. Where a record does
+        // not tell, the judge does.
+        let shown = seen.iter().any(|s| {
+            s.reached_unkeyed
+                || s.reached.iter().any(stays)
+                || s.before_unkeyed
+                || s.before_sample.iter().any(stays)
+                || s.before_nested_unkeyed
+                || s.before_nested_sample.iter().any(stays)
+                || s.after_unkeyed
+                || s.after_sample.iter().any(stays)
+        });
+        return if shown { DirectiveAfter::Keep } else { DirectiveAfter::Retarget };
     }
     let mut moves = false;
     let mut stay = false;
@@ -282,10 +300,6 @@ pub fn decide(
     });
     let retarget = if later_stayer && moves {
         DirectiveAfter::RefuseVisibility
-    } else if residents == Residents::Judged && (later_stayer || nested_stayer_seen) {
-        // WP-1088: one reader of the directive declares a part that stays, so the old
-        // name is still right there.
-        DirectiveAfter::Keep
     } else {
         DirectiveAfter::Retarget
     };
@@ -497,11 +511,9 @@ impl FoldRule for U1Directives {
             let below = views.first().map(|v| movers_below(v.nominated, PAIR_SUBJECTS_CAP));
             let has_movers_below = below.as_ref().is_some_and(|b| !b.is_empty());
             let after = decide(&views, residents, has_movers_below, &stays, &ns_stays);
-            // WP-1088: beside residents, a directive that can stay as written does. With the
-            // new name added, each resident would come into view where it stands.
-            let only_retarget = residents == Residents::Judged;
-            if after == DirectiveAfter::Keep || (only_retarget && after != DirectiveAfter::Retarget)
-            {
+            // WP-1088: beside residents the answer is `Keep` or `Retarget`, never a pair. With
+            // the new name added to the old one, each resident would come into view.
+            if after == DirectiveAfter::Keep {
                 continue;
             }
             let subjects = if after.needs_subjects() {
@@ -630,6 +642,68 @@ mod tests {
         assert_eq!(both(&[unused], (false, false)), [Retarget, Retarget]);
         unused.after_sample = &stayer;
         assert_eq!(both(&[unused], (true, false)), [Retarget, Keep]);
+    }
+
+    /// The answers to one record in an empty destination and beside judged residents, where
+    /// `ns` says whether the corpus has a stayer in the namespace and below it.
+    fn none_and_judged(seen: SeenDirective<'_>, ns: (bool, bool)) -> [DirectiveAfter; 2] {
+        let stays = |key: &Digest| *key == k(9);
+        [Residents::None, Residents::Judged]
+            .map(|residents| super::decide(&[seen], residents, false, &stays, &|_| ns))
+    }
+
+    /// WP-1107 (`spec/landed/migrate/WP-1107.md`): beside judged residents, a stayer that
+    /// only the corpus has keeps no directive. Each row is a way in which it decides in an
+    /// empty destination.
+    #[test]
+    fn wp1107_a_stayer_of_the_corpus_keeps_no_directive_beside_judged_residents() {
+        use DirectiveAfter::{Keep, Pair, PairGuarded, RefuseVisibility, Retarget};
+        let (legacy, mover) = (vec![b"legacy".to_vec()], [k(1)]);
+        let plain = seen(&legacy, &mover, &mover);
+        let (direct, nested) = ((true, false), (false, true));
+        // (1) More names are declared before it than the sample holds.
+        let more_before = SeenDirective { has_more_before: true, ..plain };
+        assert_eq!(none_and_judged(more_before, direct), [Pair, Retarget]);
+        // (2) At block scope, a stayer below the namespace.
+        let block = SeenDirective { block: true, ..plain };
+        assert_eq!(none_and_judged(block, nested), [Keep, Retarget]);
+        // (3) Kiln's list of what is found through it is not exact.
+        let inexact = SeenDirective { witnesses: Witnesses::Unknown, ..plain };
+        assert_eq!(none_and_judged(inexact, nested), [RefuseVisibility, Retarget]);
+        // (4) More names are declared after it than the sample holds.
+        let more_after = SeenDirective { has_more_after: true, ..plain };
+        for ns in [direct, nested] {
+            assert_eq!(none_and_judged(more_after, ns), [RefuseVisibility, Retarget]);
+        }
+        // (5) No direct member is declared before it.
+        let no_view = seen(&legacy, &mover, &[]);
+        assert_eq!(none_and_judged(no_view, nested), [Keep, Retarget]);
+        let of_the_unit = SeenDirective { tu_scope: true, ..no_view };
+        assert_eq!(none_and_judged(of_the_unit, nested), [PairGuarded, Retarget]);
+        let below = SeenDirective { nested_mover_without_prior_member: true, ..no_view };
+        assert_eq!(none_and_judged(below, nested), [RefuseVisibility, Retarget]);
+    }
+
+    /// WP-1107: each of the eight things in a reader's record that show a part that stays
+    /// keeps the directive beside judged residents by itself.
+    #[test]
+    fn wp1107_each_part_that_a_reader_shows_keeps_the_directive_beside_judged_residents() {
+        use DirectiveAfter::{Keep, Pair, RefuseVisibility, Retarget};
+        let (legacy, mover, both) = (vec![b"legacy".to_vec()], [k(1)], [k(1), k(9)]);
+        let plain = seen(&legacy, &mover, &mover);
+        assert_eq!(none_and_judged(plain, (false, false)), [Retarget, Retarget]);
+        for (shown, row, none) in [
+            ("reached", SeenDirective { reached: &both, ..plain }, Pair),
+            ("reached_unkeyed", SeenDirective { reached_unkeyed: true, ..plain }, Pair),
+            ("before", SeenDirective { before_sample: &both, ..plain }, Pair),
+            ("before_unkeyed", SeenDirective { before_unkeyed: true, ..plain }, Pair),
+            ("before_nested", SeenDirective { before_nested_sample: &both, ..plain }, Pair),
+            ("before_nested_unkeyed", SeenDirective { before_nested_unkeyed: true, ..plain }, Pair),
+            ("after", SeenDirective { after_sample: &both, ..plain }, RefuseVisibility),
+            ("after_unkeyed", SeenDirective { after_unkeyed: true, ..plain }, RefuseVisibility),
+        ] {
+            assert_eq!(none_and_judged(row, (false, false)), [none, Keep], "{shown}");
+        }
     }
 
     fn k(n: u8) -> Digest {

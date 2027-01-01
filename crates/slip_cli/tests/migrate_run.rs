@@ -3146,6 +3146,9 @@ mod wp1074_directive_not_pinned;
 #[path = "migrate_run/wp1075_two_stay_seeds.rs"]
 mod wp1075_two_stay_seeds;
 
+#[path = "migrate_run/wp1076_block_directive.rs"]
+mod wp1076_block_directive;
+
 #[path = "migrate_run/wp1077_braces_in_a_fragment.rs"]
 mod wp1077_braces_in_a_fragment;
 
@@ -3158,5 +3161,7 @@ mod wp1089_argument_held_across_readers;
 #[path = "migrate_run/wp1091_a_list_per_judgment.rs"]
 mod wp1091_a_list_per_judgment;
 
+#[path = "migrate_run/wp1107_own_readers.rs"]
+mod wp1107_own_readers;
 #[path = "migrate_run/wp1113_macro_body_used_inside.rs"]
 mod wp1113_macro_body_used_inside;

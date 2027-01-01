@@ -43,7 +43,7 @@ use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
 use slip_model::digests::GroupClass;
-use slip_model::keys::{Key, KeyKind, Name, Rule, RuleTable};
+use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 
 use crate::keys::{KeyRes, Role, info};
 use crate::walk::Walk;
@@ -300,6 +300,37 @@ impl<'a> Keys<'a> {
             return Err(NoKey::NotAUnit);
         }
         self.key_id_raw(e)
+    }
+
+    /// The key of the using-directive `d`, whatever its scope (WP-1076). At namespace scope
+    /// it is its unit's, [`Keys::content_key_id`]. A directive in a block is no unit and no
+    /// stream writes a key for it: here it gets the key its content would have, with the id
+    /// of the unit that holds it ([`Keys::unit_of`], [`Keys::unit_id`]) as its parent. The
+    /// content names the namespace that is found, so readers of one header that find two
+    /// have two keys. Two equal directives in one function have one key.
+    ///
+    /// [`NoKey::NotAUnit`] for any other declaration, and for a directive that no unit
+    /// holds; [`NoKey::Indeterminate`] where the content or the holder's key has a cause.
+    pub fn directive_key(&mut self, d: DeclId) -> Result<Digest, NoKey> {
+        let e = self.w.entity(d);
+        if self.w.ast.decls.get(e).kind() != DeclKind::UsingDirective {
+            return Err(NoKey::NotAUnit);
+        }
+        match self.content_key_id(e) {
+            Err(NoKey::NotAUnit) => {}
+            of_unit => return of_unit,
+        }
+        let holder = self.unit_of(e).ok_or(NoKey::NotAUnit)?;
+        let parent = self.unit_id(holder).map_err(|why| match why {
+            NoUnitId::Key(why) => why,
+            NoUnitId::NoFile => NoKey::NotAUnit,
+        })?;
+        let content = self.w.content_hash(e);
+        if let Some(cause) = content.cause {
+            return Err(NoKey::Indeterminate(cause));
+        }
+        let (parent, disc) = (Parent::Unit(parent), Some(content.digest));
+        Ok(Key { kind: KeyKind::UsingDirective, parent, name: Name::Content, disc }.id())
     }
 
     /// [`Keys::unit_id_and_file`] for a content-keyed unit ([`Keys::content_key_id`]),
