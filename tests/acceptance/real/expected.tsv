@@ -92,7 +92,7 @@ p48g	gnu++23	-	3	-	published	-	-	ok
 p48h	gnu++23	-	3	-	published	-	-	ok
 p48i	gnu++23	-	3	-	published	-	-	ok
 p48j	gnu++23	-	3	-	published	-	-	ok
-p48k	gnu++23	-	3	-	list	gap spelling (sema_undeclared_var_use)	step:none	owed:WP-1123
+p48k	gnu++23	-	3	-	published	-	-	ok
 p48l	gnu++23	-	3	-	published	-	-	ok
 p49	gnu++23	-	3	-	published	-	-	ok
 p49b	gnu++23	-	3	-	published	-	-	ok
