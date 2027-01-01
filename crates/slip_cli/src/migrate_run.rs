@@ -2166,7 +2166,11 @@ fn run_steps(
         let _ = writeln!(out, "{}", sweep::unwritten::OFF);
     }
     let left_out = (!not_selected.is_empty()).then(|| {
-        format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
+        let n = not_selected.len();
+        format!(
+            "not compared: {n} reader(s) that --only or --limit leaves out; \
+             a clash with what they declare is not seen"
+        )
     });
     let asked = judge_driver.images.outside.output();
     let not_compared = judge_driver.images.not_compared(judged);

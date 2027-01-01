@@ -1893,6 +1893,13 @@ impl Judged<'_> {
         row.rivals = BTreeSet::from([mover, other]);
         let declared = self.p.survey.declared(file).filter(|m| m.key == mover);
         row.at = declared.map(|m| m.lo).min().map(|lo| self.at(file, lo));
+        // No reader is in the item, so nothing else says where the other one is (WP-1129).
+        if let Some((file, line, column)) = place_of(issue.evidence.get("fixed")) {
+            let file = self.root.shown(file.as_bytes());
+            let (name, shown) = (word("name").unwrap_or_default(), String::from_utf8_lossy(file));
+            row.message = format!("{}: `{name}` is declared in {shown} too", issue.cause);
+            row.declared = Some(At::Line(file.to_vec(), line, column));
+        }
         Some(row)
     }
 
@@ -3077,6 +3084,13 @@ fn in_words(local: bool, name: Option<&str>) -> String {
         (true, None) => "a file-local entity".into(),
         (false, None) => "an entity without a name".into(),
     }
+}
+
+/// The file, the line and the column of a place in the evidence of an issue, if it has one.
+fn place_of(at: Option<&Value>) -> Option<(&str, u64, u64)> {
+    let number = |key| at?.get(key)?.as_u64().filter(|n| *n != 0);
+    let file = at?.get("file")?.as_str().filter(|file| !file.is_empty())?;
+    Some((file, number("line")?, number("column")?))
 }
 
 fn issue_text(issue: &Issue) -> String {
