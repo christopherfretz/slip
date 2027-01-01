@@ -1329,6 +1329,26 @@ fn s6_verify_learns_from_a_late_job() {
     assert_eq!(estimates[32..], [LEARNED, LEARNED, BY_RULE_2, BY_RULE_2]);
 }
 
+/// §6 "Estimate": a job that rule 1 estimated keeps its estimate while the verify learns.
+#[test]
+fn s6_verify_learning_leaves_rule_1() {
+    let dir = scratch("verify-rule-1");
+    let obs = observers_with_arguments(&["sleep:40"; 36]);
+    let store = open(&dir);
+    let maps: Vec<_> = obs.iter().map(|o| (o, 40 * MIB)).collect();
+    publish_peaks(&store, PLAN, Phase::Map, 1, &maps);
+    publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[35], 200 * MIB)]);
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::AtLeast(60 * MIB));
+    let opts = options(1, config(4 * BY_RULE_2, None));
+    let pool = Pool::none().with_jobs(1);
+    let r =
+        run_bounded_in(store, &obs, Phase::Verify, &extra, &fake_worker(1), &opts, &pool, &sampler);
+    let run = r.result.unwrap().run;
+    assert_eq!((run.jobs[34].estimate, run.jobs[35].estimate), (LEARNED, 250 * MIB));
+}
+
 /// §6 "Estimate", "Pressure": a job that needs more than what the others taught is
 /// killed for pressure and runs again. That is no failure.
 #[test]
