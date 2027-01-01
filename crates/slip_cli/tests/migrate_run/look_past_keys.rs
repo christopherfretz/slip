@@ -1,6 +1,6 @@
 //! WP-950, `spec/landed/migrate/WP-950.md`: which redefinitions are conflicts, and
 //! of whom. The rule, the image and the other declaration have to give one key.
-use super::conflict_list::{STANDARDS, entities, is_reason_after, items, strings};
+use super::conflict_list::{STANDARDS, entities, items, strings};
 use super::look_past::{CLASS, REDEFINED, listed, of, past, run, run_with, seen_past};
 use super::*;
 
@@ -283,11 +283,9 @@ fn wp950_what_an_opening_keeps_back_stays_beside_the_collision() {
         let root = test_root(&format!("wp950-opening-{standard}"));
         let (list, _) = listed(&root, main, &files, standard, &[]);
         // The second error of a reader can be a consequence of the first.
-        let [s, pick, t, beside] = items(&list) else { panic!("{list:?}") };
+        let [s, pick, t] = items(&list) else { panic!("{list:?}") };
         assert_eq!([of(s), of(t)], [REDEFINED; 2]);
         assert_eq!(seen_past(pick).len(), 2);
-        is_reason_after(beside, pick);
-        assert_eq!(seen_past(beside).len(), 2);
         assert_eq!(get_str(pick, "class"), Some("collision/binding"));
         assert_eq!(past(&list), (1, vec!["old::S", "old::T"]));
 

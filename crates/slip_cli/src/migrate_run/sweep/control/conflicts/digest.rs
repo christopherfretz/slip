@@ -233,7 +233,7 @@ impl Judged<'_> {
 
     /// The keys by which an item tells the entity of `row` from another one of its name, none
     /// with the directory of the tree in it: those of what the plan owns at its place, whether
-    /// it moves or not, else that of its name.
+    /// it moves or not, else that of its name. `row` is one of [`Self::in_real_files`].
     fn keys_of(&self, row: &OutcomeRow) -> BTreeSet<Digest> {
         let at = self.before(row);
         let owned = at.map(|(path, lo)| self.p.survey.enclosing(&path, lo, self.owned));
@@ -243,6 +243,18 @@ impl Judged<'_> {
             keys.insert(known.unwrap_or_else(|| self.keyless(row)));
         }
         keys.iter().map(|key| self.without_root(key)).collect()
+    }
+
+    /// `said` with the real path of each file, for units can reach one header by different
+    /// spellings, and a command can name a directory from its own.
+    fn in_real_files(&self, reader: &Digest, said: &Digested) -> Digested {
+        let mut said = said.clone();
+        for row in &mut said.rows {
+            if let Some(path) = self.real_file(reader, &row.file) {
+                row.file = path;
+            }
+        }
+        said
     }
 
     /// The entities that differ in the reader of `said`, as far as its first rows name them.
@@ -317,8 +329,9 @@ impl Judged<'_> {
             })
             .map(|(reader, _)| *reader)
             .collect();
-        let causes = causes(&judged, &in_other);
+        let causes = causes(&judged);
         for (reader, said) in &judged {
+            let files = self.in_real_files(reader, said);
             let records = findings.remove(reader).unwrap_or_default();
             let differs = said.kind == Some(DigestKind::Different);
             let made = |said: &Digested| {
@@ -356,11 +369,14 @@ impl Judged<'_> {
                     && all.iter().any(|why| why.starts_with("source: "));
                 let records = records.clone();
                 let unequal = said.unequal;
-                let first = said.rows.first().filter(|_| of_difference);
+                let first = files.rows.first().filter(|_| of_difference);
+                let differs = if of_difference { self.differing(&files) } else { Vec::new() };
+                // What moves in a file that the reader spells in a way of its own is of it too.
+                row.subjects.extend(differs.iter().flat_map(|of| &of.movers));
                 row.cause = Some(OfDigest {
                     cause,
                     entity: first.map(|row| self.keys_of(row)).unwrap_or_default(),
-                    differs: if of_difference { self.differing(said) } else { Vec::new() },
+                    differs,
                     refused_move,
                     of_source,
                     also,
@@ -376,9 +392,7 @@ impl Judged<'_> {
 
 /// The reasons that are causes of the list. Each reader whose digest is not known is of the
 /// one that most readers have, so that what follows from a cause makes no item of its own.
-/// A reader of `in_other` has no item of its difference, which would name its reasons: it is
-/// of each.
-fn causes(judged: &BTreeMap<Digest, Digested>, in_other: &BTreeSet<Digest>) -> BTreeSet<String> {
+fn causes(judged: &BTreeMap<Digest, Digested>) -> BTreeSet<String> {
     let of: Vec<_> = judged.values().map(|said| (said.kind, said.causes())).collect();
     let mut readers = BTreeMap::<&str, usize>::new();
     for why in of.iter().flat_map(|(_, all)| all) {
@@ -389,6 +403,5 @@ fn causes(judged: &BTreeMap<Digest, Digested>, in_other: &BTreeSet<Digest>) -> B
         // The first of those that as many readers have.
         all.iter().rev().max_by_key(|why| readers[why.as_str()]).cloned()
     };
-    let each = in_other.iter().flat_map(|reader| judged[reader].causes());
-    unknown.filter_map(|(_, all)| most(all)).chain(each).collect()
+    unknown.filter_map(|(_, all)| most(all)).collect()
 }

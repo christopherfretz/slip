@@ -120,41 +120,6 @@ fn place(of: &Value) -> (&str, u64, u64) {
     (file, get_u64(of, "line").unwrap(), get_u64(of, "column").unwrap())
 }
 
-/// `beside` is the item of what the digest does not know of the reader of `conflict`, in which
-/// a name finds another entity than it did: a function is live in one of the two images alone
-/// (`spec/landed/migrate/WP-1092.md` §1). It comes after the conflict.
-/// Its one step is the `stay` of the conflict.
-#[track_caller]
-pub(super) fn is_reason_after(beside: &Value, conflict: &Value) {
-    is_reason_beside(beside, conflict);
-    let stays = |item| -> Vec<String> {
-        let steps = rows(item, "resolutions").iter();
-        let stays = steps.filter(|step| get_str(step, "step") == Some("stay"));
-        stays.map(|step| get_str(step, "line").unwrap().to_owned()).collect()
-    };
-    let steps = (stays(beside), rows(beside, "resolutions").len());
-    assert_eq!(steps, (stays(conflict), 1), "{beside:?}");
-    assert!(get_field(beside, "step").is_none(), "{beside:?}");
-}
-
-/// [`is_reason_after`] but for the steps.
-#[track_caller]
-pub(super) fn is_reason_beside(beside: &Value, conflict: &Value) {
-    assert_eq!(what(beside)[..3], ["proof", "digest_unknown", "gap"], "{beside:?}");
-    assert_eq!(get_str(beside, "digest_reason"), Some("LiveOnOneSide"), "{beside:?}");
-    assert_eq!(get_str(beside, "after"), Some(id(conflict)), "{beside:?}");
-    assert_eq!(get_u64(readers(beside), "count"), Some(1), "{beside:?}");
-}
-
-/// The one conflict of the list, with the item of its reader's reason after it
-/// ([`is_reason_after`]) and nothing else.
-#[track_caller]
-pub(super) fn alone_with_reason(list: &Value) -> &Value {
-    let [item, beside] = items(list) else { panic!("{list:?}") };
-    is_reason_after(beside, item);
-    item
-}
-
 pub(super) fn at(item: &Value) -> (&str, u64, u64) {
     place(get_field(item, "place").unwrap())
 }
@@ -312,7 +277,7 @@ fn wp945_a_name_that_finds_the_destination_is_a_conflict() {
             let root = test_root(&format!("wp945-pick-{tag}-{standard}"));
             let main = format!("{old}{end}");
             let (list, _) = judged(&root, &main, &[("dep/neu.h", PICK)], (standard, "1"));
-            let item = alone_with_reason(&list);
+            let [item] = items(&list) else { panic!("{tag}: {list:?}") };
             assert_eq!(what(item), ["collision/binding", "denotes_other", "conflict", "refused"]);
             assert_eq!((at(item), get_u64(item, "order")), (place, Some(1)), "{tag}");
             let found = entities(item);
@@ -324,7 +289,7 @@ fn wp945_a_name_that_finds_the_destination_is_a_conflict() {
                 .filter(|(side, _)| *side == "read_only")
                 .collect();
             assert_eq!(owned, [("read_only", Value::Null)]);
-            assert_eq!((get_u64(&list, "conflict"), get_u64(&list, "gap")), (Some(1), Some(1)));
+            assert_eq!((get_u64(&list, "conflict"), get_u64(&list, "gap")), (Some(1), Some(0)));
         }
     }
 }

@@ -1,7 +1,7 @@
 //! WP-1084 (`spec/landed/migrate/WP-1084.md`): where the outcome digest is the judge, the
 //! list has the digest's cause of a refused reader, once, and says where no step exists.
 use super::conflict_list::{id, items, readers, strings, what};
-use super::plan_gaps::{Ran, TAKEN, run};
+use super::plan_gaps::{Ran, TAKEN, run_after};
 use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +42,17 @@ fn unnamed(unit: &str) -> String {
 
 /// The list and its text of a run that publishes nothing.
 fn listed(name: &str, standard: &str, files: &[(&str, &str)]) -> (Ran, Value, String) {
-    let ran = run(&format!("wp1084-{name}"), standard, "", files, &[]);
+    listed_after(name, standard, files, |_| ())
+}
+
+/// [`listed`], where `configure` can change the compile database before the run.
+fn listed_after(
+    name: &str,
+    standard: &str,
+    files: &[(&str, &str)],
+    configure: impl FnOnce(&Path),
+) -> (Ran, Value, String) {
+    let ran = run_after(&format!("wp1084-{name}"), standard, "", files, &[], configure);
     assert_eq!((ran.code, ran.stop()), (1, "conflicts"), "{}", ran.said);
     let list = ran.list();
     let text = fs::read_to_string(ran.root.join("rounds/conflicts.txt")).unwrap();
@@ -214,8 +224,11 @@ fn stays(item: &Value) -> Vec<&str> {
 
 /// WP-1092 §1. A call finds another function in the image, and nothing else explains that the
 /// reader differs. So it has the item of the two functions and none of its difference. The
-/// digest does not know something of it too, and it is a reader of the item of each such
-/// reason, also where no other reader has it.
+/// digest does not know something of it too, and it is a reader of the item of such a reason
+/// if another reader is refused for it.
+///
+/// This is the stated rule: a reason of such readers alone has no item, and the summary counts
+/// more readers for it than the list names.
 #[test]
 fn wp1092_a_reader_with_a_conflict_of_its_own_is_in_the_items_of_its_reasons() {
     let bound = "namespace acme { inline int pick(int) { return 2; } }\n\
@@ -223,23 +236,49 @@ fn wp1092_a_reader_with_a_conflict_of_its_own_is_in_the_items_of_its_reasons() {
                  int use_a() { return pick(0); } }\n";
     let (w, a) = (weak("w", 1), weak("a", 1) + bound);
     let both = unnamed("a") + &a;
-    for (name, files, reasons) in [
-        ("beside", &[("w.cpp", &*w), ("a.cpp", &*a)][..], &[(WEAK, 2)][..]),
-        ("alone", &[("a.cpp", &*a)], &[(WEAK, 1)]),
-        ("each", &[("w.cpp", &*w), ("a.cpp", &*both)], &[(WEAK, 2), (UNNAMED, 1)]),
+    for (name, files, reasons, counted) in [
+        ("beside", &[("w.cpp", &*w), ("a.cpp", &*a)][..], &[(WEAK, 2)][..], &[(WEAK, 2)][..]),
+        ("alone", &[("a.cpp", &*a)], &[], &[(WEAK, 1)]),
+        ("each", &[("w.cpp", &*w), ("a.cpp", &*both)], &[(WEAK, 2)], &[(WEAK, 2), (UNNAMED, 1)]),
     ] {
         let files = [&[MAIN], files].concat();
         let (ran, list, text) = listed(&format!("own-{name}"), "c++17", &files);
-        let found = of_items(&list);
-        // One more reason comes of the conflict: no one calls the function that moved.
-        assert_eq!(found, of_summary(&ran), "{name}: {text}");
-        for (reason, readers) in reasons {
-            assert_eq!(found.get(reason), Some(readers), "{name}: {text}");
+        let reasons: BTreeMap<_, _> = reasons.iter().copied().collect();
+        assert_eq!(of_items(&list), reasons, "{name}: {text}");
+        let summary = of_summary(&ran);
+        for (reason, readers) in counted {
+            assert_eq!(summary.get(reason), Some(readers), "{name}: {summary:?}");
         }
         assert_eq!(of_kind(&list, "denotes_other").len(), 1, "{name}: {text}");
-        assert!(of_kind(&list, "digest_different").is_empty(), "{name}: {text}");
-        let without = format!("items without a step: {} of {}", found.len(), found.len() + 1);
+        assert_eq!(items(&list).len(), reasons.len() + 1, "{name}: {text}");
+        let without = format!("items without a step: {} of {}", reasons.len(), reasons.len() + 1);
         assert!(text.lines().any(|line| line == without), "{name}: {text}");
+    }
+}
+
+/// WP-1092 §1. A conflict alone is one item and no gap, whether both functions are live in both
+/// images or each in one of them, which the digest then does not know.
+#[test]
+fn wp1092_a_conflict_alone_is_one_item() {
+    for (name, more, call) in [
+        ("live", "int k() { return acme::pick(0) + legacy::pick(0L); }\n", " + k()"),
+        ("one-side", "", ""),
+    ] {
+        let a = format!(
+            "namespace acme {{ inline int pick(int) {{ return 2; }} }}\n\
+             namespace legacy {{ inline int pick(long) {{ return 1; }}\n\
+             int use_a() {{ return pick(0); }} }}\n{more}\
+             int a() {{ return legacy::use_a(){call}; }}\n"
+        );
+        let (ran, list, text) =
+            listed(&format!("conflict-{name}"), "c++17", &[MAIN, ("a.cpp", &a)]);
+        let [item] = items(&list) else { panic!("{name}: {text}") };
+        assert_eq!(what(item), ["collision/binding", "denotes_other", "conflict", "refused"]);
+        let counts = ["conflict", "gap"].map(|kind| get_u64(&list, kind));
+        assert_eq!(counts, [Some(1), Some(0)], "{name}: {text}");
+        let reasons: Vec<_> = of_summary(&ran).into_keys().collect();
+        let known = if more.is_empty() { &["LiveOnOneSide"][..] } else { &[] };
+        assert_eq!(reasons, known, "{name}: {text}");
     }
 }
 
@@ -303,6 +342,125 @@ fn wp1092_one_entity_of_a_header_is_one_item() {
     }
 }
 
+/// A header whose function the plan does not list, for it does not move.
+const GLOBAL: &str = "#pragma once\nnamespace legacy { struct T { int x; }; }\n\
+    static int glob_len(legacy::T) { return (int)sizeof(__PRETTY_FUNCTION__); }\n";
+
+/// Replaces the one `from` of the command of `b.cpp` in the compile database.
+fn command_of_b(cdb: &Path, from: &str, to: &str) {
+    let text = fs::read_to_string(cdb).unwrap();
+    let change = |line: &str| {
+        if !line.contains("b.cpp") {
+            return line.to_owned();
+        }
+        assert!(line.contains(from), "{line}");
+        line.replace(from, to)
+    };
+    let lines: Vec<_> = text.lines().map(change).collect();
+    fs::write(cdb, lines.join("\n") + "\n").unwrap();
+}
+
+/// Makes the command of `b.cpp` run in `dep` with a relative `-I`.
+fn from_dep(cdb: &Path) {
+    let src = cdb.parent().unwrap().display().to_string();
+    command_of_b(cdb, &format!("\"directory\": \"{src}\""), "\"directory\": \"SRC/dep\"");
+    command_of_b(cdb, &format!("-I{src}"), "-I..");
+    command_of_b(cdb, "SRC/dep", &format!("{src}/dep"));
+}
+
+/// Makes the command of `b.cpp` have a relative `-I` and a relative file.
+fn all_relative(cdb: &Path) {
+    let src = cdb.parent().unwrap().display().to_string();
+    command_of_b(cdb, &format!("-I{src}"), "-I.");
+    command_of_b(cdb, &format!("\"-c\", \"{src}/b.cpp\""), "\"-c\", \"b.cpp\"");
+}
+
+/// A second name of each header.
+fn linked(cdb: &Path) {
+    for header in ["h.h", "g.h"] {
+        let link = cdb.with_file_name(format!("link_{header}"));
+        std::os::unix::fs::symlink(header, link).unwrap();
+    }
+}
+
+/// How `b.cpp` reaches a header that `a.cpp` includes as `"h.h"`: what is before the name in
+/// its `#include` and after it, and what is done to the compile database.
+type Spelled = (&'static str, [&'static str; 2], fn(&Path));
+const SPELLED: [Spelled; 6] = [
+    ("dot", ["\"./", "\""], |_| ()),
+    ("up", ["\"../src/", "\""], |_| ()),
+    ("relative", ["<", ">"], from_dep),
+    ("here", ["\"", "\""], all_relative),
+    ("link", ["\"link_", "\""], linked),
+    ("same", ["\"", "\""], |_| ()),
+];
+
+/// WP-1092 §2. A function of one header is one entity however the units spell the header, also
+/// if the plan does not list it.
+#[test]
+fn wp1092_one_header_entity_under_two_spellings_is_one_item() {
+    let a = "#include \"h.h\"\nint a() { return glob_len({}); }\n";
+    for (name, [open, close], configure) in SPELLED {
+        let b = format!("#include {open}h.h{close}\nint b() {{ return glob_len({{}}); }}\n");
+        let files = [MAIN, ("h.h", GLOBAL), ("g.h", ""), ("a.cpp", a), ("b.cpp", &b)];
+        let (_, list, text) = listed_after(&format!("way-{name}"), "c++17", &files, configure);
+        let [item] = items(&list) else { panic!("{name}: {text}") };
+        assert_eq!(what(item)[1], "digest_different", "{name}: {text}");
+        assert!(get_str(item, "message").unwrap().contains("glob_len"), "{name}: {text}");
+        assert_eq!(get_u64(readers(item), "count"), Some(2), "{name}: {text}");
+        assert!(get_field(item, "also_differs").is_none(), "{name}: {text}");
+    }
+}
+
+/// WP-1092 §3. Such a function is named once in `also differs`, beside the first that differs,
+/// and the `stay` of a function that moves is proposed once.
+#[test]
+fn wp1092_a_header_entity_under_two_spellings_is_named_once() {
+    let header =
+        format!("#pragma once\nnamespace legacy {{ inline {} }}\n", measures("shared_len", 0));
+    let unit = |name: &str, [open, close]: [&str; 2]| {
+        format!(
+            "#include {open}h.h{close}\n#include {open}g.h{close}\n\
+             int {name}() {{ return legacy::shared_len() + glob_len({{}}); }}\n"
+        )
+    };
+    let a = unit("a", ["\"", "\""]);
+    for (name, spelled, configure) in SPELLED {
+        let b = unit("b", spelled);
+        let files = [MAIN, ("h.h", &*header), ("g.h", GLOBAL), ("a.cpp", &a), ("b.cpp", &b)];
+        let (_, list, text) = listed_after(&format!("once-{name}"), "c++17", &files, configure);
+        let [item] = items(&list) else { panic!("{name}: {text}") };
+        assert_eq!(get_u64(readers(item), "count"), Some(2), "{name}: {text}");
+        let lines = lines(&text, item);
+        let also: Vec<_> = lines.iter().filter(|line| line.starts_with("also differs: ")).collect();
+        let once = ["also differs: function glob_len(legacy::T)", "also differs: 1 in all"];
+        assert_eq!(also, once.iter().collect::<Vec<_>>(), "{name}: {text}");
+        assert_eq!(stays(item), ["stay legacy::shared_len()"], "{name}: {text}");
+    }
+}
+
+/// WP-1092 §3. No `stay` can be proposed for what differs in the witness, for its function does
+/// not move. The step that is proposed is of an entity of another reader.
+#[test]
+fn wp1092_the_proposed_step_can_be_of_another_reader() {
+    let header = GLOBAL.replace("static int", "inline int");
+    let a = "#include \"h.h\"\nint a() { return glob_len({}); }\n";
+    let b = format!(
+        "#include \"h.h\"\nnamespace legacy {{ {} }}\n\
+         int b() {{ return glob_len({{}}) + legacy::other_b(); }}\n",
+        measures("other_b", 0)
+    );
+    let files = [MAIN, ("h.h", &header), ("a.cpp", a), ("b.cpp", &b)];
+    let (ran, list, text) = listed("other-step", "c++17", &files);
+    let [item] = items(&list) else { panic!("{text}") };
+    assert_eq!(get_u64(readers(item), "count"), Some(2), "{text}");
+    assert!(get_str(item, "message").unwrap().contains("first function `glob_len"), "{text}");
+    assert_eq!(stays(item), ["stay legacy::other_b()"], "{text}");
+    let proposed = fs::read_to_string(ran.root.join("rounds/steps.proposed")).unwrap();
+    let steps: Vec<_> = proposed.lines().filter(|line| line.starts_with("stay ")).collect();
+    assert_eq!(steps, ["stay legacy::other_b()"], "{proposed}");
+}
+
 /// WP-1092 §3. Another reader of the item has a second function that differs, which the
 /// witness does not read.
 #[test]
@@ -322,6 +480,31 @@ fn wp1092_an_item_names_what_differs_in_each_of_its_readers() {
     let lines = lines(&text, item);
     let also: Vec<_> = lines.iter().filter(|line| line.starts_with("also differs: ")).collect();
     assert_eq!(also, [&"also differs: function legacy::other_b()", &"also differs: 1 in all"]);
+}
+
+/// WP-1092 §3. The steps for an entity of the witness come first, also if the witness spells
+/// the header in a way of its own.
+#[test]
+fn wp1092_the_first_step_is_of_the_witness_however_it_spells_the_header() {
+    let header =
+        format!("#pragma once\nnamespace legacy {{ inline {} }}\n", measures("shared_len", 0));
+    let a = "#include \"./h.h\"\nint a() { return legacy::shared_len(); }\n";
+    // The keys of some of these are before that of the function of the header.
+    for other in ["other_1", "other_8", "other_10", "other_19"] {
+        let b = format!(
+            "#include \"h.h\"\nnamespace legacy {{ {} }}\n\
+             int b() {{ return legacy::shared_len() + legacy::{other}(); }}\n",
+            measures(other, 0)
+        );
+        let files = [MAIN, ("h.h", &*header), ("a.cpp", a), ("b.cpp", &b)];
+        let (ran, list, text) = listed(&format!("first-{other}"), "c++17", &files);
+        let [item] = items(&list) else { panic!("{text}") };
+        let other = format!("stay legacy::{other}()");
+        assert_eq!(stays(item), ["stay legacy::shared_len()", &other], "{text}");
+        let proposed = fs::read_to_string(ran.root.join("rounds/steps.proposed")).unwrap();
+        let steps: Vec<_> = proposed.lines().filter(|line| line.starts_with("stay ")).collect();
+        assert_eq!(steps, ["stay legacy::shared_len()"], "{proposed}");
+    }
 }
 
 /// WP-1092 §2, WP-1084 §2. Two files each have a function of one name that is local to them,

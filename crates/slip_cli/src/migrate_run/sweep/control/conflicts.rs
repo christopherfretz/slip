@@ -1447,6 +1447,16 @@ impl Judged<'_> {
         Ok(texts.and_then(|(rows, said, _)| self.of_name_text(reader, rows, said)))
     }
 
+    /// The real path of `file`, which a row of `reader`'s digest has. The front end names a
+    /// file as the command does, and commands differ in that.
+    fn real_file(&self, reader: &Digest, file: &[u8]) -> Option<Vec<u8>> {
+        let observer = self.basis.selected.iter().find(|o| o.id == *reader)?;
+        let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
+        let path = directory.join(OsStr::from_bytes(file));
+        let path = slip_spelling::real_path(&path).ok().filter(|_| !file.is_empty())?;
+        Some(path.into_os_string().into_vec())
+    }
+
     /// The row that says so, of a reader with the texts `rows` and the digest `said`.
     fn of_name_text(&self, reader: Digest, rows: &TextRows, said: &Digested) -> Option<Row> {
         let refusal = self.m.verdict.emitted.get(&reader);
@@ -1454,14 +1464,7 @@ impl Judged<'_> {
         let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
         let spelled = rows.iter().filter(|of| TextClass::Spelled.is_in(of)).count();
         let mut row = Row::new(Some(reader), Class::NameText, "name_text");
-        // The front end names a file as the command does, and commands differ in that.
-        let observer = self.basis.selected.iter().find(|o| o.id == reader)?;
-        let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
-        let place = |of: &&OutcomeRow| {
-            let path = directory.join(OsStr::from_bytes(&of.file));
-            let path = slip_spelling::real_path(&path).ok().filter(|_| !of.file.is_empty())?;
-            Some((path.into_os_string().into_vec(), of.offset))
-        };
+        let place = |of: &&OutcomeRow| Some((self.real_file(&reader, &of.file)?, of.offset));
         row.digest.clone_from(&said.rows);
         for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
             row.subjects.extend(self.enclosing(&path, lo));
@@ -2119,7 +2122,7 @@ impl Judged<'_> {
     }
 
     /// In an item of the digest the subjects of the witness are first: the first step that is
-    /// proposed is of one.
+    /// proposed is of one, if a step is proposed for any. Else it can be of another reader's.
     fn subject_order(&self, item: &Item, key: &Digest) -> (bool, Digest) {
         let of_other = item.digest.is_some() && !item.row.subjects.contains(key);
         (of_other, self.without_root(key))

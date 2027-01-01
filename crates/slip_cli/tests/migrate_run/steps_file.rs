@@ -2,7 +2,7 @@
 //! run checks and the refusals of the judge that someone accepts.
 //!
 //! No line accepts a reader whose compiled code no judge found equal in the run.
-use super::conflict_list::{is_reason_after, record_kinds};
+use super::conflict_list::record_kinds;
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
 use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value, wrapper};
 use super::one_pass::{ONE_PASS, by_compiler};
@@ -499,34 +499,16 @@ fn wp952_a_collision_and_an_image_that_does_not_parse_are_not_waivable() {
     let again = "#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n\
                  int main() { old::T t; (void)t; }\n";
     for standard in STANDARDS {
-        // The reader of the first is also in the item of what its digest does not know
-        // (WP-1092).
-        for (tag, dep, main, classes, why) in [
-            (
-                "binds",
-                pick,
-                binds,
-                &["collision/binding", "proof"][..],
-                "a name is bound to another entity",
-            ),
-            (
-                "again",
-                taken,
-                again,
-                &["collision/declaration"],
-                "a reader of the item does not parse",
-            ),
+        for (tag, dep, main, class, why) in [
+            ("binds", pick, binds, "collision/binding", "a name is bound to another entity"),
+            ("again", taken, again, "collision/declaration", "a reader of the item does not parse"),
         ] {
             let root = test_root(&format!("wp952-{tag}-{standard}"));
             let mut program = differing(&root, standard);
             program.files = vec![("dep/neu.h", dep.to_owned())];
             program.main = main.to_owned();
             let items = program.refused("");
-            assert_eq!(items.iter().map(|i| text(i, "class")).collect::<Vec<_>>(), classes);
-            if let [item, beside] = &items[..] {
-                is_reason_after(beside, item);
-            }
-            program.fails(&all("waive", &items[..1]), &format!("not waivable: {why}"));
+            assert_eq!(items.iter().map(|i| text(i, "class")).collect::<Vec<_>>(), [class]);
             program.fails(&all("waive", &items), &format!("not waivable: {why}"));
             program.fails(&all("accept-change", &items), NOT_AVAILABLE);
         }
